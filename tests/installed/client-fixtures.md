@@ -35,3 +35,25 @@ python3 -B tests/installed/prepare-repair-pad.py \
   --maps-archive "../private/GameData/Command and Conquer Generals Zero Hour/MapsZH.big" \
   --runtime-root ../private/installed-runtime
 ```
+
+
+The skirmish capture checks also require five declared map copies. Prepare them in the same external runtime, using both original installation directories:
+
+```sh
+python3 -B tests/installed/prepare-skirmish-fixtures.py \
+  --generals-dir "../private/GameData/Command and Conquer Generals" \
+  --zero-hour-dir "../private/GameData/Command and Conquer Generals Zero Hour" \
+  --runtime-root ../private/installed-runtime
+```
+
+This standalone Python script reads `maps.big` and `MapsZH.big`, checks the five original map hashes, and writes only these files under `UserData/Maps/`:
+
+| Folder | Declared changes |
+| --- | --- |
+| `P04ObserverMemory` | Fallen Empire with an empty custom title and a local `map.ini` enabling observers. |
+| `P04InvalidMap` | Tournament Desert with an empty custom title and an intentionally unclosed local `GameData` block, used to verify startup rejection. |
+| `P04 Alpine Observer` | Alpine Assault with an empty custom title and one additional player start on a checked flat, clear patch. |
+| `P04 Seaside Observer` | Seaside Mutiny with the same bounded third-start change. |
+| `P04 Water Fixture` | Hostile Dawn with an empty custom title, three declared actors, three waypoints and two timed water-height actions. Original terrain, water and placements remain intact. |
+
+The folder names are fixed inputs to the installed checks. The observer maps preserve the original objects and scripts; the water fixture adds its declared objects and scripts while preserving the originals. No original installation files are changed. Repeated preparation leaves identical output untouched and refuses unrelated files, additional contents in these fixture folders, or symlink output paths. The runtime must be outside the checkout and both original installations. Different original map editions fail the hash check rather than silently producing different scenarios.

@@ -58,6 +58,7 @@ fn original_map_with_pilot() -> Skirmish {
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     // Actual map placement creates the parsed templates and their modules;
@@ -69,6 +70,11 @@ fn original_map_with_pilot() -> Skirmish {
     ] {
         let index = layout.neutral_objects.len();
         layout.neutral_objects.push(NeutralObject {
+            time: None,
+            weather: None,
+            enabled: None,
+            powered: None,
+            unsellable: None,
             initial_health: None,
             attitude: None,
             recruitable: None,
@@ -131,7 +137,7 @@ fn original_pilot_scheduled_entry_promotes_crusader_and_destroys_without_die() {
 }
 
 #[test]
-fn unsupported_radius_and_world_animation_remain_explicit() {
+fn radius_is_retained_while_untranslated_world_animation_rejects() {
     for authored in ["EffectRange=12.5", "ExecuteAnimation=CrateSpin"] {
         let file = content::scan(Asset {
             path: "pilot.ini".into(),
@@ -142,7 +148,15 @@ fn unsupported_radius_and_world_animation_remain_explicit() {
             .into_bytes(),
         })
         .unwrap();
-        assert!(load(std::slice::from_ref(&file), &file.declarations[0]).is_err());
+        let result = load(std::slice::from_ref(&file), &file.declarations[0]);
+        if authored.starts_with("EffectRange") {
+            assert_eq!(
+                result.unwrap()[0].effect_range.to_bits(),
+                12.5_f32.to_bits()
+            );
+        } else {
+            assert!(result.is_err());
+        }
     }
 }
 

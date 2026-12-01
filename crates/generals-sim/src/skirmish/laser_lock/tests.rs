@@ -447,6 +447,7 @@ fn add_laser_ability(unit: &mut crate::skirmish::UnitType) {
             public: false,
         },
         view_range: 0.0,
+        radius_cursor_radius: 0.0,
         view_frames: 0,
         view_template: None,
         initiate_sound: String::new(),

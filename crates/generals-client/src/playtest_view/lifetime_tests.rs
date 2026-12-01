@@ -16,7 +16,9 @@ fn fixture() -> App {
     lifetime_fixture(|_| {})
 }
 
-fn lifetime_fixture(configure: impl FnOnce(&mut generals_sim::skirmish::MapLayout)) -> App {
+pub(super) fn lifetime_fixture(
+    configure: impl FnOnce(&mut generals_sim::skirmish::MapLayout),
+) -> App {
     let (assets, battle, _) = crate::cleanup_verification::tests::installed_with_layout(configure);
     let map = generals_assets::map::MapData::parse(
         &assets.read(crate::playtest::MAP_NAME).unwrap().bytes,
@@ -26,6 +28,8 @@ fn lifetime_fixture(configure: impl FnOnce(&mut generals_sim::skirmish::MapLayou
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
         .init_asset::<Mesh>()
+        .init_asset::<SourceMaterial>()
+        .insert_resource(crate::source_material::mappers::Mappers::new(&mut [], 0))
         .insert_resource(battle)
         .insert_resource(terrain)
         .add_systems(Update, render);
@@ -36,6 +40,17 @@ fn lifetime_fixture(configure: impl FnOnce(&mut generals_sim::skirmish::MapLayou
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 3]),
     );
+    let material = app
+        .world_mut()
+        .resource_mut::<Assets<SourceMaterial>>()
+        .add(SourceMaterial::new(
+            [1.0; 3],
+            [1.0; 3],
+            [0.0; 3],
+            1.0,
+            AlphaMode::Opaque,
+            false,
+        ));
     app.insert_resource(Geometry {
         colors: vec![[0; 3]; 8],
         models: vec![vec![PreparedPart {
@@ -45,7 +60,7 @@ fn lifetime_fixture(configure: impl FnOnce(&mut generals_sim::skirmish::MapLayou
             binding: None,
             pickable: false,
             mesh,
-            materials: vec![Handle::default()],
+            materials: vec![material],
         }]],
         generation: u32::MAX,
         spawned: 0,
@@ -53,13 +68,13 @@ fn lifetime_fixture(configure: impl FnOnce(&mut generals_sim::skirmish::MapLayou
     app
 }
 
-fn game(app: &mut App) -> Mut<'_, Skirmish> {
+pub(super) fn game(app: &mut App) -> Mut<'_, Skirmish> {
     app.world_mut()
         .resource_mut::<Match>()
         .map_unchanged(|battle| &mut battle.simulation)
 }
 
-fn root(app: &mut App, index: usize) -> Option<Entity> {
+pub(super) fn root(app: &mut App, index: usize) -> Option<Entity> {
     let world = app.world_mut();
     world
         .query::<(Entity, &UnitVisual)>()
@@ -72,7 +87,7 @@ fn roots(app: &mut App) -> usize {
     world.query::<&UnitVisual>().iter(world).count()
 }
 
-fn private_mesh(app: &mut App, parent: Entity) -> AssetId<Mesh> {
+pub(super) fn private_mesh(app: &mut App, parent: Entity) -> AssetId<Mesh> {
     app.world_mut()
         .run_system_once(
             move |mut commands: Commands,
@@ -262,10 +277,8 @@ fn held_live_passengers_keep_the_same_drawable_until_exit_and_restart() {
     assert!(app.world().resource::<Assets<Mesh>>().get(mesh).is_none());
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn fog_memory_survives_death_until_revealed_and_rubble_survives_clear_sight() {
-    let mut app = lifetime_fixture(|layout| {
+fn fog_rubble_fixture() -> App {
+    lifetime_fixture(|layout| {
         let rubble = layout
             .neutral_objects
             .iter_mut()
@@ -276,6 +289,11 @@ fn fog_memory_survives_death_until_revealed_and_rubble_survives_clear_sight() {
         layout
             .neutral_objects
             .push(generals_sim::skirmish::NeutralObject {
+                time: None,
+                weather: None,
+                enabled: None,
+                powered: None,
+                unsellable: None,
                 initial_health: None,
                 attitude: None,
                 recruitable: None,
@@ -291,7 +309,13 @@ fn fog_memory_survives_death_until_revealed_and_rubble_survives_clear_sight() {
         layout
             .world_object_order
             .push(generals_sim::skirmish::MapWorldPlacement::Neutral(index));
-    });
+    })
+}
+
+#[ignore = "requires original game installation"]
+#[test]
+fn fog_memory_survives_death_until_revealed_and_rubble_survives_clear_sight() {
+    let mut app = fog_rubble_fixture();
     let (observer, target) = {
         let mut game = game(&mut app);
         game.reset(Faction::Usa, Faction::China).unwrap();
@@ -304,6 +328,7 @@ fn fog_memory_survives_death_until_revealed_and_rubble_survives_clear_sight() {
         game.catalog[kind].sight.clearing_range = 200.0;
         game.entities[observer].position = game.entities[target].position;
         game.configure_visibility(generals_sim::skirmish::visibility::VisibilityRules {
+            enable_player_observer: false,
             cell_size: 40.0,
             unlook_persist_frames: 0,
             use_shroud: false,
@@ -369,7 +394,68 @@ fn fog_memory_survives_death_until_revealed_and_rubble_survives_clear_sight() {
     }
 }
 
-fn script_kill(game: &mut Skirmish, object: &str) {
+#[ignore = "requires original game installation"]
+#[test]
+fn zero_default_active_scenery_survives_real_map_admission_and_drawable_lifetime() {
+    let mut app = fixture();
+    let root_path = generals_assets::game_root().unwrap();
+    let source_game = crate::playtest::map_fixture::Fixture::load(
+        &root_path,
+        "maps/manic aggression/manic aggression.map",
+    )
+    .unwrap()
+    .into_simulation()
+    .unwrap();
+    app.world_mut().resource_mut::<Match>().simulation = source_game;
+    let target = {
+        let mut game = game(&mut app);
+        game.reset(Faction::Usa, Faction::China).unwrap();
+        let builder = friendly_entity(&game, Kind::Builder, 0).unwrap();
+        let origin = Vec2::from_array(game.entities[builder].position);
+        let target = game
+            .entities
+            .iter()
+            .enumerate()
+            .filter(|(_, actor)| game.catalog[actor.type_index].name == "AncientSoldierStatue02")
+            .min_by(|(_, left), (_, right)| {
+                origin
+                    .distance_squared(Vec2::from_array(left.position))
+                    .total_cmp(&origin.distance_squared(Vec2::from_array(right.position)))
+            })
+            .map(|(id, _)| id)
+            .expect("original map statue");
+        let actor = &game.entities[target];
+        assert!(actor.exists() && actor.has_drawable());
+        // Actual map InitialHealth=100 calls internalChangeHealth(0), which
+        // marks zero health effectively dead without firing the death pipeline.
+        assert!(actor.is_effectively_dead());
+        assert_eq!(actor.health.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(actor.max_health.to_bits(), 0.0_f32.to_bits());
+        let position = game.entities[target].position;
+        game.move_to(builder, position).unwrap();
+        advance_until(&mut game, 18_000, "ordinary statue scouting", |game| {
+            matches!(
+                game.visibility_status(0, target),
+                Status::Clear | Status::Partial
+            )
+        })
+        .unwrap();
+        target
+    };
+    app.world_mut().resource_mut::<Match>().started = true;
+    app.update();
+    let drawable = root(&mut app, target).expect("source zero-health scenery keeps its drawable");
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(root(&mut app, target), Some(drawable));
+    assert_eq!(
+        app.world().get::<Visibility>(drawable),
+        Some(&Visibility::Visible)
+    );
+}
+
+pub(super) fn script_kill(game: &mut Skirmish, object: &str) {
     use generals_sim::skirmish::map_scripts::{Action, Condition, Script};
     game.install_map_scripts(vec![Script {
         owner: String::new(),

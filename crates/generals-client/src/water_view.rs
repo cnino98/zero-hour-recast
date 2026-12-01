@@ -36,6 +36,8 @@ impl Plugin for WaterPlugin {
 pub struct WaterView {
     settings: data::Settings,
     polygons: Vec<geometry::Polygon>,
+    triggers: Vec<PolygonTrigger>,
+    water_revision: Option<u64>,
     shoreline: Mesh,
     images: Option<[Image; 4]>,
     materials: Vec<Handle<WaterMaterial>>,
@@ -43,6 +45,27 @@ pub struct WaterView {
     generation: Option<u32>,
 }
 impl WaterView {
+    fn sync_height(&mut self, game: &generals_sim::skirmish::Skirmish, terrain: &Terrain) {
+        if self.water_revision == Some(game.water_revision()) {
+            return;
+        }
+        for (trigger, polygon) in self
+            .triggers
+            .iter_mut()
+            .filter(|trigger| trigger.water)
+            .zip(game.water_polygons())
+        {
+            trigger.points.clear();
+            trigger.points.extend_from_slice(polygon.points());
+        }
+        self.polygons =
+            geometry::polygons(&self.triggers).expect("admitted dynamic water geometry");
+        self.shoreline = shore::mesh(&self.triggers, terrain, &self.settings)
+            .expect("admitted dynamic shoreline");
+        self.water_revision = Some(game.water_revision());
+        self.generation = None;
+    }
+
     pub fn load(
         assets: &VirtualAssets,
         triggers: &[PolygonTrigger],
@@ -70,6 +93,19 @@ impl WaterView {
         Ok(Self {
             settings,
             polygons,
+            triggers: triggers
+                .iter()
+                .map(|trigger| PolygonTrigger {
+                    name: trigger.name.clone(),
+                    layer: trigger.layer.clone(),
+                    id: trigger.id,
+                    water: trigger.water,
+                    river: trigger.river,
+                    river_start: trigger.river_start,
+                    points: trigger.points.clone(),
+                })
+                .collect(),
+            water_revision: None,
             shoreline,
             images: Some(images),
             materials: Vec::new(),
@@ -90,6 +126,7 @@ struct Resources<'w> {
     materials: ResMut<'w, Assets<WaterMaterial>>,
     images: ResMut<'w, Assets<Image>>,
     fog: Res<'w, Fog>,
+    terrain: Res<'w, Terrain>,
 }
 
 fn update(
@@ -120,6 +157,7 @@ fn update(
     let step = 0.002 * (time.delta_secs() * 30.0);
     water.phase += step;
     let game = &battle.simulation;
+    water.sync_height(game, &resources.terrain);
     let dimensions = game.visibility_dimensions();
     let extent = Vec4::new(
         f32::from(dimensions[0]) * game.visibility_cell_size() * 0.1,

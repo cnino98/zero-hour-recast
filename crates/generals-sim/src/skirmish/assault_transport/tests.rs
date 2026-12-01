@@ -246,6 +246,7 @@ fn attack_move_retains_original_command_source_across_its_inner_attack() {
     game.attack_move(rider, goal).unwrap();
     assert!(!game.entities[rider].ai.command.from_ai);
     game.entities[rider].ai.mood.next_check = 0;
+    game.update_ground_contacts();
     game.update_visibility();
     game.update_attack_move(rider, goal);
     assert_eq!(game.entities[rider].ai.ai_target, Some(target));

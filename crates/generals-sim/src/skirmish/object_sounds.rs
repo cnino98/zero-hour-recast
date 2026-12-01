@@ -13,6 +13,7 @@ pub enum Action {
 }
 
 pub struct Event {
+    pub volume: Option<f32>,
     pub object: usize,
     pub position: [f32; 3],
     pub owner: usize,
@@ -57,6 +58,7 @@ impl Skirmish {
             self.presentation.object_sounds.len(),
         ));
         self.presentation.object_sounds.push(Event {
+            volume: None,
             object,
             position,
             owner: self.entities[object].owner,
@@ -64,5 +66,21 @@ impl Skirmish {
             name,
             action,
         });
+    }
+
+    pub(super) fn railroad_sound(
+        &mut self,
+        object: usize,
+        name: String,
+        position: [f32; 3],
+        owner: usize,
+        volume: f32,
+    ) {
+        let index = self.presentation.object_sounds.len();
+        self.sound_at(object, name, position, Action::PlayAtPosition);
+        if let Some(event) = self.presentation.object_sounds.get_mut(index) {
+            event.volume = Some(volume);
+            event.owner = owner;
+        }
     }
 }

@@ -697,3 +697,93 @@ fn cave_inherited_open_kill_all_leaves_tracker_while_tunnel_kills_only_owner_sha
     assert!(game.entities[cave_rider].alive());
     assert_eq!(game.passengers(cave), [cave_rider]);
 }
+
+#[test]
+fn native_tunnel_guard_returns_to_nearest_endpoint_and_releases_entry_on_replacement() {
+    let (mut game, first, second) = setup();
+    let rider = game.spawn(5, 0, [535.0, 335.0], true);
+    game.native_guard_tunnel_from(rider, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+    assert!(matches!(
+        game.entities[rider].ai.command.main_state,
+        crate::skirmish::ai_goals::MainState::GuardTunnel
+    ));
+    assert_eq!(game.entities[rider].ai.command.goal_object, Some(second));
+    assert!(game.entities[second].containment.waiting.contains(&rider));
+    assert!(!game.entities[first].containment.waiting.contains(&rider));
+    game.native_idle_from(rider, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+    assert!(game.entities[rider].ai.tunnel_guard.is_none());
+    assert!(!game.entities[second].containment.waiting.contains(&rider));
+    assert!(game.entities[rider].ai.ignored_producer.is_none());
+}
+
+#[test]
+fn native_tunnel_guard_emerges_near_network_nemesis_without_replacing_guard() {
+    let (mut game, first, second) = setup();
+    let rider = game.spawn(5, 0, [355.0, 255.0], true);
+    board(&mut game, rider, first);
+    game.native_guard_tunnel_from(rider, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+    let enemy_kind = game.type_for(1, Kind::Infantry).unwrap();
+    let enemy = game.spawn(enemy_kind, 1, [580.0, 255.0], true);
+    game.update_tunnel_nemesis(0, enemy);
+    game.tick += 30;
+    game.update_guard_tunnel(rider);
+    assert!(game.entities[rider].contained_by().is_none());
+    assert!(!game.passengers(first).contains(&rider));
+    assert!(game.entities[rider].position[0] > game.entities[first].position[0]);
+    assert!(matches!(
+        game.entities[rider].ai.command.main_state,
+        crate::skirmish::ai_goals::MainState::GuardTunnel
+    ));
+    assert!(game.entities[rider].ai.tunnel_guard.is_some());
+    assert_eq!(
+        game.entities[rider].ai.command.last_command_source,
+        crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT
+    );
+    assert_eq!(game.entities[second].containment.next_exit, 0);
+    assert!(game.entities[rider].ai.blocking.path_through_units);
+    game.native_idle_from(rider, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+    assert!(game.entities[rider].ai.tunnel_guard.is_none());
+}
+
+#[test]
+fn native_tunnel_guard_damage_scan_accepts_contained_out_of_range_defender() {
+    let (mut game, first, _) = setup();
+    let rider = game.spawn(5, 0, [355.0, 255.0], true);
+    board(&mut game, rider, first);
+    let enemy_kind = game.type_for(1, Kind::Infantry).unwrap();
+    let enemy = game.spawn(enemy_kind, 1, [700.0, 255.0], true);
+    assert!(matches!(
+        game.native_weapon_attack_result(
+            rider,
+            Some(enemy),
+            game.object_position(enemy),
+            false,
+            crate::skirmish::ai_goals::COMMAND_FROM_AI
+        ),
+        crate::skirmish::combat::targeting::Result::InvalidShot
+    ));
+    assert!(matches!(
+        game.tunnel_guard_attack_result(rider, enemy),
+        crate::skirmish::combat::targeting::Result::PossibleAfterMoving
+    ));
+}
+
+#[test]
+fn native_tunnel_guard_contact_boards_and_clears_locked_goal_on_idle() {
+    let (mut game, first, second) = setup();
+    let rider = game.spawn(5, 0, [535.0, 335.0], true);
+    game.native_guard_tunnel_from(rider, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+    assert_eq!(game.entities[rider].ai.command.goal_object, Some(second));
+    assert!(!game.container_contact(rider, first));
+    game.entities[rider].position = game.entities[second].position;
+    assert!(game.container_contact(rider, second));
+    assert_eq!(game.entities[rider].contained_by(), Some(second));
+    game.update_guard_tunnel(rider);
+    assert!(matches!(
+        game.entities[rider].ai.command.main_state,
+        crate::skirmish::ai_goals::MainState::GuardTunnel
+    ));
+    assert!(game.entities[rider].ai.command.goal_object.is_none());
+    assert!(!game.entities[second].containment.waiting.contains(&rider));
+    assert!(!game.entities[rider].ai.command.locked);
+}

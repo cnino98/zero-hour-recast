@@ -250,6 +250,19 @@ fn calls(calls: Vec<ScriptCall>) -> Result<Vec<AiCall>, Box<dyn Error>> {
 }
 
 fn team(dict: &BTreeMap<String, MapValue>, map: &MapData) -> Result<AiTeam, Box<dyn Error>> {
+    for key in [
+        "teamEnemySightedScript",
+        "teamAllClearScript",
+        "teamOnUnitDestroyedScript",
+    ] {
+        if !dict_text(dict, key).is_empty() {
+            return Err(format!(
+                "{}: {key} requires its native AI callback consumer",
+                dict_text(dict, "teamName")
+            )
+            .into());
+        }
+    }
     let mut units = Vec::new();
     for index in 1..=7 {
         let name = dict_text(dict, &format!("teamUnitType{index}"));
@@ -336,6 +349,7 @@ pub fn map_data(map: &MapData) -> Result<OpponentMap, Box<dyn Error>> {
         };
         waypoints.push(AiWaypoint {
             id,
+            name: object.waypoint_name().unwrap_or_default().to_owned(),
             position: [object.position[0], object.position[1]],
             labels: (1..=3)
                 .map(|index| dict_text(&object.properties, &format!("waypointPathLabel{index}")))

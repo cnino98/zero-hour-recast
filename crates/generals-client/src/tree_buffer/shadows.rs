@@ -265,7 +265,7 @@ mod tests {
         rules.shadow = true;
         rules.shadow_size = 24.0;
         let mut buffer = Buffer::new([1000.0; 2]);
-        buffer.add(0, data, [500.0, 400.0, 50.0], 1.2, 3.0, 1);
+        buffer.add(Some(0), data, [500.0, 400.0, 50.0], 1.2, 3.0, 1);
         let mut shadows = Shadows {
             image: None,
             mesh: None,
@@ -376,7 +376,7 @@ mod tests {
         rules.shadow = true;
         rules.shadow_size = 12.0;
         let mut buffer = Buffer::new([40.0; 2]);
-        buffer.add(0, data, [10.0, 10.0, 0.0], 0.0, 1.0, 1);
+        buffer.add(Some(0), data, [10.0, 10.0, 0.0], 0.0, 1.0, 1);
         let mut shadows = Shadows {
             image: Some(Image::default()),
             mesh: None,

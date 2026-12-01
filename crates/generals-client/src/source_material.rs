@@ -11,6 +11,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
+pub mod mappers;
 pub mod terrain;
 
 pub struct SourceMaterialPlugin;
@@ -47,13 +48,23 @@ pub struct Parameters {
     pub primary_gradient: u32,
     pub shroud_extent: Vec4,
     pub uv_transform: Vec4,
+    pub detail_uv_transform: Vec4,
+    pub detail_color: u32,
+    pub detail_alpha: u32,
     pub shroud_mode: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MapperBinding {
+    pub index: usize,
+    pub freeze_primary: bool,
 }
 
 // Asset/TypePath/AsBindGroup are Bevy registration requirements; Material requires Clone.
 #[derive(Asset, TypePath, AsBindGroup, Clone, PartialEq)]
 #[bind_group_data(MaterialKey)]
 pub struct SourceMaterial {
+    pub mapper: Option<MapperBinding>,
     #[uniform(0)]
     pub parameters: Parameters,
     #[texture(1)]
@@ -62,6 +73,9 @@ pub struct SourceMaterial {
     #[texture(3)]
     #[sampler(4)]
     pub shroud: Option<Handle<Image>>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub detail_texture: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
     pub force_sorted_phase: bool,
     pub double_sided: bool,
@@ -153,6 +167,7 @@ impl SourceMaterial {
         double_sided: bool,
     ) -> Self {
         Self {
+            mapper: None,
             parameters: Parameters {
                 ambient: Vec3::from_array(ambient).extend(0.0),
                 diffuse: Vec3::from_array(diffuse).extend(opacity),
@@ -168,6 +183,9 @@ impl SourceMaterial {
                 primary_gradient: 1,
                 shroud_extent: Vec4::ZERO,
                 uv_transform: Vec4::new(1.0, 1.0, 0.0, 0.0),
+                detail_uv_transform: Vec4::new(1.0, 1.0, 0.0, 0.0),
+                detail_color: 0,
+                detail_alpha: 0,
                 shroud_mode: 0,
                 alpha_test: if matches!(alpha_mode, AlphaMode::Mask(_)) {
                     96.0 / 255.0
@@ -177,6 +195,7 @@ impl SourceMaterial {
             },
             texture: None,
             shroud: None,
+            detail_texture: None,
             alpha_mode,
             force_sorted_phase: false,
             double_sided,

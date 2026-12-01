@@ -34,6 +34,7 @@ pub(in crate::skirmish) struct State {
     victim_team: Option<usize>,
     original_position: [f32; 3],
     forced: bool,
+    follow: bool,
     set_orientation: bool,
     movement: Movement,
 }
@@ -45,6 +46,34 @@ struct Movement {
     initial_approach: bool,
     initial_pursuit: bool,
     goal: [f32; 3],
+}
+
+impl State {
+    pub(in crate::skirmish) fn diagnostic(&self) -> String {
+        let phase = match self.phase {
+            Phase::Aim => "Aim",
+            Phase::Fire => "Fire",
+            Phase::Pursue => "Pursue",
+            Phase::Approach => "Approach",
+            Phase::Carrier => "Carrier",
+            Phase::Immobile => "Immobile",
+        };
+        let goal = match self.goal {
+            Goal::Object(id) => format!("Object({id})"),
+            Goal::Position(position) => format!("Position({position:?})"),
+        };
+        format!(
+            "phase={phase} goal={goal} follow={} forced={} movement_goal={:?} previous_victim={:?} approach_frame={} waiting={} initial_approach={} initial_pursuit={}",
+            self.follow,
+            self.forced,
+            self.movement.goal,
+            self.movement.previous_position,
+            self.movement.approach_frame,
+            self.movement.waiting,
+            self.movement.initial_approach,
+            self.movement.initial_pursuit,
+        )
+    }
 }
 
 impl Skirmish {
@@ -142,6 +171,16 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn enter_native_attack(&mut self, id: usize, goal: Goal) -> bool {
+        // AI_ATTACK_OBJECT/POSITION/FORCE_ATTACK use follow=false (AIStates.cpp705).
+        self.enter_native_attack_follow(id, goal, false)
+    }
+
+    pub(in crate::skirmish) fn enter_native_attack_follow(
+        &mut self,
+        id: usize,
+        goal: Goal,
+        follow: bool,
+    ) -> bool {
         if !self.attack_mood_allows(id)
             || !self.entities[id].complete()
             || self.attack_out_of_ammo(id)
@@ -185,6 +224,7 @@ impl Skirmish {
             victim_team,
             original_position,
             forced,
+            follow,
             set_orientation: false,
             movement: Movement {
                 previous_position: [0.0; 3],
@@ -263,6 +303,14 @@ impl Skirmish {
 
     fn attack_out_of_ammo(&mut self, id: usize) -> bool {
         !self.attack_kind(id, "PROJECTILE") && self.native_actor_out_of_ammo(id)
+    }
+
+    pub(in crate::skirmish) fn native_attack_firing(&self, id: usize) -> bool {
+        self.entities[id]
+            .ai
+            .attack
+            .as_ref()
+            .is_some_and(|state| matches!(state.phase, Phase::Fire))
     }
 
     pub(in crate::skirmish) fn attack_mood_allows(&self, id: usize) -> bool {

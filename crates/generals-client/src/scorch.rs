@@ -3,7 +3,11 @@ use bevy::{
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
 };
-use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_assets::{
+    content,
+    map::{MapObject, MapValue},
+    virtual_assets::VirtualAssets,
+};
 use std::{collections::VecDeque, error::Error};
 
 mod inspection;
@@ -23,6 +27,7 @@ struct Marks {
     entries: VecDeque<Mark>,
     deduplicate: bool,
     dirty: bool,
+    index_count: usize,
 }
 
 impl Marks {
@@ -31,6 +36,7 @@ impl Marks {
             entries: VecDeque::new(),
             deduplicate,
             dirty: true,
+            index_count: 0,
         }
     }
 
@@ -61,20 +67,20 @@ impl Marks {
 
 pub struct Scorches {
     marks: Marks,
+    placed: Marks,
     image: Option<Image>,
     texture: Option<Handle<Image>>,
     color: [f32; 4],
-    index_count: usize,
 }
 
 impl Scorches {
     pub(crate) const fn new(image: Option<Image>) -> Self {
         Self {
             marks: Marks::new(true),
+            placed: Marks::new(false),
             image,
             texture: None,
             color: [1.0; 4],
-            index_count: 0,
         }
     }
 
@@ -119,11 +125,30 @@ impl Scorches {
         Ok(Self::new(Some(image)))
     }
 
+    pub(crate) fn load_placed(&mut self, objects: &[MapObject]) -> Result<(), Box<dyn Error>> {
+        let mut placed = Marks::new(false);
+        for object in objects {
+            // Native MapObject::isScorch tests the typed scorchType property.
+            let Some(MapValue::Int(kind)) = object.properties.get("scorchType") else {
+                continue;
+            };
+            let radius = match object.properties.get("objectRadius") {
+                Some(MapValue::Real(radius)) if radius.is_finite() => *radius,
+                None => 0.0,
+                _ => return Err("scorch objectRadius must be a finite real".into()),
+            };
+            // W3DTerrainVisual passes raw map XYZ; ordinary object Z offsets do not apply.
+            placed.add(object.position, radius, *kind);
+        }
+        self.placed = placed;
+        Ok(())
+    }
+
     pub(crate) fn add(&mut self, position: [f32; 3], radius: f32, kind: i32) {
         self.marks.add(position, radius, kind);
     }
 
-    pub(crate) fn marks(&self) -> impl Iterator<Item = &Mark> {
+    pub(crate) fn marks(&self) -> std::collections::vec_deque::Iter<'_, Mark> {
         self.marks.entries.iter()
     }
 
@@ -135,5 +160,6 @@ impl Scorches {
     pub(crate) const fn set_color(&mut self, color: [f32; 4]) {
         self.color = color;
         self.marks.dirty = true;
+        self.placed.dirty = true;
     }
 }

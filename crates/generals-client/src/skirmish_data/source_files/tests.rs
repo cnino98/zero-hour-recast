@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn flammable_tree_closure_includes_ember_objects_from_fire_spread() {
+    let file = content::scan(generals_assets::virtual_assets::Asset {
+        path: "trees.ini".into(),
+        origin: "FireSpreadUpdate OCLEmbers dependency".into(),
+        bytes: b"Object GenericTree\nBehavior = FireSpreadUpdate Fire\nOCLEmbers = Burning\nEnd\nEnd\nObject BurningEmber\nEnd\nObjectCreationList Burning\nCreateObject\nObjectNames = BurningEmber\nEnd\nEnd\n".to_vec(),
+    }).unwrap();
+    assert_eq!(
+        physical_ocl_dependencies(&[file], &["GenericTree"]).unwrap(),
+        ["BurningEmber"]
+    );
+}
+
 #[ignore = "requires original game installation"]
 #[test]
 fn installed_dozer_keeps_fields_after_non_module_blocks() {

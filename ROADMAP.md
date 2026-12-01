@@ -13,6 +13,7 @@ Zero Hour Recast aims to reproduce local skirmish with the original rules, contr
 | November 13, 2026 — v0.2.0 | Verified base special-unit behavior, fake-building conversion, stock airfield lifecycles, countermeasures, repair and deliveries. Restored original wheel effects, tracks, borrowed vehicle tread animation, C4 feedback and disguise hover names. Verified aircraft crash bodies, hulks and pilot release. Fixed faded-track mesh retirement and opaque disguise materials. |
 | November 14, 2026 — v0.2.1 | Fixed the main-menu startup failure introduced in v0.2.0. Gameplay controls load when a match starts, including C4 icons, hover labels and terrain tracks. Added a normal-startup regression that also checks missing match data is still rejected. |
 | 2026-11-21 — local v0.3.0 | Added the base factions’ upgrades and general powers, plus the Particle Cannon, Nuclear Missile and SCUD Storm. Added mine and supply behavior and Saboteur use against superweapons, with original controls and effects. |
+| 2026-12-01 — v0.4.0 source checkpoint | Added original map and supported custom-map loading, base skirmish AI, world interactions, radar and observer behavior. Verified seven Hard AIs after human defeat and a natural match outcome with original results. Fixed projectile retirement after victory; retained prompt normal-menu startup. |
 
 ## Known issues
 
@@ -22,11 +23,11 @@ Zero Hour Recast aims to reproduce local skirmish with the original rules, contr
 
 ## Planned work
 
-Next work covers original and custom maps, base skirmish AI, and fog of war and visibility.
+Next work covers all nine Generals variants and reconciliation of shared gameplay across all twelve factions.
 
 - Finish remaining unit behavior and interactions with aircraft, supply collection, transports and repair.
 - Implement USA Air Force, Laser and Superweapon, China Tank, Infantry and Nuke, and GLA Toxin, Demolition and Stealth, including their distinct units, powers and AI.
-- Verify all original skirmish maps and expand custom-map compatibility. Finish map scripts, visibility, starting slots, AI teams and difficulty through the end of a match.
+- Reconcile map configurations, AI and visibility with all Generals variants; expand custom-map compatibility and finish map-chooser presentation.
 - Complete original unit animations, effects, terrain, shadows, UI feedback, music, speech and sound. Finish menus, settings, statistics, local saves and replay playback.
 - Adopt applicable GeneralsGamePatch fixes through an external content overlay so players can keep the original archives intact.
 - Reduce simulation stalls and improve large-battle frame times. Verify complete matches and the 60 FPS target with installed-game and long-running performance checks.

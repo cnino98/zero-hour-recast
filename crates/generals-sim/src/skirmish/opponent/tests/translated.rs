@@ -21,6 +21,8 @@ fn authored_hacker_command_starts_income_without_replacing_team_sequence() {
     state.teams.push(Team::new(Some(0), 0, 0));
     state.teams[0].members = vec![id];
     state.teams[0].sequence = Some((2, 3));
+    bind_team(&mut game, &mut state, 0);
+    register_button(&mut game, "Command_ChinaInfantryHackerInternetHack", None);
     let hack = call(
         "TEAM_USE_COMMANDBUTTON_ABILITY",
         vec![
@@ -38,7 +40,8 @@ fn authored_hacker_command_starts_income_without_replacing_team_sequence() {
         "TEAM_USE_COMMANDBUTTON_ABILITY",
         vec![parameter("<This Team>", 0), parameter("UnportedCommand", 0)],
     );
-    assert!(teams::action(&mut game, &rules, &mut state, &other, Some(0)).is_none());
+    assert!(teams::action(&mut game, &rules, &mut state, &other, Some(0)).is_some());
+    assert!(matches!(game.entities[id].ai.order, Order::HackInternet));
 }
 use crate::skirmish::{Kind, Order, ProductionItem, Research};
 
@@ -72,6 +75,7 @@ fn scripted_approach(as_team: bool, aggressive: bool) -> (Skirmish, usize, usize
     rules.factions[0].teams.push(recipe());
     rules.map.waypoints = vec![
         AiWaypoint {
+            name: String::new(),
             id: 41,
             position: [435.0, 350.0],
             labels: vec!["Attack1".into()],
@@ -79,6 +83,7 @@ fn scripted_approach(as_team: bool, aggressive: bool) -> (Skirmish, usize, usize
             bidirectional: false,
         },
         AiWaypoint {
+            name: String::new(),
             id: 42,
             position: [620.0, 350.0],
             labels: Vec::new(),
@@ -614,6 +619,9 @@ fn computer_idle_acquisition_can_pursue_beyond_weapon_range() {
     game.catalog[tank].weapon.range = 30.0;
     let actor = game.spawn(tank, 1, [400.0, 500.0], true);
     let enemy = game.spawn(tank, 0, [520.0, 500.0], true);
+    game.update_ground_contacts();
+    game.update_visibility();
+    assert!(!game.any_weapon_in_range(actor, enemy));
     game.tick = 100;
     game.acquire_target(actor);
     assert!(matches!(game.entities[actor].ai.order, Order::Attack(id) if id == enemy));
@@ -663,7 +671,9 @@ fn launch_sequence_releases_previous_guard_before_its_first_instruction() {
     );
     assert!(matches!(game.entities[guard].ai.order, Order::Idle));
     assert!(game.entities[guard].ai.guard.area.is_none());
-    teams::sequence(&mut game, &rules, &mut state, 0);
+    game.opponents[1] = Some(super::super::Opponent { rules, state });
+    game.progress_opponent_sequences();
+    let state = &game.opponents[1].as_ref().unwrap().state;
     // The final hunt is still running. The source cleans up the sequence
     // when the group next becomes idle and advances past that instruction.
     assert_eq!(state.teams[0].sequence, Some((0, 2)));
@@ -709,8 +719,9 @@ fn priority_sets_ignore_zero_and_observe_later_script_changes() {
     }
     game.entities[actor].ai.attack_priority = priorities::find(&game, "Targets");
     game.opponent_rules = Some(Arc::new(rules));
+    game.update_ground_contacts();
     assert_eq!(
-        game.prioritized_target(actor, [near, far].into_iter()),
+        game.prioritized_target(actor, 1000.0, |target| [near, far].contains(&target)),
         Some(far)
     );
     priorities::action(
@@ -727,7 +738,7 @@ fn priority_sets_ignore_zero_and_observe_later_script_changes() {
     )
     .unwrap();
     assert_eq!(
-        game.prioritized_target(actor, [near, far].into_iter()),
+        game.prioritized_target(actor, 1000.0, |target| [near, far].contains(&target)),
         Some(near)
     );
 }
@@ -780,6 +791,43 @@ fn recruitment_respects_active_priority_and_instance_override() {
     assert!(recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0).is_none());
     state.teams[1].recruitable = Some(true);
     state.priorities[1] = state.priorities[0];
+    assert!(recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0).is_none());
+}
+
+#[test]
+fn recruitment_rejects_native_held_and_individually_unrecruitable_members() {
+    let (mut game, rules, state, builder) = recruitment_fixture();
+    let native = state.teams[1].native_instance.unwrap();
+    game.team_membership.activate(native);
+    let home = game.entities[3].position;
+    assert_eq!(
+        recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0),
+        Some(3)
+    );
+    game.set_disabled_held(3);
+    assert!(
+        game.entities[3].complete(),
+        "held is independent of construction/life"
+    );
+    assert!(recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0).is_none());
+    game.clear_disabled_held(3);
+    assert!(game.entities[3].ai.registration.is_some());
+    game.entities[3].ai.recruitable = false;
+    assert!(recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0).is_none());
+    game.entities[3].ai.recruitable = true;
+    assert_eq!(
+        recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0),
+        Some(3)
+    );
+    // Team::tryToRecruit walks registered objects; it has no ready/health gate.
+    game.entities[3].build_progress = 0.5;
+    assert!(!game.entities[3].complete());
+    assert_eq!(
+        recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0),
+        Some(3)
+    );
+    game.destroy_maintenance_object(3);
+    game.process_update_destruction();
     assert!(recruitment::candidate(&game, &rules, &state, 0, builder, home, 100.0).is_none());
 }
 
@@ -996,7 +1044,7 @@ fn script_object_count_matches_variations_and_counts_overlapping_list_entries_on
         rules.factions[0].scripts.push(condition);
         let index = rules.factions[0].scripts.len() - 1;
         assert_eq!(
-            scripts::conditions(&game, &rules, &mut state, index, None),
+            scripts::conditions(&mut game, &rules, &mut state, index, None),
             Some(true)
         );
     }
@@ -1037,6 +1085,13 @@ fn script_research_uses_paid_queue_once_and_rejects_object_scope() {
         destroyed_at: None,
         supply: None,
     });
+    let player_button = register_button(&mut game, "Command_PlayerUpgrade", Some("PlayerUpgrade"));
+    let object_button = register_button(&mut game, "Command_ObjectUpgrade", Some("ObjectUpgrade"));
+    let mut buttons = [None; 18];
+    buttons[0] = Some(player_button);
+    buttons[1] = Some(object_button);
+    let set = game.catalog[center].command_set.clone();
+    game.command_buttons.sets.insert(set, buttons);
     let cash = game.players[1].cash;
     for upgrade in ["PlayerUpgrade", "PlayerUpgrade", "ObjectUpgrade"] {
         scripts::execute(
@@ -1088,6 +1143,8 @@ fn original_default_team_battle_plan_command_reaches_existing_centers_without_re
     state.teams.push(Team::new(Some(0), 0, 0));
     state.teams[0].members = vec![recruited];
     state.teams[0].sequence = Some((2, 3));
+    bind_team(&mut game, &mut state, 0);
+    register_button(&mut game, "Command_InitiateBattlePlanHoldTheLine", None);
     let command = call(
         "TEAM_USE_COMMANDBUTTON_ABILITY",
         vec![
@@ -1123,6 +1180,11 @@ fn mapped_recruitability_filters_actual_ai_but_not_objects_without_ai() {
         game.layout
             .neutral_objects
             .push(crate::skirmish::NeutralObject {
+                time: None,
+                weather: None,
+                enabled: None,
+                powered: None,
+                unsellable: None,
                 initial_health: None,
                 attitude: None,
                 recruitable: Some(false),

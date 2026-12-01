@@ -42,7 +42,7 @@ pub(super) fn validate_event(event: &data::Event) -> Result<(), Box<dyn Error>> 
     if event.control & data::LOOP == 0 {
         return Ok(());
     }
-    if event.control & !data::ALL != data::LOOP | data::RANDOM
+    if event.control & !(data::LOOP | data::RANDOM | data::ALL) != 0
         || event.loop_count != 0
         || event.attack.len() > 1
         || event.decay.len() > 1
@@ -96,6 +96,7 @@ pub(super) fn loop_template(
             .map(|name| samples[name].clone())
             .collect(),
         previous,
+        randomized: event.control & data::RANDOM != 0,
         delay: event.delay,
         pending: Arc::new(Mutex::new(None)),
         random,
@@ -132,6 +133,57 @@ impl HackerAudioInspection<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[ignore = "requires original game installation"]
+    #[test]
+    fn original_waves_lake_plays_sequential_bodies_with_native_delay_and_no_filename_rng() {
+        let root = generals_assets::game_root().unwrap();
+        let assets = VirtualAssets::for_zero_hour(
+            root.join("GameData/Command and Conquer Generals"),
+            root.join("GameData/Command and Conquer Generals Zero Hour"),
+        )
+        .unwrap();
+        let definitions = data::definitions(&assets).unwrap();
+        for name in [
+            "AmbientWavesLake",
+            "Amb_DesertMarketMoped",
+            "Amb_MountainBell",
+        ] {
+            validate_event(&definitions[name]).unwrap();
+            assert_eq!(definitions[name].control & data::RANDOM, 0);
+        }
+        let event = &definitions["AmbientWavesLake"];
+        assert_eq!(event.control, data::LOOP | data::ALL);
+        assert_eq!(
+            event.sounds,
+            ["awavlaka", "awavlakb", "awavlakc", "awavlakd", "awavlake"]
+        );
+        let mut audio = super::super::speech_tests::audio();
+        audio.settings = data::settings(&assets, std::path::Path::new("")).unwrap();
+        data::load_event(&assets, &audio.settings, event, &mut audio.samples).unwrap();
+        let first_length = audio.samples["awavlaka"].as_ref().unwrap().clone().count();
+        audio.events.insert(event.name.clone(), event.clone());
+        audio.queue(&event.name, None, None, None, false);
+        let request = audio.requests.pop().unwrap();
+        assert_eq!(request.sample_names, ["awavlaka"]);
+        let mut expected = Random::new(74);
+        let initial_delay = expected.real(3000.0, 5000.0);
+        let _ = expected.real(event.pitch[0], event.pitch[1]);
+        let _ = expected.real(1.0 + event.volume_shift, 1.0);
+        assert_eq!(request.delay_ms.to_bits(), initial_delay.to_bits());
+        let mut template = request.looping.unwrap();
+        assert!(!template.randomized);
+        assert_eq!(template.decoder().count(), first_length);
+        assert_eq!(
+            template.take_continuation().unwrap().to_bits(),
+            expected.real(3000.0, 5000.0).to_bits()
+        );
+        assert_eq!(template.previous, 1);
+        assert_eq!(
+            audio.random.lock().unwrap().index(10_000),
+            expected.index(10_000)
+        );
+    }
 
     #[ignore = "requires original game installation"]
     #[test]

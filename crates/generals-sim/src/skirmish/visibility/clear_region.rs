@@ -99,6 +99,7 @@ mod tests {
     fn map(cell_size: f32, players: usize) -> Visibility {
         Visibility::new(
             VisibilityRules {
+                enable_player_observer: false,
                 cell_size,
                 unlook_persist_frames: 30,
                 use_shroud: true,
@@ -198,6 +199,7 @@ mod tests {
         game.entities.clear();
         game.partition.clear();
         game.configure_visibility(VisibilityRules {
+            enable_player_observer: false,
             cell_size: 40.0,
             unlook_persist_frames: 30,
             use_shroud: true,

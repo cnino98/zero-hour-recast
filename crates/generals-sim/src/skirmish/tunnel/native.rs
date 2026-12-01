@@ -85,7 +85,7 @@ impl Skirmish {
         1
     }
 
-    fn update_tunnel_nemesis(&mut self, owner: usize, target: usize) {
+    pub(in crate::skirmish) fn update_tunnel_nemesis(&mut self, owner: usize, target: usize) {
         let current = self.current_tunnel_nemesis(owner);
         if current.is_none() {
             if self.catalog[self.entities[target].type_index]
@@ -106,7 +106,7 @@ impl Skirmish {
         }
     }
 
-    fn current_tunnel_nemesis(&mut self, owner: usize) -> Option<usize> {
+    pub(in crate::skirmish) fn current_tunnel_nemesis(&mut self, owner: usize) -> Option<usize> {
         let target = self.tunnels[owner].nemesis?;
         let valid = self.tunnels[owner].nemesis_frame.wrapping_add(120) >= self.update_frame()
             && self.entities.get(target).is_some_and(|actor| {

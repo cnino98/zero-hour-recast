@@ -16,6 +16,7 @@ pub(super) fn load(
 ) -> Result<BehaviorData, Box<dyn Error>> {
     let (ocl_powers, power_weapons) = super::power_ocl::load(files, object)?;
     Ok(BehaviorData {
+        float_updates: super::float_update::load(object)?,
         particle_uplinks: super::particle_uplink::load(files, object)?,
         ocl_powers,
         power_weapons,
@@ -61,6 +62,7 @@ pub(super) fn load(
         ocl_update: reinforcement::timer(object)?,
         money_crate: map_crates::load(&object.lines)?,
         veterancy_crates: super::veterancy_crate::load(files, object)?,
+        unit_crates: super::unit_crate::load(files, object)?,
         pilot_find_vehicle: super::pilot_find_vehicle::load(&object.lines)?,
         stealth: stealth::load(files, object)?,
         detectors: stealth::detectors(object)?,

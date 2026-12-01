@@ -546,8 +546,14 @@ fn combat_details(game: &Skirmish, ids: &[usize]) -> Vec<String> {
             let attacker = actor
                 .last_attacker()
                 .map(|id| (id, game.catalog[game.entities[id].type_index].name.as_str()));
+            let weapon = match actor.ai.order {
+                generals_sim::skirmish::Order::Attack(target) => {
+                    Some(generals_sim::skirmish::diagnostics::weapon_details(game, id, target))
+                }
+                _ => None,
+            };
             format!(
-                "{} {id}: health={}/{} exists={} death_type={} last_attacker={attacker:?}; {}",
+                "{} {id}: health={}/{} exists={} death_type={} last_attacker={attacker:?}; weapon={weapon:?}; {}",
                 unit.name,
                 actor.health,
                 actor.max_health,

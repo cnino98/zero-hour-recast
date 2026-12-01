@@ -17,6 +17,7 @@ pub struct Rules {
 #[derive(Clone, Copy)]
 pub enum Command {
     SpecialPower,
+    ObjectUpgrade,
     SwitchWeapon,
     FireWeapon,
     Hijack,
@@ -98,7 +99,7 @@ impl Skirmish {
             | Command::Hijack
             | Command::CarBomb
             | Command::Sabotage => true,
-            Command::Other => false,
+            Command::ObjectUpgrade | Command::Other => false,
         };
         if !permitted {
             return;
@@ -173,7 +174,7 @@ impl Skirmish {
             Command::SpecialPower | Command::Hijack | Command::CarBomb | Command::Sabotage => {
                 self.hunt_button_target(id, ordinal, button)
             }
-            Command::Other => i32::from_ne_bytes(FOREVER.to_ne_bytes()),
+            Command::ObjectUpgrade | Command::Other => i32::from_ne_bytes(FOREVER.to_ne_bytes()),
         }
     }
 

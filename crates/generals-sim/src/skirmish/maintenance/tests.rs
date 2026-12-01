@@ -56,6 +56,91 @@ fn deleting_a_live_structure_removes_its_static_navigation_footprint() {
 }
 
 #[test]
+fn complete_reset_discards_rubble_and_matches_ordinary_destruction_navigation() {
+    let (mut expected, expected_carrier) = crate::skirmish::containment::tests::setup(0.0, 0.0);
+    let (mut actual, actual_carrier) = crate::skirmish::containment::tests::setup(0.0, 0.0);
+    for (game, carrier) in [
+        (&mut expected, expected_carrier),
+        (&mut actual, actual_carrier),
+    ] {
+        let mut unit = fixture_type(Faction::Civilian, Kind::TechBuilding);
+        unit.maintenance.rubble_height = Some(5.0);
+        unit.scoring.victory = false;
+        unit.geometry.major = 20.0;
+        unit.geometry.minor = 10.0;
+        unit.geometry.shape = crate::collision_geometry::Shape::Box;
+        game.catalog.push(unit);
+        game.catalog[6].locomotor.legal_surfaces = 1;
+        let rider = game.spawn(5, 0, [355.0, 255.0], true);
+        game.add_to_contain(rider, carrier);
+        assert_eq!(game.entities[rider].contained_by(), Some(carrier));
+        let structure = game.catalog.len() - 1;
+        let rubble = game.spawn(structure, game.neutral_owner(), [355.0, 205.0], true);
+        game.rebuild_navigation();
+        let cell = game.cell_at([355.0, 205.0]).unwrap();
+        assert!(game.navigation_for_type(6).is_blocked(cell));
+        game.apply_hit(rubble, 1, 2000.0);
+        game.update_ground_contacts();
+        assert!(game.retained_rubble(rubble));
+        assert!(matches!(
+            game.movement_terrain.path_kind(cell),
+            Some(crate::terrain::CellType::Rubble)
+        ));
+        assert!(!game.movement_terrain.valid_movement([355.0, 205.0], 1));
+        assert!(game.navigation_for_type(6).is_blocked(cell));
+        assert_eq!(game.tick, 0);
+    }
+    let removed_cell = actual.cell_at([355.0, 205.0]).unwrap();
+    // Match clear_match_state's native queue order. Identical riders preserve
+    // the RNG draws made by transport removal during destruction.
+    for game in [&mut expected, &mut actual] {
+        for actor in &mut game.entities {
+            actor.set_effectively_dead(true);
+        }
+        for object in (0..game.update_objects.len()).rev() {
+            game.destroy_maintenance_object(game.update_objects[object].entity);
+        }
+    }
+    expected.process_update_destruction();
+    actual.process_update_destruction_with_navigation(false);
+    assert_eq!(actual.random, expected.random);
+    expected.reset_slots(expected.slots.clone()).unwrap();
+    actual.reset_slots(actual.slots.clone()).unwrap();
+    assert_eq!(actual.random, expected.random);
+    assert_eq!(actual.entities.len(), expected.entities.len());
+    for (actor, fresh) in actual.entities.iter().zip(&expected.entities) {
+        assert_eq!(actor.type_index, fresh.type_index);
+        assert_eq!(actor.owner, fresh.owner);
+        assert_eq!(
+            actor.position.map(f32::to_bits),
+            fresh.position.map(f32::to_bits)
+        );
+        assert_eq!(actor.health.to_bits(), fresh.health.to_bits());
+        assert_eq!(actor.contained_by(), fresh.contained_by());
+    }
+    assert!(actual.movement_terrain.valid_movement([355.0, 205.0], 1));
+    assert!(!actual.navigation_for_type(6).is_blocked(removed_cell));
+    for x in 0..actual.navigation.width() {
+        for y in 0..actual.navigation.height() {
+            let cell = crate::Cell { x, y };
+            assert_eq!(
+                actual.navigation.is_blocked(cell),
+                expected.navigation.is_blocked(cell)
+            );
+            assert_eq!(
+                actual.navigation_for_type(6).is_blocked(cell),
+                expected.navigation_for_type(6).is_blocked(cell)
+            );
+        }
+    }
+    let start = crate::Cell { x: 20, y: 20 };
+    let goal = crate::Cell { x: 60, y: 40 };
+    let fresh = expected.navigation_for_type(6).path(start, goal);
+    assert!(fresh.is_some());
+    assert!(actual.navigation_for_type(6).path(start, goal) == fresh);
+}
+
+#[test]
 fn repairs_use_one_benefactor_and_cancel_without_charging_money() {
     let mut game = game();
     let worker_type = game.entities[1].type_index;
@@ -344,15 +429,24 @@ fn research_callbacks_only_follow_completion_and_snapshot_producer_before_later_
 }
 
 pub(super) fn capture_game() -> (super::Skirmish, usize, usize) {
+    capture_game_with(crate::skirmish::special_ability::PowerType::SpecialInfantryCaptureBuilding)
+}
+
+fn capture_game_with(
+    power: crate::skirmish::special_ability::PowerType,
+) -> (super::Skirmish, usize, usize) {
     let mut game = game();
     game.catalog[0].maintenance.research = vec![research("Capture", true)];
     game.catalog[5].ai.acquisition &= !crate::skirmish::UnitAi::IDLE;
     crate::skirmish::special_ability::capture_fixture::bind(
         &mut game.catalog[5],
-        crate::skirmish::special_ability::PowerType::SpecialInfantryCaptureBuilding,
+        power,
         [3, 4, 2, 2],
-        true,
+        power == crate::skirmish::special_ability::PowerType::SpecialInfantryCaptureBuilding,
     );
+    if power == crate::skirmish::special_ability::PowerType::SpecialBlacklotusCaptureBuilding {
+        crate::skirmish::special_ability::capture_fixture::stream(&mut game);
+    }
     let mut oil = fixture_type(Faction::Civilian, Kind::TechBuilding);
     oil.name = "Oil".into();
     oil.kind_of.push("CAPTURABLE".into());
@@ -370,7 +464,13 @@ pub(super) fn capture_game() -> (super::Skirmish, usize, usize) {
     let oil_type = game.catalog.len();
     game.catalog.push(oil);
     let oil = game.spawn(oil_type, game.neutral_owner(), [300.0, 200.0], true);
-    let infantry = game.spawn(5, 0, [335.0, 200.0], true);
+    let position =
+        if power == crate::skirmish::special_ability::PowerType::SpecialInfantryCaptureBuilding {
+            [335.0, 200.0]
+        } else {
+            [400.0, 200.0]
+        };
+    let infantry = game.spawn(5, 0, position, true);
     game.update_ground_contacts();
     game.update_visibility();
     (game, infantry, oil)
@@ -467,6 +567,7 @@ fn capture_accepts_partial_visibility_but_rejects_the_remembered_building() {
     game.activate_upgrade_modules(infantry);
     game.tick = 2;
     game.configure_visibility(VisibilityRules {
+        enable_player_observer: false,
         cell_size: 10.0,
         unlook_persist_frames: 30,
         use_shroud: true,
@@ -844,4 +945,97 @@ fn supply_lines_oil_boost_follows_current_owner_without_inflating_earned_statist
     game.run_object_updates();
     assert_eq!(game.players[1].cash, cash + 200);
     assert_eq!(game.players[1].statistics.money_earned, earned + 200);
+}
+
+#[test]
+fn capture_detonates_enemy_trap_before_transfer_and_aborts_only_on_death() {
+    // SpecialAbilityUpdate::triggerAbilityEffect checks the trap before the
+    // team transition; an allied trap does not detonate during capture.
+    for (owner, damage, radius, capturer_alive, target_alive) in [
+        (1, 7.0, 100.0, true, true),
+        (1, 200.0, 100.0, false, true),
+        (1, 2000.0, 20.0, true, false),
+        (0, 2000.0, 100.0, true, true),
+    ] {
+        let (mut game, infantry, building) = capture_game_with(
+            crate::skirmish::special_ability::PowerType::SpecialBlacklotusCaptureBuilding,
+        );
+        game.tick = 2;
+        let mut trap = fixture_type(Faction::Gla, Kind::Infantry);
+        trap.ai.update = crate::skirmish::UnitAiUpdate::Absent;
+        trap.kind_of = vec!["BOOBY_TRAP".into()];
+        trap.weapon = crate::skirmish::WeaponRules::unarmed();
+        trap.update_modules = crate::skirmish::tests::fixture_update_helpers(false);
+        trap.behavior_modules.clear();
+        trap.behavior
+            .sticky_bombs
+            .push(crate::skirmish::sticky_bomb::Rules {
+                attach_bone: String::new(),
+                offset_z: 0.0,
+                geometry_weapon: None,
+                geometry_fx: None,
+                created_sound: String::new(),
+                ping_sound: String::new(),
+            });
+        crate::skirmish::tests::register_update(&mut trap, "StickyBombUpdate");
+        let kind = game.catalog.len();
+        game.catalog.push(trap);
+        game.catalog[kind].behavior.sticky_bombs[0].geometry_weapon =
+            Some(crate::skirmish::WeaponRules {
+                damage,
+                area: Some(crate::skirmish::damage::AreaDamage {
+                    at_source: false,
+                    primary_radius: radius,
+                    secondary_radius: radius,
+                    secondary_damage: damage,
+                    affects: 0,
+                }),
+                ..crate::skirmish::WeaponRules::unarmed()
+            });
+        let bomb = game.spawn(kind, owner, game.entities[building].position, true);
+        game.init_sticky_bomb(bomb, 0, Some(building), None, None);
+        game.update_ground_contacts();
+        assert!(game.entities[building].booby_trapped());
+        let before = game.entities[infantry].health;
+        game.capture(infantry, building).unwrap();
+        for _ in 0..100 {
+            game.step();
+            if game.entities[infantry].lotus_stream_target() == Some(building) {
+                break;
+            }
+        }
+        assert_eq!(
+            game.entities[infantry].lotus_stream_target(),
+            Some(building)
+        );
+        // Lotus reaches preparation with the trap intact. Infantry would have
+        // detonated it in startPreparation, before the effect branch under test.
+        assert!(game.entities[bomb].alive());
+        for _ in 0..100 {
+            game.step();
+        }
+        assert_eq!(
+            game.entities[building].owner == 0,
+            capturer_alive && target_alive
+        );
+        assert_eq!(
+            game.entities[infantry].alive(),
+            capturer_alive,
+            "trap owner={owner} damage={damage} radius={radius}"
+        );
+        assert_eq!(
+            game.entities[building].alive(),
+            target_alive,
+            "trap owner={owner} damage={damage} radius={radius}"
+        );
+        if owner == 0 {
+            assert!(game.entities[bomb].alive());
+            assert_eq!(game.entities[infantry].health.to_bits(), before.to_bits());
+        } else {
+            assert!(game.entities[bomb].is_effectively_dead());
+            if radius > 35.0 {
+                assert!(game.entities[infantry].health < before);
+            }
+        }
+    }
 }

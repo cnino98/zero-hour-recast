@@ -70,6 +70,9 @@ impl Preferences {
     pub const fn applied(&self) -> &Values {
         &self.applied
     }
+    pub fn player_observer_enabled(&self) -> bool {
+        option_bool(&self.fields, "PlayerObserverEnabled", true)
+    }
     pub fn draft(&self) -> Draft {
         Draft::from_values(&self.applied)
     }

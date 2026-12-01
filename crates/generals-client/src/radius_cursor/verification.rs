@@ -25,6 +25,7 @@ pub struct Scenario {
     actor: usize,
     phase: u8,
     ground: Option<Vec2>,
+    command_frame: Option<u64>,
 }
 
 pub fn prepare(battle: &mut Match) -> Result<Scenario, Box<dyn Error>> {
@@ -38,6 +39,7 @@ pub fn prepare(battle: &mut Match) -> Result<Scenario, Box<dyn Error>> {
         actor,
         phase: 0,
         ground: None,
+        command_frame: None,
     })
 }
 
@@ -109,6 +111,17 @@ fn update(
     }
     if !capture.ready_for_scenario() {
         return;
+    }
+    if scenario.phase == 9 {
+        let frame = *scenario
+            .command_frame
+            .get_or_insert(scene.battle.simulation.tick);
+        if scene.battle.simulation.tick == frame {
+            // The released terrain click was admitted in this display frame;
+            // let GameLogic execute it before checking the authoritative order.
+            clock.unpause();
+            return;
+        }
     }
     clock.pause();
     match step(&mut scenario, &mut scene) {
@@ -393,4 +406,38 @@ fn visible(scene: &mut Scene, actor: usize, expected: Vec2) -> Result<(), &'stat
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[ignore = "requires original game installation"]
+    #[test]
+    fn paid_guard_terrain_target_is_accepted_before_its_logic_order_executes() {
+        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
+        let scenario = prepare(&mut battle).unwrap();
+        let mut mouse = crate::input::load(
+            &assets,
+            &generals_assets::game_root()
+                .unwrap()
+                .join("UserData/Options.ini"),
+            &battle.simulation.catalog,
+        )
+        .unwrap();
+        let point = battle.simulation.entities[scenario.actor].position;
+        crate::playtest_ui::dispatch_command(&mut battle, &mut mouse, CommandAction::Guard);
+        assert!(matches!(mouse.pending_command, CommandMode::Guard));
+        crate::input::targeted_order(&mut battle, &mut mouse, Vec2::from_array(point), None);
+        assert!(matches!(mouse.pending_command, CommandMode::Normal));
+        assert!(!matches!(
+            battle.simulation.entities[scenario.actor].ai.order,
+            Order::Guard(_)
+        ));
+        crate::input::commands::step(&mut battle, &mut mouse);
+        assert!(
+            matches!(battle.simulation.entities[scenario.actor].ai.order,
+            Order::Guard(actual) if actual.map(f32::to_bits) == point.map(f32::to_bits))
+        );
+    }
 }

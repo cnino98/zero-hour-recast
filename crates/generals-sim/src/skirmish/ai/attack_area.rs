@@ -1,5 +1,5 @@
 //! `AIAttackAreaState` and its retained attack-then-idle submachine.
-use crate::skirmish::{AiArea, Order, Skirmish, UnitAiUpdate, movement::distance_squared, startup};
+use crate::skirmish::{AiArea, Order, Skirmish, UnitAiUpdate, startup};
 
 pub(in crate::skirmish) struct State {
     area: AiArea,
@@ -82,18 +82,14 @@ impl Skirmish {
                 return;
             }
             state.next_scan = self.tick + 30;
-            let center = self.entities[id].position;
-            let candidates = self
-                .entities
-                .iter()
-                .enumerate()
-                .filter(|(target, actor)| {
-                    self.enemy(id, *target)
-                        && distance_squared(center, actor.position) <= 9999.9 * 9999.9
-                        && crate::skirmish::opponent::map::inside(&state.area, actor.position)
-                })
-                .map(|(target, _)| target);
-            state.target = self.prioritized_target(id, candidates);
+            state.target = self.prioritized_target(id, 9999.9, |target| {
+                self.enemy(id, target)
+                    && self.building_target_allowed(id, target)
+                    && crate::skirmish::opponent::map::inside(
+                        &state.area,
+                        self.entities[target].position,
+                    )
+            });
             if state.target.is_none() {
                 self.set_order(id, Order::Idle);
                 return;
@@ -105,5 +101,61 @@ impl Skirmish {
             state.target = None;
         }
         self.entities[id].ai.command.attack_area = Some(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skirmish::{Kind, OpponentDifficulty, WeaponTemplateSet};
+
+    #[test]
+    fn attack_area_rejects_unarmed_structures_for_humans_but_accepts_them_for_computers() {
+        for computer in [false, true] {
+            let mut game = crate::skirmish::tests::game();
+            game.slots[0].difficulty = computer.then_some(OpponentDifficulty::Easy);
+            let tank = game.type_for(0, Kind::Tank).unwrap();
+            let structure = game.type_for(1, Kind::CommandCenter).unwrap();
+            game.catalog[structure].weapon_set_rules.replacements = vec![WeaponTemplateSet {
+                flags: 0,
+                weapons: [None; 3],
+                share_lock: false,
+            }];
+            let actor = game.spawn(tank, 0, [400.0, 300.0], true);
+            let target = game.spawn(structure, 1, [440.0, 300.0], true);
+            game.update_ground_contacts();
+            game.update_visibility();
+            assert!(game.attack_kind(target, "STRUCTURE"));
+            assert!(!game.object_can_attack(target));
+            assert!(
+                game.enemy(actor, target),
+                "ordinary weapon eligibility must pass"
+            );
+            game.attack_area(
+                actor,
+                &[
+                    [425.0, 280.0],
+                    [460.0, 280.0],
+                    [460.0, 340.0],
+                    [425.0, 340.0],
+                ],
+            )
+            .unwrap();
+            game.entities[actor]
+                .ai
+                .command
+                .attack_area
+                .as_mut()
+                .unwrap()
+                .next_scan = game.tick;
+            game.update_attack_area(actor);
+            let retained = game.entities[actor].ai.command.attack_area.as_ref();
+            if computer {
+                assert_eq!(retained.and_then(|state| state.target), Some(target));
+            } else {
+                assert!(retained.is_none());
+                assert!(matches!(game.entities[actor].ai.order, Order::Idle));
+            }
+        }
     }
 }

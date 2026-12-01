@@ -828,7 +828,7 @@ pub fn targeted_movement(battle: &mut Match, mouse: &mut Mouse, point: Vec3) {
     }
 }
 
-fn targeted_power(battle: &mut Match, mouse: &mut Mouse, point: Vec3, nearest: Option<usize>) {
+pub fn targeted_power(battle: &mut Match, mouse: &mut Mouse, point: Vec3, nearest: Option<usize>) {
     let CommandMode::Power {
         caster,
         name,

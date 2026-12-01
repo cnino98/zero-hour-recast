@@ -25,6 +25,12 @@ pub(super) fn names(types: &[UnitType]) -> BTreeSet<&str> {
         names.extend(unit.combat_drop_kill_fx.as_deref());
         names.extend(
             unit.behavior
+                .unit_crates
+                .iter()
+                .map(|rules| rules.effect.as_str()),
+        );
+        names.extend(
+            unit.behavior
                 .veterancy_crates
                 .iter()
                 .map(|rules| rules.execute_fx.as_str()),

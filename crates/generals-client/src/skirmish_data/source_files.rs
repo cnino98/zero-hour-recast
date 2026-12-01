@@ -167,7 +167,7 @@ fn runtime_dependencies<'a>(
             additions.push(name);
         }
     }
-    for name in slow_death_dependencies(files, selected)? {
+    for name in physical_ocl_dependencies(files, selected)? {
         if !selected.contains(&name) && !additions.contains(&name) {
             additions.push(name);
         }
@@ -193,6 +193,16 @@ fn runtime_dependencies<'a>(
         }
     }
     for name in super::toppling::dependencies(files, selected)? {
+        if !selected.contains(&name) && !additions.contains(&name) {
+            additions.push(name);
+        }
+    }
+    for name in super::unit_crate::dependencies(files, selected)? {
+        if !selected.contains(&name) && !additions.contains(&name) {
+            additions.push(name);
+        }
+    }
+    for name in super::railroad::dependencies(files, selected)? {
         if !selected.contains(&name) && !additions.contains(&name) {
             additions.push(name);
         }
@@ -290,7 +300,7 @@ fn aircraft_dependencies<'a>(
     Ok(result)
 }
 
-fn slow_death_dependencies<'a>(
+fn physical_ocl_dependencies<'a>(
     files: &'a [ContentFile],
     selected: &[&str],
 ) -> Result<Vec<&'a str>, BoxError> {
@@ -305,6 +315,7 @@ fn slow_death_dependencies<'a>(
                         | "JetSlowDeathBehavior"
                         | "HelicopterSlowDeathBehavior"
                         | "NeutronMissileSlowDeathBehavior"
+                        | "FireSpreadUpdate"
                 )
             }) {
                 continue;

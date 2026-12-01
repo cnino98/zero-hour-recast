@@ -770,3 +770,94 @@ fn replacement_of_same_object_and_state_retires_old_particle_incarnation() {
     particles.begin(9, 0);
     assert!(particles.model_states.incarnations.is_empty());
 }
+
+#[ignore = "requires original game installation"]
+#[test]
+fn installed_native_tree_and_model_less_ember_create_their_original_particle_systems() {
+    let root = generals_assets::game_root().unwrap();
+    let assets = crate::content_overlay::assets(&root, None).unwrap();
+    let game = crate::playtest::map_fixture::Fixture::load(
+        &root,
+        "Maps\\Tournament Plains\\Tournament Plains.map",
+    )
+    .unwrap()
+    .into_simulation()
+    .unwrap();
+    let mut particles = crate::particles::load(&assets, &game.catalog).unwrap();
+    particles.begin(1, 0);
+    for (object, name, state, expected) in [
+        (
+            0,
+            "GenericTree",
+            1,
+            vec!["FireTreeSmall", "SmoulderTree1", "FireTreeSparks"],
+        ),
+        (
+            1,
+            "GenericTree",
+            2,
+            vec!["FireTreeSmaller", "SmoulderTree1", "FireTreeSparks"],
+        ),
+        (2, "BurningEmber", 0, vec!["BurningEmberTrail"]),
+    ] {
+        let kind = crate::strategy_verification::template(&game, name).unwrap();
+        let binding = &particles.model_states.bindings[&kind][0];
+        assert_eq!(
+            binding.states[state]
+                .iter()
+                .map(|&id| particles.templates[id].name.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            binding.bones[state],
+            vec![
+                if name == "BurningEmber" {
+                    "NONE"
+                } else {
+                    "AFlame01"
+                };
+                expected.len()
+            ]
+        );
+        particles.sync_model_state(
+            (object, 0),
+            &DrawState {
+                unit: kind,
+                state,
+                in_view: true,
+                stopped: false,
+                pose: Pose::at([3380.0, 927.0, 30.0]),
+                offsets: vec![None; expected.len()],
+                wheels: None,
+                tank: None,
+            },
+            &mut |low, _| low,
+        );
+        let actual: Vec<_> = particles
+            .emitters
+            .iter()
+            .filter(|emitter| emitter.drawable_attachment == Some((object, 0)))
+            .map(|emitter| particles.templates[emitter.template].name.as_str())
+            .collect();
+        assert_eq!(actual, expected);
+    }
+    for tick in 1..=30 {
+        particles.advance_frame(tick, &mut |low, _| low, &|_| 10.0);
+    }
+    for (object, name) in [
+        (0, "FireTreeSmall"),
+        (1, "FireTreeSmaller"),
+        (2, "BurningEmberTrail"),
+    ] {
+        assert!(
+            particles
+                .emitters
+                .iter()
+                .any(|emitter| emitter.drawable_attachment == Some((object, 0))
+                    && particles.templates[emitter.template].name == name
+                    && !emitter.particles.is_empty()),
+            "{name} emitted no original particles"
+        );
+    }
+}

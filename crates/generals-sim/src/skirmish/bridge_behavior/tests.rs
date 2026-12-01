@@ -69,6 +69,11 @@ fn bridge_game_with_water(immortal: bool, water_barrier: bool) -> (Skirmish, usi
     }
     game.configure_movement_terrain(terrain).unwrap();
     let record = crate::skirmish::NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,
@@ -372,6 +377,11 @@ fn radar_first_bridge_identity_survives_death_without_revealing_an_older_overlap
     game.layout
         .neutral_objects
         .push(crate::skirmish::NeutralObject {
+            time: None,
+            weather: None,
+            enabled: None,
+            powered: None,
+            unsellable: None,
             initial_health: None,
             attitude: None,
             recruitable: None,

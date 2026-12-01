@@ -18,6 +18,7 @@ mod creation;
 mod dynamic_shroud;
 mod eject_pilot;
 mod emp;
+mod float_update;
 mod gps_scrambler;
 mod helicopter_death;
 mod helix;
@@ -35,6 +36,7 @@ mod particle_uplink;
 pub mod physical_ocl;
 mod pilot_find_vehicle;
 mod power_ocl;
+pub mod railroad;
 pub mod source_files;
 pub mod source_numbers;
 mod special_ability;
@@ -44,6 +46,7 @@ mod stealth_fighter;
 mod sticky_bomb;
 mod supply_crippling;
 mod toppling;
+mod unit_crate;
 mod veterancy_crate;
 mod weapon_bonus_update;
 use generals_assets::{
@@ -518,6 +521,9 @@ const ROSTER: &[(&str, Faction, Kind)] = &[
     ("100DollarCrateForBuildings", Faction::Civilian, Kind::Crate),
     ("SupplyDropZoneCrate", Faction::Civilian, Kind::Crate),
     ("SalvageCrate", Faction::Civilian, Kind::Crate),
+    ("SmallLevelUpCrate", Faction::Civilian, Kind::Crate),
+    ("MediumLevelUpCrate", Faction::Civilian, Kind::Crate),
+    ("2FreeCrusadersCrate", Faction::Civilian, Kind::Crate),
     ("ChinaVehicleTroopCrawler", Faction::China, Kind::Vehicle),
     ("GenericDebris", Faction::Civilian, Kind::Effect),
     ("DeadBattleBusHulk", Faction::Gla, Kind::Effect),
@@ -613,6 +619,7 @@ fn unit_type(
         battle_bus: battle_bus::load(files, object)?,
         combat_bike: combat_bike::load(files, object)?,
         live_physics: physical_ocl::live_rules(files, object)?,
+        railroad: railroad::rules(object)?,
         aircraft: None,
         parking: None,
         fire: fire::rules(object)?,
@@ -777,7 +784,7 @@ fn active_body<'a>(
     Ok(body)
 }
 
-fn body_health(lines: &[ContentLine], field: &str) -> Result<f32, Box<dyn Error>> {
+fn body_health(lines: &[ContentLine], key: &str) -> Result<f32, Box<dyn Error>> {
     if lines[0]
         .tokens
         .get(1)
@@ -785,7 +792,9 @@ fn body_health(lines: &[ContentLine], field: &str) -> Result<f32, Box<dyn Error>
     {
         Ok(0.0)
     } else {
-        number(lines, 1, field)
+        // ActiveBodyModuleData initializes both health fields to zero. Some
+        // original scenery intentionally declares an otherwise empty body.
+        field(lines, 1, key).map_or(Ok(0.0), |line| finite_number(scalar(line)?))
     }
 }
 
@@ -820,6 +829,7 @@ fn finish_type(
 
 fn validate_health(stats: &UnitType) -> Result<(), Box<dyn Error>> {
     if (stats.initial_health <= 0.0
+        && (stats.max_health != 0.0 || stats.initial_health < 0.0)
         && !matches!(stats.body_kind, generals_sim::skirmish::BodyKind::Inactive)
         && !matches!(stats.kind, Kind::Crate | Kind::Effect)
         && stats.variations.is_empty())
@@ -1494,6 +1504,36 @@ pub fn normal_draw_model(
             }
         }
     }
+    Ok(model)
+}
+
+pub fn conditional_draw_model(
+    assets: &VirtualAssets,
+    draw: &[ContentLine],
+    conditions: &std::collections::BTreeSet<String>,
+) -> Result<Model, Box<dyn Error>> {
+    let state = crate::model_animation::condition_state(draw, conditions)?;
+    let name = field(&state, 2, "Model")
+        .map(scalar)
+        .transpose()?
+        .unwrap_or("");
+    if name.is_empty() || name.eq_ignore_ascii_case("NONE") {
+        return Ok(Model::null());
+    }
+    let mut model = match state_model(assets, name, &state) {
+        Ok(model) => model,
+        Err(error)
+            if matches!(error.downcast_ref::<generals_assets::AssetError>(),
+            Some(generals_assets::AssetError::Missing(path)) if path == &format!("art/w3d/{}.w3d", name.to_ascii_lowercase())) =>
+        {
+            Model::null()
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(definition) = &model.emitter {
+        crate::w3d_emitter::validate_draw(draw, definition)?;
+    }
+    hide_idle_effects(&mut model, &state);
     Ok(model)
 }
 

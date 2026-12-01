@@ -52,6 +52,7 @@ fn install_spawn(
 #[test]
 fn selling_stops_spawn_replacements_before_the_building_sinks() {
     let (mut game, host) = setup(0.0, 0.0);
+    game.catalog[5].name = "SpawnedDefender".into();
     let spawn_rules = Rules {
         conditions: crate::skirmish::tests::death_conditions(),
         templates: vec![game.catalog[5].name.clone()],
@@ -63,8 +64,10 @@ fn selling_stops_spawn_replacements_before_the_building_sinks() {
     let host = install_spawn(&mut game, host, spawn_rules, None);
     let kind = game.entities[host].type_index;
     game.catalog[kind].kind = crate::skirmish::Kind::Defense;
+    game.catalog[kind].kind_of = vec!["STRUCTURE".into()];
     let owner = game.entities[host].owner;
     game.sell(owner, host).unwrap();
+    assert!(game.entities[host].selling());
     for frame in 1..=30 {
         game.tick = frame;
         game.run_object_updates();

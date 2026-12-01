@@ -7,7 +7,7 @@ use super::{Display, Radar};
 use crate::{
     capture_framing::{self, AircraftFrame},
     playtest::{CameraRig, Match},
-    playtest_view::Capture,
+    playtest_view::{Capture, WorldCamera},
     skirmish_verification::require,
     terrain::Terrain,
 };
@@ -79,13 +79,20 @@ fn frame(
     let battle = battle.into_inner();
     let focus = if (2..=6).contains(&check.phase) || check.phase == 14 {
         battle.simulation.object_position(check.setup.hydrant)
+    } else if matches!(check.phase, 13 | 255) {
+        setup::floor(
+            &battle.simulation,
+            [check.setup.target[0], check.setup.target[1]],
+        )
     } else {
         check.setup.target
     };
     camera.distance = camera.settings.max_height;
     let terrain = terrain.into_inner();
     capture_framing::focus_on(&mut camera, terrain, focus);
-    if !((2..=6).contains(&check.phase) || check.phase == 14)
+    // After the early visible-rubble image, observe the original terrain site.
+    // The ONCE clip's buried vertices must not drive the observation distance.
+    if !((2..=6).contains(&check.phase) || matches!(check.phase, 13 | 14 | 255))
         && let Err(error) = geometry.fit(battle, check.setup.bridge, terrain, &mut camera)
     {
         error!("Original bridge observation camera: {error}");
@@ -242,6 +249,7 @@ struct View<'w, 's> {
     display: Single<'w, 's, (&'static ImageNode, &'static InheritedVisibility), With<Display>>,
     images: Res<'w, Assets<Image>>,
     framing: AircraftFrame<'w, 's>,
+    camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<WorldCamera>>,
     animations: Res<'w, crate::model_animation::Animations>,
     players: Query<
         'w,
@@ -425,11 +433,11 @@ fn inspect_bridge(check: &mut Check, view: &mut View) -> Result<(), Box<dyn Erro
                     .all(|(index, _)| view.radar.bridges.pixels[index + 3] == 0),
                 "native delayed bridge radar footprint remains",
             )?;
-            if !view.framing.visible(&view.battle, check.setup.bridge)? {
-                bridge_framing_wait(check, view);
-                return Ok(());
-            }
-            if !bridge_animation(view, check.setup.bridge)? {
+            // The source terminal pose sinks the bridge below the terrain.
+            // Earlier images prove its visible body; terminal capture proves the
+            // original site after the ONCE collapse, without requiring buried
+            // geometry to remain visible.
+            if !bridge_animation(view, check.setup.bridge)? || !bridge_site_visible(check, view) {
                 return Ok(());
             }
             view.time.pause();
@@ -442,6 +450,26 @@ fn inspect_bridge(check: &mut Check, view: &mut View) -> Result<(), Box<dyn Erro
         _ => {}
     }
     Ok(())
+}
+
+fn bridge_site_visible(check: &Check, view: &View) -> bool {
+    let Some(viewport) = view.framing.uncovered_viewport() else {
+        return false;
+    };
+    let [x, y, z] = setup::floor(
+        &view.battle.simulation,
+        [check.setup.target[0], check.setup.target[1]],
+    );
+    let Ok(pixel) = view
+        .camera
+        .0
+        .world_to_viewport(view.camera.1, Vec3::new(x, z, -y) * 0.1)
+    else {
+        return false;
+    };
+    pixel.is_finite()
+        && pixel.cmpge(viewport.min + Vec2::splat(12.0)).all()
+        && pixel.cmple(viewport.max - Vec2::splat(12.0)).all()
 }
 
 fn bridge_animation(view: &View, bridge: usize) -> Result<bool, Box<dyn Error>> {
@@ -462,7 +490,16 @@ fn bridge_animation(view: &View, bridge: usize) -> Result<bool, Box<dyn Error>> 
         draw.clip.eq_ignore_ascii_case("CMTBridge_A1.CMTBridge_A1") && draw.mode == "ONCE",
         "bridge did not select its authored rubble animation",
     )?;
-    Ok(draw.frame > 0.0 && draw.bounds.is_some() && view.framing.visible(&view.battle, bridge)?)
+    // The original CMTBridge_A1 clip has 161 frames. Completion alone also
+    // admits non-HLOD render objects, so require its actual terminal frame.
+    if !draw.complete || draw.frame.to_bits() != 160.0_f32.to_bits() {
+        return Ok(false);
+    }
+    println!(
+        "Original bridge terminal ONCE collapse reached source frame {}",
+        draw.frame
+    );
+    Ok(true)
 }
 
 fn radar_samples(radar: &Radar, game: &Skirmish, layer: u8) -> Vec<(usize, [u8; 4])> {

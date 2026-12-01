@@ -37,6 +37,7 @@ fn rocky_rampage_garage_keeps_authored_negative_height_in_simulation_and_draw_po
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let partition_cell_size = layout.partition_cell_size;

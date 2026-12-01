@@ -242,6 +242,7 @@ fn masked_objects_cannot_be_commanded_or_acquired_as_attack_targets() {
     let infantry = game.type_for(0, Kind::Infantry).unwrap();
     let actor = game.spawn(infantry, 0, [300.0, 100.0], true);
     let target = game.spawn(infantry, 1, [400.0, 100.0], true);
+    game.update_ground_contacts();
     game.update_visibility();
     assert!(game.visible_to(0, target));
     game.entities[actor].ai.mood.next_check = 0;

@@ -113,6 +113,12 @@ impl Skirmish {
                 self.presentation.stealth_events.push(Event::Detection {
                     detector,
                     target: other,
+                    frame: self.tick,
+                    detector_owner: self.entities[detector].owner,
+                    target_owner: self.entities[other].owner,
+                    position: self.object_position(other),
+                    opposed: !self
+                        .allied(self.entities[detector].owner, self.entities[other].owner),
                 });
             }
             self.mark_detected(other, rate + 1);

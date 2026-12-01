@@ -168,11 +168,9 @@ mod tests {
     use super::*;
     use crate::skirmish::{Faction, Kind, special_power, tests};
 
-    #[test]
-    fn door_enters_ready_state_at_timer_boundary_and_retires_ready_hiss_on_fire() {
-        let mut game = tests::game();
-        let mut unit = tests::fixture_type(Faction::China, Kind::TechBuilding);
+    fn launcher() -> crate::skirmish::UnitType {
         let power = "SuperweaponNeutronMissile";
+        let mut unit = tests::fixture_type(Faction::China, Kind::TechBuilding);
         unit.special_powers.push(special_power::Rules {
             tag: "Weapon".into(),
             name: power.into(),
@@ -184,6 +182,7 @@ mod tests {
                 public: true,
             },
             view_range: 0.0,
+            radius_cursor_radius: 0.0,
             view_frames: 0,
             view_template: None,
             initiate_sound: String::new(),
@@ -215,6 +214,14 @@ mod tests {
         tests::register_behavior(&mut unit, "OCLSpecialPower", 0x0100);
         unit.behavior_modules.last_mut().unwrap().tag = "Weapon".into();
         tests::register_update(&mut unit, "MissileLauncherBuildingUpdate");
+        unit
+    }
+
+    #[test]
+    fn door_enters_ready_state_at_timer_boundary_and_retires_ready_hiss_on_fire() {
+        let mut game = tests::game();
+        let unit = launcher();
+        let power = "SuperweaponNeutronMissile";
         let audio_module = unit.behavior_modules.len() - 1;
         let kind = game.catalog.len();
         game.catalog.push(unit);

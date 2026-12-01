@@ -16,7 +16,8 @@ pub const BRIDGE: usize = 61;
 pub const TRACK: usize = 62;
 pub const SHROUD: usize = 63;
 pub const BRIDGE_SHROUD: usize = 64;
-pub const PASSES: [usize; 5] = [SCORCH, BRIDGE, BRIDGE_SHROUD, TRACK, SHROUD];
+pub const STATIC_SCORCH: usize = 65;
+pub const PASSES: [usize; 6] = [STATIC_SCORCH, SCORCH, BRIDGE, BRIDGE_SHROUD, TRACK, SHROUD];
 
 pub fn shroud_material() -> SourceMaterial {
     let mut material = SourceMaterial::new(
@@ -129,6 +130,9 @@ mod tests {
         assert_eq!(shroud.depth_compare, Some(CompareFunction::Equal));
         assert!(!shroud.depth_write);
         assert_eq!(shroud.alpha_mode, AlphaMode::Multiply);
-        assert_eq!(PASSES, [SCORCH, BRIDGE, BRIDGE_SHROUD, TRACK, SHROUD]);
+        assert_eq!(
+            PASSES,
+            [STATIC_SCORCH, SCORCH, BRIDGE, BRIDGE_SHROUD, TRACK, SHROUD]
+        );
     }
 }

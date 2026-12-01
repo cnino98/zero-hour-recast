@@ -18,6 +18,7 @@ pub const RANDOM: u8 = 2;
 pub const INTERRUPT: u8 = 16;
 pub const ST_SHROUDED: u8 = 4;
 pub const ST_PLAYER: u8 = 32;
+pub const ST_GLOBAL: u8 = 128;
 // GameAudio::shouldPlayLocally rejects positional sounds with no player when
 // an audience restriction requires one; PLAYER+UI explicitly permits no owner.
 pub const ST_REQUIRES_OWNER: u8 = 64;
@@ -53,6 +54,7 @@ pub struct Settings {
     pub world_volume: f32,
     pub sample_counts: [usize; 2],
     pub minimum_volume: f32,
+    pub global_range: [f32; 2],
     pub fade: bool,
     pub exponent: f32,
     pub microphone_height: f32,
@@ -116,6 +118,10 @@ pub fn settings(assets: &VirtualAssets, options: &Path) -> Result<Settings, Box<
             integer(lines, "SampleCount3D", 25)?,
         ],
         minimum_volume: percent(lines, "MinSampleVolume", 0.0)?,
+        global_range: [
+            numeric(lines, "GlobalMinRange", 0.0)?,
+            numeric(lines, "GlobalMaxRange", 0.0)?,
+        ],
         fade: value(lines, "Use3DSoundRangeVolumeFade")?
             .is_none_or(|v| v.eq_ignore_ascii_case("yes")),
         exponent: numeric(lines, "3DSoundRangeVolumeFadeExponent", 4.0)?,
@@ -263,17 +269,16 @@ fn read_event(
         let flags = words(lines, "Type");
         event.world = contains(&flags, "world");
         event.voice = contains(&flags, "voice");
-        event.restrictions =
-            (u8::from(contains(&flags, "player") && !contains(&flags, "everyone")) * ST_PLAYER)
-                | (u8::from(contains(&flags, "shrouded") && !contains(&flags, "global"))
-                    * ST_SHROUDED)
-                | (u8::from(
-                    !contains(&flags, "everyone")
-                        && (contains(&flags, "player")
-                            || contains(&flags, "allies")
-                            || contains(&flags, "enemies"))
-                        && !(contains(&flags, "player") && contains(&flags, "ui")),
-                ) * ST_REQUIRES_OWNER);
+        event.restrictions = (u8::from(contains(&flags, "global")) * ST_GLOBAL)
+            | (u8::from(contains(&flags, "player") && !contains(&flags, "everyone")) * ST_PLAYER)
+            | (u8::from(contains(&flags, "shrouded") && !contains(&flags, "global")) * ST_SHROUDED)
+            | (u8::from(
+                !contains(&flags, "everyone")
+                    && (contains(&flags, "player")
+                        || contains(&flags, "allies")
+                        || contains(&flags, "enemies"))
+                    && !(contains(&flags, "player") && contains(&flags, "ui")),
+            ) * ST_REQUIRES_OWNER);
     }
     if field(lines, 0, "Control").is_some() {
         let flags = words(lines, "Control");
@@ -384,6 +389,7 @@ pub fn units(
             capture: super::capture::bindings(&object.lines)?,
             lotus: super::lotus::bindings(unit, &object.lines)?,
             stealth: super::lotus::stealth_bindings(&object.lines)?,
+            detection_eva: super::lotus::detection_bindings(&object.lines)?,
             detectors: super::lotus::detector_bindings(unit),
             contain: super::contain::bindings(unit.contain.is_some(), &object.lines)?,
             strategy: super::strategy::bindings(&object.lines)?,

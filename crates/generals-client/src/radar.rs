@@ -21,7 +21,11 @@ use std::error::Error;
 pub mod bridge_destruction_capture;
 mod bridges;
 mod events;
+mod heroes;
+pub mod interaction_capture;
+pub use heroes::update as hero_update;
 pub mod projection;
+mod shroud;
 mod view_box;
 pub use events::Edge as EventEdge;
 pub use events::update as event_update;
@@ -40,6 +44,7 @@ pub struct Radar {
     generation: Option<u32>,
     last_overlay: Option<u64>,
     viewer: Option<usize>,
+    shroud: shroud::Paint,
     events: events::Events,
 }
 
@@ -47,6 +52,34 @@ pub struct Radar {
 pub struct Display;
 
 impl Radar {
+    pub(crate) fn upgrade(&mut self, position: [f32; 3], frame: u64, generation: u32) {
+        self.events.reset(generation);
+        self.events
+            .upgrade(Vec2::new(position[0], position[1]), self.world, frame);
+    }
+    pub(crate) fn battle_plan(
+        &mut self,
+        position: [f32; 3],
+        frame: u64,
+        generation: u32,
+        owner: usize,
+        colors: &[Option<usize>],
+    ) {
+        self.events.reset(generation);
+        let color = colors
+            .get(owner)
+            .copied()
+            .flatten()
+            .and_then(|index| self.colors.get(index))
+            .copied()
+            .unwrap_or([255; 3]);
+        self.events.battle_plan(
+            Vec2::new(position[0], position[1]),
+            self.world,
+            frame,
+            color,
+        );
+    }
     pub(crate) fn construction(&mut self, position: [f32; 3], frame: u64, generation: u32) {
         self.events.reset(generation);
         self.events
@@ -70,14 +103,16 @@ impl Radar {
         terrain: &Terrain,
         polygons: &[PolygonTrigger],
     ) -> Result<Self, Box<dyn Error>> {
-        let (pixels, average_z) = terrain.radar_pixels(assets, polygons)?;
+        let samples = terrain.radar_samples(assets, polygons)?;
+        let pixels = samples.initial_pixels(polygons)?;
+        let average_z = samples.average;
         let colors = crate::playtest_view::player_colors(assets)?
             .into_iter()
             .map(|color| color.map(|value| byte(value * 255.0)))
             .collect();
         Ok(Self {
             terrain: pixels,
-            bridges: bridges::Paint::new(),
+            bridges: bridges::Paint::with_samples(samples),
             overlay: vec![0; 128 * 128 * 4],
             pixels: vec![0; 128 * 128 * 4],
             colors,
@@ -87,6 +122,7 @@ impl Radar {
             generation: None,
             last_overlay: None,
             viewer: None,
+            shroud: shroud::Paint::new(),
             events: events::Events::new(),
         })
     }
@@ -100,7 +136,7 @@ pub fn setup(
 ) {
     let data = data.into_inner();
     view_box::setup(&mut commands, &mut images);
-    events::setup(&mut commands, &mut images);
+    events::setup(&mut commands, &mut images, data);
     let mut image = Image::new(
         Extent3d {
             width: 128,
@@ -171,6 +207,9 @@ pub fn update(
         ..default()
     });
     let radar = radar.as_mut();
+    radar
+        .shroud
+        .refresh(game, viewed, battle.generation, radar.world);
     if radar.generation != Some(battle.generation)
         || radar.viewer != Some(viewed)
         || (game.tick.is_multiple_of(6) && radar.last_overlay != Some(game.tick))
@@ -186,15 +225,7 @@ pub fn update(
     for y in 0..128_u16 {
         for x in 0..128_u16 {
             let index = (usize::from(127 - y) * 128 + usize::from(x)) * 4;
-            let point = [
-                f32::from(x) * radar.world.x / 128.0,
-                f32::from(y) * radar.world.y / 128.0,
-            ];
-            let factor = match game.visibility_cell(viewed, point) {
-                Status::Clear | Status::Partial => 255_u16,
-                Status::Fogged => 128,
-                Status::Shrouded => 0,
-            };
+            let factor = u16::from(radar.shroud.factor(x, y));
             let color = if radar.overlay[index + 3] != 0 {
                 [
                     radar.overlay[index],
@@ -325,6 +356,17 @@ pub fn input(
         return;
     }
     if !battle.simulation.player_active(0) {
+        return;
+    }
+    if matches!(
+        pointer.pending_command,
+        CommandMode::Power {
+            target_object: false,
+            ..
+        }
+    ) {
+        let height = battle.simulation.ground_height(point.to_array());
+        crate::input::targeted_power(&mut battle, &mut pointer, point.extend(height), None);
         return;
     }
     if matches!(pointer.pending_command, CommandMode::Rally) {

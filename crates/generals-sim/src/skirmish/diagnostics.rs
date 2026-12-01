@@ -162,6 +162,11 @@ pub fn movement_sample(game: &Skirmish, id: usize) -> String {
 #[must_use]
 pub fn movement_details(game: &Skirmish, id: usize) -> String {
     let actor = &game.entities[id];
+    let attack = actor
+        .ai
+        .attack
+        .as_ref()
+        .map(super::combat::attack::State::diagnostic);
     let raw_route: Vec<_> = actor
         .ai
         .path
@@ -190,7 +195,7 @@ pub fn movement_details(game: &Skirmish, id: usize) -> String {
         .map(|(index, target)| (index, target.owner, target.position, target.build_progress))
         .collect();
     format!(
-        "order={} assigned_foundations={foundations:?} position={:?} health={} velocity={:?} ignored={:?} following_rally={:?} endpoint={:?} goal={goal:?} pending={} failed={} path_frame={} has_motion_goal={} raw_route={raw_route:?} route={route:?} ground_path={path:?} extra_distance={} blocked_frames={} stuck={} retry={:?} temporary={:?}; {}",
+        "order={} assigned_foundations={foundations:?} position={:?} health={} velocity={:?} ignored={:?} following_rally={:?} endpoint={:?} goal={goal:?} pending={} failed={} path_frame={} has_motion_goal={} raw_route={raw_route:?} route={route:?} ground_path={path:?} extra_distance={} blocked_frames={} stuck={} retry={:?} temporary={:?} attack_path={} attack_state={attack:?}; {}; {}",
         order_details(actor.ai.order),
         actor.position,
         actor.health,
@@ -207,7 +212,9 @@ pub fn movement_details(game: &Skirmish, id: usize) -> String {
         actor.ai.blocking.stuck,
         actor.ai.blocking.retry_at,
         actor.ai.blocking.temporary_goal(),
+        actor.ai.path_request.attack_path,
         movement_sample(game, id),
+        super::opponent::team_diagnostic(game, id),
     )
 }
 

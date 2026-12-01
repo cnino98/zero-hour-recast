@@ -185,10 +185,12 @@ pub fn activate(action: &Action, battle: &mut Match) -> bool {
     if index.is_some() && player.is_none() {
         return true;
     }
-    battle.observer_player = player;
-    // changeObservedPlayer always sets observerLookAtPlayer. Its render-view
-    // branch requires trackAllPlayers, including W3DGhostObject snapshots.
-    // Those per-player building snapshots are not yet represented here.
+    battle.observer_look_at_player = player;
+    if battle.simulation.player_observer_enabled()
+        || battle.observer_player.is_some() && player.is_none()
+    {
+        battle.observer_player = player;
+    }
     if player.is_none() {
         populate(battle);
     }
@@ -234,7 +236,7 @@ pub fn update(
     }
     let key = (
         battle.generation,
-        battle.observer_player,
+        battle.observer_look_at_player,
         battle.simulation.tick / 15,
     );
     if *last == Some(key) {
@@ -242,7 +244,9 @@ pub fn update(
     }
     *last = Some(key);
     let game = &battle.simulation;
-    let counts = battle.observer_player.map(|owner| counts(game, owner));
+    let counts = battle
+        .observer_look_at_player
+        .map(|owner| counts(game, owner));
     for (label, mut text, mut color) in &mut labels {
         if let Some(index) = label
             .0
@@ -272,7 +276,7 @@ pub fn update(
             }
             continue;
         }
-        let Some(owner) = battle.observer_player else {
+        let Some(owner) = battle.observer_look_at_player else {
             continue;
         };
         let counts = counts.expect("observed player counts");
@@ -304,7 +308,7 @@ pub fn update(
             );
         }
     }
-    if let Some(owner) = battle.observer_player {
+    if let Some(owner) = battle.observer_look_at_player {
         for material in &flag {
             promotion_icon::update(
                 &mut icons,

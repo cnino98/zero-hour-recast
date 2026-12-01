@@ -16,6 +16,7 @@ fn rules(shared: bool) -> Rules {
             public: false,
         },
         view_range: 0.0,
+        radius_cursor_radius: 0.0,
         view_frames: 0,
         view_template: None,
         initiate_sound: String::new(),
@@ -365,6 +366,7 @@ fn reconnaissance_can_target_shroud_but_attack_powers_require_explored_terrain()
     rules.startup.ready = true;
     let (mut game, actor) = fixture(rules);
     game.configure_visibility(crate::skirmish::visibility::VisibilityRules {
+        enable_player_observer: false,
         cell_size: 40.0,
         unlook_persist_frames: 30,
         use_shroud: true,

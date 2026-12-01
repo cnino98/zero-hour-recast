@@ -14,6 +14,11 @@ fn placed_structure(offset: f32) -> Skirmish {
     game.catalog.push(unit);
     let neutral = game.layout.neutral_objects.len();
     game.layout.neutral_objects.push(NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,

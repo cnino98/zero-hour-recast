@@ -24,6 +24,7 @@ use std::{error::Error, path::Path, time::Instant};
 #[derive(Resource)]
 pub struct Match {
     pub observer_player: Option<usize>,
+    pub observer_look_at_player: Option<usize>,
     pub observer_players: Vec<usize>,
     pub simulation: Skirmish,
     pub commands: input::commands::Queue,
@@ -44,6 +45,7 @@ impl Match {
     fn new(simulation: Skirmish, capture: &ScreenCapture) -> Self {
         let mut battle = Self {
             observer_player: None,
+            observer_look_at_player: None,
             observer_players: Vec::new(),
             simulation,
             commands: input::commands::Queue::default(),
@@ -58,87 +60,7 @@ impl Match {
             opponent_faction: Faction::China,
             game_speed: 30,
         };
-        if matches!(
-            capture,
-            ScreenCapture::Match
-                | ScreenCapture::Controls
-                | ScreenCapture::Upgrades
-                | ScreenCapture::Hacker
-                | ScreenCapture::HackerDisable
-                | ScreenCapture::InfantryCapture
-                | ScreenCapture::Tunnel
-                | ScreenCapture::Crawler
-                | ScreenCapture::Strategy
-                | ScreenCapture::PointDefense(_)
-                | ScreenCapture::Paladin
-                | ScreenCapture::Drones
-                | ScreenCapture::Speaker
-                | ScreenCapture::FireBase
-                | ScreenCapture::Stinger
-                | ScreenCapture::Infiltrators
-                | ScreenCapture::Jarmen
-                | ScreenCapture::Outpost
-                | ScreenCapture::Sentry
-                | ScreenCapture::Disarm
-                | ScreenCapture::DemoTrap(_)
-                | ScreenCapture::Scout
-                | ScreenCapture::Pathfinder
-                | ScreenCapture::Aircraft
-                | ScreenCapture::AircraftCrash
-                | ScreenCapture::PilotEjection
-                | ScreenCapture::ParachuteTerrain
-                | ScreenCapture::MigCrash
-                | ScreenCapture::ComancheCountermeasures
-                | ScreenCapture::HijackerAirborne
-                | ScreenCapture::ChinaAircraft
-                | ScreenCapture::Terrorist
-                | ScreenCapture::Sabotage
-                | ScreenCapture::Hijacker
-                | ScreenCapture::Helix
-                | ScreenCapture::Ground(_)
-                | ScreenCapture::Recon
-                | ScreenCapture::Powers(_)
-                | ScreenCapture::AirPower(_)
-                | ScreenCapture::ChinaPower(_)
-                | ScreenCapture::GlaPower(_)
-                | ScreenCapture::Aurora
-                | ScreenCapture::AngryMob
-                | ScreenCapture::BattleBus
-                | ScreenCapture::StealthFighter
-                | ScreenCapture::Microwave
-                | ScreenCapture::Ecm
-                | ScreenCapture::LightPulse
-                | ScreenCapture::Structure(_)
-                | ScreenCapture::World(_)
-                | ScreenCapture::BridgeDestruction
-                | ScreenCapture::ReinforcementPad(_)
-                | ScreenCapture::SupplyDropZone
-                | ScreenCapture::NeutralExpanded
-                | ScreenCapture::NeutralDamage
-                | ScreenCapture::RepairBay
-                | ScreenCapture::RepairPad
-                | ScreenCapture::FakeBuildings
-                | ScreenCapture::Tractor
-                | ScreenCapture::Fire(_)
-                | ScreenCapture::Cleanup
-                | ScreenCapture::Artillery(_)
-                | ScreenCapture::Horde
-                | ScreenCapture::Technical
-                | ScreenCapture::Research
-                | ScreenCapture::InternetCenter
-                | ScreenCapture::Weapons
-                | ScreenCapture::Defenses
-                | ScreenCapture::Promotions
-                | ScreenCapture::Transports
-                | ScreenCapture::BarracksHealing
-                | ScreenCapture::Chinook
-                | ScreenCapture::Overlord
-                | ScreenCapture::Garrisons
-                | ScreenCapture::NeutralGarrison
-                | ScreenCapture::Movement
-                | ScreenCapture::Waypoints
-                | ScreenCapture::Audio
-        ) {
+        if capture.starts_match() {
             battle.start(Faction::Usa);
         }
         battle
@@ -183,6 +105,7 @@ impl Match {
     fn begin(&mut self) {
         self.commands.clear();
         self.observer_player = None;
+        self.observer_look_at_player = None;
         self.observer_players.clear();
         self.opponent_faction = self.simulation.players[1].faction;
         self.opponent_difficulty = self.simulation.slots[1]
@@ -223,7 +146,9 @@ impl Match {
         if self.simulation.player_active(0) {
             Some(0)
         } else {
-            self.observer_player
+            // ControlBar::getCurrentlyViewedPlayer uses the selected information
+            // player even when GameData disables render follow.
+            self.observer_look_at_player
         }
     }
 }
@@ -276,6 +201,7 @@ pub enum ScreenCapture {
     CustomMap,
     Options,
     Terrorist,
+    CarBomb,
     Sabotage,
     Hijacker,
     Helix,
@@ -294,7 +220,10 @@ pub enum ScreenCapture {
     LightPulse,
     Structure(bool),
     World(bool),
+    P04World(crate::p04_world_capture::Mode),
+    ObserverMemory,
     BridgeDestruction,
+    RadarInteraction,
     ReinforcementPad(Faction),
     SupplyDropZone,
     NeutralExpanded,
@@ -343,6 +272,94 @@ pub enum ScreenCapture {
 }
 
 impl ScreenCapture {
+    const fn starts_match(&self) -> bool {
+        matches!(
+            self,
+            Self::Match
+                | Self::Controls
+                | Self::Upgrades
+                | Self::Hacker
+                | Self::HackerDisable
+                | Self::InfantryCapture
+                | Self::Tunnel
+                | Self::Crawler
+                | Self::Strategy
+                | Self::PointDefense(_)
+                | Self::Paladin
+                | Self::Drones
+                | Self::Speaker
+                | Self::FireBase
+                | Self::Stinger
+                | Self::Infiltrators
+                | Self::Jarmen
+                | Self::Outpost
+                | Self::Sentry
+                | Self::Disarm
+                | Self::DemoTrap(_)
+                | Self::Scout
+                | Self::Pathfinder
+                | Self::Aircraft
+                | Self::AircraftCrash
+                | Self::PilotEjection
+                | Self::ParachuteTerrain
+                | Self::MigCrash
+                | Self::ComancheCountermeasures
+                | Self::HijackerAirborne
+                | Self::ChinaAircraft
+                | Self::Terrorist
+                | Self::CarBomb
+                | Self::Sabotage
+                | Self::Hijacker
+                | Self::Helix
+                | Self::Ground(_)
+                | Self::Recon
+                | Self::Powers(_)
+                | Self::AirPower(_)
+                | Self::ChinaPower(_)
+                | Self::GlaPower(_)
+                | Self::Aurora
+                | Self::AngryMob
+                | Self::BattleBus
+                | Self::StealthFighter
+                | Self::Microwave
+                | Self::Ecm
+                | Self::LightPulse
+                | Self::Structure(_)
+                | Self::World(_)
+                | Self::P04World(_)
+                | Self::ObserverMemory
+                | Self::BridgeDestruction
+                | Self::RadarInteraction
+                | Self::ReinforcementPad(_)
+                | Self::SupplyDropZone
+                | Self::NeutralExpanded
+                | Self::NeutralDamage
+                | Self::RepairBay
+                | Self::RepairPad
+                | Self::FakeBuildings
+                | Self::Tractor
+                | Self::Fire(_)
+                | Self::Cleanup
+                | Self::Artillery(_)
+                | Self::Horde
+                | Self::Technical
+                | Self::Research
+                | Self::InternetCenter
+                | Self::Weapons
+                | Self::Defenses
+                | Self::Promotions
+                | Self::Transports
+                | Self::BarracksHealing
+                | Self::Chinook
+                | Self::Overlord
+                | Self::Garrisons
+                | Self::NeutralGarrison
+                | Self::Movement
+                | Self::Waypoints
+                | Self::Audio
+        )
+    }
+
     fn load_world_scene(
         &self,
         world: &mut World,
@@ -351,6 +368,9 @@ impl ScreenCapture {
         terrain: &Terrain,
         movement: &generals_sim::terrain::TerrainMap,
     ) -> Result<(), Box<dyn Error>> {
+        if let Self::P04World(mode) = self {
+            crate::p04_world_capture::load_scene(world, *mode, objects, terrain)?;
+        }
         if matches!(self, Self::World(_)) {
             world.insert_resource(crate::world_capture::Scene::load(
                 objects, triggers, terrain, movement,
@@ -367,6 +387,8 @@ impl ScreenCapture {
         matches!(
             self,
             Self::None
+                | Self::P04World(_)
+                | Self::ObserverMemory
                 | Self::MapSelection(_)
                 | Self::CustomMap
                 | Self::Results(true)
@@ -380,11 +402,23 @@ impl ScreenCapture {
     }
 
     const fn map_name(&self) -> &'static str {
+        if matches!(self, Self::CarBomb) {
+            return "Maps\\Whiteout\\Whiteout.map";
+        }
+        if matches!(self, Self::RadarInteraction) {
+            return crate::radar::interaction_capture::map_name();
+        }
         if matches!(self, Self::BridgeDestruction | Self::ParachuteTerrain) {
             return crate::radar::bridge_destruction_capture::map_name();
         }
         if matches!(self, Self::ReinforcementPad(_) | Self::SupplyDropZone) {
             return "Maps\\Cairo Commandos\\Cairo Commandos.map";
+        }
+        if matches!(self, Self::ObserverMemory) {
+            return crate::observer_memory_capture::map_name();
+        }
+        if let Self::P04World(mode) = self {
+            return mode.map_name();
         }
         if let Self::World(bridge) = self {
             return crate::world_capture::map_name(*bridge);
@@ -503,9 +537,12 @@ fn load_map(
     let report = startup::phase_reporter(world, map_name);
     let (assets, map, metadata, weather) = load_map_inputs(world, root, map_name)?;
     report("inputs")?;
-    let mut data = skirmish_data::load(&assets, &map.objects)?;
+    let objects = &map.objects;
+    let triggers = &map.triggers;
+    let time_of_day = map.lighting.as_ref().map(|lighting| lighting.time_of_day);
+    let mut data = skirmish_data::load(&assets, objects)?;
     report("catalog")?;
-    let (settings, preferences, values) = map_settings(world, &assets, root)?;
+    let (settings, preferences, values) = map_settings(world, &assets, root, &mut data.visibility)?;
 
     let opponent = capture.load_opponent(&assets, &map)?;
     let script_map = crate::opponent_data::map_data(&map)?;
@@ -516,12 +553,12 @@ fn load_map(
         settings.three_way_blends,
     )?;
     let (movement_terrain, regular_bridges) =
-        load_navigation(&assets, &terrain, &map.triggers, &map.objects)?;
+        load_navigation(&assets, &terrain, triggers, objects)?;
     report("navigation")?;
     let (layout, world_objects) = load_map_world(
         &assets,
-        &metadata,
-        &map.objects,
+        (&metadata, time_of_day),
+        objects,
         &terrain,
         &mut data,
         regular_bridges,
@@ -543,13 +580,14 @@ fn load_map(
     let (mut animations, projectiles) = load_unit_art(&assets, &mut data, &world_objects)?;
     let mut tracks = crate::model_animation::load_tracks(&assets, root, &animations)?;
     report("animations")?;
-    let (audio, mut particles, tree_shadows) = load_environment_effects(
+    let (mut audio, mut particles, tree_shadows) = load_environment_effects(
         &assets,
         &data.types,
         root,
         &layout.scripts,
         &values,
         &world_objects,
+        &animations,
     )?;
 
     report("audio_particles")?;
@@ -560,22 +598,18 @@ fn load_map(
         &settings,
         &terrain,
         map.lighting.as_ref(),
-        &map.objects,
-        &map.triggers,
+        objects,
+        triggers,
     )?;
     report("models")?;
     particles.scorches.set_color(models.scorch_color());
+    particles.scorches.load_placed(objects)?;
     tracks.set_color(models.track_color());
     animations.retain_models(std::mem::take(&mut data.models), layout.random_seed);
-    capture.load_world_scene(
-        world,
-        &map.objects,
-        &map.triggers,
-        &terrain,
-        &movement_terrain,
-    )?;
+    capture.load_world_scene(world, objects, triggers, &terrain, &movement_terrain)?;
     let mut simulation = prepare_simulation(world, data, movement_terrain, layout, opponent)?;
     terrain.configure_projectiles(&mut simulation, projectiles.partition_cell_size)?;
+    audio.load_map_ambient(&assets, &simulation)?;
     load_feedback(world, &assets, &simulation)?;
     let battle = Match::new(simulation, capture);
     radar.configure_bridges(&assets, &terrain, &battle.simulation, battle.generation)?;
@@ -677,7 +711,7 @@ fn load_navigation(
 
 fn load_map_world(
     assets: &VirtualAssets,
-    metadata: &generals_assets::scripts::MapScripts,
+    (metadata, map_time): (&generals_assets::scripts::MapScripts, Option<u32>),
     records: &[generals_assets::map::MapObject],
     terrain: &Terrain,
     data: &mut skirmish_data::SkirmishData,
@@ -690,8 +724,15 @@ fn load_map_world(
     ),
     Box<dyn Error>,
 > {
-    let (mut layout, objects) =
-        world_data::load(assets, records, terrain, &data.types, &mut data.models)?;
+    crate::skirmish_data::railroad::validate_map(script_map, records, &data.types, terrain)?;
+    let (mut layout, objects) = world_data::load(
+        assets,
+        records,
+        terrain,
+        &data.types,
+        &mut data.models,
+        map_time,
+    )?;
     layout.regular_bridges = regular_bridges;
     crate::map_scripts::load_startup(metadata, &data.types, assets)?.apply(&mut layout);
     layout.scripts = load_scripts(
@@ -733,6 +774,7 @@ fn load_environment_effects(
     scripts: &[generals_sim::skirmish::map_scripts::Script],
     values: &crate::options_preferences::Values,
     world_objects: &playtest_view::WorldObjects,
+    animations: &crate::model_animation::Animations,
 ) -> Result<
     (
         crate::source_audio::SourceAudio,
@@ -747,9 +789,10 @@ fn load_environment_effects(
         world_objects
             .0
             .iter()
-            .any(|object| object.tree_data.is_some()),
+            .any(|object| object.tree_data.is_some())
+            || !animations.tree_draws.is_empty(),
     )?;
-    let effects = crate::tree_buffer::effect_names(world_objects);
+    let effects = crate::tree_buffer::effect_names(world_objects, animations);
     let mut audio = load_map_audio(assets, catalog, root, scripts, values)?;
     audio.load_position_sounds(assets, &effects)?;
     let particles = crate::particles::load_with_position_effects(assets, catalog, &effects)?;
@@ -881,6 +924,7 @@ fn map_settings(
     world: &mut World,
     assets: &VirtualAssets,
     root: &Path,
+    visibility: &mut generals_sim::skirmish::visibility::VisibilityRules,
 ) -> Result<
     (
         CameraSettings,
@@ -899,11 +943,12 @@ fn map_settings(
             &root.join("UserData/Options.ini"),
         )?)
     };
-    let values = preferences
+    let selected = preferences
         .as_ref()
-        .unwrap_or_else(|| world.resource::<crate::options_preferences::Preferences>())
-        .applied()
-        .clone();
+        .unwrap_or_else(|| world.resource::<crate::options_preferences::Preferences>());
+    // GlobalData::parseGameDataDefinition applies OptionPreferences after INI overrides.
+    visibility.enable_player_observer = selected.player_observer_enabled();
+    let values = selected.applied().clone();
     settings.scroll_factor = values.scroll_factor;
     Ok((settings, preferences, values))
 }
@@ -1193,6 +1238,7 @@ fn register_ability_captures(app: &mut App, capture: &ScreenCapture) {
         ScreenCapture::HijackerAirborne => crate::hijacker_capture::airborne::register(app),
         ScreenCapture::ChinaAircraft => crate::china_aircraft_capture::register(app),
         ScreenCapture::Terrorist => crate::terrorist_capture::register(app),
+        ScreenCapture::CarBomb => crate::car_bomb_capture::register(app),
         ScreenCapture::Hijacker => crate::hijacker_capture::register(app),
         ScreenCapture::Helix => crate::helix_capture::register(app),
         ScreenCapture::Aurora => crate::aurora_capture::register(app),
@@ -1204,7 +1250,10 @@ fn register_ability_captures(app: &mut App, capture: &ScreenCapture) {
         ScreenCapture::LightPulse => crate::lightpulse_capture::register(app),
         ScreenCapture::Structure(_) => crate::structure_capture::register(app),
         ScreenCapture::World(_) => crate::world_capture::register(app),
+        ScreenCapture::P04World(mode) => crate::p04_world_capture::register(app, *mode),
+        ScreenCapture::ObserverMemory => crate::observer_memory_capture::register(app),
         ScreenCapture::BridgeDestruction => crate::radar::bridge_destruction_capture::register(app),
+        ScreenCapture::RadarInteraction => crate::radar::interaction_capture::register(app),
         ScreenCapture::ReinforcementPad(_) => crate::reinforcement_pad_capture::register(app),
         ScreenCapture::SupplyDropZone => {
             crate::reinforcement_pad_capture::register_supply_drop_zone(app);
@@ -1247,6 +1296,7 @@ fn prepare_abilities(
         ScreenCapture::FireBase => crate::firebase_capture::prepare(app, battle),
         ScreenCapture::Stinger => crate::stinger_capture::prepare(app, battle),
         ScreenCapture::Terrorist => crate::terrorist_capture::prepare(app, battle),
+        ScreenCapture::CarBomb => crate::car_bomb_capture::prepare(app, battle),
         ScreenCapture::Hijacker => crate::hijacker_capture::prepare(app, battle),
         ScreenCapture::AirPower(kind) => crate::p03_air_capture::prepare(app, battle, *kind),
         ScreenCapture::GlaPower(kind) => crate::p03_gla_capture::prepare(app, battle, *kind),
@@ -1296,6 +1346,12 @@ fn prepare_aircraft_captures(
     }
     if matches!(capture, ScreenCapture::Microwave) {
         crate::microwave_capture::prepare(app, battle)?;
+    }
+    if let ScreenCapture::P04World(mode) = capture {
+        crate::p04_world_capture::prepare(app, battle, *mode)?;
+    }
+    if matches!(capture, ScreenCapture::ObserverMemory) {
+        crate::observer_memory_capture::prepare(app, battle)?;
     }
     if let ScreenCapture::World(bridge) = capture {
         crate::world_capture::prepare(app, battle, *bridge)?;
@@ -1351,6 +1407,7 @@ fn prepare_economy_captures(
         ScreenCapture::BridgeDestruction => {
             crate::radar::bridge_destruction_capture::prepare(app, battle)
         }
+        ScreenCapture::RadarInteraction => crate::radar::interaction_capture::prepare(app, battle),
         ScreenCapture::ReinforcementPad(faction) => {
             crate::reinforcement_pad_capture::prepare(app, battle, *faction)
         }
@@ -1527,6 +1584,7 @@ const fn selection_focus(capture: &ScreenCapture) -> bool {
             | ScreenCapture::HijackerAirborne
             | ScreenCapture::ChinaAircraft
             | ScreenCapture::Terrorist
+            | ScreenCapture::CarBomb
             | ScreenCapture::Sabotage
             | ScreenCapture::Hijacker
             | ScreenCapture::Helix
@@ -1545,7 +1603,10 @@ const fn selection_focus(capture: &ScreenCapture) -> bool {
             | ScreenCapture::LightPulse
             | ScreenCapture::Structure(_)
             | ScreenCapture::World(_)
+            | ScreenCapture::P04World(_)
+            | ScreenCapture::ObserverMemory
             | ScreenCapture::BridgeDestruction
+            | ScreenCapture::RadarInteraction
             | ScreenCapture::ReinforcementPad(_)
             | ScreenCapture::SupplyDropZone
             | ScreenCapture::NeutralExpanded
@@ -1814,6 +1875,7 @@ const fn capture_waits_for_scenario(capture: &ScreenCapture) -> bool {
             | ScreenCapture::HijackerAirborne
             | ScreenCapture::ChinaAircraft
             | ScreenCapture::Terrorist
+            | ScreenCapture::CarBomb
             | ScreenCapture::Sabotage
             | ScreenCapture::Hijacker
             | ScreenCapture::Helix
@@ -1832,7 +1894,10 @@ const fn capture_waits_for_scenario(capture: &ScreenCapture) -> bool {
             | ScreenCapture::LightPulse
             | ScreenCapture::Structure(_)
             | ScreenCapture::World(_)
+            | ScreenCapture::P04World(_)
+            | ScreenCapture::ObserverMemory
             | ScreenCapture::BridgeDestruction
+            | ScreenCapture::RadarInteraction
             | ScreenCapture::ReinforcementPad(_)
             | ScreenCapture::SupplyDropZone
             | ScreenCapture::NeutralExpanded
@@ -1896,6 +1961,7 @@ const fn capture_path(capture: &ScreenCapture) -> &'static str {
         ScreenCapture::MapSelection(6) => "output/map-selection-six.png",
         ScreenCapture::MapSelection(_) => "output/map-selection-eight.png",
         ScreenCapture::Terrorist => "output/terrorist.png",
+        ScreenCapture::CarBomb => "output/p04-car-bomb-debris-after.png",
         ScreenCapture::Hijacker => "output/hijacker.png",
         ScreenCapture::AngryMob => "output/angry-mob.png",
         ScreenCapture::BattleBus => "output/battle-bus.png",
@@ -2032,9 +2098,12 @@ const fn flight_capture_path(capture: &ScreenCapture) -> Option<&'static str> {
         ScreenCapture::LightPulse => "output/lightpulse.png",
         ScreenCapture::Structure(false) => "output/structure-collapse.png",
         ScreenCapture::Structure(true) => "output/structure-topple.png",
+        ScreenCapture::P04World(mode) => mode.output(),
+        ScreenCapture::ObserverMemory => "output/observer-memory-revealed.png",
         ScreenCapture::World(false) => "output/world-tree-after.png",
         ScreenCapture::World(true) => "output/world-bridge.png",
         ScreenCapture::BridgeDestruction => "output/bridge-destroyed.png",
+        ScreenCapture::RadarInteraction => "output/p04-radar-power.png",
         ScreenCapture::ReinforcementPad(_) => "output/reinforcement-pad.png",
         ScreenCapture::SupplyDropZone => "output/supply-drop-zone.png",
         ScreenCapture::Chinook => "output/chinook.png",
@@ -2145,11 +2214,12 @@ fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
             crate::move_hint::setup,
             crate::attack_cursor::setup,
             crate::radius_cursor::setup,
-            crate::radar::setup,
+            crate::radar::setup.after(playtest_ui::setup),
             crate::notifications::setup,
         )
             .run_if(resource_exists::<Match>),
     );
+    crate::source_material::mappers::register(app);
     app.add_systems(
         Startup,
         playtest_ui::shell::setup.run_if(startup::shell_active),
@@ -2227,7 +2297,12 @@ fn configure_app(app: &mut App) {
                 )
                     .chain(),
                 crate::sway::update,
-                playtest_view::render,
+                (
+                    playtest_view::render,
+                    crate::model_animation::initialize,
+                    playtest_view::ghosts::update,
+                )
+                    .chain(),
                 (
                     crate::physical_debris::update,
                     crate::physical_debris::animation::update,
@@ -2356,6 +2431,7 @@ fn configure_presentation(app: &mut App) {
             (crate::visibility_view::update, crate::tree_buffer::draw).chain(),
             (
                 crate::radar::update,
+                crate::radar::hero_update,
                 crate::radar::view_box,
                 crate::radar::event_update,
             )

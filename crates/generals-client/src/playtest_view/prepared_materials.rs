@@ -3,7 +3,12 @@ use crate::source_material::{Parameters, SourceMaterial};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-type Key = (Vec<u32>, Option<AssetId<Image>>, Option<AssetId<Image>>);
+type Key = (
+    Vec<u32>,
+    Option<AssetId<Image>>,
+    Option<AssetId<Image>>,
+    Option<AssetId<Image>>,
+);
 
 pub(super) struct Cache(BTreeMap<Key, Handle<SourceMaterial>>);
 
@@ -28,8 +33,10 @@ fn key(material: &SourceMaterial) -> Key {
     // Destructure all fields so additions cannot silently alias distinct passes.
     // Float bits also preserve signed zero and exact alpha-mask thresholds.
     let SourceMaterial {
+        mapper,
         parameters,
         texture,
+        detail_texture,
         shroud,
         alpha_mode,
         double_sided,
@@ -54,11 +61,22 @@ fn key(material: &SourceMaterial) -> Key {
         primary_gradient,
         shroud_extent,
         uv_transform,
+        detail_uv_transform,
+        detail_color,
+        detail_alpha,
         shroud_mode,
     } = parameters;
     let mut bits = Vec::with_capacity(256);
+    bits.extend(mapper.map_or([0, 0, 0], |binding| {
+        [
+            1,
+            u32::try_from(binding.index).expect("bounded native material count"),
+            u32::from(binding.freeze_primary),
+        ]
+    }));
     bits.push(*terrain_lights);
     bits.push(*shroud_mode);
+    bits.extend([*detail_color, *detail_alpha]);
     for value in [
         ambient,
         diffuse,
@@ -66,6 +84,7 @@ fn key(material: &SourceMaterial) -> Key {
         scene_ambient,
         shroud_extent,
         uv_transform,
+        detail_uv_transform,
     ]
     .into_iter()
     .chain(light_color)
@@ -99,6 +118,7 @@ fn key(material: &SourceMaterial) -> Key {
         bits,
         texture.as_ref().map(Handle::id),
         shroud.as_ref().map(Handle::id),
+        detail_texture.as_ref().map(Handle::id),
     )
 }
 

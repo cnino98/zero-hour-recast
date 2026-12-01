@@ -46,6 +46,12 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn update_enter(&mut self, id: usize, carrier: usize) {
+        if !self.update_enter_state(id, carrier) {
+            self.set_ai_order(id, Order::Idle);
+        }
+    }
+
+    pub(in crate::skirmish) fn update_enter_state(&mut self, id: usize, carrier: usize) -> bool {
         if !self
             .entities
             .get(carrier)
@@ -54,8 +60,7 @@ impl Skirmish {
                 && self.height_above_ground(carrier) > 0.0
                 && self.height_above_ground(id) <= 0.0
         {
-            self.set_ai_order(id, Order::Idle);
-            return;
+            return false;
         }
         self.entities[id].ai.command.move_to.position = self.object_position(carrier);
         self.set_ai_goal_object(id, carrier);
@@ -81,22 +86,20 @@ impl Skirmish {
                         source,
                         false,
                     );
-                    return;
+                    return true;
                 }
             }
-            self.set_ai_order(id, Order::Idle);
-            return;
+            return false;
         }
         if self.entities[id].disabled_held() {
-            self.set_ai_order(id, Order::Idle);
-            return;
+            return false;
         }
         match self.update_internal_move(id) {
             MoveResult::Continue => {}
-            MoveResult::Failure => self.set_ai_order(id, Order::Idle),
+            MoveResult::Failure => return false,
             MoveResult::Success => {
                 if !self.vertical_overlap(id, carrier) {
-                    return;
+                    return true;
                 }
                 let geometry = &self.catalog[self.entities[carrier].type_index].geometry;
                 let radius = if matches!(geometry.shape, crate::collision_geometry::Shape::Box) {
@@ -114,9 +117,10 @@ impl Skirmish {
                 {
                     self.add_to_contain(id, carrier);
                 }
-                self.set_ai_order(id, Order::Idle);
+                return false;
             }
         }
+        true
     }
 }
 

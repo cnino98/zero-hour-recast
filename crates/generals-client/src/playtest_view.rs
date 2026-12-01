@@ -1,6 +1,7 @@
 #[cfg(test)]
 pub mod animation_fixture;
 pub mod crate_verification;
+pub mod ghosts;
 #[cfg(test)]
 mod lifetime_tests;
 #[cfg(test)]
@@ -55,6 +56,7 @@ pub struct Models {
 }
 
 pub struct WorldObject {
+    pub native_object: Option<usize>,
     pub terrain_bridge: bool,
     pub animation: Option<Arc<crate::model_animation::WorldDraw>>,
     pub model_index: usize,
@@ -188,9 +190,10 @@ impl Models {
         }
         let mut owner_textures = BTreeMap::new();
         for part in models.iter().flatten().chain(&terrain) {
-            if let Some(key) = &part.texture
-                && !textures.contains_key(key)
-            {
+            for key in part.texture.iter().chain(part.detail_texture.iter()) {
+                if textures.contains_key(key) {
+                    continue;
+                }
                 let mut image = if let Some(extent) = part.texture_extent {
                     source_texture::load_terrain(assets, &key.0, extent)?
                 } else {
@@ -349,6 +352,8 @@ fn terrain_parts(
                 order: model_render::RenderOrder::ordinary(),
                 mesh: batch.mesh,
                 texture_extent: Some(batch.pixel_extent),
+                detail_texture: None,
+                texture_mappers: [None, None],
                 house_color: false,
                 pickable: false,
                 binding: None,
@@ -705,33 +710,38 @@ pub struct WorldCamera;
 #[derive(Component)]
 pub struct ScenePassCamera;
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SetupAssets<'w> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    source_materials: ResMut<'w, Assets<SourceMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+}
+
 pub fn setup(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut source_materials: ResMut<Assets<SourceMaterial>>,
-    mut images: ResMut<Assets<Image>>,
+    assets: SetupAssets,
     mut models: ResMut<Models>,
     objects: Res<WorldObjects>,
     terrain: Res<Terrain>,
+    clock: Option<Res<crate::model_animation::Clock>>,
 ) {
+    let SetupAssets {
+        mut meshes,
+        mut source_materials,
+        mut images,
+    } = assets;
     let objects = objects.into_inner();
     let terrain = terrain.into_inner();
     let textures: BTreeMap<_, _> = std::mem::take(&mut models.textures)
         .into_iter()
         .map(|(key, image)| (key, images.add(image)))
         .collect();
-    prepare_tree_materials(&mut models, objects);
-    let lighting = &models.tree_lighting;
-    let tree_lighting = crate::tree_buffer::Lighting {
-        ambient: lighting.ambient,
-        colors: std::array::from_fn(|index| lighting.lights[index].0),
-        directions: std::array::from_fn(|index| lighting.lights[index].1),
-    };
-    commands.insert_resource(crate::tree_buffer::Trees::new(
-        terrain.tree_bounds(),
-        tree_lighting,
+    setup_tree_buffer(&mut commands, &mut models, objects, terrain);
+    let mut model_parts = std::mem::take(&mut models.parts);
+    commands.insert_resource(crate::source_material::mappers::Mappers::new(
+        &mut model_parts,
+        clock.map_or(0, |clock| clock.into_inner().committed_milliseconds()),
     ));
-    let model_parts = std::mem::take(&mut models.parts);
     let static_levels: std::collections::BTreeSet<_> = model_parts
         .iter()
         .flatten()
@@ -817,6 +827,25 @@ pub fn setup(
     cameras(&mut commands, &static_levels);
 }
 
+fn setup_tree_buffer(
+    commands: &mut Commands,
+    models: &mut Models,
+    objects: &WorldObjects,
+    terrain: &Terrain,
+) {
+    prepare_tree_materials(models, objects);
+    let lighting = &models.tree_lighting;
+    let tree_lighting = crate::tree_buffer::Lighting {
+        ambient: lighting.ambient,
+        colors: std::array::from_fn(|index| lighting.lights[index].0),
+        directions: std::array::from_fn(|index| lighting.lights[index].1),
+    };
+    commands.insert_resource(crate::tree_buffer::Trees::new(
+        terrain.tree_bounds(),
+        tree_lighting,
+    ));
+}
+
 fn prepare_tree_materials(models: &mut Models, objects: &WorldObjects) {
     for object in &objects.0 {
         if object.tree {
@@ -853,6 +882,9 @@ fn spawn_world_objects(
             crate::sorted_view::SourceScale(crate::sorted_view::source_scale(object.scale)),
             Visibility::Visible,
         ));
+        if let Some(index) = object.native_object {
+            entity.insert(ghosts::NativeWorld::new(index));
+        }
         if object.tree || object.prop_radius.is_some() {
             entity.insert(crate::scenery_clear::Scenery::new(index));
         }
@@ -1020,6 +1052,10 @@ fn prepare_part(
         .texture
         .as_ref()
         .and_then(|key| textures.get(key).cloned());
+    material.detail_texture = part
+        .detail_texture
+        .as_ref()
+        .and_then(|key| textures.get(key).cloned());
     let neutral = prepared_materials.add(material.clone(), source_materials);
     let mut materials = vec![neutral; colors.len() + 1];
     for owner in 0..colors.len() {
@@ -1070,17 +1106,20 @@ fn source_position(position: [f32; 3]) -> Vec3 {
     Vec3::new(position[0] * 0.1, position[2] * 0.1, -position[1] * 0.1)
 }
 
+type UnitRoot = (
+    Entity,
+    &'static UnitVisual,
+    &'static mut Transform,
+    &'static mut Visibility,
+    Option<&'static mut crate::light_environment::DrawPose>,
+    Option<&'static ghosts::Memory>,
+);
+
 pub fn render(
     mut commands: Commands,
     mut geometry: ResMut<Geometry>,
     battle: Res<Match>,
-    mut visuals: Query<(
-        Entity,
-        &UnitVisual,
-        &mut Transform,
-        &mut Visibility,
-        Option<&mut crate::light_environment::DrawPose>,
-    )>,
+    mut visuals: Query<UnitRoot>,
     timings: Option<Res<crate::render_performance::Timings>>,
     draw_visibility: Option<Res<crate::model_animation::draw_visibility::DrawVisibility>>,
 ) {
@@ -1091,14 +1130,14 @@ pub fn render(
     let battle = battle.into_inner();
     let observer = battle.observer_player.unwrap_or(0);
     if geometry.generation != battle.generation {
-        for (entity, _, _, _, _) in &visuals {
+        for (entity, _, _, _, _, _) in &visuals {
             commands.entity(entity).despawn();
         }
         geometry.generation = battle.generation;
         geometry.spawned = 0;
     }
     spawn_units(&mut commands, &mut geometry, battle);
-    for (entity, visual, mut transform, mut visibility, draw_pose) in &mut visuals {
+    for (entity, visual, mut transform, mut visibility, draw_pose, memory) in &mut visuals {
         if visual.generation != battle.generation {
             continue;
         }
@@ -1109,11 +1148,12 @@ pub fn render(
             continue;
         }
         let unit = &battle.simulation.entities[visual.index];
+        let stats = &battle.simulation.catalog[unit.type_index];
         if unit.drawable_effectively_hidden() {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        if battle.simulation.catalog[unit.type_index].kind == generals_sim::skirmish::Kind::Crate {
+        if stats.kind == generals_sim::skirmish::Kind::Crate {
             if !unit.crate_present() {
                 // CrateCollide and DeletionUpdate destroy the original drawable.
                 // The simulation retains only its stable object index.
@@ -1138,37 +1178,40 @@ pub fn render(
             shroud,
             generals_sim::skirmish::visibility::Status::Fogged
                 | generals_sim::skirmish::visibility::Status::Shrouded
-        ) && draw_visibility.is_some_and(|cache| !cache.obscured(battle, visual.index))
+        ) && !ghosts::showing(memory, observer)
+            && draw_visibility.is_some_and(|cache| !cache.obscured(battle, visual.index))
         {
             shroud = &generals_sim::skirmish::visibility::Status::Partial;
         }
         if matches!(shroud, generals_sim::skirmish::visibility::Status::Fogged) {
-            // PartitionData's ghost retains the last visible drawable pose.
-            visibility.set_if_neq(Visibility::Visible);
-            continue;
+            visibility.set_if_neq(if ghosts::showing(memory, observer) {
+                Visibility::Hidden
+            } else {
+                Visibility::Visible
+            });
+            if !ghosts::showing(memory, observer) {
+                continue;
+            }
         }
         if unit.masked() {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
+        // GameClient releases visible snapshots before updating the live Drawable.
+        // A halted client keeps its snapshot until the first resumed update.
+        let remembered = ghosts::showing(memory, observer)
+            && (battle.paused
+                || matches!(shroud, generals_sim::skirmish::visibility::Status::Fogged));
         visibility.set_if_neq(
-            if (unit.alive()
-                || unit.has_drawable()
-                    && matches!(
-                        battle.simulation.catalog[unit.type_index].body_kind,
-                        generals_sim::skirmish::BodyKind::Inactive
-                    )
-                || unit.corpse_present()
-                || unit.physical_present()
-                || battle.simulation.catalog[unit.type_index]
-                    .maintenance
-                    .rubble_height
-                    .is_some()
-                || battle.simulation.catalog[unit.type_index]
-                    .kind_of
-                    .iter()
-                    .any(|kind| kind == "LANDMARK_BRIDGE"))
-                && (!unit.alive() || battle.simulation.logically_visible(observer, visual.index))
+            if !remembered
+                && (unit.alive()
+                    || unit.has_drawable()
+                    || unit.corpse_present()
+                    || unit.physical_present()
+                    || stats.maintenance.rubble_height.is_some()
+                    || stats.kind_of.iter().any(|kind| kind == "LANDMARK_BRIDGE"))
+                && (unit.is_effectively_dead()
+                    || battle.simulation.logically_visible(observer, visual.index))
                 && !matches!(shroud, generals_sim::skirmish::visibility::Status::Shrouded)
             {
                 Visibility::Visible
@@ -1230,22 +1273,25 @@ fn spawn_units(commands: &mut Commands, geometry: &mut Geometry, battle: &Match)
 
 pub fn drawable_present(game: &generals_sim::skirmish::Skirmish, id: usize) -> bool {
     let actor = &game.entities[id];
+    let viewers = if game.player_observer_enabled() {
+        game.slots.len()
+    } else {
+        1
+    };
     if actor.projectile_id().is_some() {
         return false;
     }
     actor.alive()
-        || actor.has_drawable() && matches!(game.catalog[actor.type_index].body_kind, generals_sim::skirmish::BodyKind::Inactive)
+        // Effectively-dead bodies still own drawables until native destruction.
+        || actor.has_drawable()
         || actor.crate_present()
         || actor.corpse_present()
         || actor.physical_present()
         || game.retained_rubble(id)
         || game.catalog[actor.type_index].kind_of.iter().any(|kind| kind == "LANDMARK_BRIDGE")
-        // The current presentation keeps W3DGhostObject's last-seen snapshot
-        // on this root. Its orphan survives until the location is revealed.
-        || matches!(
-            game.visibility_status(0, id),
-            generals_sim::skirmish::visibility::Status::Fogged
-        )
+        // Orphaned snapshots remain until each player's location is revealed.
+        || (0..viewers).any(|owner| matches!(game.visibility_status(owner, id),
+            generals_sim::skirmish::visibility::Status::Fogged))
 }
 
 fn unit_transform(game: &generals_sim::skirmish::Skirmish, id: usize) -> Transform {
@@ -1796,7 +1842,9 @@ mod transform_tests {
                 .iter(&world)
                 .collect();
             passes.sort_by_key(|(camera, _, _)| camera.order);
-            let mut expected = vec![11, 60, 61, 64, 62, 63, 1, 2, 12, 13];
+            // BaseHeightMap draws placed scorches before transient marks;
+            // HeightMap then draws bridges, tracks and the terrain shroud.
+            let mut expected = vec![11, 65, 60, 61, 64, 62, 63, 1, 2, 12, 13];
             if !levels.is_empty() {
                 expected.push(20);
             }
@@ -1859,6 +1907,7 @@ mod transform_tests {
             materials: vec![original],
         }]];
         let objects = WorldObjects(vec![WorldObject {
+            native_object: None,
             terrain_bridge: true,
             animation: None,
             model_index: 0,
@@ -1900,8 +1949,9 @@ mod transform_tests {
             .filter(|(_, layers)| layers.intersects(&overlay))
             .collect();
         assert_eq!(cameras.len(), 1);
-        // Road, scorch and bridge base precede the bridge overlay; tracks follow it.
-        assert_eq!(cameras[0].0.order, 4);
+        // Road, placed and transient scorches, then bridge base precede the
+        // bridge overlay; tracks follow it.
+        assert_eq!(cameras[0].0.order, 5);
     }
 
     #[test]

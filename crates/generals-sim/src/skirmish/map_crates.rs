@@ -38,7 +38,7 @@ impl Skirmish {
         };
         let unit = &self.catalog[actor.type_index];
         let building = rules.building_pickup && unit.kind_of.iter().any(|flag| flag == "STRUCTURE");
-        crate_actor.salvage.money_active
+        crate_actor.salvage.ordinary_active
             && actor.owner != self.neutral_owner()
             && (!matches!(unit.ai.update, super::UnitAiUpdate::Absent) || building)
             && !unit
@@ -51,9 +51,9 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn money_crate_contact(&mut self, left: usize, right: usize) -> bool {
-        let (item, collector) = if self.entities[left].salvage.money_active {
+        let (item, collector) = if self.entities[left].salvage.ordinary_active {
             (left, right)
-        } else if self.entities[right].salvage.money_active {
+        } else if self.entities[right].salvage.ordinary_active {
             (right, left)
         } else {
             return false;
@@ -88,7 +88,7 @@ impl Skirmish {
             amount: money,
         });
         self.destroy_maintenance_object(item);
-        self.entities[item].salvage.money_active = false;
+        self.entities[item].salvage.ordinary_active = false;
         self.observe_ground_partition(item);
         true
     }

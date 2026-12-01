@@ -28,7 +28,7 @@ struct Check {
     next: u64,
     played: bool,
 }
-const EVA_NAMES: [&str; 29] = [
+const EVA_NAMES: [&str; 37] = [
     "CashStolen",
     "BuildingSabotaged",
     "VehicleStolen",
@@ -58,7 +58,19 @@ const EVA_NAMES: [&str; 29] = [
     "SuperweaponLaunched_Own_Sneak_Attack",
     "SuperweaponLaunched_Ally_Sneak_Attack",
     "SuperweaponLaunched_Enemy_Sneak_Attack",
+    "BaseUnderAttack",
+    "AllyUnderAttack",
+    "EnemyBlackLotusDetected",
+    "EnemyJarmenKellDetected",
+    "EnemyColonelBurtonDetected",
+    "OwnBlackLotusDetected",
+    "OwnJarmenKellDetected",
+    "OwnColonelBurtonDetected",
 ];
+pub(super) fn supports_eva(name: &str) -> bool {
+    EVA_NAMES.contains(&name)
+}
+
 pub(super) struct State {
     sounds: [String; 5],
     eva: [Option<Eva>; EVA_NAMES.len()],
@@ -157,7 +169,12 @@ impl State {
         }
         self.frame = Some(frame);
         // Native EVA enum order, retaining the existing storage indices.
-        for kind in (14..23).chain(5..14).chain([2, 3, 0, 4, 1]).chain(23..29) {
+        for kind in (14..23)
+            .chain(5..14)
+            .chain(29..37)
+            .chain([2, 3, 0, 4, 1])
+            .chain(23..29)
+        {
             if self.should_play[kind]
                 && let Some(eva) = &self.eva[kind]
                 && !self.checks.iter().any(|check| check.kind == kind)
@@ -237,6 +254,19 @@ fn load_eva(lines: &[ContentLine]) -> Result<Eva, Box<dyn Error>> {
     })
 }
 impl SourceAudio {
+    pub(super) fn stealth_detection_eva(&mut self, name: &str) {
+        if let Some(index) = EVA_NAMES.iter().position(|&event| event == name) {
+            self.sabotage.should_play[index] = true;
+        }
+    }
+    pub(super) const fn structure_attack_warning(&mut self, local: bool, allied_to_viewer: bool) {
+        if local {
+            self.sabotage.should_play[29] = true;
+        } else if allied_to_viewer {
+            self.sabotage.should_play[30] = true;
+        }
+    }
+
     pub(crate) fn ready_superweapon(&mut self, relation: usize, power_type: &str) {
         if let Some(kind) = superweapon_kind(power_type) {
             self.sabotage.should_play[5 + relation * 3 + kind] = true;
@@ -443,6 +473,23 @@ fn superweapon_kind(power_type: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn radar_structure_eva_distinguishes_local_owner_and_observed_relationship() {
+        use generals_sim::skirmish::visibility::AttackKind;
+        let mut audio = super::super::speech_tests::audio();
+        for (owner, allied, expected) in [
+            (0, false, [true, false]),
+            (1, false, [false, false]),
+            (1, true, [false, true]),
+        ] {
+            audio.sabotage.should_play = [false; super::EVA_NAMES.len()];
+            audio.radar_attack_warning(&AttackKind::Structure, owner, allied);
+            assert_eq!(&audio.sabotage.should_play[29..31], &expected);
+        }
+        audio.sabotage.should_play = [false; super::EVA_NAMES.len()];
+        audio.radar_attack_warning(&AttackKind::Unit, 0, true);
+        assert!(!audio.sabotage.should_play.iter().any(|value| *value));
+    }
     use super::*;
     use crate::skirmish_verification::{construct, friendly_entity, produce_type};
     use generals_sim::skirmish::Kind;

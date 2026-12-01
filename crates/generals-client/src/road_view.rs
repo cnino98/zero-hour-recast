@@ -139,6 +139,8 @@ pub fn load(
             material,
             texture: Some((road.texture.to_ascii_lowercase(), 0x8000)),
             texture_extent: None,
+            detail_texture: None,
+            texture_mappers: [None, None],
             house_color: false,
             pickable: false,
             binding: None,

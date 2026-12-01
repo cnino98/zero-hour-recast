@@ -49,9 +49,25 @@ impl Sight {
 }
 
 pub struct VisibilityRules {
+    pub enable_player_observer: bool,
     pub cell_size: f32,
     pub unlook_persist_frames: u64,
     pub use_shroud: bool,
+}
+
+pub enum AttackKind {
+    Unit,
+    Harvester,
+    Structure,
+    Other,
+}
+
+pub struct AttackWarning {
+    pub frame: u64,
+    pub serial: u64,
+    pub owner: usize,
+    pub position: [f32; 3],
+    pub kind: AttackKind,
 }
 
 struct Look {
@@ -82,6 +98,8 @@ pub(super) struct Visibility {
     dimensions: [u16; 2],
     cells: Vec<Vec<i32>>,
     permanent: Vec<bool>,
+    cell_changes: Vec<Vec<u64>>,
+    change_sequence: u64,
     records: Vec<Option<Record>>,
     pending: VecDeque<Pending>,
 }
@@ -90,6 +108,7 @@ impl Visibility {
     pub(super) fn for_map(layout: &super::MapLayout, extent: [f32; 2], players: usize) -> Self {
         Self::new(
             VisibilityRules {
+                enable_player_observer: false,
                 cell_size: layout.partition_cell_size,
                 unlook_persist_frames: 30,
                 use_shroud: true,
@@ -111,6 +130,11 @@ impl Visibility {
                 players
             ],
             permanent: vec![false; players],
+            cell_changes: vec![
+                vec![0; usize::from(dimensions[0]) * usize::from(dimensions[1])];
+                players
+            ],
+            change_sequence: 0,
             records: Vec::new(),
             pending: VecDeque::new(),
         }
@@ -120,6 +144,12 @@ impl Visibility {
         self.records.clear();
         self.pending.clear();
         self.permanent = vec![false; players];
+        self.cell_changes =
+            vec![
+                vec![0; usize::from(self.dimensions[0]) * usize::from(self.dimensions[1])];
+                players
+            ];
+        self.change_sequence = 0;
         self.cells.resize_with(players, || {
             vec![1; usize::from(self.dimensions[0]) * usize::from(self.dimensions[1])]
         });
@@ -151,6 +181,7 @@ impl Visibility {
         for &owner in &look.owners {
             for &index in &indices {
                 let count = &mut self.cells[owner][index];
+                let old_status = cell_status_code(*count);
                 if add {
                     *count = (*count - 1).min(-1);
                 } else if *count == -1 {
@@ -158,6 +189,10 @@ impl Visibility {
                 } else {
                     assert!(*count < 0, "unbalanced native shroud looker");
                     *count += 1;
+                }
+                if cell_status_code(*count) != old_status {
+                    self.change_sequence += 1;
+                    self.cell_changes[owner][index] = self.change_sequence;
                 }
             }
         }
@@ -215,6 +250,45 @@ impl Visibility {
 }
 
 impl Skirmish {
+    pub(in crate::skirmish) fn radar_attack_warning(
+        &mut self,
+        target: usize,
+        source_player_mask: u16,
+        damage_type: super::DamageType,
+    ) {
+        let actor = &self.entities[target];
+        let unit = &self.catalog[actor.type_index];
+        if matches!(
+            damage_type,
+            super::DamageType::Penalty | super::DamageType::Healing
+        ) || source_player_mask & (1_u16 << actor.owner) != 0
+            || matches!(unit.sight.radar_priority, RadarPriority::None)
+            || unit.kind_of.iter().any(|kind| kind == "NO_ATTACK_WARNING")
+        {
+            return;
+        }
+        let has = |kind| unit.kind_of.iter().any(|flag| flag == kind);
+        let kind = if has("INFANTRY") || has("VEHICLE") {
+            if has("HARVESTER") {
+                AttackKind::Harvester
+            } else {
+                AttackKind::Unit
+            }
+        } else if has("STRUCTURE") && has("MP_COUNT_FOR_VICTORY") {
+            AttackKind::Structure
+        } else {
+            AttackKind::Other
+        };
+        self.presentation.radar_attack_events.push(AttackWarning {
+            frame: self.tick,
+            serial: self.radar_event_serial,
+            owner: actor.owner,
+            position: self.object_position(target),
+            kind,
+        });
+        self.radar_event_serial += 1;
+    }
+
     pub(in crate::skirmish) fn particle_uplink_reveal(
         &mut self,
         owner: usize,
@@ -233,10 +307,57 @@ impl Skirmish {
         // VictoryConditions::update calls the permanent reveal only after frame 1.
         if self.tick > 1 && !self.visibility.permanent[owner] {
             self.visibility.permanent[owner] = true;
-            for cell in &mut self.visibility.cells[owner] {
+            for (index, cell) in self.visibility.cells[owner].iter_mut().enumerate() {
+                let old_status = cell_status_code(*cell);
                 *cell = (*cell - 1).min(-1);
+                if cell_status_code(*cell) != old_status {
+                    self.visibility.change_sequence += 1;
+                    self.visibility.cell_changes[owner][index] = self.visibility.change_sequence;
+                }
             }
         }
+    }
+
+    #[must_use]
+    pub const fn player_observer_enabled(&self) -> bool {
+        self.visibility.rules.enable_player_observer
+    }
+
+    /// Latest effective cell transition, for the source radar's inclusive overwrites.
+    #[must_use]
+    pub const fn visibility_revision(&self) -> u64 {
+        self.visibility.change_sequence
+    }
+
+    /// Row-major cells and the ordinal of their last effective shroud change.
+    /// Replaying only each cell's final write preserves opaque shared-edge pixels.
+    ///
+    /// # Panics
+    /// Panics if `owner` does not name a configured player.
+    pub fn visibility_cells(
+        &self,
+        owner: usize,
+    ) -> impl Iterator<Item = ([u16; 2], Status, u64)> + '_ {
+        let width = usize::from(self.visibility.dimensions[0]);
+        self.visibility.cells[owner]
+            .iter()
+            .zip(&self.visibility.cell_changes[owner])
+            .enumerate()
+            .map(move |(index, (&count, &revision))| {
+                let status = match cell_status_code(count) {
+                    0 => Status::Clear,
+                    1 => Status::Fogged,
+                    _ => Status::Shrouded,
+                };
+                (
+                    [
+                        u16::try_from(index % width).expect("partition column"),
+                        u16::try_from(index / width).expect("partition row"),
+                    ],
+                    status,
+                    revision,
+                )
+            })
     }
 
     /// Installs source partition size and delayed-unlook timing.
@@ -337,7 +458,18 @@ impl Skirmish {
 
     pub(super) fn update_visibility(&mut self) {
         self.visibility.expire(self.tick);
-        let neutral = self.neutral_owner();
+        // PartitionData::getShroudedStatus uses the viewing Player's relationship
+        // to the object's team, including separate authored civilian Players.
+        let mut neutral_relationships = [[false; 16]; 16];
+        for (viewer, relations) in neutral_relationships
+            .iter_mut()
+            .enumerate()
+            .take(self.players.len())
+        {
+            for (owner, neutral) in relations.iter_mut().enumerate().take(self.players.len()) {
+                *neutral = !self.allied(viewer, owner) && !self.enemies(viewer, owner);
+            }
+        }
         for (id, actor) in self.entities.iter().enumerate() {
             let Some(record) = self.visibility.records.get_mut(id).and_then(Option::as_mut) else {
                 continue;
@@ -354,7 +486,11 @@ impl Skirmish {
                 self.visibility.rules.cell_size,
                 self.visibility.dimensions,
             );
-            for owner in 0..self.players.len() {
+            for (owner, relations) in neutral_relationships
+                .iter()
+                .enumerate()
+                .take(self.players.len())
+            {
                 let values = cells.iter().map(|[x, y]| {
                     self.visibility.cells[owner][usize::from(*y)
                         * usize::from(self.visibility.dimensions[0])
@@ -367,7 +503,7 @@ impl Skirmish {
                     Status::Shrouded
                 } else if shrouded + fogged == cells.len() {
                     if unit.sight.immobile
-                        && (actor.owner == neutral || record.seen[owner])
+                        && (relations[actor.owner] || record.seen[owner])
                         && !unit.sight.mine
                     {
                         Status::Fogged
@@ -426,6 +562,23 @@ impl Skirmish {
         } else {
             Status::Partial
         }
+    }
+
+    /// Native map Objects share the partition grid without synthetic Entity instances.
+    #[must_use]
+    pub fn map_object_visibility(&self, owner: usize, index: usize) -> Option<(Status, bool)> {
+        let object = self.layout.world_objects.get(index)?;
+        if !object.kind_of.iter().any(|kind| kind == "IMMOBILE") {
+            return None;
+        }
+        let body = Body {
+            geometry: &object.geometry,
+            position: object.position,
+            angle: object.angle,
+        };
+        let status = self.visibility_footprint(owner, &body);
+        let neutral = self.placed_player_relationship(owner, &object.original_team) == 1;
+        Some((status, neutral))
     }
 
     #[must_use]
@@ -499,5 +652,13 @@ impl Skirmish {
                 self.observe_visibility(id);
             }
         }
+    }
+}
+
+const fn cell_status_code(count: i32) -> u8 {
+    match count {
+        1 => 2,
+        0 => 1,
+        _ => 0,
     }
 }

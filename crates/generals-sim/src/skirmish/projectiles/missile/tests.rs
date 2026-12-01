@@ -76,6 +76,19 @@ fn launch(
     (missile, motion)
 }
 
+#[test]
+fn common_missile_locomotor_replaces_ocl_friction_before_physics() {
+    let mut rules = rules();
+    rules.physics.extra_friction = -0.1;
+    rules.physics.apply_friction_when_airborne = true;
+    let (mut missile, mut motion) = launch(&rules, None);
+    motion.extra_friction = 1.0;
+    assert!(!motion.airborne_friction);
+    missile.update_move(&mut motion, None, &rules, 101, 0.0);
+    assert_eq!(motion.extra_friction.to_bits(), (-0.1_f32).to_bits());
+    assert!(motion.airborne_friction);
+}
+
 fn target(position: [f32; 3]) -> Target {
     Target {
         position,
@@ -648,4 +661,123 @@ fn raised_bridge_layer_contact_is_still_above_terrain() {
     assert!(!motion.integrate(&rules.physics, 1, false, |_| 25.0, |_| 0.0));
     assert_eq!(motion.position[2].to_bits(), 25.0_f32.to_bits());
     assert!(!motion.integrate(&rules.physics, 1, false, |_| 25.0, |_| 0.0));
+}
+
+#[test]
+fn defeat_preserves_surviving_missile_beside_pending_delayed_damage() {
+    use crate::skirmish::{
+        DeathType, WeaponBinding, damage::WeaponTarget, point_defense::tests::missile_targeted,
+        tests::game,
+    };
+    let mut game = game();
+    game.catalog[6].weapon.motion = None;
+    game.catalog[6].weapon.speed = 1200.0;
+    let target = game.spawn(6, game.neutral_owner(), [700.0, 505.0], true);
+    let source = game.spawn(6, 1, [300.0, 505.0], true);
+    let position = game.object_position(target);
+    // WeaponStore's pending damage has no Object to destroy with its launcher.
+    // Put it before the surviving missile to exercise shared component identity.
+    game.create_weapon_projectile(
+        source,
+        &WeaponTarget {
+            object: Some(target),
+            position,
+            projectile_position: position,
+            scatter_radius: 0.0,
+        },
+        WeaponBinding {
+            type_index: 6,
+            weapon_index: 0,
+            weapon_slot: 0,
+        },
+        1.0,
+        0,
+    );
+    let pending = game.projectile_serial;
+    assert!(
+        game.projectiles[game.projectile_index(pending).unwrap()]
+            .object
+            .is_none()
+    );
+    let surviving = missile_targeted(
+        &mut game,
+        [430.0, 405.0, 50.0],
+        0,
+        1.0,
+        Some(target),
+        [700.0, 505.0, 0.0],
+    );
+    let surviving_object = game.projectiles[game.projectile_index(surviving).unwrap()]
+        .object
+        .unwrap();
+    let before = game.object_position(surviving_object);
+    game.kill_object(2, DeathType::Normal);
+    game.update_victory();
+    assert_eq!(game.outcome, Some(0));
+    assert!(!game.entities[source].alive());
+    assert_eq!(
+        game.projectiles[game.projectile_component(surviving_object).unwrap()].id,
+        surviving
+    );
+    game.step();
+    game.step();
+    assert!(game.projectile_index(pending).is_some());
+    assert!(game.entities[surviving_object].exists());
+    let projectile = &game.projectiles[game.projectile_component(surviving_object).unwrap()];
+    assert_eq!(projectile.id, surviving);
+    assert_eq!(projectile.target, Some(target));
+    assert_ne!(
+        game.object_position(surviving_object).map(f32::to_bits),
+        before.map(f32::to_bits)
+    );
+    assert_eq!(game.outcome, Some(0));
+}
+
+#[test]
+fn defeated_launcher_delayed_damage_reaches_its_native_deadline() {
+    use crate::skirmish::{DeathType, WeaponBinding, damage::WeaponTarget, tests::game};
+    let mut game = game();
+    game.catalog[6].weapon.motion = None;
+    game.catalog[6].weapon.speed = 1200.0;
+    game.catalog[6].weapon.damage = 7.0;
+    let source = game.spawn(6, 1, [300.0, 300.0], true);
+    let target = game.spawn(6, 0, [700.0, 300.0], true);
+    let position = game.object_position(target);
+    let health = game.entities[target].health;
+    game.create_weapon_projectile(
+        source,
+        &WeaponTarget {
+            object: Some(target),
+            position,
+            projectile_position: position,
+            scatter_radius: 0.0,
+        },
+        WeaponBinding {
+            type_index: 6,
+            weapon_index: 0,
+            weapon_slot: 0,
+        },
+        1.0,
+        0,
+    );
+    let serial = game.projectile_serial;
+    let deadline = game.projectiles[game.projectile_index(serial).unwrap()]
+        .direct
+        .as_ref()
+        .unwrap()
+        .deadline;
+    assert!(deadline > game.update_frame());
+    game.kill_object(2, DeathType::Normal);
+    game.update_victory();
+    assert!(!game.entities[source].alive());
+    assert!(game.projectile_index(serial).is_some());
+    while game.update_frame() < deadline {
+        assert_eq!(game.entities[target].health.to_bits(), health.to_bits());
+        game.step();
+    }
+    assert!(game.entities[target].health < health);
+    assert!(game.projectile_index(serial).is_none());
+    let damaged = game.entities[target].health;
+    game.step();
+    assert_eq!(game.entities[target].health.to_bits(), damaged.to_bits());
 }

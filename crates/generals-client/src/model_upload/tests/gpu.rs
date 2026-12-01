@@ -12,6 +12,7 @@ use bevy::{
 };
 use std::time::Duration;
 
+mod detail;
 mod indexed;
 
 #[test]

@@ -537,21 +537,13 @@ impl Skirmish {
                 .last_attacker
                 .filter(|&target| self.enemy(id, target));
         }
-        let candidates = self
-            .entities
-            .iter()
-            .enumerate()
-            .filter(|(target, _)| {
-                self.enemy(id, *target)
-                    && self.container_attack_in_range(id, *target)
-                    && (computer || self.visible_to(actor.owner, *target))
-                    && (unit.ai.auto_acquire_buildings()
-                        || self.building_target_allowed(id, *target))
-                    && self.range_distance(id, *target) <= range
-                    && (force || computer || self.any_weapon_in_range(id, *target))
-            })
-            .map(|(target, _)| target);
-        self.prioritized_target(id, candidates)
+        self.prioritized_target(id, range, |target| {
+            self.enemy(id, target)
+                && self.container_attack_in_range(id, target)
+                && (computer || self.visible_to(actor.owner, target))
+                && (unit.ai.auto_acquire_buildings() || self.building_target_allowed(id, target))
+                && (force || computer || self.any_weapon_in_range(id, target))
+        })
     }
 
     pub(super) fn acquire_target(&mut self, id: usize) {

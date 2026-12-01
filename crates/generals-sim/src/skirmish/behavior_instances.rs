@@ -7,6 +7,7 @@ use super::{
 };
 
 pub(super) struct State {
+    pub(super) float_updates: Vec<bool>,
     pub(super) bridges: Vec<super::bridge_behavior::State>,
     pub(super) bone_fx: Vec<super::bone_fx::State>,
     pub(super) assisted_targeting: Vec<[Option<usize>; 2]>,
@@ -51,6 +52,7 @@ pub(super) struct State {
 impl State {
     pub(super) const fn new() -> Self {
         Self {
+            float_updates: Vec::new(),
             bridges: Vec::new(),
             bone_fx: Vec::new(),
             assisted_targeting: Vec::new(),

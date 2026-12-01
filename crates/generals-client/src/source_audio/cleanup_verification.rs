@@ -106,6 +106,7 @@ pub mod tests {
             hacker: std::array::from_fn(|_| String::new()),
             lotus: Vec::new(),
             stealth: std::array::from_fn(|_| String::new()),
+            detection_eva: std::array::from_fn(|_| String::new()),
             detectors: Vec::new(),
             capture: std::array::from_fn(|_| String::new()),
             contain: std::array::from_fn(|_| String::new()),

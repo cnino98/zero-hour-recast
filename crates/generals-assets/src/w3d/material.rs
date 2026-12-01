@@ -11,9 +11,10 @@ pub struct VertexMaterial {
     pub shininess: f32,
     pub opacity: f32,
     pub linear_mapper: Option<LinearMapper>,
+    pub detail_mapper: Option<LinearMapper>,
 }
 
-/// Stage-zero `LinearOffsetTextureMapperClass` constructor arguments.
+/// Authored `LinearOffsetTextureMapperClass` constructor arguments.
 // Render instances retain their own mapper parameters.
 #[derive(Clone, Copy)]
 pub struct LinearMapper {
@@ -189,13 +190,14 @@ fn parse_vertex_materials(bytes: &[u8]) -> Result<Vec<VertexMaterial>, Error> {
         if chunk.id != 0x2b {
             return Err(Error::Unsupported("vertex material child"));
         }
-        let (mut name, mut info, mut mapper) = (None, None, None);
+        let (mut name, mut info, mut mapper, mut detail_mapper) = (None, None, None, None);
         for field in Chunks::new(chunk.body) {
             let field = field?;
             match field.id {
                 0x2c => set_once(&mut name, field.body)?,
                 0x2d => set_once(&mut info, field.body)?,
                 0x2e => set_once(&mut mapper, field.body)?,
+                0x2f => set_once(&mut detail_mapper, field.body)?,
                 _ => {}
             }
         }
@@ -213,6 +215,10 @@ fn parse_vertex_materials(bytes: &[u8]) -> Result<Vec<VertexMaterial>, Error> {
             name: read_name(name.unwrap_or(&[]))?,
             attributes: read_u32(info, 0)?,
             linear_mapper: linear_mapper(read_u32(info, 0)?, mapper.unwrap_or_default())?,
+            detail_mapper: linear_mapper(
+                read_u32(info, 0)? << 8,
+                detail_mapper.unwrap_or_default(),
+            )?,
             ambient: color(4),
             diffuse: color(8),
             specular: color(12),

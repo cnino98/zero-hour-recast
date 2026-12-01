@@ -15,6 +15,7 @@ pub struct CaptureEvent {
     pub target: usize,
     pub owner: usize,
     pub frame: u64,
+    pub ordinal: u32,
     pub effect: CaptureEffect,
 }
 
@@ -102,11 +103,18 @@ impl Skirmish {
         target: usize,
         effect: CaptureEffect,
     ) {
+        let ordinal = self
+            .presentation
+            .capture_events
+            .last()
+            .filter(|event| event.frame == self.tick)
+            .map_or(0, |event| event.ordinal + 1);
         self.presentation.capture_events.push(CaptureEvent {
             object,
             target,
             owner: self.entities[object].owner,
             frame: self.tick,
+            ordinal,
             effect,
         });
     }

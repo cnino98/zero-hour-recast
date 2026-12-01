@@ -52,6 +52,7 @@ fn setup() -> (Skirmish, usize) {
                 container: String::new(),
                 invulnerable_time: 0,
                 force_intensity: 0.0,
+                extra_friction: 0.0,
                 force_magnitude: [0.0; 2],
                 force_pitch: [0.0; 2],
                 spin_rate: -1.0,

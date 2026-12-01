@@ -313,7 +313,11 @@ impl Skirmish {
     pub(super) fn container_contact(&mut self, id: usize, carrier: usize) -> bool {
         if self.container_rules(carrier).is_none()
             || self.entities[id].ai.registration.is_none()
-            || !matches!(self.entities[id].ai.order, Order::Enter(target) if target == carrier)
+            || !(matches!(self.entities[id].ai.order, Order::Enter(target) if target == carrier)
+                || (matches!(
+                    self.entities[id].ai.command.main_state,
+                    super::ai_goals::MainState::GuardTunnel
+                ) && self.entities[id].ai.command.goal_object == Some(carrier)))
         {
             return false;
         }

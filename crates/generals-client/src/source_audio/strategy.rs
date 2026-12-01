@@ -83,6 +83,7 @@ pub fn record(
     mut audio: ResMut<SourceAudio>,
     mut messages: ResMut<Notifications>,
     data: Res<UiData>,
+    mut radar: ResMut<crate::radar::Radar>,
 ) {
     let data = data.into_inner();
     if !battle.started || battle.paused {
@@ -93,6 +94,13 @@ pub fn record(
             continue;
         }
         let actor = &battle.simulation.entities[event.object];
+        radar.battle_plan(
+            battle.simulation.object_position(event.object),
+            event.frame,
+            battle.generation,
+            actor.owner,
+            &battle.simulation.player_colors,
+        );
         let Some(bindings) = audio.units[actor.type_index].strategy.as_ref() else {
             continue;
         };

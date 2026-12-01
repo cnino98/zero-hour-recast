@@ -64,6 +64,7 @@ fn original_killing_fields_bridge_map_override_selects_actual_unattackable_objec
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let placed = layout

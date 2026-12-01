@@ -14,6 +14,11 @@ fn record(layer: u8, x: f32, z: f32, name: &str) -> RegularBridge {
         layer,
         template_name: "Concrete".into(),
         object: NeutralObject {
+            time: None,
+            weather: None,
+            enabled: None,
+            powered: None,
+            unsellable: None,
             initial_health: None,
             attitude: None,
             recruitable: None,
@@ -78,6 +83,11 @@ fn regular_game(height: f32, overlap: bool) -> Skirmish {
         ordinary.geometry.minor = 1.0;
         game.catalog.push(ordinary);
         game.layout.neutral_objects.push(NeutralObject {
+            time: None,
+            weather: None,
+            enabled: None,
+            powered: None,
+            unsellable: None,
             initial_health: None,
             attitude: None,
             recruitable: None,
@@ -245,6 +255,11 @@ fn landmark_prepass_keeps_fixed_neutral_owner_and_does_not_spawn_twice() {
     landmark.geometry.minor = 25.0;
     game.catalog.push(landmark);
     game.layout.neutral_objects.push(NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,

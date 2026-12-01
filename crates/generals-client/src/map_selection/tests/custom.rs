@@ -89,7 +89,7 @@ fn installed_custom_map_scan_refreshes_stale_cache_rejects_malformed_files_and_k
     };
     std::fs::write(
         directory.join("map.str"),
-        format!("{tag}\n\"Incorrect adjacent chooser title\"\nEND\n"),
+        format!("{tag}\n\"Incorrect adjacent chooser title\"\nEND\nMap:RuntimeOnly\n\"Adjacent runtime text\"\nEND\n"),
     )
     .unwrap();
 
@@ -136,6 +136,18 @@ fn installed_custom_map_scan_refreshes_stale_cache_rejects_malformed_files_and_k
     assert_eq!(refreshed[0].capacity, 2);
     assert!(!refreshed[0].supplies.is_empty());
     assert!(ui.textures.contains_key(&refreshed[0].preview));
+    for path in [
+        "user-maps/tournament desert/tournament desert.map",
+        "user-maps\\tournament desert\\tournament desert.map",
+    ] {
+        let mut labels = ui.labels.clone();
+        crate::world_data::map_labels(&assets, path, &mut labels).unwrap();
+        assert_eq!(labels["map:runtimeonly"], "Adjacent runtime text");
+        assert_eq!(
+            labels[&tag.to_ascii_lowercase()],
+            ui.labels[&tag.to_ascii_lowercase()]
+        );
+    }
     assert!(
         rejected
             .iter()

@@ -105,6 +105,7 @@ impl Pending {
             "object/civilianbuilding",
             "object/factionbuilding",
             "object/weaponobjects",
+            "object/natureprop",
         ]
         .into_iter()
         .map(|name| content::scan(assets.read(&format!("data/ini/{name}.ini"))?))
@@ -116,7 +117,9 @@ impl Pending {
                 || unit.combat_bike.is_some()
                 || matches!(
                     unit.name.as_str(),
-                    "GLAVehicleToxinTruck"
+                    "GenericTree"
+                        | "BurningEmber"
+                        | "GLAVehicleToxinTruck"
                         | "GLAVehicleCombatBike"
                         | "GLAVehicleBombTruck"
                         | "ChinaJetMIG"

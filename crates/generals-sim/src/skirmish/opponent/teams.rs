@@ -287,7 +287,7 @@ pub(super) fn run_script(
     rules: &OpponentRules,
     state: &mut State,
     script: usize,
-    team: usize,
+    team: Option<usize>,
 ) {
     let definition = &rules.factions[state.faction].scripts[script];
     let runtime = &state.scripts[script];
@@ -295,7 +295,7 @@ pub(super) fn run_script(
         return;
     }
     state.scripts[script].next = game.tick + u64::from(definition.delay_frames);
-    let Some(result) = scripts::conditions(game, rules, state, script, Some(team)) else {
+    let Some(result) = scripts::conditions(game, rules, state, script, team) else {
         return;
     };
     let actions = if result {
@@ -304,7 +304,7 @@ pub(super) fn run_script(
         &definition.false_actions
     };
     for action in actions {
-        scripts::execute(game, rules, state, action, Some(team));
+        scripts::execute(game, rules, state, action, team);
     }
     if definition.flags & 2 != 0 && (result || !actions.is_empty()) {
         state.scripts[script].active = false;
@@ -333,43 +333,109 @@ fn run_generic_script(
         scripts::execute(game, rules, state, action, Some(team));
     }
 }
-pub(super) fn sequence(game: &mut Skirmish, rules: &OpponentRules, state: &mut State, team: usize) {
-    let Some((script, mut instruction)) = state.teams[team].sequence else {
-        return;
+/// Returns whether the native sequential-script iterator advances this frame.
+pub(super) fn sequence(
+    game: &mut Skirmish,
+    rules: &OpponentRules,
+    state: &mut State,
+    team: usize,
+) -> bool {
+    if state.teams[team].deleted {
+        state.teams[team].sequence = None;
+        state.teams[team].pending_sequences.clear();
+        return false;
+    }
+    let Some((script, instruction)) = state.teams[team].sequence else {
+        return false;
     };
-    // ScriptEngine::processSequentialScripts waits for the native group to become idle.
-    while state.teams[team]
-        .members
-        .iter()
-        .all(|&id| !game.entities[id].alive() || game.entities[id].ai_idle())
-    {
-        let Some(call) = rules.factions[state.faction].scripts[script]
-            .actions
-            .get(instruction)
+    let members = sequence_group(game, state, team);
+    if !sequence_idle(game, &members) {
+        return true;
+    }
+    let Some(call) = rules.factions[state.faction].scripts[script]
+        .actions
+        .get(instruction)
+    else {
+        state.teams[team].sequence = state.teams[team]
+            .pending_sequences
+            .pop_front()
+            .map(|script| (script, 0));
+        return false;
+    };
+    if matches!(
+        call.name.as_str(),
+        "SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL"
+            | "SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_PARTIAL"
+    ) {
+        let Some(ready) = super::commands::button_ready(game, rules, state, call, Some(team))
         else {
-            state.teams[team].sequence = None;
-            break;
+            state.report(&call.name);
+            return true;
         };
-        if matches!(
-            call.name.as_str(),
-            "SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL"
-                | "SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_PARTIAL"
-        ) {
-            let Some(ready) = super::commands::button_ready(game, rules, state, call, Some(team))
-            else {
-                state.report(&call.name);
-                break;
-            };
-            if !ready {
-                break;
-            }
-        } else {
-            scripts::execute(game, rules, state, call, Some(team));
+        if !ready {
+            return true;
         }
-        instruction += 1;
-        state.teams[team].sequence = Some((script, instruction));
+    } else {
+        scripts::execute(game, rules, state, call, Some(team));
+    }
+    state.teams[team].sequence = Some((script, instruction + 1));
+    // Actions may dissolve the old AIGroup. Native rebuilds it before testing
+    // idle/death, and abandons all chained scripts when the group is dead.
+    let members = sequence_group(game, state, team);
+    let idle = sequence_idle(game, &members);
+    if idle
+        && members
+            .iter()
+            .all(|&id| game.entities[id].is_effectively_dead())
+    {
+        state.teams[team].sequence = None;
+        state.teams[team].pending_sequences.clear();
+    }
+    !idle
+}
+
+fn sequence_group(game: &mut Skirmish, state: &State, team: usize) -> Vec<usize> {
+    let members = state.teams[team]
+        .native_instance
+        .map_or_else(Vec::new, |native| {
+            game.team_membership.team_objects(native).to_vec()
+        });
+    game.materialize_native_group(&members)
+}
+
+fn sequence_idle(game: &Skirmish, members: &[usize]) -> bool {
+    members.iter().all(|&id| {
+        let actor = &game.entities[id];
+        actor.ai.registration.is_none() || actor.ai_idle() || actor.is_effectively_dead()
+    })
+}
+
+fn idle_team_group(game: &mut Skirmish, state: &State, team: usize) {
+    let source = crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT;
+    for id in sequence_group(game, state, team) {
+        if game.entities[id].ai.registration.is_some() {
+            game.native_idle_from(id, source);
+        } else {
+            for passenger in game.passengers(id).to_vec() {
+                if game.entities[passenger].ai.registration.is_some() {
+                    game.native_idle_from(passenger, source);
+                }
+            }
+        }
+        game.group_spawn_idle(id, source);
     }
 }
+
+fn append_sequence(game: &mut Skirmish, state: &mut State, team: usize, script: usize) {
+    idle_team_group(game, state, team);
+    if state.teams[team].sequence.is_some() {
+        state.teams[team].pending_sequences.push_back(script);
+    } else {
+        state.teams[team].sequence = Some((script, 0));
+        game.opponent_sequences.push((state.owner, team));
+    }
+}
+
 pub(super) fn action(
     game: &mut Skirmish,
     rules: &OpponentRules,
@@ -377,31 +443,13 @@ pub(super) fn action(
     call: &AiCall,
     team: Option<usize>,
 ) -> Option<()> {
+    if call.name == "TEAM_MERGE_INTO_TEAM" {
+        return merge(game, rules, state, call, team);
+    }
     if super::commands::button_action(game, rules, state, call, team).is_some() {
         return Some(());
     }
-    if !matches!(
-        call.name.as_str(),
-        "TEAM_STOP"
-            | "TEAM_STOP_AND_DISBAND"
-            | "TEAM_INCREASE_PRIORITY"
-            | "TEAM_DECREASE_PRIORITY"
-            | "TEAM_EXECUTE_SEQUENTIAL_SCRIPT"
-            | "TEAM_HUNT"
-            | "SKIRMISH_MOVE_TO_APPROACH_PATH"
-            | "SKIRMISH_FOLLOW_APPROACH_PATH"
-            | "TEAM_EXIT_ALL"
-            | "TEAM_EXIT_ALL_BUILDINGS"
-            | "TEAM_LOAD_TRANSPORTS"
-            | "TEAM_ENTER_NAMED"
-            | "TEAM_MOVE_TOWARDS_NEAREST_OBJECT_TYPE"
-            | "TEAM_GARRISON_NEAREST_BUILDING"
-            | "TEAM_GUARD_AREA"
-            | "TEAM_GUARD_OBJECT"
-            | "TEAM_APPLY_ATTACK_PRIORITY_SET"
-            | "TEAM_AVAILABLE_FOR_RECRUITMENT"
-            | "TEAM_SET_ATTITUDE"
-    ) {
+    if !team_action_name(&call.name) {
         return None;
     }
     let Some(team) = named_team(game, rules, state, &call.parameters.first()?.text, team) else {
@@ -412,10 +460,7 @@ pub(super) fn action(
     }
     match call.name.as_str() {
         "TEAM_STOP" | "TEAM_STOP_AND_DISBAND" => {
-            let members = &state.teams[team].members;
-            for &id in members {
-                let _ = game.stop_actor(id);
-            }
+            idle_team_group(game, state, team);
             if call.name == "TEAM_STOP_AND_DISBAND" {
                 // doTeamStop(TRUE) merges members into the player's default team.
                 // The singleton instance survives.
@@ -437,12 +482,7 @@ pub(super) fn action(
                 .scripts
                 .iter()
                 .position(|script| script.name == *name)?;
-            // doTeamStartSequentialScript idles the group before appending it.
-            // Otherwise a previous guard order prevents its first instruction.
-            for &id in &state.teams[team].members {
-                let _ = game.stop_actor(id);
-            }
-            state.teams[team].sequence = Some((script, 0));
+            append_sequence(game, state, team, script);
         }
         "TEAM_HUNT" => {
             let Some(native) = state.teams[team].native_instance else {
@@ -480,6 +520,34 @@ pub(super) fn action(
     Some(())
 }
 
+fn team_action_name(name: &str) -> bool {
+    matches!(
+        name,
+        "TEAM_STOP"
+            | "TEAM_STOP_AND_DISBAND"
+            | "TEAM_INCREASE_PRIORITY"
+            | "TEAM_DECREASE_PRIORITY"
+            | "TEAM_EXECUTE_SEQUENTIAL_SCRIPT"
+            | "TEAM_HUNT"
+            | "SKIRMISH_MOVE_TO_APPROACH_PATH"
+            | "SKIRMISH_FOLLOW_APPROACH_PATH"
+            | "TEAM_EXIT_ALL"
+            | "TEAM_EXIT_ALL_BUILDINGS"
+            | "TEAM_LOAD_TRANSPORTS"
+            | "TEAM_ENTER_NAMED"
+            | "TEAM_MOVE_TOWARDS_NEAREST_OBJECT_TYPE"
+            | "TEAM_GARRISON_NEAREST_BUILDING"
+            | "TEAM_GUARD_AREA"
+            | "TEAM_ATTACK_AREA"
+            | "TEAM_GUARD_IN_TUNNEL_NETWORK"
+            | "TEAM_CAPTURE_NEAREST_UNOWNED_FACTION_UNIT"
+            | "TEAM_GUARD_OBJECT"
+            | "TEAM_APPLY_ATTACK_PRIORITY_SET"
+            | "TEAM_AVAILABLE_FOR_RECRUITMENT"
+            | "TEAM_SET_ATTITUDE"
+    )
+}
+
 fn configure_team(
     game: &mut Skirmish,
     rules: &OpponentRules,
@@ -488,6 +556,33 @@ fn configure_team(
     team: usize,
 ) -> Option<()> {
     match call.name.as_str() {
+        "TEAM_CAPTURE_NEAREST_UNOWNED_FACTION_UNIT" => {
+            capture_unowned(game, state, team);
+        }
+        "TEAM_GUARD_IN_TUNNEL_NETWORK" => {
+            let Some(native) = state.teams[team].native_instance else {
+                return Some(());
+            };
+            for id in game.team_membership.team_objects(native).to_vec() {
+                game.native_guard_tunnel_from(id, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+            }
+        }
+        "TEAM_ATTACK_AREA" => {
+            let Some(area) = map::area(rules, state, &call.parameters.get(1)?.text) else {
+                return Some(());
+            };
+            let Some(native) = state.teams[team].native_instance else {
+                return Some(());
+            };
+            let members = game.team_membership.team_objects(native).to_vec();
+            for id in game.materialize_native_group(&members) {
+                game.native_attack_area_from(
+                    id,
+                    area.points.clone(),
+                    crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT,
+                );
+            }
+        }
         "TEAM_GUARD_AREA" => {
             let Some(area) = map::area(rules, state, &call.parameters.get(1)?.text) else {
                 return Some(());
@@ -550,23 +645,217 @@ fn configure_team(
     Some(())
 }
 
+fn capture_unowned(game: &mut Skirmish, state: &State, team: usize) {
+    let Some(native) = state.teams[team].native_instance else {
+        return;
+    };
+    let members = game.team_membership.team_objects(native).to_vec();
+    let members = game.materialize_native_group(&members);
+    let Some(center) = game.native_group_center(&members) else {
+        return;
+    };
+    let point = [center[0], center[1]];
+    let mut target = None;
+    let mut nearest = 1_000_000.0_f32 * 1_000_000.0;
+    let mut last_ring = f64::INFINITY;
+    for (ring, id) in game.partition.outward_range_rings(point, 1_000_000.0) {
+        if ring > last_ring {
+            break;
+        }
+        let actor = &game.entities[id];
+        if !actor.exists()
+            || !actor.unmanned()
+            || actor.is_off_map()
+            || game.allied(state.owner, actor.owner)
+        {
+            continue;
+        }
+        let distance = crate::skirmish::movement::distance_squared(point, actor.position);
+        if distance < nearest {
+            nearest = distance;
+            target = Some(id);
+            last_ring = ring;
+        }
+    }
+    if let Some(target) = target {
+        for id in members {
+            game.native_enter_from(id, target, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+        }
+    }
+}
+
 pub(super) fn condition(
     game: &Skirmish,
     rules: &OpponentRules,
     state: &State,
     call: &AiCall,
-    team: Option<usize>,
+    caller: Option<usize>,
 ) -> Option<bool> {
-    let team = named_team(game, rules, state, &call.parameters.first()?.text, team)?;
+    let name = &call.parameters.first()?.text;
+    if call.name == "TEAM_HAS_UNITS" {
+        return Some(team_has_units(game, rules, state, name, caller));
+    }
+    let team = named_team(game, rules, state, name, caller);
     match call.name.as_str() {
-        "TEAM_INSIDE_AREA_PARTIALLY" => {
-            let area = map::area(rules, state, &call.parameters.get(1)?.text)?;
-            Some(state.teams[team].members.iter().any(|&id| {
-                game.entities[id].alive() && map::inside(area, game.entities[id].position)
+        "TEAM_DESTROYED" => Some(team.is_some_and(|team| {
+            !state.teams[team]
+                .members
+                .iter()
+                .any(|&id| scripts::counts_as_object(game, id))
+        })),
+        "TEAM_INSIDE_AREA_PARTIALLY"
+        | "TEAM_OUTSIDE_AREA_ENTIRELY"
+        | "TEAM_ENTERED_AREA_ENTIRELY" => {
+            let Some(area) = map::area(rules, state, &call.parameters.get(1)?.text) else {
+                return Some(call.name == "TEAM_OUTSIDE_AREA_ENTIRELY");
+            };
+            let area = rules
+                .map
+                .areas
+                .iter()
+                .position(|candidate| std::ptr::eq(candidate, area))?;
+            let filter = call.parameters.get(2)?.integer;
+            let considered = |id: usize| {
+                let actor = &game.entities[id];
+                let surfaces = if actor.ai.registration.is_some() {
+                    actor.locomotor_surfaces(&game.catalog[actor.type_index])
+                } else {
+                    1
+                };
+                let mask = (filter & 1) | ((filter & 2) << 2);
+                actor.alive() && !game.attack_kind(id, "INERT") && i32::from(surfaces) & mask != 0
+            };
+            if call.name == "TEAM_ENTERED_AREA_ENTIRELY" {
+                return Some(team.is_some_and(|team| {
+                    let Some(native) = state.teams[team].native_instance else {
+                        return false;
+                    };
+                    if !game.trigger_state.entered_teams.contains(&native) {
+                        return false;
+                    }
+                    let mut entered = false;
+                    let mut outside = false;
+                    for &id in game.team_membership.team_objects(native) {
+                        if !considered(id) {
+                            continue;
+                        }
+                        if game.trigger_state.entered(id, area, game.tick) {
+                            entered = true;
+                        } else if !game.trigger_state.inside(id, area) {
+                            outside = true;
+                        }
+                    }
+                    entered && !outside
+                }));
+            }
+            let inside = team.is_some_and(|team| {
+                state.teams[team]
+                    .members
+                    .iter()
+                    .any(|&id| considered(id) && game.trigger_state.inside(id, area))
+            });
+            Some(inside == (call.name == "TEAM_INSIDE_AREA_PARTIALLY"))
+        }
+        "TEAM_SOME_HAVE_OBJECT_STATUS" if call.parameters.get(1)?.text == "IS_FIRING_WEAPON" => {
+            Some(team.is_some_and(|team| {
+                state.teams[team]
+                    .members
+                    .iter()
+                    .any(|&id| game.entities[id].is_firing_weapon())
             }))
         }
         _ => None,
     }
+}
+
+fn team_has_units(
+    game: &Skirmish,
+    rules: &OpponentRules,
+    state: &State,
+    name: &str,
+    caller: Option<usize>,
+) -> bool {
+    let has_units = |team: &Team| {
+        team.members.iter().any(|&id| {
+            game.entities[id].alive()
+                && !["STRUCTURE", "PROJECTILE", "MINE"]
+                    .iter()
+                    .any(|kind| game.attack_kind(id, kind))
+        })
+    };
+    if name == "<This Team>" {
+        return caller.is_some_and(|team| has_units(&state.teams[team]));
+    }
+    let Some(template) = rules.factions[state.faction]
+        .teams
+        .iter()
+        .position(|team| team.name == name)
+    else {
+        return false;
+    };
+    if let Some(caller) = caller.filter(|&team| state.teams[team].template == Some(template)) {
+        return has_units(&state.teams[caller]);
+    }
+    state
+        .teams
+        .iter()
+        .any(|team| !team.deleted && team.template == Some(template) && has_units(team))
+}
+
+fn merge(
+    game: &mut Skirmish,
+    rules: &OpponentRules,
+    state: &mut State,
+    call: &AiCall,
+    caller: Option<usize>,
+) -> Option<()> {
+    let Some(source) = named_team(game, rules, state, &call.parameters.first()?.text, caller)
+    else {
+        return Some(());
+    };
+    let name = &call.parameters.get(1)?.text;
+    let destination = named_team(game, rules, state, name, caller).or_else(|| {
+        let template = rules.factions[state.faction]
+            .teams
+            .iter()
+            .position(|team| team.name == *name)?;
+        let native = game.team_membership.find_team(state.owner, name)?;
+        if let Some(existing) = state
+            .teams
+            .iter()
+            .position(|team| team.native_instance == Some(native) && !team.deleted)
+        {
+            return Some(existing);
+        }
+        let index = state.teams.len();
+        let mut team = Team::new(
+            Some(template),
+            game.tick,
+            rules.factions[state.faction].scripts.len(),
+        );
+        team.native_instance = Some(native);
+        state.teams.push(team);
+        lifecycle::production_actions(game, rules, state, index, None);
+        Some(index)
+    });
+    let Some(destination) = destination else {
+        return Some(());
+    };
+    if source == destination {
+        return None;
+    }
+    let members = state.teams[source].native_instance.map_or_else(
+        || state.teams[source].members.clone(),
+        |native| game.team_membership.team_objects(native).to_vec(),
+    );
+    for id in members {
+        recruitment::transfer(game, rules, state, id, destination);
+    }
+    // deleteTeam deletes remaining members; an emptied singleton remains available.
+    if let Some(native) = state.teams[destination].native_instance {
+        game.team_membership.activate(native);
+    }
+    Some(())
 }
 
 pub(super) fn named_team(

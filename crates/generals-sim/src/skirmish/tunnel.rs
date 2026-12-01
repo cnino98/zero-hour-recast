@@ -20,7 +20,7 @@ pub(super) struct State {
 pub(super) struct Network {
     nemesis: Option<usize>,
     nemesis_frame: u32,
-    endpoints: Vec<usize>,
+    pub(super) endpoints: Vec<usize>,
     pub(super) passengers: Vec<usize>,
 }
 

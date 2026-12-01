@@ -5,6 +5,39 @@ use crate::skirmish::{
 };
 
 #[test]
+fn no_radius_kills_self_keeps_zero_player_mask_for_the_original_radar_warning() {
+    let mut game = game();
+    game.catalog[6].sight.radar_priority = crate::skirmish::visibility::RadarPriority::Unit;
+    game.catalog[6].weapon.damage_type = DamageType::Unresistable;
+    game.catalog[6].weapon.area = Some(AreaDamage {
+        at_source: false,
+        primary_radius: 0.0,
+        secondary_radius: 0.0,
+        secondary_damage: 0.0,
+        affects: 32,
+    });
+    let source = game.spawn(6, 0, [300.0, 200.0], true);
+    let victim = game.spawn(5, 1, [350.0, 200.0], true);
+    game.deal_bound_weapon_damage(
+        source,
+        crate::skirmish::WeaponBinding {
+            type_index: 6,
+            weapon_index: 0,
+            weapon_slot: game.entities[source].weapon_slot(),
+        },
+        Some(victim),
+        [350.0, 200.0, 0.0],
+        1.0,
+    );
+    assert!(!game.entities[source].alive());
+    assert!(game.entities[victim].alive());
+    let warnings = &game.presentation.radar_attack_events;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].owner, 0);
+    assert_eq!(warnings[0].position[..2], [300.0, 200.0]);
+}
+
+#[test]
 fn projectile_splash_excludes_its_producer_unless_designated_as_primary() {
     let mut game = game();
     let weapon = &mut game.catalog[6].weapon;

@@ -45,6 +45,7 @@ fn fixture_data(faction: Faction, kind: Kind) -> UnitType {
         battle_bus: None,
         combat_bike: None,
         live_physics: None,
+        railroad: None,
         aircraft: None,
         parking: None,
         fire: None,
@@ -149,6 +150,7 @@ fn register_fixture_updates(unit: &mut UnitType) {
 
 fn fixture_behavior(kind: Kind) -> BehaviorData {
     BehaviorData {
+        float_updates: Vec::new(),
         particle_uplinks: Vec::new(),
         ocl_powers: Vec::new(),
         power_weapons: Vec::new(),
@@ -197,6 +199,7 @@ fn fixture_behavior(kind: Kind) -> BehaviorData {
         radar_grants: Vec::new(),
         money_crate: None,
         veterancy_crates: Vec::new(),
+        unit_crates: Vec::new(),
         pilot_find_vehicle: Vec::new(),
         stealth: None,
         detectors: Vec::new(),
@@ -456,6 +459,8 @@ pub(super) fn game() -> Skirmish {
             ..AiRules::default()
         },
         MapLayout {
+            ambient: Vec::new(),
+            model_environment: crate::skirmish::ModelEnvironment::default(),
             height_map: None,
             map_sides: Vec::new(),
             map_teams: Vec::new(),
@@ -559,6 +564,11 @@ pub(in crate::skirmish) fn fixture_warehouse(
     game.catalog.push(unit);
     let neutral = game.layout.neutral_objects.len();
     game.layout.neutral_objects.push(NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,
@@ -1243,6 +1253,7 @@ fn source_dozer_and_rotated_power_plant_geometry_reaches_a_build_dock() {
     let scout = game.type_for(0, Kind::Infantry).unwrap();
     game.spawn(scout, 0, [845.0, 605.0], true);
     game.configure_visibility(visibility::VisibilityRules {
+        enable_player_observer: false,
         cell_size: 40.0,
         unlook_persist_frames: 30,
         use_shroud: true,
@@ -3302,12 +3313,24 @@ pub(super) fn original_multiplayer_colors() -> Vec<u32> {
 }
 
 #[test]
-fn inactive_body_zero_health_admission_does_not_admit_active_zero_health() {
+fn zero_health_admission_preserves_empty_body_defaults_but_rejects_missing_initial_health() {
     let mut game = game();
     game.catalog[0].body_kind = BodyKind::Inactive;
     game.catalog[0].max_health = 0.0;
     game.catalog[0].initial_health = 0.0;
     assert!(validate_catalog(&game.catalog, &game.rules).is_ok());
     game.catalog[0].body_kind = BodyKind::Active;
+    // ActiveBodyModuleData defaults both values to zero, as authored by the
+    // original statues. Construction does not itself mark ActiveBody dead.
+    assert!(validate_catalog(&game.catalog, &game.rules).is_ok());
+    let empty_active = game.spawn(0, 0, [300.0; 2], true);
+    assert_eq!(
+        game.entities[empty_active].health.to_bits(),
+        0.0_f32.to_bits()
+    );
+    assert!(!game.entities[empty_active].is_effectively_dead());
+    game.catalog[0].max_health = 100.0;
     assert!(validate_catalog(&game.catalog, &game.rules).is_err());
+    game.catalog[0].initial_health = 100.0;
+    assert!(validate_catalog(&game.catalog, &game.rules).is_ok());
 }

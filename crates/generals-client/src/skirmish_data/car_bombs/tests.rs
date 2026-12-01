@@ -65,6 +65,7 @@ fn installed_whiteout_truck_accepts_paid_terrorist_and_original_suicide_weapon()
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let mut game = data

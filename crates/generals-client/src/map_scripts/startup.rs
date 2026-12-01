@@ -101,6 +101,7 @@ fn teams(metadata: &MapScripts) -> Result<Vec<TeamDefinition>, BoxError> {
         if name.is_empty() || !names.insert(name) {
             return Err("Empty or duplicate authored team name".into());
         }
+        validate_team_scripts(source, name)?;
         let owner = text(source, "teamOwner", "")?;
         let side = metadata.sides.iter().find(|side| matches!(side.properties.get("playerName"), Some(MapValue::Ascii(name)) if name == owner))
             .ok_or("Authored team references an absent side")?;
@@ -167,6 +168,29 @@ fn teams(metadata: &MapScripts) -> Result<Vec<TeamDefinition>, BoxError> {
         });
     }
     Ok(teams)
+}
+
+fn validate_team_scripts(source: &Properties, name: &str) -> Result<(), BoxError> {
+    // TeamTemplateInfo::initFromDict consumes these independently of production.
+    // Placed map teams currently have no callback/script execution attachment.
+    for key in [
+        "teamOnCreateScript",
+        "teamOnIdleScript",
+        "teamEnemySightedScript",
+        "teamAllClearScript",
+        "teamOnDestroyedScript",
+        "teamOnUnitDestroyedScript",
+        "teamProductionCondition",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain((0..16).map(|index| format!("teamGenericScriptHook{index}")))
+    {
+        if !text(source, &key, "")?.is_empty() {
+            return Err(format!("{name}: authored {key} requires its team script consumer").into());
+        }
+    }
+    Ok(())
 }
 
 fn build_lists(metadata: &MapScripts, catalog: &[UnitType]) -> Result<Vec<BuildList>, BoxError> {
@@ -247,4 +271,28 @@ fn build_lists(metadata: &MapScripts, catalog: &[UnitType]) -> Result<Vec<BuildL
         });
     }
     Ok(lists)
+}
+
+#[cfg(test)]
+mod team_script_tests {
+    use super::*;
+
+    #[test]
+    fn authored_callbacks_require_a_consumer_even_without_production_actions() {
+        for key in [
+            "teamOnCreateScript",
+            "teamEnemySightedScript",
+            "teamAllClearScript",
+            "teamOnUnitDestroyedScript",
+            "teamGenericScriptHook15",
+            "teamProductionCondition",
+        ] {
+            let mut properties = Properties::new();
+            properties.insert(key.into(), MapValue::Ascii("Trigger".into()));
+            let error = validate_team_scripts(&properties, "MapTeam").unwrap_err();
+            assert!(error.to_string().contains(key));
+            properties.insert(key.into(), MapValue::Ascii(String::new()));
+            assert!(validate_team_scripts(&properties, "MapTeam").is_ok());
+        }
+    }
 }

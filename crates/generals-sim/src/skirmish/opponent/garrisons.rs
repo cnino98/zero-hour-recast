@@ -22,18 +22,67 @@ pub(super) fn action(
         }
         "TEAM_GARRISON_NEAREST_BUILDING" => assign(game, state, team)?,
         "TEAM_EXIT_ALL" => {
-            for &id in &state.teams[team].members {
-                let _ = game.group_evacuate(id);
+            let members = native_members(game, state, team);
+            for id in game.materialize_native_group(&members) {
+                evacuate(game, id)?;
             }
         }
         "TEAM_EXIT_ALL_BUILDINGS" => {
-            for &id in &state.teams[team].members {
-                let _ = game.exit_container(id);
+            for id in native_members(game, state, team) {
+                if game.entities[id].ai.registration.is_some() {
+                    game.choose_locomotor_set(id, crate::skirmish::locomotor::set::NORMAL);
+                    if let Some(host) = game.entities[id].contained_by() {
+                        game.native_exit_from(
+                            id,
+                            host,
+                            crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT,
+                        );
+                    }
+                }
             }
         }
         _ => return None,
     }
     Some(())
+}
+
+fn evacuate(game: &mut Skirmish, id: usize) -> Option<()> {
+    let actor = &game.entities[id];
+    if actor.ai.registration.is_some() {
+        if game.attack_kind(id, "AIRCRAFT") && actor.is_airborne_target() {
+            // The represented move-and-evacuate virtual endpoint is ChinookAIUpdate.
+            actor.chinook.as_ref()?;
+            let mut goal = game.object_position(id);
+            let ground = game.ground_height(actor.position);
+            let layer = game
+                .movement_terrain
+                .get_highest_layer_for_destination(goal, ground, false);
+            goal[2] = game.movement_layer_height(layer, actor.position);
+            game.native_move_evacuate_from(
+                id,
+                goal,
+                false,
+                crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT,
+            );
+        } else {
+            game.native_evacuate_from(id, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+        }
+    } else if game.attack_kind(id, "STRUCTURE") {
+        for rider in game.passengers(id).to_vec() {
+            if game.entities[rider].ai.registration.is_some() {
+                game.native_exit_from(rider, id, crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT);
+            }
+        }
+    }
+    Some(())
+}
+
+fn native_members(game: &Skirmish, state: &State, team: usize) -> Vec<usize> {
+    state.teams[team]
+        .native_instance
+        .map_or_else(Vec::new, |native| {
+            game.team_membership.team_objects(native).to_vec()
+        })
 }
 
 fn approach(
@@ -47,7 +96,7 @@ fn approach(
     let Some(area) = map::area(rules, state, region) else {
         return Some(());
     };
-    let members = &state.teams[team].members;
+    let members = native_members(game, state, team);
     let Some(&leader) = members.first() else {
         return Some(());
     };
@@ -57,18 +106,29 @@ fn approach(
         return approach_list(game, rules, state, team, name, region);
     }
     let point = game.entities[leader].position;
-    let target = nearest_type(game, point, name, area);
+    let map_object = members
+        .iter()
+        .copied()
+        .find(|&id| game.entities[id].ai.registration.is_some())
+        .or_else(|| members.last().copied())?;
+    let target = nearest_type(
+        game,
+        point,
+        name,
+        area,
+        game.entities[map_object].is_off_map(),
+    );
     if let Some(target) = target {
-        // These represented templates are immobile garrisons. AIMoveToState's
-        // per-frame goal-object position is therefore the same fixed position.
-        if !game.catalog[game.entities[target].type_index]
-            .kind
-            .is_building()
-        {
-            return None;
-        }
-        for &id in &state.teams[team].members {
-            let _ = game.move_to(id, game.entities[target].position);
+        for id in members {
+            if game.entities[id].ai.registration.is_none() {
+                return Some(());
+            }
+            game.choose_locomotor_set(id, crate::skirmish::locomotor::set::NORMAL);
+            game.native_move_to_object_from(
+                id,
+                target,
+                crate::skirmish::ai_goals::COMMAND_FROM_SCRIPT,
+            );
         }
     }
     Some(())
@@ -84,11 +144,25 @@ fn approach_list(
 ) -> Option<()> {
     let names = state.object_lists.get(name)?;
     let area = map::area(rules, state, region)?;
-    let leader = *state.teams[team].members.first()?;
+    let members = native_members(game, state, team);
+    let leader = *members.first()?;
+    let map_object = members
+        .iter()
+        .copied()
+        .find(|&id| game.entities[id].ai.registration.is_some())
+        .or_else(|| members.last().copied())?;
     let point = game.entities[leader].position;
     let best = names
         .iter()
-        .filter_map(|name| nearest_type(game, point, name, area))
+        .filter_map(|name| {
+            nearest_type(
+                game,
+                point,
+                name,
+                area,
+                game.entities[map_object].is_off_map(),
+            )
+        })
         .min_by(|&left, &right| {
             distance_squared(point, game.entities[left].position)
                 .total_cmp(&distance_squared(point, game.entities[right].position))
@@ -105,6 +179,7 @@ fn nearest_type(
     point: [f32; 2],
     name: &str,
     area: &super::AiArea,
+    off_map: bool,
 ) -> Option<usize> {
     let template = game.catalog.iter().find(|unit| unit.name == name)?;
     let mut best = None;
@@ -112,6 +187,7 @@ fn nearest_type(
     for id in game.partition.outward_objects(point) {
         let actor = &game.entities[id];
         if actor.masked()
+            || actor.is_off_map() != off_map
             || !template.equivalent_to(&game.catalog[actor.type_index])
             || !map::inside(area, actor.position)
         {
@@ -127,7 +203,7 @@ fn nearest_type(
 }
 
 fn assign(game: &mut Skirmish, state: &State, team: usize) -> Option<()> {
-    let members = &state.teams[team].members;
+    let members = native_members(game, state, team);
     let Some(&leader) = members.first() else {
         return Some(());
     };
@@ -141,6 +217,9 @@ fn assign(game: &mut Skirmish, state: &State, team: usize) -> Option<()> {
         .outward_objects([point[0], point[1]])
         .into_iter()
         .filter(|&host| {
+            if game.entities[host].is_off_map() != game.entities[leader].is_off_map() {
+                return false;
+            }
             if hacker {
                 let actor = &game.entities[host];
                 // The native Hacker branch replaces GarrisonableByPlayer with
@@ -171,7 +250,7 @@ fn assign(game: &mut Skirmish, state: &State, team: usize) -> Option<()> {
     // SimpleObjectIterator prepends each result, then performs a stable merge sort.
     targets.reverse();
     targets.sort_by(|left, right| left.1.total_cmp(&right.1));
-    let mut members = state.teams[team].members.iter().copied();
+    let mut members = members.into_iter();
     for (host, _) in targets {
         let Some(contain) = &game.catalog[game.entities[host].type_index].contain else {
             continue;
@@ -183,8 +262,7 @@ fn assign(game: &mut Skirmish, state: &State, team: usize) -> Option<()> {
         for _ in 0..available {
             let Some(id) = members.find(|&id| {
                 let unit = &game.catalog[game.entities[id].type_index];
-                game.entities[id].alive()
-                    && unit.speed > 0.0
+                game.entities[id].ai.registration.is_some()
                     && unit.kind_of.iter().any(|kind| kind == "INFANTRY")
                     && !unit.kind_of.iter().any(|kind| kind == "NO_GARRISON")
             }) else {
@@ -200,14 +278,20 @@ fn assign(game: &mut Skirmish, state: &State, team: usize) -> Option<()> {
 
 fn garrisonable(game: &Skirmish, owner: usize, host: usize) -> bool {
     let actor = &game.entities[host];
-    actor.alive()
+    let controller = game
+        .team_membership
+        .team_of(host)
+        .map(|team| game.team_membership.team_owner(team));
+    let neutral =
+        controller.is_none_or(|target| !game.allied(owner, target) && !game.enemies(owner, target));
+    !actor.is_effectively_dead()
         && !actor.masked()
         && game.is_garrison(host)
         && game.catalog[actor.type_index]
             .kind_of
             .iter()
             .any(|kind| kind == "STRUCTURE")
-        && (actor.owner == owner || (actor.owner == game.neutral_owner() && !actor.loaded()))
+        && (controller == Some(owner) || (neutral && !actor.loaded()))
 }
 
 #[cfg(test)]

@@ -81,6 +81,71 @@ fn item(game: &mut Skirmish, template: usize, position: [f32; 2]) -> usize {
 }
 
 #[test]
+fn armor_salvage_precedes_weapon_and_rank_without_rng_and_changes_actual_bus_damage() {
+    let (mut game, bus, template) = setup();
+    let kind = game.entities[bus].type_index;
+    game.catalog[kind].kind_of.push("ARMOR_SALVAGER".into());
+    game.catalog[kind].battle_bus = Some(crate::skirmish::battle_bus::Rules {
+        second_health: 650.0,
+        first_armor: [
+            [0.75; super::super::DAMAGE_TYPE_COUNT],
+            [0.5; super::super::DAMAGE_TYPE_COUNT],
+        ],
+        second_armor: [[0.25; super::super::DAMAGE_TYPE_COUNT]; 3],
+    });
+    for (level, coefficient) in [(1, 0.75_f32), (2, 0.5_f32)] {
+        let position = game.entities[bus].position;
+        let crate_id = item(&mut game, template, position);
+        let random = game.random;
+        let weapon = game.entities[bus].weapon_index(0);
+        assert!(game.salvage_contact(bus, crate_id));
+        assert_eq!(game.random, random);
+        assert_eq!(game.entities[bus].armor_salvage_level(), level);
+        assert_eq!(game.entities[bus].salvage_level(), 0);
+        assert_eq!(game.entities[bus].weapon_index(0), weapon);
+        assert_eq!(game.entities[bus].veterancy, 0);
+        assert!(matches!(
+            game.presentation.salvage_events.last().unwrap().reward,
+            Reward::Armor
+        ));
+        assert!(!game.entities[crate_id].crate_present());
+        let flags = game.model_flags(
+            &game.entities[bus],
+            game.catalog[kind].body_damage_thresholds,
+        );
+        assert!(flags.contains(if level == 1 {
+            "ARMORSET_CRATEUPGRADE_ONE"
+        } else {
+            "ARMORSET_CRATEUPGRADE_TWO"
+        }));
+        assert!(!flags.contains("WEAPONSET_CRATEUPGRADE_ONE"));
+        assert_eq!(flags.contains("ARMORSET_CRATEUPGRADE_ONE"), level == 1);
+        let health = game.entities[bus].health;
+        game.apply_weapon_hit(
+            bus,
+            0,
+            10.0,
+            super::super::DamageType::ArmorPiercing,
+            super::super::DeathType::Normal,
+        );
+        let armored_damage = 10.0 * coefficient;
+        assert_eq!(
+            game.entities[bus].health.to_bits(),
+            (health - armored_damage).to_bits()
+        );
+    }
+    let position = game.entities[bus].position;
+    let crate_id = item(&mut game, template, position);
+    game.salvage_contact(bus, crate_id);
+    assert_eq!(game.entities[bus].armor_salvage_level(), 2);
+    assert_eq!(game.entities[bus].salvage_level(), 1);
+    assert!(matches!(
+        game.presentation.salvage_events.last().unwrap().reward,
+        Reward::Weapon
+    ));
+}
+
+#[test]
 fn authored_civilian_salvager_is_distinct_from_neutral() {
     let (mut game, _, template) = setup();
     game.layout
@@ -246,6 +311,14 @@ fn creation_chance_is_before_killer_science_and_ally_death_consumes_nothing() {
     assert!(dropped.crate_present());
     assert!(!dropped.alive());
     assert_eq!(dropped.owner, 2);
+    assert!(matches!(
+        dropped.terrain_decal(),
+        crate::skirmish::TerrainDecal::Crate
+    ));
+    assert_eq!(
+        dropped.terrain_decal_fade().unwrap().map(f32::to_bits),
+        [1.0_f32, 0.03].map(f32::to_bits)
+    );
 }
 #[test]
 fn crate_expiry_destroys_without_on_die_and_reset_removes_events() {

@@ -56,8 +56,40 @@ fn installed_revealed_original_bridge_parts_fit_intact_rubble_and_terminal_captu
         app.world_mut().resource_mut::<Check>().phase = phase;
         app.world_mut().run_system_once(frame).unwrap();
         let points = world_points(&app, &bindings);
-        assert!(points.len() > 100);
         let rig = app.world().resource::<CameraRig>();
+        assert_eq!(rig.settings.max_height.to_bits(), original_max.to_bits());
+        assert_eq!(rig.settings.pitch.to_bits(), original_pitch.to_bits());
+        assert_eq!(rig.settings.yaw.to_bits(), original_yaw.to_bits());
+        let (current_position, current_basis) = app
+            .world()
+            .resource::<Match>()
+            .simulation
+            .object_transform(id);
+        assert_eq!(
+            current_position.map(f32::to_bits),
+            position.map(f32::to_bits)
+        );
+        assert_eq!(
+            current_basis.map(|row| row.map(f32::to_bits)),
+            basis.map(|row| row.map(f32::to_bits))
+        );
+        if matches!(phase, 13 | 255) {
+            verify_site_view(&app, camera);
+            if source_frame.to_bits() == f32::from(clip.frame_count - 1).to_bits() {
+                let terrain = app.world().resource::<Terrain>();
+                assert!(
+                    points.is_empty()
+                        || points
+                            .iter()
+                            .any(|point| point.y < terrain.sample(Vec2::new(point.x, -point.z))),
+                    "original terminal geometry must retire or descend below its terrain site"
+                );
+            } else {
+                assert!(points.len() > 100);
+            }
+            continue;
+        }
+        assert!(points.len() > 100);
         let bounds = projected(
             rig,
             app.world().resource::<Terrain>(),
@@ -83,22 +115,6 @@ fn installed_revealed_original_bridge_parts_fit_intact_rubble_and_terminal_captu
                 .resource::<crate::particles::Particles>()
                 .camera_shake(),
         ));
-        assert_eq!(rig.settings.max_height.to_bits(), original_max.to_bits());
-        assert_eq!(rig.settings.pitch.to_bits(), original_pitch.to_bits());
-        assert_eq!(rig.settings.yaw.to_bits(), original_yaw.to_bits());
-        let (current_position, current_basis) = app
-            .world()
-            .resource::<Match>()
-            .simulation
-            .object_transform(id);
-        assert_eq!(
-            current_position.map(f32::to_bits),
-            position.map(f32::to_bits)
-        );
-        assert_eq!(
-            current_basis.map(|row| row.map(f32::to_bits)),
-            basis.map(|row| row.map(f32::to_bits))
-        );
         println!(
             "Original bridge phase={phase} frame={source_frame} vertices={} bounds={bounds:?} fit_distance={}",
             points.len(),
@@ -118,6 +134,51 @@ fn installed_revealed_original_bridge_parts_fit_intact_rubble_and_terminal_captu
         app.world().resource::<CameraRig>().distance.to_bits(),
         original_max.to_bits(),
         "hydrant view must retain native distance"
+    );
+}
+
+#[ignore = "requires original game installation"]
+#[test]
+fn original_bridge_terminal_collapse_retires_its_raised_superstructure() {
+    let Scene { model, clip, .. } = original_scene();
+    assert_eq!(clip.frame_count, 161);
+    assert_eq!(clip.frame_rate, 30);
+    let initial = model.pose(&clip, 0.0).unwrap();
+    let terminal = model.pose(&clip, f32::from(clip.frame_count - 1)).unwrap();
+    assert_eq!(initial.len(), terminal.len());
+    // Compare the same original mesh/vertex identities. Terminal source parts
+    // either retire via visibility channels or descend along native world Z.
+    assert!(initial.iter().zip(&terminal).any(|(before, after)| {
+        before.visible
+            && (!after.visible
+                || before
+                    .positions
+                    .iter()
+                    .zip(&after.positions)
+                    .any(|(a, b)| b[2] < a[2]))
+    }));
+}
+
+fn verify_site_view(app: &App, camera: Entity) {
+    let rig = app.world().resource::<CameraRig>();
+    assert_eq!(rig.distance.to_bits(), rig.settings.max_height.to_bits());
+    let check = app.world().resource::<Check>();
+    let game = &app.world().resource::<Match>().simulation;
+    let [x, y, z] = setup::floor(game, [check.setup.target[0], check.setup.target[1]]);
+    let bounds = projected(
+        rig,
+        app.world().resource::<Terrain>(),
+        app.world().get::<Camera>(camera).unwrap(),
+        &[Vec3::new(x, z, -y) * 0.1],
+        rig.distance,
+        app.world()
+            .resource::<crate::particles::Particles>()
+            .camera_shake(),
+    );
+    let viewport = Rect::new(12.0, 12.0, 1788.0, 734.5);
+    assert!(
+        viewport.contains(bounds.min) && viewport.contains(bounds.max),
+        "original bridge terrain site={bounds:?}"
     );
 }
 
@@ -172,8 +233,8 @@ fn verify_shaken_fit(app: &mut App, camera: Entity, points: &[Vec3]) {
     );
 }
 
-// Native capture observes death while paused, then the first >90-tick radar
-// refresh. It never requests the ONCE clip's fully buried final frame.
+// Native capture preserves the early visible/retained-radar image, then waits
+// for the source ONCE collapse to reach its buried terminal pose after refresh.
 fn capture_snapshots(app: &mut App, clip: &Clip, speed: f32) -> Vec<(u8, f32)> {
     let mut snapshots = vec![(0, 0.0)];
     app.world_mut().resource_mut::<Check>().phase = 6;
@@ -236,13 +297,38 @@ fn capture_snapshots(app: &mut App, clip: &Clip, speed: f32) -> Vec<(u8, f32)> {
     );
     assert!(source_frame > 0.0 && source_frame < f32::from(clip.frame_count - 1));
     snapshots.push((13, source_frame));
+    let last = f32::from(clip.frame_count - 1);
+    assert_eq!(speed.to_bits(), 0.5_f32.to_bits());
+    // The original half-speed clip needs at most two logic updates per frame.
+    for _ in 0..u32::from(clip.frame_count) * 2 {
+        if source_frame >= last {
+            break;
+        }
+        render_tick(app);
+        let now = app
+            .world()
+            .resource::<crate::model_animation::Clock>()
+            .milliseconds();
+        let elapsed = f32::from(u16::try_from(now - previous_ms).unwrap());
+        let animation_ms = f32::from(clip.frame_rate) * speed * elapsed;
+        let delta = animation_ms * 0.001;
+        source_frame = (source_frame + delta).min(last);
+        previous_ms = now;
+    }
+    assert_eq!(source_frame.to_bits(), last.to_bits());
+    let terminal_tick = app.world().resource::<Match>().simulation.tick;
+    assert!(terminal_tick - death > 91);
+    snapshots.push((13, source_frame));
     // The successful phase13 observer pauses before requesting its asynchronous
-    // screenshot; phase255 must retain exactly that clock and fitted pose.
+    // screenshot; phase255 must retain exactly that terminal clock and pose.
     app.world_mut().resource_mut::<Time<Virtual>>().pause();
     app.world_mut().resource_mut::<Check>().phase = 255;
     for _ in 0..2 {
         render_tick(app);
-        assert_eq!(app.world().resource::<Match>().simulation.tick - death, 91);
+        assert_eq!(
+            app.world().resource::<Match>().simulation.tick,
+            terminal_tick
+        );
         assert_eq!(
             app.world()
                 .resource::<crate::model_animation::Clock>()
@@ -389,6 +475,7 @@ fn install_match(
     app.insert_resource(terrain);
     app.insert_resource(Match {
         observer_player: None,
+        observer_look_at_player: None,
         observer_players: Vec::new(),
         simulation: game,
         selected: Vec::new(),

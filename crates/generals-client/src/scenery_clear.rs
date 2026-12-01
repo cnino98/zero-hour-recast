@@ -79,6 +79,10 @@ pub fn collides(clear: &ConstructionClear, object: &WorldObject) -> bool {
         };
         radius
     };
+    collides_at(clear, object.position, radius)
+}
+
+pub fn collides_at(clear: &ConstructionClear, position: [f32; 3], radius: f32) -> bool {
     let geometry = Geometry {
         shape: Shape::Cylinder,
         is_small: false,
@@ -91,8 +95,7 @@ pub fn collides(clear: &ConstructionClear, object: &WorldObject) -> bool {
     } else {
         clear.geometry.height
     };
-    if clear.position[2] + above < object.position[2]
-        || clear.position[2] > object.position[2] + geometry.height
+    if clear.position[2] + above < position[2] || clear.position[2] > position[2] + geometry.height
     {
         return false;
     }
@@ -104,7 +107,7 @@ pub fn collides(clear: &ConstructionClear, object: &WorldObject) -> bool {
         },
         &Body {
             geometry: &geometry,
-            position: object.position,
+            position,
             angle: 0.0,
         },
     )
@@ -116,6 +119,7 @@ mod tests {
 
     fn tree() -> WorldObject {
         WorldObject {
+            native_object: None,
             terrain_bridge: false,
             animation: None,
             model_index: 0,

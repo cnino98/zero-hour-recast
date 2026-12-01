@@ -11,6 +11,16 @@ impl Skirmish {
         action: &Action,
     ) {
         match action {
+            Action::WaterHeight(name, height) => self.change_map_water(name, *height),
+            Action::WaterTransition(name, height, seconds, damage) => {
+                self.movement_terrain
+                    .schedule_water_height(name, *height, *seconds, *damage);
+            }
+            Action::TrainHeld(name, held) => {
+                if let Some(id) = self.named_map_object(name) {
+                    self.set_railroad_held(id, *held);
+                }
+            }
             Action::ToppleDirection(name, direction) => {
                 state.set_topple_direction(name, Some(*direction));
             }

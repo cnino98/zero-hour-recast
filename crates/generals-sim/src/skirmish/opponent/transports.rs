@@ -169,6 +169,7 @@ mod tests {
         state.teams[0].native_instance = Some(native);
         state.teams[0].members = vec![host, rider];
         rules.map.waypoints.push(AiWaypoint {
+            name: String::new(),
             id: 1,
             position: [700.0, 500.0],
             labels: vec![format!("Center{}", state.enemy_start + 1)],

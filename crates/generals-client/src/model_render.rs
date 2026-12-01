@@ -20,10 +20,12 @@ pub struct Part {
     pub mesh: Mesh,
     pub material: SourceMaterial,
     pub texture: Option<(String, u16)>,
+    pub detail_texture: Option<(String, u16)>,
     pub texture_extent: Option<u32>,
     pub house_color: bool,
     pub pickable: bool,
     pub binding: Option<PartBinding>,
+    pub texture_mappers: [Option<generals_assets::w3d::material::LinearMapper>; 2],
 }
 
 /// `MeshModelClass::read_shader_ids` and authored `W3dMeshHeader3::SortLevel`.
@@ -74,6 +76,7 @@ fn render_order(source: &SourceMesh, materials: &Materials) -> Result<RenderOrde
 }
 
 pub struct PartBinding {
+    pub vertex_material: usize,
     pub linear_mapper: Option<generals_assets::w3d::material::LinearMapper>,
     pub mesh: usize,
     pub pass: usize,
@@ -99,19 +102,7 @@ pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
         }
         let registration = registration(mesh, materials, scene_bounds);
         for (pass_index, pass) in materials.passes.iter().enumerate() {
-            // W3dUtilityClass::Convert_Shader maps DetailColor/AlphaFunc to the native
-            // post-detail combiner. Disabled operations never consume stage 1.
-            if pass.stages.len() > 1
-                && pass.shader_ids.iter().any(|&id| {
-                    let shader = materials.shaders[usize::try_from(id).expect("validated shader")];
-                    shader[9] != 0 || shader[10] != 0
-                })
-            {
-                return Err(
-                    format!("{} uses an unsupported second texture stage", mesh.name).into(),
-                );
-            }
-            let mut groups = BTreeMap::<(u32, u32, u32), Vec<usize>>::new();
+            let mut groups = BTreeMap::<(u32, u32, u32, u32), Vec<usize>>::new();
             for (face, triangle) in mesh.indices.chunks_exact(3).enumerate() {
                 let material = id(&pass.vertex_material_ids, usize::try_from(triangle[0])?);
                 if triangle.iter().any(|&vertex| {
@@ -128,12 +119,16 @@ pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
                     .stages
                     .first()
                     .map_or(u32::MAX, |stage| id(&stage.texture_ids, face));
+                let detail = pass
+                    .stages
+                    .get(1)
+                    .map_or(u32::MAX, |stage| id(&stage.texture_ids, face));
                 groups
-                    .entry((material, shader, texture))
+                    .entry((material, shader, texture, detail))
                     .or_default()
                     .push(face);
             }
-            for ((material, shader, texture), faces) in groups {
+            for ((material, shader, texture, detail), faces) in groups {
                 let mut part = part(
                     (mesh_index, mesh),
                     materials,
@@ -141,7 +136,7 @@ pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
                     &faces,
                     material,
                     shader,
-                    texture,
+                    [texture, detail],
                 )?;
                 let vertex = &materials.vertex_materials[usize::try_from(material)?];
                 let mut vertex_material = vec![vertex.attributes, u32::from(pass.colors.is_some())];
@@ -223,25 +218,13 @@ fn id(ids: &[u32], element: usize) -> u32 {
     ids[if ids.len() == 1 { 0 } else { element }]
 }
 
-fn part(
-    source: (usize, &SourceMesh),
-    materials: &Materials,
+fn part_mesh(
+    source: &SourceMesh,
     pass: &Pass,
     faces: &[usize],
-    material_id: u32,
-    shader_id: u32,
-    texture_id: u32,
-) -> Result<Part, Box<dyn Error>> {
-    let (mesh_index, source) = source;
-    let vertex_material = &materials.vertex_materials[usize::try_from(material_id)?];
-    let shader = materials.shaders[usize::try_from(shader_id)?];
-    let alpha_mode = alpha_mode(shader, &source.name)?;
-    let texture = if shader[8] != 0 && texture_id != u32::MAX {
-        let texture = &materials.textures[usize::try_from(texture_id)?];
-        Some((texture.name.to_ascii_lowercase(), texture.attributes & 0x18))
-    } else {
-        None
-    };
+    detail_active: bool,
+) -> Result<(Mesh, Vec<usize>), Box<dyn Error>> {
+    let mut detail_coordinates = Vec::with_capacity(faces.len() * 3);
     let mut vertices = Vec::with_capacity(faces.len() * 3);
     let mut positions = Vec::with_capacity(faces.len() * 3);
     let mut normals = Vec::with_capacity(faces.len() * 3);
@@ -269,6 +252,17 @@ fn part(
                     .map_or(Ok(vertex), |ids| usize::try_from(ids[face][corner]))?;
                 coordinates.push(stage.coordinates[coordinate]);
             }
+            if let Some(stage) = pass
+                .stages
+                .get(1)
+                .filter(|stage| !stage.coordinates.is_empty())
+            {
+                let coordinate = stage
+                    .face_coordinate_ids
+                    .as_ref()
+                    .map_or(Ok(vertex), |ids| usize::try_from(ids[face][corner]))?;
+                detail_coordinates.push(stage.coordinates[coordinate]);
+            }
             colors.push(pass.colors.as_ref().map_or([1.0; 4], |colors| {
                 colors[vertex].map(|value| f32::from(value) / 255.0)
             }));
@@ -287,11 +281,48 @@ fn part(
         coordinates.resize(faces.len() * 3, [0.0; 2]);
     }
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, coordinates);
+    if detail_active {
+        if detail_coordinates.is_empty() {
+            detail_coordinates.resize(faces.len() * 3, [0.0; 2]);
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, detail_coordinates);
+    }
     if normals.is_empty() {
         mesh.compute_flat_normals();
     } else {
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     }
+    Ok((mesh, vertices))
+}
+
+fn part(
+    source: (usize, &SourceMesh),
+    materials: &Materials,
+    pass: &Pass,
+    faces: &[usize],
+    material_id: u32,
+    shader_id: u32,
+    texture_ids: [u32; 2],
+) -> Result<Part, Box<dyn Error>> {
+    let (mesh_index, source) = source;
+    let vertex_material = &materials.vertex_materials[usize::try_from(material_id)?];
+    let shader = materials.shaders[usize::try_from(shader_id)?];
+    let alpha_mode = alpha_mode(shader, &source.name)?;
+    let texture_id = texture_ids[0];
+    let texture = if shader[8] != 0 && texture_id != u32::MAX {
+        let texture = &materials.textures[usize::try_from(texture_id)?];
+        Some((texture.name.to_ascii_lowercase(), texture.attributes & 0x18))
+    } else {
+        None
+    };
+    let detail_active = shader[8] != 0 && (shader[9] != 0 || shader[10] != 0);
+    let detail_texture = if detail_active && texture_ids[1] != u32::MAX {
+        let texture = &materials.textures[usize::try_from(texture_ids[1])?];
+        Some((texture.name.to_ascii_lowercase(), texture.attributes & 0x18))
+    } else {
+        None
+    };
+    let (mesh, vertices) = part_mesh(source, pass, faces, detail_active)?;
     let mut material = SourceMaterial::new(
         vertex_material.ambient,
         vertex_material.diffuse,
@@ -303,6 +334,10 @@ fn part(
 
     material.parameters.vertex_diffuse = u32::from(pass.colors.is_some());
     material.parameters.primary_gradient = u32::from(shader[5]);
+    if detail_active {
+        material.parameters.detail_color = u32::from(shader[9]);
+        material.parameters.detail_alpha = u32::from(shader[10]);
+    }
     material.depth_write = shader[1] != 0;
     material.depth_compare =
         (shader[0] == 7).then_some(bevy::render::render_resource::CompareFunction::Always);
@@ -314,8 +349,11 @@ fn part(
         mesh,
         material,
         texture,
+        detail_texture,
         texture_extent: None,
+        texture_mappers: [vertex_material.linear_mapper, vertex_material.detail_mapper],
         binding: Some(PartBinding {
+            vertex_material: usize::try_from(material_id)?,
             linear_mapper: vertex_material.linear_mapper,
             mesh: mesh_index,
             pass: 0,
@@ -480,10 +518,10 @@ fn alpha_mode(shader: [u8; 16], name: &str) -> Result<AlphaMode, Box<dyn Error>>
     if !matches!(shader[0], 3 | 7)
         || shader[5] > 1
         || (shader[5] == 0 && shader[8] == 0)
-        || shader[9] != 0
-        || shader[10] != 0
+        || shader[9] > 12
+        || shader[10] > 3
     {
-        return Err(format!("{name} uses an unsupported fixed-function shader").into());
+        return Err(format!("{name} uses an unsupported fixed-function shader {shader:?}").into());
     }
     if shader[1] > 1 || shader[12] > 1 {
         return Err(format!("{name} invalid depth-write/alpha-test flag").into());
@@ -511,9 +549,8 @@ mod tests {
     };
     use generals_assets::w3d::material::{Texture, VertexMaterial};
 
-    #[test]
-    fn original_glow_passes_and_locator_preserve_independent_depth_and_blend_settings() {
-        let mut mesh = SourceMesh {
+    fn glow_fixture() -> (SourceMesh, Materials) {
+        let mesh = SourceMesh {
             name: "ABPWRPLANT_A1.POWER GLOW01".into(),
             bone_name: None,
             attributes: 0,
@@ -535,6 +572,7 @@ mod tests {
         let mut materials = Materials {
             vertex_materials: vec![VertexMaterial {
                 linear_mapper: None,
+                detail_mapper: None,
                 name: "Glowong windows".into(),
                 attributes: 0,
                 ambient: [1.0; 3],
@@ -569,8 +607,32 @@ mod tests {
                 coordinates: Vec::new(),
                 face_coordinate_ids: None,
             });
-        let base = part((0, &mesh), &materials, &materials.passes[0], &[0], 0, 0, 0).unwrap();
-        let glow = part((0, &mesh), &materials, &materials.passes[0], &[0], 0, 1, 0).unwrap();
+        (mesh, materials)
+    }
+
+    #[test]
+    fn original_glow_passes_and_locator_preserve_independent_depth_and_blend_settings() {
+        let (mut mesh, mut materials) = glow_fixture();
+        let base = part(
+            (0, &mesh),
+            &materials,
+            &materials.passes[0],
+            &[0],
+            0,
+            0,
+            [0, u32::MAX],
+        )
+        .unwrap();
+        let glow = part(
+            (0, &mesh),
+            &materials,
+            &materials.passes[0],
+            &[0],
+            0,
+            1,
+            [0, u32::MAX],
+        )
+        .unwrap();
         assert_eq!(base.material.parameters.primary_gradient, 0);
         assert!(base.material.depth_write);
         assert!(matches!(base.material.alpha_mode, AlphaMode::Opaque));
@@ -588,7 +650,16 @@ mod tests {
             panic!("required Bevy UV attribute absent")
         };
         assert_eq!(coordinates, &[[0.0, 0.0]; 3]);
-        let locator = part((0, &mesh), &materials, &materials.passes[0], &[0], 0, 2, 0).unwrap();
+        let locator = part(
+            (0, &mesh),
+            &materials,
+            &materials.passes[0],
+            &[0],
+            0,
+            2,
+            [0, u32::MAX],
+        )
+        .unwrap();
         assert!(matches!(
             locator.material.depth_compare,
             Some(bevy::render::render_resource::CompareFunction::Always)
@@ -629,6 +700,29 @@ mod tests {
         shader[12] = 1;
         assert!(matches!(
             alpha_mode(shader, "PMcemblk2.DAMAGE BITS03"),
+            Ok(AlphaMode::Blend)
+        ));
+    }
+
+    #[test]
+    fn map_detail_stages_keep_independent_framebuffer_blending() {
+        // CBHANGR03.LIGHTG combines two textures before its additive pass;
+        // PMFOUNTAIN3W uses the same detail operation with alpha blending.
+        let mut shader = [0; 16];
+        shader[0] = 3;
+        shader[5] = 1;
+        shader[8] = 1;
+        shader[9] = 4;
+        shader[7] = 1;
+        shader[3] = 1;
+        assert!(matches!(
+            alpha_mode(shader, "hangar light"),
+            Ok(AlphaMode::Add)
+        ));
+        shader[7] = 2;
+        shader[3] = 5;
+        assert!(matches!(
+            alpha_mode(shader, "fountain water"),
             Ok(AlphaMode::Blend)
         ));
     }

@@ -184,6 +184,11 @@ fn original_map_record_order_survives_neutral_object_id_adoption_and_removal() {
         .push(neutral.footprint([375.0, 205.0], 0.0));
     let neutral_index = game.layout.neutral_objects.len();
     game.layout.neutral_objects.push(NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,
@@ -496,4 +501,79 @@ fn explicit_remove_and_add_reclassify_cells_before_deferred_destruction() {
     assert!(game.navigation.is_blocked(center));
     game.process_update_destruction();
     assert!(!game.navigation.is_blocked(center));
+}
+
+#[test]
+fn synchronous_water_refresh_discards_queued_removal_replay_and_retains_path_request() {
+    use crate::terrain::{TerrainMap, WaterPolygon};
+    let mut game = game();
+    let mut terrain = TerrainMap::classify(100, 100, [], []).unwrap();
+    terrain
+        .set_water_classification_heights(vec![0.0; 10_201], vec![0.0; 10_000])
+        .unwrap();
+    terrain.set_water_polygons(vec![
+        WaterPolygon::named(
+            "Flood".into(),
+            vec![[100, 100, 0], [500, 100, 0], [500, 500, 0], [100, 500, 0]],
+        )
+        .unwrap(),
+    ]);
+    game.movement_terrain = terrain;
+    let building = structure(&mut game, [300.0, 300.0]);
+    let mover = game.spawn(6, 0, [550.0, 300.0], true);
+    game.tick = 10;
+    game.request_ground_path(
+        mover,
+        crate::skirmish::path_service::Request {
+            goal: [600.0, 300.0, 0.0],
+            range: 0.0,
+            kind: crate::skirmish::path_service::Kind::Move,
+        },
+    );
+    let goal = game.entities[mover]
+        .ai
+        .path_request
+        .pending
+        .as_ref()
+        .unwrap()
+        .goal
+        .map(f32::to_bits);
+    let old = game.navigation_obstacles.objects[building].take().unwrap();
+    game.navigation_obstacles.removed_objects.insert(building);
+    remove_registration(
+        &mut game.navigation_obstacles.claims,
+        &mut game.movement_terrain,
+        &game.grid,
+        &old,
+    );
+    game.path_service.mark_zones_dirty(game.tick);
+    assert!(game.path_service.zone_recalculate_at.is_some());
+    // Instant SET_WATER_HEIGHT applies lethal source water damage after the
+    // refresh, which would schedule new zones for the destroyed structure.
+    // A final timed change with no damage isolates the synchronous refresh.
+    game.movement_terrain
+        .schedule_water_height("Flood", 10.0, 1.0 / 30.0, 0.0);
+    game.update_dynamic_water();
+    assert_eq!(game.path_service.zone_recalculate_at, None);
+    assert!(game.entities[building].alive());
+    assert_eq!(
+        game.entities[mover]
+            .ai
+            .path_request
+            .pending
+            .as_ref()
+            .unwrap()
+            .goal
+            .map(f32::to_bits),
+        goal
+    );
+    assert!(game.grid.is_blocked(Cell { x: 30, y: 30 }));
+    assert!(game.navigation.is_blocked(Cell { x: 30, y: 30 }));
+    assert!(matches!(
+        game.movement_terrain
+            .cell(Cell { x: 30, y: 30 })
+            .unwrap()
+            .kind,
+        crate::terrain::CellType::Water
+    ));
 }

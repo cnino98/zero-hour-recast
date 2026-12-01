@@ -68,17 +68,24 @@ fn installed_town_house_disabled_detail_stage_preserves_primary_uvs_and_glow_pas
             .iter()
             .any(|part| matches!(part.material.alpha_mode, AlphaMode::Add))
     );
-    // The same original second stage becomes unsupported if either native
-    // combiner is active. A color-only or alpha-only operation must not vanish.
+    // Color-only and alpha-only detail combiners retain their own stage-one
+    // texture and UV array; neither may disappear behind the primary pass.
     for channel in [9, 10] {
         model.meshes[mesh_index].materials.as_mut().unwrap().shaders[0][channel] = 2;
-        let error = parts(&model)
-            .err()
-            .expect("active detail stage must remain gated");
-        assert!(
-            error
-                .to_string()
-                .contains("unsupported second texture stage")
+        let prepared = parts(&model).unwrap();
+        let active = prepared
+            .iter()
+            .find(|part| part.binding.as_ref().unwrap().mesh == mesh_index)
+            .unwrap();
+        assert!(active.detail_texture.is_some());
+        assert!(active.mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some());
+        assert_eq!(
+            if channel == 9 {
+                active.material.parameters.detail_color
+            } else {
+                active.material.parameters.detail_alpha
+            },
+            2
         );
         model.meshes[mesh_index].materials.as_mut().unwrap().shaders[0][channel] = 0;
     }
@@ -149,22 +156,33 @@ fn installed_sneak_tunnel_night_light_keeps_native_screen_pass() {
 
 #[ignore = "requires original game installation"]
 #[test]
-fn installed_hangar_active_add_detail_remains_explicitly_unsupported() {
-    let model = Model::load(&assets(), "cbhangr03").unwrap();
-    let mesh = model
-        .meshes
-        .iter()
-        .find(|mesh| mesh.name == "CBHANGR03.LIGHTG")
-        .unwrap();
-    let materials = mesh.materials.as_ref().unwrap();
-    assert_eq!(materials.passes[0].stages.len(), 2);
-    assert_eq!(materials.shaders[0][9], 4);
-    assert_eq!(materials.shaders[0][10], 0);
-    let error = parts(&model)
-        .err()
-        .expect("original active detail remains gated");
-    assert_eq!(
-        error.to_string(),
-        "CBHANGR03.LIGHTG uses an unsupported second texture stage"
-    );
+fn installed_world_detail_stages_keep_their_original_textures_uvs_and_mappers() {
+    for name in ["cbhangr03", "cbairport2", "pmfountain3", "pmfountain4"] {
+        let model = Model::load(&assets(), name).unwrap();
+        let prepared = parts(&model).unwrap();
+        let mut active = 0;
+        for part in &prepared {
+            let Some((texture, _)) = &part.detail_texture else {
+                continue;
+            };
+            active += 1;
+            let binding = part.binding.as_ref().unwrap();
+            let original = model.meshes[binding.mesh].materials.as_ref().unwrap();
+            let stage = &original.passes[binding.pass].stages[1];
+            assert!(
+                original
+                    .textures
+                    .iter()
+                    .any(|entry| entry.name.eq_ignore_ascii_case(texture))
+            );
+            assert!(!stage.coordinates.is_empty());
+            assert!(part.mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some());
+            crate::source_texture::load_mesh(&assets(), texture).unwrap();
+            if name.starts_with("pmfountain") {
+                assert!(part.texture_mappers[0].is_some());
+                assert!(part.texture_mappers[1].is_some());
+            }
+        }
+        assert!(active > 0, "{name} needs original detail passes");
+    }
 }

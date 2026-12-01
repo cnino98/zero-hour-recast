@@ -60,7 +60,7 @@ fn idle_callback_requires_previous_idle_then_repeats_until_nonidle_or_no_living_
     assert_eq!(state.counters["Ran"].value, 2);
     lifecycle::update_states(&mut game, &rules, &mut state);
     assert_eq!(state.counters["Ran"].value, 3);
-    game.entities[id].health = 0.0;
+    game.entities[id].set_effectively_dead(true);
     for _ in 0..3 {
         lifecycle::update_states(&mut game, &rules, &mut state);
     }
@@ -91,6 +91,7 @@ fn original_hacker_idle_callback_begins_income_then_leaves_pending_state_untouch
             experience: 1,
         }),
     );
+    register_button(&mut game, "Command_ChinaInfantryHackerInternetHack", None);
     lifecycle::update_states(&mut game, &rules, &mut state);
     assert!(matches!(game.entities[id].ai.order, Order::Idle));
     lifecycle::update_states(&mut game, &rules, &mut state);
@@ -108,4 +109,35 @@ fn original_hacker_idle_callback_begins_income_then_leaves_pending_state_untouch
     lifecycle::update_states(&mut game, &rules, &mut state);
     game.step();
     assert!(matches!(game.entities[id].ai.order, Order::Move(_)));
+}
+
+#[test]
+fn idle_callback_uses_ai_interface_and_current_native_membership() {
+    let (mut game, rules, mut state, id) = setup(
+        script(
+            "Idle",
+            vec![call("CONDITION_TRUE", vec![])],
+            vec![call(
+                "INCREMENT_COUNTER",
+                vec![parameter("", 1), parameter("Ran", 0)],
+            )],
+        ),
+        None,
+    );
+    let kind = game.entities[id].type_index;
+    game.catalog[kind].speed = 0.0;
+    lifecycle::update_states(&mut game, &rules, &mut state);
+    lifecycle::update_states(&mut game, &rules, &mut state);
+    assert_eq!(state.counters["Ran"].value, 1);
+    // A same-frame native transfer invalidates the mirrored AI recipe list.
+    let default = game.team_membership.default_team(1);
+    game.team_membership.set_team(id, Some(default));
+    lifecycle::update_states(&mut game, &rules, &mut state);
+    assert_eq!(state.counters["Ran"].value, 1);
+    let native = state.teams[0].native_instance.unwrap();
+    game.team_membership.set_team(id, Some(native));
+    game.entities[id].ai.registration = None;
+    game.catalog[kind].kind = Kind::Defense;
+    lifecycle::update_states(&mut game, &rules, &mut state);
+    assert_eq!(state.counters["Ran"].value, 1);
 }

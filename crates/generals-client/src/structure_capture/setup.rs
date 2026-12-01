@@ -221,6 +221,7 @@ mod tests {
             &terrain,
             &data.types,
             &mut data.models,
+            map.lighting.as_ref().map(|lighting| lighting.time_of_day),
         )
         .unwrap();
         let authored = layout

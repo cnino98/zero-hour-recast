@@ -17,6 +17,8 @@ use std::{
 mod bridge_tests;
 #[cfg(test)]
 mod null_animation_tests;
+#[cfg(test)]
+mod tree_tests;
 
 // Cloning is required by the original DefaultConditionState inheritance.
 #[derive(Clone)]
@@ -75,12 +77,18 @@ pub fn load(
     let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
     let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut draws = Vec::new();
+    let mut trees = BTreeMap::new();
     let mut clips = BTreeMap::new();
     let mut checked_pairs = 0;
     let mut changing_pairs = 0;
-    for stats in types {
+    for (type_index, stats) in types.iter().enumerate() {
         let object = definition(&files, "Object", &stats.name)?;
         let blocks = blocks(&object.lines, 0, "Draw")?;
+        if load_actor_tree(assets, object, &blocks, type_index, &mut trees)? {
+            // SH W3DTreeDraw has no ordinary draw. Its destructor transfers to the buffer.
+            draws.push(Vec::new());
+            continue;
+        }
         if external_draw(&stats.name, &blocks)? {
             if blocks[0][0].tokens[1] == "W3DLaserDraw" && stats.laser_update.is_none() {
                 return Err(
@@ -116,31 +124,7 @@ pub fn load(
                 preload_draw(assets, &mut draw, models, &mut clips).map_err(|error| {
                     format!("{} draw {module} animation state: {error}", stats.name)
                 })?;
-            if lines[0]
-                .tokens
-                .get(1)
-                .is_some_and(|name| name == "W3DSupplyDraw")
-            {
-                let warehouse = stats
-                    .supply
-                    .warehouse
-                    .as_ref()
-                    .ok_or("supply draw without warehouse module")?;
-                let prefix = field(lines, 1, "SupplyBonePrefix")
-                    .map(scalar)
-                    .transpose()?;
-                for model in draw.states.iter().filter_map(|state| state.render_model) {
-                    draw.supply.insert(
-                        model,
-                        std::sync::Arc::new(crate::supply_presentation::SupplyDraw::new(
-                            &models[model],
-                            prefix,
-                            warehouse.starting_boxes,
-                            warehouse.delete_when_empty,
-                        )?),
-                    );
-                }
-            }
+            load_supply_draw(&mut draw, lines, stats, models)?;
             checked_pairs += checked;
             changing_pairs += changing;
             if let Some(bone) = &draw.attach_bone {
@@ -164,9 +148,78 @@ pub fn load(
         clips.len()
     );
     let mut animations = Animations::new(draws, clips, thresholds);
+    animations.tree_draws = trees;
     animations.prepare_logical_bones(&files, models, types)?;
     animations.bind_weapon_templates(types);
     Ok(animations)
+}
+
+fn load_actor_tree(
+    assets: &VirtualAssets,
+    object: &content::Declaration,
+    draws: &[&[ContentLine]],
+    type_index: usize,
+    trees: &mut BTreeMap<usize, (std::sync::Arc<crate::tree_buffer::data::Data>, f32)>,
+) -> Result<bool, Box<dyn Error>> {
+    if !draws.first().is_some_and(|draw| {
+        draw[0]
+            .tokens
+            .get(1)
+            .is_some_and(|family| family == "W3DTreeDraw")
+    }) {
+        return Ok(false);
+    }
+    if draws.len() != 1 {
+        return Err(format!(
+            "{}: additional actor tree draw modules unsupported",
+            object.name
+        )
+        .into());
+    }
+    let model = crate::skirmish_data::normal_draw_model(assets, draws[0])?;
+    let tree = crate::tree_buffer::data::Data::load(assets, draws[0], &model)?;
+    let scale = field(&object.lines, 0, "Scale")
+        .map(scalar)
+        .transpose()?
+        .map(crate::skirmish_data::source_real)
+        .transpose()?
+        .unwrap_or(1.0);
+    trees.insert(type_index, (std::sync::Arc::new(tree), scale));
+    Ok(true)
+}
+
+fn load_supply_draw(
+    draw: &mut Draw,
+    lines: &[ContentLine],
+    stats: &UnitType,
+    models: &[Model],
+) -> Result<(), Box<dyn Error>> {
+    if lines[0]
+        .tokens
+        .get(1)
+        .is_some_and(|name| name == "W3DSupplyDraw")
+    {
+        let warehouse = stats
+            .supply
+            .warehouse
+            .as_ref()
+            .ok_or("supply draw without warehouse module")?;
+        let prefix = field(lines, 1, "SupplyBonePrefix")
+            .map(scalar)
+            .transpose()?;
+        for model in draw.states.iter().filter_map(|state| state.render_model) {
+            draw.supply.insert(
+                model,
+                std::sync::Arc::new(crate::supply_presentation::SupplyDraw::new(
+                    &models[model],
+                    prefix,
+                    warehouse.starting_boxes,
+                    warehouse.delete_when_empty,
+                )?),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn truck_wheels(
@@ -343,25 +396,51 @@ impl Animations {
                 .find(|lines| lines[0].tokens.get(2) == Some(&source.module))
                 .ok_or("world animation module missing")?;
             let mut draw = parse(lines)?;
-            // Selected supply machinery declares one unconditional native loop.
-            // Do not pretend that dynamic neutral object state has been ported.
-            if draw.states.len() != 1
-                || draw.states[0]
-                    .conditions
-                    .iter()
-                    .any(|flags| !flags.is_empty())
-            {
+            if draw.states.iter().any(|state| {
+                state.transition.is_some()
+                    || state
+                        .conditions
+                        .iter()
+                        .flatten()
+                        .any(|flag| !matches!(flag.as_str(), "NIGHT" | "SNOW"))
+            }) {
                 return Err(format!(
                     "{} {} needs unported world model conditions",
                     source.template, source.module
                 )
                 .into());
             }
-            load_state(assets, &mut draw.states[0], models, &mut self.clips)?;
+            let selected = draw.select(&source.conditions);
+            let mut state = draw.states.remove(selected);
+            load_state(assets, &mut state, models, &mut self.clips)?;
+            draw.states = vec![state];
             self.world_draws.insert(object.model_index, draw);
         }
         Ok(())
     }
+}
+
+pub fn condition_state(
+    lines: &[ContentLine],
+    conditions: &BTreeSet<String>,
+) -> Result<Vec<ContentLine>, Box<dyn Error>> {
+    let draw = parse(lines)?;
+    Ok(state_lines(&draw.states[draw.select(conditions)]))
+}
+
+fn state_lines(state: &State) -> Vec<ContentLine> {
+    state
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(index, tokens)| ContentLine {
+            line: u32::try_from(index).expect("bounded state lines"),
+            tokens: tokens.clone(),
+            raw: String::new(),
+            assigned: true,
+            depth: Some(2),
+        })
+        .collect()
 }
 
 fn damage_thresholds(assets: &VirtualAssets) -> Result<[f32; 2], Box<dyn Error>> {
@@ -399,18 +478,7 @@ pub(super) fn load_state(
     if state.name.is_empty() || state.name.eq_ignore_ascii_case("NONE") {
         return Ok((0, 0));
     }
-    let lines = state
-        .fields
-        .iter()
-        .enumerate()
-        .map(|(index, tokens)| ContentLine {
-            line: u32::try_from(index).expect("bounded state lines"),
-            tokens: tokens.clone(),
-            raw: String::new(),
-            assigned: true,
-            depth: Some(2),
-        })
-        .collect::<Vec<_>>();
+    let lines = state_lines(state);
     let path = format!("art/w3d/{}.w3d", state.name.to_ascii_lowercase());
     let model = match state_model(assets, &state.name, &lines) {
         Ok(model) => Some(model),

@@ -86,7 +86,15 @@ fn update(
     if flow.done {
         return;
     }
-    let result = if time.elapsed_secs() > 600.0 {
+    // This battle reaches a natural winner after 21,741 further logic frames.
+    // The measured 600s run advanced 17,738; allow the complete ordinary battle
+    // and result flow within the existing 900s outer limit.
+    let limit = if matches!(flow.target, Target::Scores) {
+        800.0
+    } else {
+        600.0
+    };
+    let result = if time.elapsed_secs() > limit {
         Err(format!(
             "personal defeat rendering timed out at frame {}; notice={:?}, viewed={:?}, outcome={:?}, end timer={:?}",
             scene.battle.simulation.tick, flow.notice_at, flow.viewed_at,

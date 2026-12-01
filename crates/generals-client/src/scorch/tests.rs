@@ -50,3 +50,39 @@ fn resetting_before_new_fx_preserves_first_new_match_scorch() {
     assert_eq!(marks.marks.entries[0].kind, 2);
     assert!(marks.marks.dirty);
 }
+
+#[test]
+fn authored_static_marks_use_typed_raw_properties_and_survive_dynamic_reset() {
+    use generals_assets::map::{MapObject, MapValue};
+    let object = |kind| MapObject {
+        template: "Scorch".into(),
+        position: [100.25, 200.5, 27.0],
+        angle: 1.0,
+        flags: 0,
+        properties: [
+            ("scorchType".into(), kind),
+            ("objectRadius".into(), MapValue::Real(44.0)),
+        ]
+        .into(),
+    };
+    let mut data = Scorches::new(None);
+    data.load_placed(&[
+        object(MapValue::Int(3)),
+        object(MapValue::Int(3)),
+        object(MapValue::Real(3.0)),
+    ])
+    .unwrap();
+    assert_eq!(data.placed.entries.len(), 2);
+    assert_eq!(
+        data.placed.entries[0].position.map(f32::to_bits),
+        [100.25_f32, 200.5, 27.0].map(f32::to_bits)
+    );
+    assert_eq!(data.placed.entries[0].radius.to_bits(), 44.0_f32.to_bits());
+    assert_eq!(data.placed.entries[0].kind, 3);
+    data.add([10.0; 3], 8.0, 1);
+    data.clear();
+    assert!(data.marks.entries.is_empty());
+    assert_eq!(data.placed.entries.len(), 2);
+    data.load_placed(&[]).unwrap();
+    assert!(data.placed.entries.is_empty());
+}

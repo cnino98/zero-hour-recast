@@ -35,6 +35,11 @@ impl DrawVisibility {
             return false;
         }
         let game = &battle.simulation;
+        let actor = &game.entities[id];
+        if game.catalog[actor.type_index].sight.immobile {
+            // snapShot invalidates the clear-frame grace for building ghosts.
+            return true;
+        }
         let observer = battle.observer_player.unwrap_or(0);
         let clear = (self.generation == Some(battle.generation) && self.observer == observer)
             .then(|| {
@@ -336,6 +341,7 @@ mod installed_tests {
                 AnimatedPart {
                     model: 0,
                     binding: Arc::new(PartBinding {
+                        vertex_material: 0,
                         linear_mapper: None,
                         mesh: 0,
                         pass: 0,
@@ -356,6 +362,7 @@ mod installed_tests {
         for distance in (20_u16..=240).step_by(20) {
             game.catalog[kind].sight.clearing_range = f32::from(distance);
             game.configure_visibility(VisibilityRules {
+                enable_player_observer: false,
                 cell_size: 20.0,
                 unlook_persist_frames: 0,
                 use_shroud: true,

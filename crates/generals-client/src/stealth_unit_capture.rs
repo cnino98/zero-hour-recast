@@ -21,6 +21,8 @@ struct Check {
     target: usize,
     scout: bool,
     phase: u8,
+    command_frame: u64,
+    purchase_cash: u32,
     sounds: [bool; 3],
     speech_finished: bool,
     animation: Animation,
@@ -52,6 +54,8 @@ pub fn prepare(app: &mut App, battle: &mut Match, scout: bool) -> Result<(), Box
         target,
         scout,
         phase: 0,
+        command_frame: 0,
+        purchase_cash: 0,
         sounds: [false; 3],
         speech_finished: false,
         animation: Animation {

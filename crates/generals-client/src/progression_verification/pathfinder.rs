@@ -320,6 +320,7 @@ mod tests {
             &terrain,
             &data.types,
             &mut data.models,
+            map.lighting.as_ref().map(|lighting| lighting.time_of_day),
         )
         .unwrap();
         let animations = model_animation::load(&assets, &mut data.models, &data.types).unwrap();

@@ -66,6 +66,7 @@ impl Skirmish {
         id != target
             && actor.alive()
             && car.alive()
+            && car.ai.registration.is_some()
             && !car.masked()
             && (car.owner != self.neutral_owner() || self.civilian_objects.contains(&target))
             && !car.car_bomb()
@@ -96,6 +97,12 @@ impl Skirmish {
     pub(super) fn car_bomb_contact(&mut self, id: usize, target: usize) -> bool {
         if !matches!(self.entities[id].ai.order, Order::Enter(goal) if goal == target)
             || !self.car_bomb_accepts(id, target)
+        {
+            return false;
+        }
+        if self.check_and_detonate_booby_trap(target, Some(id))
+            && (self.entities[target].is_effectively_dead()
+                || self.entities[id].is_effectively_dead())
         {
             return false;
         }

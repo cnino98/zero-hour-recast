@@ -522,7 +522,9 @@ mod tests {
         let maps = load(&assets, &mut ui, crate::playtest::MAP_NAME).unwrap();
         for (name, capacity) in [
             ("tournament desert", 2),
+            ("cairo commandos", 3),
             ("fallen empire", 4),
+            ("mountain guns", 5),
             ("defcon6", 6),
             ("twilight flame", 8),
         ] {
@@ -534,6 +536,7 @@ mod tests {
             assert!(ui.textures.contains_key(&map.preview));
         }
         assert!(!maps.maps.iter().any(|map| map.path.contains("armored fury") || map.path.contains("scorched earth")));
+        assert_eq!(maps.maps.iter().filter(|map| !map.custom()).count(), 62);
         assert!(
             maps.maps
                 .windows(2)

@@ -46,6 +46,8 @@ pub(super) fn load(
             },
             view_range: field(lines, 0, "ViewObjectRange")
                 .map_or(Ok(0.0), |line| finite_number(scalar(line)?))?,
+            radius_cursor_radius: field(lines, 0, "RadiusCursorRadius")
+                .map_or(Ok(0.0), |line| finite_number(scalar(line)?))?,
             view_frames: duration(lines, 0, "ViewObjectDuration")?,
             view_template,
             initiate_sound: string(lines, 0, "InitiateSound")?,
@@ -142,6 +144,7 @@ mod tests {
         assert_eq!(rules[0].tag, "SpectreTag");
         assert_eq!(rules[0].required_science, "SCIENCE_SpectreGunship1");
         assert_eq!(rules[0].timer.reload_frames, 7200);
+        assert_eq!(rules[0].radius_cursor_radius.to_bits(), 0.0_f32.to_bits());
         assert!(rules[0].timer.shared && rules[0].update_starts_attack);
     }
 }

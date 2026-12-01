@@ -49,7 +49,7 @@ pub(super) const fn difficulty(script: &AiScript, state: &State) -> bool {
 }
 
 pub(super) fn conditions(
-    game: &Skirmish,
+    game: &mut Skirmish,
     rules: &OpponentRules,
     state: &mut State,
     script_index: usize,
@@ -64,8 +64,22 @@ pub(super) fn conditions(
         let mut accepted = true;
         for (call_index, call) in branch.iter().enumerate() {
             let key = (script_index, branch_index, call_index);
-            let result = if call.name == "SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE" {
+            let result = if matches!(
+                call.name.as_str(),
+                "BUILT_BY_PLAYER" | "PLAYER_HAS_OBJECT_COMPARISON"
+            ) {
+                cached_object_count(game, state, call, key)
+            } else if call.name == "SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE" {
                 tech_within_distance(game, rules, state, call, key)
+            } else if call.name == "SKIRMISH_SPECIAL_POWER_READY" {
+                super::powers::ready(game, state, call, key)
+            } else if matches!(
+                call.name.as_str(),
+                "SUPPLY_SOURCE_SAFE"
+                    | "SKIRMISH_VALUE_IN_AREA"
+                    | "PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA"
+            ) {
+                cached_condition(game, rules, state, call, key)
             } else {
                 condition(game, rules, state, call, team)
             };
@@ -90,7 +104,7 @@ pub(super) fn conditions(
     if unknown { None } else { Some(false) }
 }
 fn condition(
-    game: &Skirmish,
+    game: &mut Skirmish,
     rules: &OpponentRules,
     state: &State,
     call: &AiCall,
@@ -110,24 +124,6 @@ fn condition(
             .counters
             .get(&p.first()?.text)
             .is_some_and(|counter| counter.countdown && counter.value < 1),
-        "BUILT_BY_PLAYER" => {
-            count(
-                game,
-                state,
-                owner(state, &p.get(1)?.text)?,
-                &p.first()?.text,
-            ) > 0
-        }
-        "PLAYER_HAS_OBJECT_COMPARISON" => compare(
-            count(
-                game,
-                state,
-                owner(state, &p.first()?.text)?,
-                &p.get(3)?.text,
-            ),
-            p.get(1)?.integer,
-            i64::from(p.get(2)?.integer),
-        ),
         // ScriptConditions::evaluatePlayerHasCredits compares the authored
         // threshold on the left, unlike the object-count comparison above.
         "PLAYER_HAS_CREDITS" => compare(
@@ -135,16 +131,236 @@ fn condition(
             p.get(1)?.integer,
             i64::from(game.players[owner(state, &p.get(2)?.text)?].cash),
         ),
-        "PLAYER_HAS_NO_POWER" => game.players[owner(state, &p.first()?.text)?].power < 0,
-        "TEAM_HAS_UNITS" => state
-            .teams
-            .get(team?)?
-            .members
-            .iter()
-            .any(|&id| game.entities[id].alive()),
-        _ => return teams::condition(game, rules, state, call, team),
+        "UNIT_HEALTH" => {
+            if let Some(id) = game.named_map_object(&p.first()?.text) {
+                let actor = &game.entities[id];
+                let health = actor.health * 100.0;
+                let initial = actor.damage_state.initial_health;
+                let percent = ((health + initial / 2.0) / initial).trunc();
+                let value = p.get(2)?.integer;
+                compare_real(percent, p.get(1)?.integer, signed_real(value))
+            } else {
+                false
+            }
+        }
+        "PLAYER_ALL_DESTROYED" => owner(state, &p.first()?.text).is_none_or(|owner| {
+            !game
+                .team_membership
+                .player_objects(owner)
+                .into_iter()
+                .any(|id| counts_as_object(game, id))
+        }),
+        "NAMED_NOT_DESTROYED" => game
+            .named_map_object(&p.first()?.text)
+            .is_some_and(|id| game.entities[id].alive()),
+        "START_POSITION_IS" => owner(state, &p.first()?.text).is_some_and(|owner| {
+            game.start_positions[owner]
+                == p.get(1)
+                    .and_then(|value| usize::try_from(value.integer - 1).ok())
+        }),
+        "SKIRMISH_PLAYER_FACTION" => {
+            let faction = game.players[owner(state, &p.first()?.text)?].faction;
+            matches!(
+                (faction, p.get(1)?.text.as_str()),
+                (crate::skirmish::Faction::Usa, "America")
+                    | (crate::skirmish::Faction::China, "China")
+                    | (crate::skirmish::Faction::Gla, "GLA")
+            )
+        }
+        "SKIRMISH_UNOWNED_FACTION_UNIT_EXISTS" => {
+            let count = game
+                .team_membership
+                .player_objects(game.neutral_owner())
+                .into_iter()
+                .filter(|&id| game.entities[id].exists() && game.entities[id].unmanned())
+                .count();
+            compare(
+                i64::try_from(count).ok()?,
+                p.get(1)?.integer,
+                i64::from(p.get(2)?.integer),
+            )
+        }
+        _ => {
+            return player_state_condition(game, state, call)
+                .or_else(|| teams::condition(game, rules, state, call, team));
+        }
     })
 }
+fn player_state_condition(game: &mut Skirmish, state: &State, call: &AiCall) -> Option<bool> {
+    let p = &call.parameters;
+    Some(match call.name.as_str() {
+        "PLAYER_HAS_POWER" | "PLAYER_HAS_NO_POWER" => {
+            let player = &game.players[owner(state, &p.first()?.text)?];
+            let sufficient = game.tick >= player.energy.sabotaged_until
+                && player.energy.production >= player.energy.consumption;
+            sufficient == (call.name == "PLAYER_HAS_POWER")
+        }
+        "PLAYER_POWER_COMPARE_PERCENT" => {
+            let player = &game.players[owner(state, &p.first()?.text)?];
+            let ratio = if game.tick < player.energy.sabotaged_until {
+                0.0
+            } else if player.energy.consumption == 0.0 {
+                player.energy.production
+            } else {
+                player.energy.production / player.energy.consumption
+            };
+            let percent = signed_real(p.get(2)?.integer) / 100.0;
+            compare_real(ratio, p.get(1)?.integer, percent)
+        }
+        "PLAYER_ACQUIRED_SCIENCE" => {
+            let player = owner(state, &p.first()?.text)?;
+            let science = &p.get(1)?.text;
+            let pending = &mut game.players[player].acquired_sciences;
+            pending
+                .iter()
+                .position(|name| name == science)
+                .is_some_and(|index| {
+                    pending.remove(index);
+                    true
+                })
+        }
+        "PLAYER_BUILT_UPGRADE" => {
+            let player = owner(state, &p.first()?.text)?;
+            let name = &p.get(1)?.text;
+            let pending = &mut game.players[player].completed_upgrades;
+            pending
+                .iter()
+                .position(|upgrade| upgrade == name)
+                .is_some_and(|index| {
+                    pending.remove(index);
+                    true
+                })
+        }
+        "PLAYER_TRIGGERED_SPECIAL_POWER" | "PLAYER_COMPLETED_SPECIAL_POWER" => {
+            let owner = owner(state, &p.first()?.text)?;
+            let name = &p.get(1)?.text;
+            let events = if call.name == "PLAYER_TRIGGERED_SPECIAL_POWER" {
+                &mut game.special_power_triggers
+            } else {
+                &mut game.completed_special_powers
+            };
+            events
+                .iter()
+                .position(|event| event.owner == owner && event.power == *name)
+                .is_some_and(|index| {
+                    events.remove(index);
+                    true
+                })
+        }
+        _ => return None,
+    })
+}
+
+fn cached_condition(
+    game: &Skirmish,
+    rules: &OpponentRules,
+    state: &mut State,
+    call: &AiCall,
+    key: (usize, usize, usize),
+) -> Option<bool> {
+    let supply = call.name == "SUPPLY_SOURCE_SAFE";
+    let p = &call.parameters;
+    let player_name = &p.first()?.text;
+    let value = call.name == "SKIRMISH_VALUE_IN_AREA";
+    let unit_area = call.name == "PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA";
+    if value || unit_area {
+        p.get(if value { 3 } else { 4 })?;
+        if !matches!(
+            player_name.as_str(),
+            "<This Player>" | "<This Player's Enemy>"
+        ) {
+            return None;
+        }
+    }
+    // Native unit-area conditions resolve the trigger before the Player/cache;
+    // value-area conditions resolve the Player, then the trigger, then cache.
+    if unit_area && map::area(rules, state, &p[4].text).is_none() {
+        return Some(false);
+    }
+    let player = match owner(state, player_name) {
+        Some(player) => player,
+        None if (value || unit_area) && player_name == "<This Player's Enemy>" => {
+            return Some(false);
+        }
+        None => return None,
+    };
+    if value && map::area(rules, state, &p[3].text).is_none() {
+        return Some(false);
+    }
+    if let Some(&(frame, result)) = state.cached_conditions.get(&key) {
+        let changed = game
+            .trigger_state
+            .entered_teams
+            .iter()
+            .any(|&team| game.team_membership.team_owner(team) == player);
+        let count_frame = game.trigger_state.object_count_changed_at;
+        let count_changed = if call.name == "SKIRMISH_VALUE_IN_AREA" {
+            count_frame != frame
+        } else {
+            count_frame > frame
+        };
+        if if supply {
+            game.tick <= frame
+        } else {
+            !changed && !count_changed
+        } {
+            return Some(result);
+        }
+    }
+    let result = if supply {
+        owner(state, &p.first()?.text).is_some_and(|owner| owner == state.owner)
+            && construction::supply_safe(game, rules, state, p.get(1)?.integer)
+    } else {
+        let owner = owner(state, &p.first()?.text)?;
+        let value = call.name == "SKIRMISH_VALUE_IN_AREA";
+        let area = map::area(rules, state, &p.get(if value { 3 } else { 4 })?.text)?;
+        let area = rules
+            .map
+            .areas
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, area))?;
+        let mut count = 0_i64;
+        for id in game.team_membership.player_objects(owner) {
+            let actor = &game.entities[id];
+            if !actor.exists() || !game.trigger_state.inside(id, area) {
+                continue;
+            }
+            if value {
+                if actor.alive() && !game.attack_kind(id, "INERT") {
+                    count += i64::from(game.catalog[actor.type_index].cost);
+                }
+            } else if (actor.alive() && !game.attack_kind(id, "INERT")
+                || game.attack_kind(id, "CRATE"))
+                && type_matches(game, state, actor.type_index, &p.get(3)?.text)
+            {
+                count += 1;
+            }
+        }
+        compare(count, p.get(1)?.integer, i64::from(p.get(2)?.integer))
+    };
+    state.cached_conditions.insert(
+        key,
+        (
+            if supply {
+                game.tick + 60
+            } else {
+                game.trigger_state.object_count_changed_at
+            },
+            result,
+        ),
+    );
+    Some(result)
+}
+
+fn type_matches(game: &Skirmish, state: &State, kind: usize, name: &str) -> bool {
+    game.catalog.iter().any(|template| {
+        state.object_lists.get(name).map_or_else(
+            || template.name == name,
+            |list| list.contains(&template.name),
+        ) && game.catalog[kind].equivalent_to(template)
+    })
+}
+
 // ScriptConditions caches this result on the condition itself, even after capture.
 fn tech_within_distance(
     game: &Skirmish,
@@ -184,31 +400,80 @@ fn tech_within_distance(
     Some(found)
 }
 
-fn count(game: &Skirmish, state: &State, owner: usize, name: &str) -> i64 {
+fn cached_object_count(
+    game: &Skirmish,
+    state: &mut State,
+    call: &AiCall,
+    key: (usize, usize, usize),
+) -> Option<bool> {
+    let built = call.name == "BUILT_BY_PLAYER";
+    let p = &call.parameters;
+    p.get(if built { 1 } else { 3 })?;
+    let player = &p[usize::from(built)].text;
+    // Preserve malformed/unsupported call admission before consulting script data.
+    if !matches!(player.as_str(), "<This Player>" | "<This Player's Enemy>") {
+        return None;
+    }
+    let frame = game.trigger_state.object_count_changed_at;
+    // Native Condition customData is consulted before resolving the runtime Player.
+    if let Some(&(cached_frame, result)) = state.cached_conditions.get(&key)
+        && cached_frame == frame
+    {
+        return Some(result);
+    }
+    let Some(player) = owner(state, player) else {
+        return Some(false);
+    };
+    let name = &p[if built { 0 } else { 3 }].text;
+    if built && !game.catalog.iter().any(|unit| unit.name == *name) {
+        return Some(false);
+    }
+    // BuiltByPlayer returns before writing customData when the authored list
+    // resolves no templates; the comparison condition still compares zero.
+    let value = match count(game, state, player, name) {
+        Some(value) => value,
+        None if built => return Some(false),
+        None => 0,
+    };
+    let result = if built {
+        value > 0
+    } else {
+        compare(value, p[1].integer, i64::from(p[2].integer))
+    };
+    state.cached_conditions.insert(key, (frame, result));
+    Some(result)
+}
+
+fn count(game: &Skirmish, state: &State, owner: usize, name: &str) -> Option<i64> {
     let templates: Vec<_> = game
         .catalog
         .iter()
         .filter(|unit| {
-            unit.name == name
-                || state
-                    .object_lists
-                    .get(name)
-                    .is_some_and(|list| list.contains(&unit.name))
+            state
+                .object_lists
+                .get(name)
+                .map_or_else(|| unit.name == name, |list| list.contains(&unit.name))
         })
         .collect();
-    i64::try_from(
-        game.entities
-            .iter()
-            .filter(|entity| {
-                entity.owner == owner
-                    && entity.complete()
-                    && templates
-                        .iter()
-                        .any(|template| game.catalog[entity.type_index].equivalent_to(template))
-            })
-            .count(),
+    if templates.is_empty() {
+        return None;
+    }
+    Some(
+        i64::try_from(
+            game.team_membership
+                .player_objects(owner)
+                .into_iter()
+                .filter(|&id| {
+                    let entity = &game.entities[id];
+                    game.object_status_bits(id) & (1 << 3) == 0
+                        && templates
+                            .iter()
+                            .any(|template| game.catalog[entity.type_index].equivalent_to(template))
+                })
+                .count(),
+        )
+        .unwrap_or(i64::MAX),
     )
-    .unwrap_or(i64::MAX)
 }
 const fn compare(value: i64, op: i32, other: i64) -> bool {
     match op {
@@ -221,10 +486,10 @@ const fn compare(value: i64, op: i32, other: i64) -> bool {
         _ => false,
     }
 }
-fn owner(state: &State, name: &str) -> Option<usize> {
+pub(super) fn owner(state: &State, name: &str) -> Option<usize> {
     match name {
         "<This Player>" => Some(state.owner),
-        "<This Player's Enemy>" => Some(state.enemy.unwrap_or(0)),
+        "<This Player's Enemy>" => state.enemy,
         _ => None,
     }
 }
@@ -250,6 +515,14 @@ fn action(
     let p = &call.parameters;
     match call.name.as_str() {
         "NO_OP" => {}
+        "CALL_SUBROUTINE" => {
+            super::lifecycle::subroutine(game, rules, state, &p.first()?.text, team);
+        }
+        "PLAYER_SELL_EVERYTHING" => {
+            if let Some(owner) = owner(state, &p.first()?.text) {
+                sell_everything(game, owner);
+            }
+        }
         "SET_COUNTER" => {
             counter(state, &p.first()?.text).value = p.get(1)?.integer;
         }
@@ -324,6 +597,38 @@ fn action(
     Some(())
 }
 
+fn sell_everything(game: &mut Skirmish, owner: usize) {
+    for id in game.team_membership.player_objects(owner) {
+        if game.catalog[game.entities[id].type_index]
+            .kind_of
+            .iter()
+            .any(|kind| {
+                matches!(
+                    kind.as_str(),
+                    "COMMANDCENTER"
+                        | "FS_POWER"
+                        | "FS_FACTORY"
+                        | "FS_BASE_DEFENSE"
+                        | "FS_TECHNOLOGY"
+                        | "FS_SUPPLY_DROPZONE"
+                        | "FS_SUPERWEAPON"
+                        | "FS_BLACK_MARKET"
+                        | "FS_SUPPLY_CENTER"
+                        | "FS_STRATEGY_CENTER"
+                        | "FS_FAKE"
+                        | "FS_INTERNET_CENTER"
+                        | "FS_ADVANCED_TECH"
+                        | "FS_BARRACKS"
+                        | "FS_WARFACTORY"
+                        | "FS_AIRFIELD"
+                )
+            })
+        {
+            game.sell_structure(id);
+        }
+    }
+}
+
 fn production_action(
     game: &mut Skirmish,
     rules: &OpponentRules,
@@ -333,6 +638,9 @@ fn production_action(
 ) -> Option<()> {
     let p = &call.parameters;
     match call.name.as_str() {
+        "SKIRMISH_FIRE_SPECIAL_POWER_AT_MOST_COST" => {
+            super::powers::fire(game, rules, state, call)?;
+        }
         "SKIRMISH_BUILD_BUILDING" => construction::request(state, &p.first()?.text),
         "SKIRMISH_BUILD_BASE_DEFENSE_FRONT" | "SKIRMISH_BUILD_BASE_DEFENSE_FLANK" => {
             let name = &rules.factions[state.faction].defense_template;
@@ -379,7 +687,7 @@ fn production_action(
                     else {
                         continue;
                     };
-                    if game.queue_upgrade(id, index).is_ok() {
+                    if game.queue_native_upgrade(id, index) {
                         break;
                     }
                 }
@@ -387,13 +695,11 @@ fn production_action(
         }
         "AI_PLAYER_BUILD_SUPPLY_CENTER" => {
             if owner(state, &p.first()?.text)? == state.owner {
-                construction::supply(
-                    game,
-                    state,
-                    &p.get(1)?.text,
-                    u32::try_from(p.get(2)?.integer).ok()?,
-                );
+                construction::supply(game, state, &p.get(1)?.text, p.get(2)?.integer);
             }
+        }
+        "AI_PLAYER_BUILD_TYPE_NEAREST_TEAM" => {
+            build_nearest_team(game, rules, state, call, team)?;
         }
         "BUILD_TEAM" => {
             let index = rules.factions[state.faction]
@@ -454,11 +760,73 @@ fn timer_value(game: &mut Skirmish, call: &AiCall) -> Option<i32> {
     }
 }
 
+fn build_nearest_team(
+    game: &Skirmish,
+    rules: &OpponentRules,
+    state: &mut State,
+    call: &AiCall,
+    team: Option<usize>,
+) -> Option<()> {
+    let p = &call.parameters;
+    if owner(state, &p.first()?.text) == Some(state.owner) {
+        let name = &p.get(1)?.text;
+        let team = teams::named_team(game, rules, state, &p.get(2)?.text, team);
+        if let Some((kind, object)) = game.catalog.iter().position(|unit| unit.name == *name).zip(
+            team.and_then(|team| state.teams[team].native_instance)
+                .and_then(|native| game.team_membership.team_objects(native).first().copied()),
+        ) && let Some(position) =
+            super::powers::closest_construction_zone(game, kind, game.object_position(object))
+        {
+            state.buildings.insert(
+                0,
+                super::Building {
+                    name: name.clone(),
+                    position: [position[0], position[1]],
+                    angle: game.catalog[kind].placement_angle,
+                    remaining: 1,
+                    automatic: false,
+                    priority: true,
+                    object: None,
+                    destroyed_at: None,
+                    supply: None,
+                },
+            );
+            state.build_delay = 0;
+        }
+    }
+    Some(())
+}
+
 fn counter<'a>(state: &'a mut State, name: &str) -> &'a mut Counter {
     state.counters.entry(name.to_owned()).or_insert(Counter {
         value: 0,
         countdown: false,
     })
+}
+
+pub(super) fn counts_as_object(game: &Skirmish, id: usize) -> bool {
+    game.entities[id].alive()
+        && !["INERT", "PROJECTILE", "MINE"]
+            .iter()
+            .any(|kind| game.attack_kind(id, kind))
+}
+
+fn compare_real(value: f32, op: i32, other: f32) -> bool {
+    use std::cmp::Ordering;
+    matches!(
+        (op, value.partial_cmp(&other)),
+        (0, Some(Ordering::Less))
+            | (1, Some(Ordering::Less | Ordering::Equal))
+            | (2, Some(Ordering::Equal))
+            | (3, Some(Ordering::Greater | Ordering::Equal))
+            | (4, Some(Ordering::Greater))
+            | (5, Some(Ordering::Less | Ordering::Greater))
+    )
+}
+
+pub(super) fn signed_real(value: i32) -> f32 {
+    let magnitude = crate::skirmish::progression::integer_real(value.unsigned_abs());
+    if value < 0 { -magnitude } else { magnitude }
 }
 
 #[cfg(test)]
@@ -493,7 +861,7 @@ mod credit_tests {
                     ],
                 };
                 assert_eq!(
-                    condition(&game, &rules, &state, &call, None),
+                    condition(&mut game, &rules, &state, &call, None),
                     Some(accepted),
                     "threshold {threshold}, operator {operator}, cash 50000"
                 );
@@ -501,3 +869,5 @@ mod credit_tests {
         }
     }
 }
+
+// Team::hasAnyObjects excludes damageable inert fields, projectiles and mines.

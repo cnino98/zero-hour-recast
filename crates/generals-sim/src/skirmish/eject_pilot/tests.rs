@@ -22,6 +22,7 @@ fn list(airborne: bool) -> List {
             container: if airborne { "FixtureChute" } else { "" }.into(),
             invulnerable_time: 60,
             force_intensity: 0.0,
+            extra_friction: 0.0,
             force_magnitude: if airborne { [10.0, 12.0] } else { [2.0, 3.0] },
             force_pitch: [50.0_f32.to_radians(), 60.0_f32.to_radians()],
             spin_rate: 0.0,

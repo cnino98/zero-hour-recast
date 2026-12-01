@@ -180,6 +180,7 @@ fn scalar_override(declaration: &Declaration) -> Result<Declaration, BoxError> {
 fn new_declaration_file(kind: &str) -> Option<&'static str> {
     match kind {
         "CommandSet" => Some("data/ini/commandset.ini"),
+        "GameData" => Some("data/ini/gamedata.ini"),
         "Weapon" => Some("data/ini/weapon.ini"),
         "Armor" => Some("data/ini/armor.ini"),
         _ => None,
@@ -205,6 +206,10 @@ fn declaration_index(
                 }
                 "CommandSet" => {
                     paths.insert("data/ini/commandset.ini".into());
+                }
+                "GameData" => {
+                    paths.insert("data/ini/gamedata.ini".into());
+                    paths.extend(assets.list("data/ini/gamedata/")?);
                 }
                 _ => {
                     paths.extend(assets.list("data/ini/")?);
@@ -556,6 +561,59 @@ fn scalar(baseline: &mut Vec<Entry>, change: Entry) -> Result<(), BoxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_game_data_override_uses_game_data_source_not_debug_ini() {
+        use generals_assets::virtual_assets::Layer;
+
+        let root =
+            std::env::temp_dir().join(format!("map-content-gamedata-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ini = root.join("data/ini");
+        std::fs::create_dir_all(&ini).unwrap();
+        let canonical = b"GameData\nEnablePlayerObserver = No\nEnd\n";
+        let debug = b"GameData\nEnablePlayerObserver = No\nEnd\n";
+        std::fs::write(ini.join("gamedata.ini"), canonical).unwrap();
+        std::fs::write(ini.join("gamedatadebug.ini"), debug).unwrap();
+
+        let assets = VirtualAssets::from_layers(vec![Layer::Loose(root.clone())]);
+        let locals = [(
+            "maps/fixture/map.ini".into(),
+            scan(b"GameData\nEnablePlayerObserver = Yes\nEnd\n").unwrap(),
+        )];
+        let sources = declaration_index(&assets, &locals).unwrap();
+        let key = ("GameData".to_owned(), String::new());
+        assert_eq!(
+            sources.get(&key).map(String::as_str),
+            Some("data/ini/gamedata.ini")
+        );
+        assert_eq!(
+            new_declaration_file("GameData"),
+            Some("data/ini/gamedata.ini")
+        );
+
+        let original = assets.read("data/ini/gamedata.ini").unwrap();
+        let effective = merge_file(&original.bytes, &locals[0].1[0]).unwrap();
+        assert!(
+            String::from_utf8(effective)
+                .unwrap()
+                .contains("EnablePlayerObserver = Yes")
+        );
+        assert_eq!(
+            assets.read("data/ini/gamedatadebug.ini").unwrap().bytes,
+            debug
+        );
+
+        std::fs::create_dir_all(ini.join("gamedata")).unwrap();
+        std::fs::write(
+            ini.join("gamedata/extra.ini"),
+            b"GameData\nEnablePlayerObserver = No\nEnd\n",
+        )
+        .unwrap();
+        let error = declaration_index(&assets, &locals).unwrap_err().to_string();
+        assert!(error.contains("Ambiguous original INI declaration source"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn incoming_reskin_cannot_silently_keep_the_old_object_parent_or_header() {

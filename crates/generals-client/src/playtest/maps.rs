@@ -102,8 +102,16 @@ fn preflight(
     terrain.configure_build_restrictions(assets, &mut movement)?;
     let regular_bridges =
         world_data::install_bridges(assets, &map.objects, &terrain, &mut movement)?;
-    let (mut layout, _) = world_data::load(assets, &map.objects, &terrain, types, &mut data.models)
-        .map_err(|error| format!("Placed map objects: {error}"))?;
+    crate::skirmish_data::railroad::validate_map(&graph, &map.objects, types, &terrain)?;
+    let (mut layout, _) = world_data::load(
+        assets,
+        &map.objects,
+        &terrain,
+        types,
+        &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
+    )
+    .map_err(|error| format!("Placed map objects: {error}"))?;
     for model in &data.models {
         crate::model_render::parts(model)
             .map_err(|error| format!("Original world models: {error}"))?;
@@ -142,6 +150,7 @@ pub fn verify(root: &Path) -> Result<(), Box<dyn Error>> {
     )?;
     initialize(&mut world, root, super::FOUR_PLAYER_MAP)?;
     preflight_catalog(&mut world, root);
+    require_official_maps(&world.resource::<MapSelection>().maps)?;
     let available: Vec<_> = world
         .resource::<MapSelection>()
         .maps
@@ -149,81 +158,246 @@ pub fn verify(root: &Path) -> Result<(), Box<dyn Error>> {
         .filter(|entry| entry.admission.is_verified())
         .map(|entry| (entry.path.clone(), entry.capacity))
         .collect();
-    if available.len() < 2 {
-        return Err("Original map chooser has fewer than two admitted maps".into());
-    }
     let source_assets = crate::content_overlay::assets(
         root,
         world.get_resource::<crate::content_overlay::ContentOverlay>(),
     )?;
+    let mut failures = Vec::new();
     for (path, capacity) in &available {
-        load_map(&mut world, root, &ScreenCapture::None, path, false)
-            .map_err(|error| format!("Admitted original map {path}: {error}"))?;
-        let mut battle = world.resource_mut::<Match>();
-        let game = &mut battle.simulation;
-        let slots = (0..*capacity)
-            .map(|slot| generals_sim::skirmish::PlayerSlot {
-                faction: Some(
-                    [
-                        generals_sim::skirmish::Faction::Usa,
-                        generals_sim::skirmish::Faction::China,
-                        generals_sim::skirmish::Faction::Gla,
-                    ][slot % 3],
-                ),
-                occupied: true,
-                difficulty: (slot != 0).then_some(generals_sim::skirmish::OpponentDifficulty::Hard),
-                team: None,
-                start: Some(slot),
-                color: Some(slot),
-            })
-            .collect();
-        game.reset_slots(slots)?;
-        let metadata = generals_assets::scripts::map_scripts(&source_assets.read(path)?.bytes)?;
-        let retained = metadata.sides.iter()
-            .filter(|side| matches!(side.properties.get("playerName"), Some(generals_assets::map::MapValue::Ascii(name)) if !name.is_empty())
-                && matches!(side.properties.get("playerFaction"), Some(generals_assets::map::MapValue::Ascii(faction)) if faction == "FactionCivilian"))
-            .count();
-        if game.slots.len() != *capacity || game.players.len() != capacity + 1 + retained {
-            return Err(format!("Original map {path} player capacity changed").into());
-        }
-        for owner in 0..*capacity {
-            let command = game
-                .entities
-                .iter()
-                .find(|entity| {
-                    entity.owner == owner
-                        && game.catalog[entity.type_index].kind
-                            == generals_sim::skirmish::Kind::CommandCenter
-                })
-                .ok_or("Original map slot lacks its starting command center")?;
-            if !command.position.into_iter().all(f32::is_finite) {
-                return Err("Original map starting coordinates are not finite".into());
+        match verify_complete_map(&mut world, root, &source_assets, path, *capacity) {
+            Ok(actors) => println!(
+                "MAP_LOAD_PASSED path={path} capacity={capacity} actors={actors} ticks=300 restart=true"
+            ),
+            Err(error) => {
+                eprintln!("MAP_LOAD_FAILED path={path} error={error}");
+                failures.push(format!("{path}: {error}"));
             }
         }
-        for _ in 0..300 {
-            game.step();
-        }
-        if game.supplies.is_empty()
-            || !game
-                .entities
-                .iter()
-                .all(|actor| actor.position.into_iter().all(f32::is_finite))
-        {
-            return Err(
-                format!("Original map {path} lost supplies or valid actor positions").into(),
-            );
-        }
-        println!(
-            "MAP_LOAD_PASSED path={path} capacity={capacity} actors={} tick={}",
-            game.entities.len(),
-            game.tick
-        );
+    }
+    if !failures.is_empty() {
+        return Err(format!(
+            "Admitted maps failed complete loading:\n{}",
+            failures.join("\n")
+        )
+        .into());
     }
     println!(
         "Original map chooser: {} complete map-resource loads and occupied-slot initializations passed",
         available.len()
     );
     Ok(())
+}
+
+fn verify_complete_map(
+    world: &mut World,
+    root: &Path,
+    source_assets: &VirtualAssets,
+    path: &str,
+    capacity: usize,
+) -> Result<usize, Box<dyn Error>> {
+    load_map(world, root, &ScreenCapture::None, path, false)?;
+    let mut battle = world.resource_mut::<Match>();
+    let game = &mut battle.simulation;
+    let slots = (0..capacity)
+        .map(|slot| generals_sim::skirmish::PlayerSlot {
+            faction: Some(
+                [
+                    generals_sim::skirmish::Faction::Usa,
+                    generals_sim::skirmish::Faction::China,
+                    generals_sim::skirmish::Faction::Gla,
+                ][slot % 3],
+            ),
+            occupied: true,
+            difficulty: (slot != 0).then_some(generals_sim::skirmish::OpponentDifficulty::Hard),
+            team: None,
+            start: Some(slot),
+            color: Some(slot),
+        })
+        .collect();
+    game.reset_slots(slots)?;
+    let bytes = source_assets.read(path)?.bytes;
+    let metadata = generals_assets::scripts::map_scripts(&bytes)?;
+    let source_map = MapData::parse(&bytes)?;
+    let retained = metadata.sides.iter()
+        .filter(|side| matches!(side.properties.get("playerName"), Some(generals_assets::map::MapValue::Ascii(name)) if !name.is_empty())
+            && matches!(side.properties.get("playerFaction"), Some(generals_assets::map::MapValue::Ascii(faction)) if faction == "FactionCivilian"))
+        .count();
+    if game.slots.len() != capacity || game.players.len() != capacity + 1 + retained {
+        return Err(format!("Original map {path} player capacity changed").into());
+    }
+    let starts = verify_map_starts(game, &source_map.objects)?;
+    for _ in 0..300 {
+        game.step();
+        crate::opponent_verification::require_supported(game)?;
+    }
+    if game.supplies.is_empty()
+        || !game
+            .entities
+            .iter()
+            .all(|actor| actor.position.into_iter().all(f32::is_finite))
+    {
+        return Err(format!("Original map {path} lost supplies or valid actor positions").into());
+    }
+    let actors = game.entities.len();
+    verify_restart(game, &starts)?;
+    Ok(actors)
+}
+
+fn verify_map_starts(
+    game: &generals_sim::skirmish::Skirmish,
+    records: &[generals_assets::map::MapObject],
+) -> Result<Vec<[u32; 2]>, Box<dyn Error>> {
+    let mut starts = Vec::with_capacity(game.slots.len());
+    for owner in 0..game.slots.len() {
+        let name = format!("Player_{}_Start", owner + 1);
+        let source = records
+            .iter()
+            .find(|record| record.waypoint_name() == Some(name.as_str()))
+            .ok_or("Original map slot lacks its named source waypoint")?;
+        let start = [source.position[0], source.position[1]];
+        if !start.into_iter().all(f32::is_finite) {
+            return Err("Original map starting coordinates are not finite".into());
+        }
+        starts.push(start.map(f32::to_bits));
+    }
+    verify_starting_centers(game, &starts)?;
+    Ok(starts)
+}
+
+fn verify_restart(
+    game: &mut generals_sim::skirmish::Skirmish,
+    starts: &[[u32; 2]],
+) -> Result<(), Box<dyn Error>> {
+    game.reset_slots(game.slots.clone())?;
+    if game.tick != 0 || game.slots.len() != starts.len() {
+        return Err("Original map restart retained the previous match clock or capacity".into());
+    }
+    verify_starting_centers(game, starts)
+}
+
+fn verify_starting_centers(
+    game: &generals_sim::skirmish::Skirmish,
+    starts: &[[u32; 2]],
+) -> Result<(), Box<dyn Error>> {
+    for (owner, start) in starts.iter().enumerate() {
+        if game.start_positions[owner] != Some(owner) {
+            return Err("Original map changed an explicitly assigned player start".into());
+        }
+        let actor = game
+            .entities
+            .iter()
+            .find(|actor| {
+                actor.owner == owner
+                    && game.catalog[actor.type_index].kind
+                        == generals_sim::skirmish::Kind::CommandCenter
+            })
+            .ok_or("Original map lost a starting command center")?;
+        if actor.position.map(f32::to_bits) != *start {
+            return Err(
+                "Original map command center differs from its named source waypoint".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn require_official_maps(entries: &[crate::map_selection::MapEntry]) -> Result<(), Box<dyn Error>> {
+    let official: Vec<_> = entries
+        .iter()
+        .filter(|entry| !entry.path.starts_with("user-maps/"))
+        .collect();
+    if official.len() != 62 {
+        return Err(format!(
+            "Expected 62 official Zero Hour skirmish maps, found {}",
+            official.len()
+        )
+        .into());
+    }
+    let rejected: Vec<_> = official
+        .iter()
+        .filter(|entry| !entry.admission.is_verified())
+        .map(|entry| {
+            format!(
+                "{}: {}",
+                entry.path,
+                entry.admission.rejection().unwrap_or("not checked")
+            )
+        })
+        .collect();
+    if !rejected.is_empty() {
+        return Err(format!("Official maps failed admission:\n{}", rejected.join("\n")).into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    #[ignore = "requires original game installation"]
+    #[test]
+    fn all_original_skirmish_maps_admit_load_and_initialize_every_player_slot() {
+        verify(&generals_assets::game_root().unwrap()).unwrap();
+    }
+
+    #[ignore = "requires original game installation"]
+    #[test]
+    fn original_twilight_flame_missing_outer_perimeter_starts_all_eight_players_and_restarts() {
+        let root = generals_assets::game_root().unwrap();
+        let assets = crate::content_overlay::assets(&root, None).unwrap();
+        let path = "maps/twilight flame/twilight flame.map";
+        let map = MapData::parse(&assets.read(path).unwrap().bytes).unwrap();
+        assert!(
+            map.triggers
+                .iter()
+                .any(|area| area.name == "OuterPerimter5")
+        );
+        assert!(
+            !map.triggers
+                .iter()
+                .any(|area| area.name == "OuterPerimeter5")
+        );
+        let mut world = World::new();
+        load_map(
+            &mut world,
+            &root,
+            &ScreenCapture::None,
+            super::super::FOUR_PLAYER_MAP,
+            true,
+        )
+        .unwrap();
+        let actors = verify_complete_map(&mut world, &root, &assets, path, 8).unwrap();
+        assert!(actors > 8);
+    }
+
+    #[test]
+    fn official_census_cannot_succeed_by_silently_filtering_rejected_maps() {
+        let mut entries: Vec<_> = (0..62)
+            .map(|index| crate::map_selection::MapEntry {
+                path: format!("maps/map{index}/map{index}.map"),
+                title: String::new(),
+                preview: String::new(),
+                capacity: 2,
+                extent: Vec2::ONE,
+                starts: Vec::new(),
+                supplies: Vec::new(),
+                tech: Vec::new(),
+                admission: Admission::Verified,
+            })
+            .collect();
+        assert!(require_official_maps(&entries).is_ok());
+        entries[40].admission = Admission::Rejected("unbound original module".into());
+        let error = require_official_maps(&entries).unwrap_err().to_string();
+        assert!(error.contains("maps/map40/map40.map: unbound original module"));
+        entries[40].admission = Admission::Verified;
+        entries.pop();
+        assert!(
+            require_official_maps(&entries)
+                .unwrap_err()
+                .to_string()
+                .contains("found 61")
+        );
+    }
 }
 
 fn preflight_catalog(world: &mut World, root: &Path) {
@@ -406,23 +580,19 @@ mod tests {
         let assets = crate::content_overlay::assets(root, None).unwrap();
         let definitions = world_data::object_definitions(&assets).unwrap();
         let settings = world_data::camera_settings(&assets, root).unwrap();
-        let error = preflight(
+        preflight(
             &assets,
             "maps/thefrontline/thefrontline.map",
             &settings,
             &definitions,
         )
-        .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Original world models: CBHANGR03.LIGHTG uses an unsupported second texture stage"
-        );
+        .unwrap();
         preflight(&assets, super::super::MAP_NAME, &settings, &definitions).unwrap();
     }
 
     #[ignore = "requires original game installation"]
     #[test]
-    fn startup_checks_only_current_and_unknown_request_rejects_without_replacing_world() {
+    fn startup_checks_only_current_and_missing_request_preserves_loaded_world() {
         let root = &generals_assets::game_root().unwrap();
         let mut world = World::new();
         load_map(
@@ -453,6 +623,10 @@ mod tests {
         let title = world.resource::<UiData>().map_title.clone();
         let supplies = world.resource::<Match>().simulation.supplies.len();
         world.resource_mut::<Match>().generation = 31;
+        // A cached row can outlive its custom map file. Loading must fail before
+        // replacing the current match, even when discovery left it Unknown.
+        world.resource_mut::<MapSelection>().maps[rejected].path =
+            "user-maps/deleted/deleted.map".into();
         world.resource_mut::<MapSelection>().requested = Some(rejected);
         reload(&mut world);
         let selection = world.resource::<MapSelection>();
@@ -461,7 +635,7 @@ mod tests {
                 .admission
                 .rejection()
                 .unwrap()
-                .contains("unsupported second texture stage")
+                .contains("deleted.map")
         );
         assert!(selection.requested.is_none());
         assert_eq!(selection.current, current);
@@ -475,40 +649,25 @@ mod tests {
 
     #[ignore = "requires original game installation"]
     #[test]
-    fn unavailable_model_reload_preserves_the_prior_world_instead_of_omitting_animation() {
+    fn frontline_load_retains_original_valve_station() {
         let root = &generals_assets::game_root().unwrap();
         let mut world = World::new();
         load_map(
             &mut world,
             root,
             &ScreenCapture::None,
-            super::super::MAP_NAME,
+            "maps/thefrontline/thefrontline.map",
             false,
         )
         .unwrap();
-        let title = world.resource::<UiData>().map_title.clone();
-        world.resource_mut::<Match>().generation = 17;
-        let supplies = world.resource::<Match>().simulation.supplies.len();
-        let result = load_map(
-            &mut world,
-            root,
-            &ScreenCapture::None,
-            "maps/thefrontline/thefrontline.map",
-            false,
-        );
-        let Err(error) = result else {
-            panic!("Reload accepted an unsupported mandatory world-model animation state");
-        };
-        assert_eq!(
-            error.to_string(),
-            "ValveStation draw 0 animation state: model zbvalvstat_g mixes valid and unavailable animations on a retained render object"
-        );
-        assert_eq!(world.resource::<UiData>().map_title, title);
-        assert_eq!(world.resource::<Match>().generation, 17);
-        assert_eq!(
-            world.resource::<Match>().simulation.supplies.len(),
-            supplies
-        );
+        let game = &world.resource::<Match>().simulation;
+        let valve = game
+            .catalog
+            .iter()
+            .position(|unit| unit.name == "ValveStation")
+            .unwrap();
+        assert!(game.entities.iter().any(|actor| actor.type_index == valve));
+        assert!(!game.supplies.is_empty());
     }
 
     #[cfg(unix)]

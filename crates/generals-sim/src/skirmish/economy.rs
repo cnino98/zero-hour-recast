@@ -593,6 +593,8 @@ impl Skirmish {
                 .construction = ConstructionState::Complete;
             self.entities[building].collector_pending =
                 self.catalog[type_index].kind == Kind::SupplyCenter;
+            // Player::onStructureConstructionComplete precedes footprint and AI updates.
+            self.notify_script_object_count_changed();
             self.unregister_object_obstacle(building);
             self.restore_object_obstacle(building);
             if !self.dozer_is_rebuilding(worker) {

@@ -26,6 +26,11 @@ pub struct PlayerSlot {
 }
 
 pub struct NeutralObject {
+    pub time: Option<i32>,
+    pub weather: Option<i32>,
+    pub enabled: Option<bool>,
+    pub powered: Option<bool>,
+    pub unsellable: Option<bool>,
     pub initial_health: Option<i32>,
     pub attitude: Option<i32>,
     pub recruitable: Option<bool>,
@@ -187,6 +192,15 @@ impl Skirmish {
             .position(|unit| unit.name == record.name)
             .ok_or("Map neutral object is missing its original template")?;
         let [x, y, z] = record.position;
+        if self.catalog[type_index]
+            .behavior
+            .float_updates
+            .iter()
+            .any(|enabled| *enabled)
+            && self.movement_terrain.water_surface_height([x, y]).is_none()
+        {
+            return Err("Enabled map FloatUpdate requires a native water handle");
+        }
         if !z.is_finite() {
             return Err("Nonfinite neutral map object height is unsupported");
         }
@@ -196,9 +210,14 @@ impl Skirmish {
         let script_targetable = record.script_targetable;
         let indestructible = record.indestructible;
         let selectable = record.selectable;
+        let enabled = record.enabled;
+        let powered = record.powered;
+        let unsellable = record.unsellable;
         let initial_health = record.initial_health;
         let attitude = record.attitude;
         let recruitable = record.recruitable;
+        let time = record.time;
+        let weather = record.weather;
         let (owner, original_team) = if bridge {
             (self.neutral_owner(), "team".into())
         } else {
@@ -220,7 +239,16 @@ impl Skirmish {
         {
             self.set_object_selectable(id, value);
         }
+        if let Some(enabled) = enabled {
+            self.set_map_script_enabled(id, enabled);
+        }
+        if let Some(powered) = powered {
+            self.set_map_script_powered(id, powered);
+        }
         self.set_map_body_controls(id, script_targetable, indestructible);
+        if let Some(unsellable) = unsellable {
+            self.set_map_unsellable(id, unsellable);
+        }
         if !bridge {
             let layer = self
                 .movement_terrain
@@ -240,6 +268,7 @@ impl Skirmish {
         if let Some(name) = script_name {
             self.map_objects.insert(name, id);
         }
+        self.apply_map_model_environment(id, time, weather);
         self.observe_ground_partition(id);
         Ok(id)
     }

@@ -290,6 +290,7 @@ fn fogged_physical_ghost_retains_full_matrix_through_deletion_until_revealed() {
         // itself is mobile. Only this fixture requests the immobile ghost policy.
         game.catalog[kind].sight.immobile = true;
         game.configure_visibility(generals_sim::skirmish::visibility::VisibilityRules {
+            enable_player_observer: false,
             cell_size: 40.0,
             unlook_persist_frames: 0,
             use_shroud: false,

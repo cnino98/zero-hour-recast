@@ -459,6 +459,10 @@ impl Missile {
         frame: u32,
         surface: f32,
     ) {
+        // MissileAIUpdate handles its state/events before the common AI update
+        // invokes Locomotor::setPhysicsOptions and advances movement.
+        motion.extra_friction = rules.physics.extra_friction;
+        motion.airborne_friction = rules.physics.apply_friction_when_airborne;
         if self.goal.idle {
             let goal = *self.goal.maintain.get_or_insert(motion.position);
             self.thrust(

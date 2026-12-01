@@ -64,6 +64,7 @@ impl Skirmish {
         state.graph = graph
             .iter()
             .map(|waypoint| AiWaypoint {
+                name: waypoint.name.clone(),
                 id: waypoint.id,
                 position: waypoint.position,
                 labels: waypoint.labels.clone(),
@@ -291,6 +292,7 @@ mod tests {
     fn route() -> Vec<AiWaypoint> {
         vec![
             AiWaypoint {
+                name: String::new(),
                 id: 40,
                 position: [330.0, 150.0],
                 labels: vec!["road".into()],
@@ -298,6 +300,7 @@ mod tests {
                 bidirectional: false,
             },
             AiWaypoint {
+                name: String::new(),
                 id: 41,
                 position: [370.0, 150.0],
                 labels: vec!["road".into()],

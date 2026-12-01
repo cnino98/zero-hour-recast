@@ -68,6 +68,8 @@ pub struct Scheme {
     pub money: Rect,
     pub power: Rect,
     pub options_area: Rect,
+    pub attack_area: Rect,
+    pub attack: [String; 2],
     pub options: [String; 3],
     pub worker_area: Rect,
     pub worker: [String; 4],
@@ -905,11 +907,7 @@ fn object_ui(
             .find(|object| object.kind == "Object" && object.name == unit.name)
             .ok_or_else(|| format!("missing UI object {}", unit.name))?;
         let [portrait, button_image] = object_art(&object.lines)?;
-        // ThingTemplate's UnicodeString starts empty when DisplayName is absent.
-        let name = optional_value(&object.lines, "DisplayName")?
-            .map(|label| translate(labels, label))
-            .transpose()?
-            .unwrap_or_default();
+        let name = object_display_name(&object.lines, labels)?;
         let set = object
             .lines
             .iter()
@@ -1144,11 +1142,13 @@ fn textures<'a>(
 ) -> Result<BTreeMap<String, Image>, Box<dyn Error>> {
     let mut needed = BTreeSet::new();
     needed.insert(cancel_construction.image.clone());
+    needed.insert("HeroReticle".into());
     needed.extend(window_images.map(str::to_owned));
     for scheme in schemes {
         needed.extend(scheme.command_marker.iter().cloned());
         needed.extend([scheme.background.clone(), scheme.logo.clone()]);
         needed.extend(scheme.options.iter().cloned());
+        needed.extend(scheme.attack.iter().cloned());
         needed.extend(scheme.worker.iter().cloned());
         needed.extend(scheme.general.iter().cloned());
         needed.insert(scheme.science_background.clone());
@@ -1230,6 +1230,19 @@ fn object_art(lines: &[ContentLine]) -> Result<[String; 2], Box<dyn Error>> {
             .map(|value| value.unwrap_or_default().to_owned())
     };
     Ok([read("SelectPortrait")?, read("ButtonImage")?])
+}
+
+fn object_display_name(
+    lines: &[ContentLine],
+    labels: &BTreeMap<String, String>,
+) -> Result<String, Box<dyn Error>> {
+    // ThingTemplate starts empty. INI::parseAndTranslateLabel consumes one token;
+    // original GenericTree has an additional OPTIMIZED_TREE token on this line.
+    let Some(line) = crate::skirmish_data::field(lines, 0, "DisplayName") else {
+        return Ok(String::new());
+    };
+    let label = line.tokens.get(1).ok_or("empty object DisplayName")?;
+    translate(labels, label)
 }
 
 fn optional_value<'a>(
@@ -1342,6 +1355,11 @@ fn scheme(declaration: &Declaration) -> Result<Scheme, Box<dyn Error>> {
         money: area(lines, "Money")?,
         power: area(lines, "PowerBar")?,
         options_area: area(lines, "Options")?,
+        attack_area: area(lines, "UAttack")?,
+        attack: [
+            value(lines, 0, "UAttackButtonEnable")?.into(),
+            value(lines, 0, "UAttackButtonHightlited")?.into(),
+        ],
         options: states(lines, "OptionsButton")?,
         worker_area: area(lines, "Worker")?,
         worker: {
@@ -1636,6 +1654,29 @@ fn color_labels(
 #[cfg(test)]
 mod tests {
     use super::{coord, strings};
+
+    #[test]
+    fn original_tree_display_name_consumes_one_label_and_keeps_missing_default() {
+        let file = super::content::scan(generals_assets::virtual_assets::Asset {
+            path: "NatureProp.ini".into(),
+            origin: "ThingTemplate DisplayName parsing".into(),
+            bytes: b"Object GenericTree\nDisplayName=OBJECT:DogwoodTree OPTIMIZED_TREE\nEnd\nObject Unnamed\nEnd\nObject Invalid\nDisplayName=\nEnd\n".to_vec(),
+        }).unwrap();
+        let labels = std::collections::BTreeMap::from([(
+            "object:dogwoodtree".to_owned(),
+            "Dogwood tree".to_owned(),
+        )]);
+        assert_eq!(
+            super::object_display_name(&file.declarations[0].lines, &labels).unwrap(),
+            "Dogwood tree"
+        );
+        assert!(
+            super::object_display_name(&file.declarations[1].lines, &labels)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(super::object_display_name(&file.declarations[2].lines, &labels).is_err());
+    }
 
     #[test]
     fn object_art_uses_the_last_authored_portrait_and_button_assignments() {

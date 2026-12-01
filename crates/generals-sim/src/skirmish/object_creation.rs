@@ -28,6 +28,7 @@ pub struct Object {
     pub container: String,
     pub invulnerable_time: u32,
     pub force_intensity: f32,
+    pub extra_friction: f32,
     pub force_magnitude: [f32; 2],
     pub force_pitch: [f32; 2],
     pub spin_rate: f32,
@@ -388,7 +389,7 @@ impl Skirmish {
             point[2] = self.ground_height([point[0], point[1]]);
             self.set_object_position(id, point);
             if self.object_physics_mass(id).is_some() {
-                self.entities[id].clear_physics_extra_friction();
+                self.entities[id].set_physics_extra_friction(nugget.extra_friction);
                 let horizontal = 4.0 * nugget.force_intensity;
                 let force = [
                     startup::random_real(&mut self.random, -horizontal, horizontal),
@@ -408,6 +409,7 @@ impl Skirmish {
             self.set_object_position(id, point);
             if self.object_physics_mass(id).is_some() {
                 self.entities[id].prepare_ocl_physics();
+                self.entities[id].set_physics_extra_friction(nugget.extra_friction);
                 // Native derives an omitted spin rate from the authored intensity.
                 let spin = if nugget.spin_rate < 0.0 {
                     (std::f32::consts::PI / 32.0) * nugget.force_intensity
@@ -636,6 +638,7 @@ mod tests {
             container: String::new(),
             invulnerable_time: 0,
             force_intensity: 0.0,
+            extra_friction: 0.0,
             force_magnitude: [0.0; 2],
             force_pitch: [0.0; 2],
             spin_rate: -1.0,

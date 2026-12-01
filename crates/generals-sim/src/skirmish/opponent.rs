@@ -9,6 +9,7 @@ mod enemies;
 mod garrisons;
 mod lifecycle;
 pub(super) mod map;
+mod powers;
 pub(super) mod priorities;
 mod recruitment;
 mod scripts;
@@ -59,6 +60,7 @@ pub struct AiArea {
     pub points: Vec<[f32; 2]>,
 }
 pub struct AiWaypoint {
+    pub name: String,
     pub id: i32,
     pub position: [f32; 2],
     pub labels: Vec<String>,
@@ -149,6 +151,7 @@ struct State {
     owner: usize,
     enemy: Option<usize>,
     base_center: [f32; 2],
+    current_warehouse: Option<usize>,
     repair_center: Option<[f32; 3]>,
     repair: super::ai_repair::State,
     defenses: defenses::Placement,
@@ -163,6 +166,8 @@ struct State {
     flags: BTreeMap<String, bool>,
     object_lists: BTreeMap<String, Vec<String>>,
     tech_conditions: BTreeMap<(usize, usize, usize), bool>,
+    power_conditions: BTreeMap<(usize, usize, usize), u64>,
+    cached_conditions: BTreeMap<(usize, usize, usize), (u64, bool)>,
     buildings: Vec<Building>,
     teams: Vec<Team>,
     team_prototypes: Vec<usize>,
@@ -224,6 +229,7 @@ struct Team {
     callbacks: lifecycle::Callbacks,
     scripts: Vec<ScriptState>,
     sequence: Option<(usize, usize)>,
+    pending_sequences: std::collections::VecDeque<usize>,
 }
 struct WorkOrder {
     type_index: usize,
@@ -231,6 +237,101 @@ struct WorkOrder {
     producer: Option<usize>,
     required: bool,
     resource_gatherer: bool,
+}
+
+pub(super) fn team_diagnostic(game: &Skirmish, id: usize) -> String {
+    let actor = &game.entities[id];
+    let Some(native) = game.team_membership.team_of(id) else {
+        return "native_team=None".into();
+    };
+    let name = game.team_membership.team_name(native);
+    let active = game.team_membership.active(native);
+    let member_count = game.team_membership.team_objects(native).len();
+    let base = format!(
+        "native_team={native}:{name} active={active} actor_ai_idle={} command_source={} ai_group={:?} member_count={member_count}",
+        actor.ai_idle(),
+        actor.ai.command.last_command_source,
+        actor.ai.command.ai_group
+    );
+    let Some(opponent) = game.opponents.get(actor.owner).and_then(Option::as_ref) else {
+        return base;
+    };
+    let state = &opponent.state;
+    let Some((index, team)) = state
+        .teams
+        .iter()
+        .enumerate()
+        .find(|(_, team)| team.native_instance == Some(native))
+    else {
+        return base;
+    };
+    let members = game
+        .team_membership
+        .team_objects(native)
+        .iter()
+        .map(|&id| {
+            let member = &game.entities[id];
+            (
+                id,
+                member.ai_idle(),
+                member.is_effectively_dead(),
+                member.disabled_held(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let data = &opponent.rules.factions[state.faction];
+    let callbacks = team.template.map(|template| {
+        let definition = &data.teams[template];
+        (
+            &definition.name,
+            &definition.on_create,
+            &definition.on_idle,
+            definition.initial_idle_frames,
+        )
+    });
+    let sequence = team.sequence.map(|(script, instruction)| {
+        let definition = &data.scripts[script];
+        (
+            &definition.name,
+            instruction,
+            definition.actions.get(instruction).map(|call| &call.name),
+        )
+    });
+    let requests = state
+        .requests
+        .iter()
+        .filter(|request| request.team == index && !matches!(request.phase, RequestPhase::Finished))
+        .map(|request| {
+            let phase = match request.phase {
+                RequestPhase::Building => "building",
+                RequestPhase::Ready => "ready",
+                RequestPhase::Finished => "finished",
+            };
+            let orders = request
+                .orders
+                .iter()
+                .map(|order| {
+                    (
+                        &game.catalog[order.type_index].name,
+                        order.remaining,
+                        order.producer,
+                        order.required,
+                    )
+                })
+                .collect::<Vec<_>>();
+            (phase, request.created_at, request.reinforcement, orders)
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "{base} opponent_team={index} deleted={} was_idle={} members(id,idle,dead,held)={members:?} callbacks(name,create,idle,build_timeout)={callbacks:?} sequence={sequence:?} pending_sequences={:?} global_sequence_queued={} requests(phase,created,reinforcement,orders)={requests:?}",
+        team.deleted,
+        team.callbacks.was_idle,
+        team.pending_sequences
+            .iter()
+            .map(|&script| &data.scripts[script].name)
+            .collect::<Vec<_>>(),
+        game.opponent_sequences.contains(&(actor.owner, index))
+    )
 }
 
 impl Team {
@@ -253,6 +354,7 @@ impl Team {
                 })
                 .collect(),
             sequence: None,
+            pending_sequences: std::collections::VecDeque::new(),
         }
     }
 }
@@ -406,8 +508,48 @@ impl Skirmish {
             self.ai_enemy(owner);
             if let Some(mut opponent) = self.opponents[owner].take() {
                 scripts::update(self, &opponent.rules, &mut opponent.state);
+                self.opponents[owner] = Some(opponent);
+            }
+        }
+        // ScriptEngine.cpp5599: only after every player's global scripts.
+        for owner in 0..self.players.len() {
+            if let Some(mut opponent) = self.opponents.get_mut(owner).and_then(Option::take) {
                 lifecycle::update_states(self, &opponent.rules, &mut opponent.state);
                 self.opponents[owner] = Some(opponent);
+            } else {
+                for native in self.team_membership.player_teams(owner) {
+                    self.trigger_state.entered_teams.remove(&native);
+                }
+            }
+        }
+        self.progress_opponent_sequences();
+    }
+
+    fn progress_opponent_sequences(&mut self) {
+        // Native vector iteration retains the same index after erasure; the
+        // spin counter also spans queues which successively occupy that index.
+        let mut index = 0;
+        let mut previous = self.opponent_sequences.len();
+        let mut spins = 0;
+        while index < self.opponent_sequences.len() {
+            spins = if previous == index { spins + 1 } else { 0 };
+            if spins > 20 {
+                index += 1;
+                continue;
+            }
+            previous = index;
+            let (owner, team) = self.opponent_sequences[index];
+            let Some(mut opponent) = self.opponents[owner].take() else {
+                self.opponent_sequences.remove(index);
+                continue;
+            };
+            let advance = teams::sequence(self, &opponent.rules, &mut opponent.state, team);
+            let finished = opponent.state.teams[team].sequence.is_none();
+            self.opponents[owner] = Some(opponent);
+            if finished {
+                self.opponent_sequences.remove(index);
+            } else if advance {
+                index += 1;
             }
         }
     }
@@ -427,6 +569,8 @@ impl Skirmish {
     }
 
     pub(super) fn opponent_unit_produced(&mut self, producer: usize, unit: usize) {
+        // Player::onUnitCreated notifies scripts even when the owner has no AI.
+        self.notify_script_object_count_changed();
         let owner = self.entities[unit].owner;
         let Some(mut opponent) = self.opponents[owner].take() else {
             return;
@@ -563,6 +707,7 @@ impl State {
         Self {
             owner,
             base_center,
+            current_warehouse: None,
             repair_center: (count > 0).then_some([base_center[0], base_center[1], 0.0]),
             repair: super::ai_repair::State::new(),
             defenses,
@@ -578,6 +723,8 @@ impl State {
             flags: BTreeMap::new(),
             object_lists: BTreeMap::new(),
             tech_conditions: BTreeMap::new(),
+            power_conditions: BTreeMap::new(),
+            cached_conditions: BTreeMap::new(),
             buildings,
             teams: Vec::new(),
             team_prototypes,

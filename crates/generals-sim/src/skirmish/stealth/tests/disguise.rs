@@ -73,7 +73,7 @@ fn desired_disguise_controls_targeting_before_the_drawable_swap() {
 
     game.update_stealth_detector(observer, 0);
     assert!(game.presentation.stealth_events.iter().any(|event| {
-        matches!(event, Event::Detection { detector, target } if *detector == observer && *target == truck)
+        matches!(event, Event::Detection { detector, target, .. } if *detector == observer && *target == truck)
     }));
     assert_eq!(game.entities[truck].disguised_player(), None);
     assert!(game.entities[truck].disguise_hover_appearance().is_none());

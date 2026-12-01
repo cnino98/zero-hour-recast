@@ -2,6 +2,54 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+#[test]
+fn observer_preference_defaults_to_yes_and_survives_other_options_saving() {
+    use generals_assets::virtual_assets::Layer;
+
+    let directory = std::env::temp_dir()
+        .join("generals-client-tests")
+        .join(format!(
+            "options-observer-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+    fs::create_dir_all(directory.join("data/ini")).unwrap();
+    fs::create_dir_all(directory.join("UserData")).unwrap();
+    fs::write(
+        directory.join("data/ini/audiosettings.ini"),
+        "AudioSettings\n DefaultMusicVolume = 50%\n DefaultSoundVolume = 50%\n Default3DSoundVolume = 50%\n DefaultSpeechVolume = 50%\n Relative2DVolume = 0%\nEnd\n",
+    )
+    .unwrap();
+    fs::write(directory.join("data/ini/gamedata.ini"), "GameData\nEnd\n").unwrap();
+    let assets = VirtualAssets::from_layers(vec![Layer::Loose(directory.clone())]);
+    let original = directory.join("UserData/Options.ini");
+    for (source, enabled) in [
+        ("", true),
+        ("PlayerObserverEnabled = yes\n", true),
+        ("PlayerObserverEnabled = YeS\n", true),
+        ("PlayerObserverEnabled = no\n", false),
+        ("PlayerObserverEnabled = true\n", false),
+        ("PlayerObserverEnabled = unknown\n", false),
+    ] {
+        fs::write(&original, source).unwrap();
+        let mut preferences = Preferences::load(&assets, &original).unwrap();
+        assert_eq!(preferences.player_observer_enabled(), enabled);
+        let mut draft = preferences.draft();
+        draft.gamma = 75;
+        preferences.save(&draft).unwrap();
+        assert_eq!(preferences.player_observer_enabled(), enabled);
+        assert_eq!(
+            Preferences::load(&assets, &original)
+                .unwrap()
+                .player_observer_enabled(),
+            enabled
+        );
+        assert_eq!(fs::read_to_string(&original).unwrap(), source);
+        fs::remove_file(&preferences.path).unwrap();
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
 #[ignore = "requires original game installation"]
 #[test]
 fn save_keeps_original_file_unrelated_keys_native_balance_and_out_of_range_scroll() {

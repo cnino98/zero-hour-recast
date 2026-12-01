@@ -74,6 +74,38 @@ mod tests {
     use crate::skirmish::{CaptureEffect, Kind, tests};
 
     #[test]
+    fn repeated_same_frame_named_defections_keep_distinct_feedback_ordinals() {
+        let mut game = tests::game();
+        let first = game.team_membership.add_prototype(0, "FirstNamed".into());
+        let first = game.team_membership.create_team(first);
+        let second = game.team_membership.add_prototype(0, "SecondNamed".into());
+        let second = game.team_membership.create_team(second);
+        let third = game.team_membership.add_prototype(0, "ThirdNamed".into());
+        let third = game.team_membership.create_team(third);
+        let kind = game.type_for(0, Kind::Tank).unwrap();
+        game.catalog[kind].sight.radar_priority = crate::skirmish::visibility::RadarPriority::Unit;
+        let id = game.new_object_on_team(kind, 0, Some(first));
+        game.tick = 10;
+        game.defect_to_team(id, second, 0);
+        game.defect_to_team(id, third, 0);
+        let events = &game.presentation.capture_events;
+        assert_eq!(events.len(), 4);
+        assert!(
+            events
+                .iter()
+                .all(|event| event.frame == 10 && event.object == id)
+        );
+        assert_eq!(
+            events.iter().map(|event| event.ordinal).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        game.tick += 1;
+        game.defect_to_team(id, first, 0);
+        let event = game.presentation.capture_events.last().unwrap();
+        assert_eq!((event.frame, event.ordinal), (11, 1));
+    }
+
+    #[test]
     fn named_team_defection_transfers_within_one_owner_and_preserves_exact_membership() {
         let mut game = tests::game();
         let first = game.team_membership.add_prototype(0, "FirstNamed".into());

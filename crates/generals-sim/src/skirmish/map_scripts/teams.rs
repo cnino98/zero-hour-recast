@@ -52,6 +52,24 @@ impl Skirmish {
         }
     }
 
+    pub(in crate::skirmish) fn placed_player_relationship(
+        &self,
+        viewer: usize,
+        original_team: &str,
+    ) -> u8 {
+        // Player::getRelationship(targetTeam) uses the player's relations, not
+        // the viewer's default Team::getRelationship overrides.
+        let (controller, _) = self.placed_map_team(original_team);
+        self.map_side_relationship(viewer, controller)
+            .unwrap_or_else(|| {
+                if self.allied(viewer, controller) {
+                    2
+                } else {
+                    u8::from(!self.enemies(viewer, controller))
+                }
+            })
+    }
+
     pub(in crate::skirmish) fn object_player_relationship(&self, id: usize, owner: usize) -> u8 {
         if let Some(team) = self.team_membership.team_of(id) {
             let first = self.team_membership.team_name(team);

@@ -11,6 +11,7 @@ pub struct Rules {
     pub required_science: String,
     pub timer: Timer,
     pub view_range: f32,
+    pub radius_cursor_radius: f32,
     pub view_frames: u32,
     pub view_template: Option<String>,
     pub initiate_sound: String,

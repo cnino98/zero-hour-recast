@@ -20,7 +20,7 @@ pub(super) enum Topple {
 }
 
 pub(super) struct Tree {
-    pub placement: usize,
+    pub placement: Option<usize>,
     pub kind: Option<usize>,
     pub position: [f32; 3],
     pub scale: f32,
@@ -95,7 +95,7 @@ impl Buffer {
 
     pub fn add(
         &mut self,
-        placement: usize,
+        placement: Option<usize>,
         data: Arc<Data>,
         position: [f32; 3],
         angle: f32,

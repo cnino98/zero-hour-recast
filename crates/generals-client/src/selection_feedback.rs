@@ -23,7 +23,7 @@ pub struct Feedback {
     really_damaged: f32,
     flash_colors: Vec<Vec3>,
     capture_colors: Vec<Vec3>,
-    seen: BTreeSet<(u64, usize, u8)>,
+    seen: BTreeSet<(u64, u32)>,
     previous: Vec<usize>,
     flashes: BTreeMap<usize, Flash>,
     disabled: BTreeSet<usize>,
@@ -256,7 +256,7 @@ pub fn update_flashes(
     feedback.previous.clone_from(&battle.selected);
     feedback
         .seen
-        .retain(|&(frame, _, _)| frame + 1 >= battle.simulation.tick);
+        .retain(|&(frame, _)| frame + 1 >= battle.simulation.tick);
     for event in &battle.simulation.presentation.capture_events {
         use generals_sim::skirmish::CaptureEffect;
         let (kind, explicit) = match event.effect {
@@ -265,7 +265,7 @@ pub fn update_flashes(
             CaptureEffect::DefectorTick => (3, false),
             _ => continue,
         };
-        if !feedback.seen.insert((event.frame, event.object, kind)) {
+        if !feedback.seen.insert((event.frame, event.ordinal)) {
             continue;
         }
         let color = if kind == 2 {
@@ -519,6 +519,9 @@ pub fn tint_models(mut commands: Commands, view: TintView) {
             }
             if let Some(uv) = uv {
                 colored.parameters.uv_transform = uv;
+                if let Some(binding) = &mut colored.mapper {
+                    binding.freeze_primary = true;
+                }
             }
             lighting.apply(unit, pose, bounds, &mut colored.parameters);
             if let Some(tint) = tint {
@@ -973,6 +976,7 @@ mod capture_tests {
             .resource_mut::<Assets<SourceMaterial>>()
             .add(source.clone());
         let binding = std::sync::Arc::new(PartBinding {
+            vertex_material: 0,
             mesh: 0,
             pass: 0,
             vertices: vec![0, 1, 2],

@@ -372,6 +372,7 @@ fn slaved_follow_refresh_keeps_independent_turret_fire_and_primary_move_order() 
     master_attack(&mut game, parent, target);
     game.observe_visibility(parent);
     game.observe_visibility(child);
+    game.update_ground_contacts();
     game.update_visibility();
     for _ in 0..40 {
         game.tick += 1;
@@ -562,6 +563,7 @@ fn scout_creation_rotates_the_authored_backpack_offset_before_enslaving() {
                     container: String::new(),
                     invulnerable_time: 0,
                     force_intensity: 0.0,
+                    extra_friction: 0.0,
                     force_magnitude: [0.0; 2],
                     force_pitch: [0.0; 2],
                     spin_rate: -1.0,

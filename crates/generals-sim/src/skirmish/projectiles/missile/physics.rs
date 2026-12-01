@@ -37,7 +37,7 @@ impl Motion {
     fn friction(&mut self, rules: &ProjectilePhysics, frame: u32, surface: f32) {
         let airborne = self.position[2] - surface > -9.0 * rules.gravity;
         if !self.airborne_friction && airborne {
-            let aerodynamic = -(rules.aerodynamic_friction + rules.extra_friction).clamp(0.0, 0.99);
+            let aerodynamic = -(rules.aerodynamic_friction + self.extra_friction).clamp(0.0, 0.99);
             for (acceleration, velocity) in self.acceleration.iter_mut().zip(self.velocity) {
                 let force = velocity * aerodynamic;
                 *acceleration += force;
@@ -49,14 +49,14 @@ impl Motion {
             let lateral_dot = lateral_x + lateral_y;
             let lateral = [lateral_dot * -direction[1], lateral_dot * direction[0]];
             let friction =
-                rules.mass * (rules.lateral_friction + rules.extra_friction).clamp(0.01, 0.99);
+                rules.mass * (rules.lateral_friction + self.extra_friction).clamp(0.01, 0.99);
             let mut force = [-(friction * lateral[0]), -(friction * lateral[1]), 0.0];
             if self.motive_expires <= frame {
                 let forward_x = self.velocity[0] * direction[0];
                 let forward_y = self.velocity[1] * direction[1];
                 let forward_dot = forward_x + forward_y;
                 let friction =
-                    rules.mass * (rules.forward_friction + rules.extra_friction).clamp(0.01, 0.99);
+                    rules.mass * (rules.forward_friction + self.extra_friction).clamp(0.01, 0.99);
                 for axis in 0..2 {
                     let forward = forward_dot * direction[axis];
                     force[axis] += -(friction * forward);

@@ -146,3 +146,39 @@ fn replacement_command_and_approach_completion_discard_previous_victim_state() {
     assert!(!matches!(state.phase, Phase::Approach));
     assert!(matches!(game.entities[actor].ai.order, Order::Attack(id) if id == second));
 }
+
+#[test]
+fn ordinary_attack_reaches_and_fires_after_a_mobile_target_moves() {
+    let (mut game, actor) = crate::skirmish::ground_movement::tests::moving_tank();
+    let kind = game.entities[actor].type_index;
+    game.catalog[kind].ai.acquisition = 0;
+    let target = game.spawn(kind, 1, [600.0, 150.0], true);
+    game.move_to(target, [700.0, 150.0]).unwrap();
+    game.attack(actor, target).unwrap();
+    for _ in 0..1200 {
+        game.step();
+        if game
+            .presentation
+            .shots
+            .iter()
+            .any(|shot| shot.source == actor)
+        {
+            break;
+        }
+    }
+    assert!(game.entities[target].position[0] > 600.0);
+    assert!(game.entities[actor].position[0] > 300.0);
+    assert!(
+        game.presentation
+            .shots
+            .iter()
+            .any(|shot| shot.source == actor && shot.target == Some(target))
+    );
+    assert!(
+        game.entities[actor]
+            .ai
+            .attack
+            .as_ref()
+            .is_some_and(|state| !state.follow)
+    );
+}

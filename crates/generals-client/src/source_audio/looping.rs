@@ -21,6 +21,7 @@ pub(super) struct Template {
     pub bodies: Vec<Option<SamplesBuffer>>,
     pub decay: Option<SamplesBuffer>,
     pub previous: usize,
+    pub randomized: bool,
     pub delay: [f32; 2],
     pub pending: Arc<Mutex<Option<(usize, f32)>>>,
     pub random: Arc<Mutex<Random>>,
@@ -111,7 +112,7 @@ impl Iterator for Decoder {
                         &mut random,
                         source.source.bodies.len(),
                         Some(source.source.previous),
-                        true,
+                        source.source.randomized,
                     );
                     let delay = random.real(source.source.delay[0], source.source.delay[1]);
                     drop(random);
@@ -189,6 +190,7 @@ mod tests {
             bodies: vec![Some(sample(0.2)), Some(sample(0.3)), Some(sample(0.4))],
             decay: Some(sample(0.5)),
             previous: 0,
+            randomized: true,
             delay: [0.0; 2],
             pending: Arc::new(Mutex::new(None)),
             random: Arc::new(Mutex::new(Random::new(5))),
@@ -217,6 +219,51 @@ mod tests {
         assert_eq!(&tail[..3], &[[0.2; 3], [0.3; 3], [0.4; 3]][selected]);
         assert_eq!(&tail[3..], &[0.5; 3]);
         assert!(template.pending.lock().unwrap().is_none());
+        assert_eq!(
+            template.random.lock().unwrap().index(10_000),
+            expected.index(10_000)
+        );
+    }
+
+    #[test]
+    fn sequential_loop_advances_after_attack_wraps_and_stops_with_decay_without_filename_rng() {
+        let mut template = fixture();
+        template.randomized = false;
+        let mut decoder = template.decoder();
+        let portions = decoder.by_ref().take(15).collect::<Vec<_>>();
+        assert_eq!(
+            portions,
+            [
+                vec![0.1; 3],
+                vec![0.3; 3],
+                vec![0.4; 3],
+                vec![0.2; 3],
+                vec![0.3; 3]
+            ]
+            .concat()
+        );
+        template.stop.store(true, Ordering::Release);
+        assert_eq!(decoder.collect::<Vec<_>>(), vec![0.5; 3]);
+        let mut expected = Random::new(5);
+        assert_eq!(
+            template.random.lock().unwrap().index(10_000),
+            expected.index(10_000)
+        );
+    }
+
+    #[test]
+    fn sequential_delayed_completion_keeps_next_index_and_spends_only_delay_rng() {
+        let mut template = fixture();
+        template.randomized = false;
+        template.delay = [3000.0, 5000.0];
+        let mut expected = Random::new(5);
+        let delay = expected.real(3000.0, 5000.0);
+        assert_eq!(template.decoder().collect::<Vec<_>>(), [0.1; 3]);
+        assert_eq!(
+            template.take_continuation().unwrap().to_bits(),
+            delay.to_bits()
+        );
+        assert_eq!(template.previous, 1);
         assert_eq!(
             template.random.lock().unwrap().index(10_000),
             expected.index(10_000)

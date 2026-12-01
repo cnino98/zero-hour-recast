@@ -93,33 +93,13 @@ impl Trees {
                     .find(|object| object.tree_data.as_ref().is_some_and(|(id, _)| id == index))
                     .expect("original ordered tree placement");
                 let (_, data) = object.tree_data.as_ref().expect("tree placement data");
-                // Native bootstrap forces scale randomness to zero. Equal-bound
-                // client real calls retain their native no-draw contract.
-                if trees.buffer.trees.len() >= 4000 {
-                    return;
-                }
-                animations.effect_real(battle.generation, 1.0, 1.0);
-                let sway = usize::try_from(animations.effect_integer(battle.generation, [1, 10]))
-                    .expect("ten native sway types");
-                let mut angle = object.angle;
-                let turn = 2.0 * std::f32::consts::PI;
-                while angle.partial_cmp(&std::f32::consts::PI) == Some(std::cmp::Ordering::Greater)
-                {
-                    angle -= turn;
-                }
-                while matches!(
-                    angle.partial_cmp(&-std::f32::consts::PI),
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                ) {
-                    angle += turn;
-                }
-                trees.buffer.add(
-                    *index,
+                trees.add(
+                    Some(*index),
                     Arc::clone(data),
                     object.position,
-                    angle,
+                    object.angle,
                     object.scale,
-                    sway,
+                    animations,
                 );
                 None
             }
@@ -153,27 +133,69 @@ impl Trees {
     }
 }
 
-pub fn clear(battle: Res<Match>, objects: Res<WorldObjects>, mut trees: ResMut<Trees>) {
+impl Trees {
+    pub(crate) fn drawable_destroyed(
+        &mut self,
+        battle: &Match,
+        object: usize,
+        animations: &mut Animations,
+    ) {
+        let actor = &battle.simulation.entities[object];
+        let Some((data, scale)) = animations.tree_draws.get(&actor.type_index) else {
+            return;
+        };
+        let data = Arc::clone(data);
+        let scale = *scale;
+        self.reset(battle.generation);
+        self.add(
+            None,
+            data,
+            battle.simulation.object_position(object),
+            actor.facing,
+            scale,
+            animations,
+        );
+    }
+
+    fn add(
+        &mut self,
+        placement: Option<usize>,
+        data: Arc<data::Data>,
+        position: [f32; 3],
+        mut angle: f32,
+        scale: f32,
+        animations: &mut Animations,
+    ) {
+        if self.buffer.trees.len() >= 4000 {
+            return;
+        }
+        let generation = self.generation.expect("tree buffer generation");
+        // W3DTreeDraw forces fuzziness0. Equal bounds consume no client RNG.
+        animations.effect_real(generation, 1.0, 1.0);
+        let sway = usize::try_from(animations.effect_integer(generation, [1, 10]))
+            .expect("ten native sway types");
+        let turn = 2.0 * std::f32::consts::PI;
+        while angle.partial_cmp(&std::f32::consts::PI) == Some(std::cmp::Ordering::Greater) {
+            angle -= turn;
+        }
+        while matches!(
+            angle.partial_cmp(&-std::f32::consts::PI),
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        ) {
+            angle += turn;
+        }
+        self.buffer
+            .add(placement, data, position, angle, scale, sway);
+    }
+}
+
+pub fn clear(battle: Res<Match>, mut trees: ResMut<Trees>) {
     let battle = battle.into_inner();
-    let objects = objects.into_inner();
     let trees = trees.as_mut();
     trees.reset(battle.generation);
     for clear in &battle.simulation.construction_clears[trees.clear_cursor..] {
         for tree in &mut trees.buffer.trees {
-            if tree.kind.is_none() {
-                continue;
-            }
-            let object = objects
-                .0
-                .iter()
-                .find(|object| {
-                    object
-                        .tree_data
-                        .as_ref()
-                        .is_some_and(|(id, _)| *id == tree.placement)
-                })
-                .expect("tree placement");
-            if crate::scenery_clear::collides(clear, object) {
+            if tree.kind.is_some() && crate::scenery_clear::collides_at(clear, tree.position, 7.0) {
                 tree.kind = None;
                 trees.buffer.changed = true;
             }
@@ -470,12 +492,16 @@ fn prop_fogged(game: &generals_sim::skirmish::Skirmish, viewer: usize, point: [f
     })
 }
 
-pub fn effect_names(objects: &WorldObjects) -> std::collections::BTreeSet<String> {
+pub fn effect_names(
+    objects: &WorldObjects,
+    animations: &Animations,
+) -> std::collections::BTreeSet<String> {
     objects
         .0
         .iter()
-        .filter_map(|object| object.tree_data.as_ref())
-        .flat_map(|(_, data)| [&data.topple_fx, &data.bounce_fx])
+        .filter_map(|object| object.tree_data.as_ref().map(|(_, data)| data))
+        .chain(animations.tree_draws.values().map(|(data, _)| data))
+        .flat_map(|data| [&data.topple_fx, &data.bounce_fx])
         .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("NONE"))
         .cloned()
         .collect()

@@ -10,6 +10,7 @@ pub(super) enum MainState {
     Panic,
     Busy,
     Hunt,
+    GuardTunnel,
     Rappel,
     Chinook,
     Jet,

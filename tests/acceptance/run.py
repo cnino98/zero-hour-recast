@@ -34,7 +34,7 @@ HEADERS = {
 }
 AUDIO_COMPLETE = "Audio verification PASSED: original click/voice/weapon events and all three authored initial music tracks reached advancing output sinks."
 SCALING_TEST = "skirmish::tests::performance::simulation_scaling"
-COUNTS = {"installed": 31, "native": 143, "benchmarks": 3, "profiles": 3}
+COUNTS = {"installed": 31, "native": 152, "benchmarks": 3, "profiles": 3}
 REQUIRED_IMAGES = {
     "native-smoke-internet-center": ("p03-internet-satellite-one-mines.png", "internet-center.png"),
     "native-p03-recon-capture": ("p03-recon-cia.png", "p03-recon-satellite.png", "p03-recon-drone-grid.png", "p03-recon-drone.png", "p03-recon-cleared.png"),
@@ -76,6 +76,15 @@ REQUIRED_IMAGES = {
     "native-reinforcement-pad-china-capture": ("reinforcement-pad-plane.png", "reinforcement-pad-descent.png", "reinforcement-pad.png"),
     "native-reinforcement-pad-gla-capture": ("reinforcement-pad-plane.png", "reinforcement-pad-descent.png", "reinforcement-pad.png"),
     "native-supply-drop-zone-capture": ("supply-drop-zone-countdown.png", "supply-drop-zone.png"),
+    "native-p04-world-train-capture": ("p04-train-1-before.png", "p04-train-1-after.png", "p04-train-2-before.png", "p04-train-2-after.png", "p04-train-3-before.png", "p04-train-3-after.png", "p04-train-4-before.png", "p04-train-4-after.png", "p04-train-5-before.png", "p04-train-5-after.png"),
+    "native-p04-world-float-capture": ("p04-boat-before.png", "p04-boat-after.png", "p04-xp-1.png", "p04-xp-2.png", "p04-xp-3.png"),
+    "native-p04-world-fountain-capture": ("p04-fountain-fog.png", "p04-fountain-before.png", "p04-fountain-after.png", "p04-statues.png"),
+    "native-p04-world-crates-capture": ("p04-money-1.png", "p04-money-2.png", "p04-money-3.png", "p04-money-4.png", "p04-salvage.png", "p04-trawler-ambient.png", "p04-static-scorch.png"),
+    "native-p04-world-water-capture": ("p04-water-before.png", "p04-water-raised.png", "p04-water-lowered.png"),
+    "native-p04-world-fire-capture": ("p04-tree-fire-embers-before.png", "p04-tree-fire-embers-after.png", "p04-tree-fire-retired.png"),
+    "native-p04-car-bomb-capture": ("p04-car-bomb-civilian.png", "p04-car-bomb-converted.png", "p04-car-bomb-debris-before.png", "p04-car-bomb-debris-after.png"),
+    "native-p04-radar-interaction-capture": ("p04-radar-under-attack.png", "p04-radar-power.png"),
+    "native-smoke-observer-memory": ("observer-memory-player1.png", "observer-memory-player2.png", "observer-memory-revealed.png"),
     "native-world-rain-capture": ("world-rain-initial.png", "world-rain-lightning.png", "world-rain-restarted.png", "world-rain.png", "world-tree-before.png", "world-tree-after.png", "world-tree-initial-fogged.png", "world-tree-fogged.png", "world-tree-revealed.png"),
     "native-world-bridge-capture": ("world-bridge-crossing.png", "world-bridge.png"),
     "native-structure-collapse-capture": ("structure-collapse-falling.png", "structure-collapse.png"),

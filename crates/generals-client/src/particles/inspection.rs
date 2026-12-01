@@ -41,6 +41,64 @@ pub struct ParticleInspection<'w, 's> {
 }
 
 impl ParticleInspection<'_, '_> {
+    pub fn drawable_sample(
+        &self,
+        actor: usize,
+        name: &str,
+        generation: u32,
+        view: ((&Camera, &GlobalTransform), Rect),
+    ) -> Result<Option<(u64, u64)>, Box<dyn Error>> {
+        for emitter in &self.particles.emitters {
+            let attached = emitter
+                .drawable_attachment
+                .is_some_and(|(object, _)| object == actor)
+                || emitter
+                    .object_attachment
+                    .as_ref()
+                    .is_some_and(|(object, _)| *object == actor);
+            if !attached
+                || self.particles.templates[emitter.template].name != name
+                || !self.visible_mesh(emitter, generation)?
+            {
+                continue;
+            }
+            let (_, handle, _, _, transform) = self
+                .visuals
+                .iter()
+                .find(|(visual, ..)| visual.system == emitter.id && visual.generation == generation)
+                .ok_or("visible native particle system lost its mesh")?;
+            let mesh = self
+                .meshes
+                .get(&handle.0)
+                .ok_or("native particle mesh missing")?;
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                return Err("native particle mesh lacks original vertices".into());
+            };
+            let ((camera, camera_transform), viewport) = view;
+            let world: Vec<_> = points
+                .iter()
+                .map(|point| transform.transform_point(Vec3::from_array(*point)))
+                .collect();
+            if world.iter().any(|point| {
+                !camera
+                    .world_to_viewport(camera_transform, *point)
+                    .is_ok_and(|screen| screen.is_finite() && viewport.contains(screen))
+            }) {
+                return Ok(None);
+            }
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            for point in world {
+                for value in point.to_array() {
+                    hash = (hash ^ u64::from(value.to_bits())).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+            return Ok(Some((emitter.id, hash)));
+        }
+        Ok(None)
+    }
+
     pub fn original_system_retired(&self, name: &str, generation: u32) -> bool {
         self.particles.generation == generation
             && self

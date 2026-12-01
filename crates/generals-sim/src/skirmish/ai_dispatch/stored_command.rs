@@ -15,6 +15,7 @@ pub(in crate::skirmish) enum Kind {
         depth: u8,
     },
     Hunt,
+    GuardTunnel,
     Guard([f32; 3]),
     GuardFlying([f32; 3]),
     GuardObject(usize),
@@ -89,6 +90,7 @@ impl Skirmish {
             Kind::HackInternet => self.native_hack_internet_from(id, source),
             Kind::MoveAside { other, depth } => self.move_away_from(id, other, depth),
             Kind::Hunt => self.native_hunt_from(id, source),
+            Kind::GuardTunnel => self.native_guard_tunnel_from(id, source),
             Kind::Guard(position) => self.native_guard_from(id, position, source),
             Kind::GuardFlying(position) => {
                 self.native_guard_mode_from(id, position, source, true);

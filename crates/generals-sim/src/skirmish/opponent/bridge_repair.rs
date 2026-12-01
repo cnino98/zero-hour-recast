@@ -135,6 +135,7 @@ mod tests {
         rules.factions[0].teams.push(super::super::tests::recipe());
         rules.map.waypoints = vec![
             AiWaypoint {
+                name: String::new(),
                 id: 1,
                 position: [265.0, 205.0],
                 labels: vec!["Attack1".into()],
@@ -142,6 +143,7 @@ mod tests {
                 bidirectional: false,
             },
             AiWaypoint {
+                name: String::new(),
                 id: 2,
                 position: [535.0, 205.0],
                 labels: Vec::new(),

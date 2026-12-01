@@ -3,6 +3,7 @@ use super::*;
 fn map(players: usize) -> Visibility {
     Visibility::new(
         VisibilityRules {
+            enable_player_observer: false,
             cell_size: 40.0,
             unlook_persist_frames: 150,
             use_shroud: true,
@@ -42,6 +43,112 @@ fn overlapping_allied_lookers_do_not_remove_each_others_sight() {
 }
 
 #[test]
+fn radar_cell_ordinals_track_edges_not_overlapping_looker_count_changes() {
+    let mut map = map(2);
+    let first = map.look([5, 5], 40.0, vec![0]);
+    let first_sequence = map.change_sequence;
+    let first_changes = map.cell_changes[0].clone();
+    let second = map.look([5, 5], 40.0, vec![0]);
+    assert_eq!(map.change_sequence, first_sequence);
+    assert_eq!(map.cell_changes[0], first_changes);
+    map.unlook(first, 0);
+    map.expire(151);
+    assert_eq!(map.change_sequence, first_sequence);
+    map.unlook(second, 151);
+    map.expire(302);
+    assert!(map.change_sequence > first_sequence);
+    let indices = circle::cells([5, 5], 1, map.dimensions);
+    let ordinals: Vec<_> = indices
+        .iter()
+        .map(|&index| map.cell_changes[0][index])
+        .collect();
+    assert!(ordinals.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(map.cell_changes[1].iter().all(|&revision| revision == 0));
+    map.reset(3);
+    assert_eq!(map.change_sequence, 0);
+    assert_eq!(map.cell_changes.len(), 3);
+    assert!(
+        map.cell_changes
+            .iter()
+            .flatten()
+            .all(|&revision| revision == 0)
+    );
+}
+
+#[test]
+fn actual_health_damage_emits_warning_but_self_penalty_off_radar_and_no_warning_objects_do_not() {
+    use super::super::{DamageType, DeathType};
+    let mut game = super::super::tests::game();
+    game.entities.clear();
+    game.partition.clear();
+    game.catalog[5].sight.radar_priority = RadarPriority::Unit;
+    let target = game.spawn(5, 0, [100.0, 100.0], true);
+    let enemy = game.spawn(5, 1, [200.0, 100.0], true);
+    game.apply_body_damage(
+        target,
+        Some(enemy),
+        1.0,
+        DamageType::Unresistable,
+        DeathType::Normal,
+        false,
+    );
+    assert_eq!(game.presentation.radar_attack_events.len(), 1);
+    assert_eq!(game.presentation.radar_attack_events[0].owner, 0);
+    for (source, amount, kind) in [
+        (Some(target), 1.0, DamageType::Unresistable),
+        (Some(enemy), 1.0, DamageType::Penalty),
+        (Some(enemy), 0.0, DamageType::Unresistable),
+    ] {
+        game.apply_body_damage(target, source, amount, kind, DeathType::Normal, false);
+    }
+    assert_eq!(game.presentation.radar_attack_events.len(), 1);
+    game.catalog[5].kind_of.push("NO_ATTACK_WARNING".into());
+    game.apply_body_damage(
+        target,
+        Some(enemy),
+        1.0,
+        DamageType::Unresistable,
+        DeathType::Normal,
+        false,
+    );
+    assert_eq!(game.presentation.radar_attack_events.len(), 1);
+    game.catalog[5]
+        .kind_of
+        .retain(|kind| kind != "NO_ATTACK_WARNING");
+    game.catalog[5].sight.radar_priority = RadarPriority::None;
+    game.apply_body_damage(
+        target,
+        Some(enemy),
+        1.0,
+        DamageType::Unresistable,
+        DeathType::Normal,
+        false,
+    );
+    assert_eq!(game.presentation.radar_attack_events.len(), 1);
+}
+
+#[test]
+fn immortal_health_floor_still_warns_for_positive_damage_with_zero_clipped_health_loss() {
+    use super::super::{DamageType, DeathType};
+    let mut game = super::super::tests::game();
+    game.catalog[5].sight.radar_priority = RadarPriority::Unit;
+    game.catalog[5].minimum_health = 1.0;
+    let target = game.spawn(5, 0, [100.0, 100.0], true);
+    let enemy = game.spawn(5, 1, [200.0, 100.0], true);
+    game.entities[target].health = 1.0;
+    game.apply_body_damage(
+        target,
+        Some(enemy),
+        10.0,
+        DamageType::Unresistable,
+        DeathType::Normal,
+        false,
+    );
+    assert_eq!(game.entities[target].health.to_bits(), 1.0_f32.to_bits());
+    assert_eq!(game.presentation.radar_attack_events.len(), 1);
+}
+
+#[test]
 fn bresenham_radius_one_preserves_native_three_cell_vertical_degeneracy() {
     let cells = circle::cells([2, 2], 1, [5, 5]);
     assert_eq!(cells, [17, 7, 12]);
@@ -69,6 +176,7 @@ fn explored_map_hides_unseen_enemies_then_remembers_only_the_seen_building() {
     }
     game.catalog[5].sight.clearing_range = 80.0;
     game.configure_visibility(VisibilityRules {
+        enable_player_observer: false,
         cell_size: 40.0,
         unlook_persist_frames: 150,
         use_shroud: false,
@@ -118,6 +226,7 @@ fn masking_an_uncontained_unit_preserves_its_look_until_destroyed() {
     let point = [705.0, 505.0];
     game.catalog[5].sight.clearing_range = 80.0;
     game.configure_visibility(VisibilityRules {
+        enable_player_observer: false,
         cell_size: 40.0,
         unlook_persist_frames: 0,
         use_shroud: true,

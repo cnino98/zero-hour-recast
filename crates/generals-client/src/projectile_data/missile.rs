@@ -100,7 +100,7 @@ fn physical(
         forward_friction: converted(lines, 1, "ForwardFriction", SECONDS_PER_FRAME, 0.15)?,
         lateral_friction: converted(lines, 1, "LateralFriction", SECONDS_PER_FRAME, 0.15)?,
         aerodynamic_friction: number(lines, 1, "AerodynamicFriction", 0.0)? * SECONDS_PER_FRAME,
-        extra_friction: number(locomotor, 0, "Extra2DFriction", 0.0)? * SECONDS_PER_FRAME,
+        extra_friction: converted(locomotor, 0, "Extra2DFriction", SECONDS_PER_FRAME, 0.0)?,
         apply_friction_when_airborne: boolean(locomotor, 0, "Apply2DFrictionWhenAirborne", false)?,
     })
 }
@@ -220,6 +220,20 @@ mod tests {
                 .to_bits()
             })
             .collect()
+    }
+
+    #[test]
+    fn missile_common_locomotor_preserves_signed_extra_friction_frame_conversion() {
+        let file = content::scan(Asset {
+            path: "signed-missile-friction.ini".into(),
+            origin: "native Locomotor parseFrictionPerSec".into(),
+            bytes: b"Object Rocket\nBehavior=PhysicsBehavior Physics\nMass=1\nEnd\nEnd\nLocomotor RocketFlight\nExtra2DFriction=-3.0\nEnd\n".to_vec(),
+        }).unwrap();
+        let physics = behavior(&file.declarations[0], "PhysicsBehavior")
+            .unwrap()
+            .unwrap();
+        let rules = physical(physics, &file.declarations[1].lines, &[]).unwrap();
+        assert_eq!(rules.extra_friction.to_bits(), 0xbdcc_ccce);
     }
 
     #[test]

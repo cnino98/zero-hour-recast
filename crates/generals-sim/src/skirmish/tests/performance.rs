@@ -57,6 +57,8 @@ fn scenario(count: usize, workload: &Workload) -> (Skirmish, Vec<usize>) {
         fixture.rules,
         fixture.ai_rules,
         MapLayout {
+            ambient: Vec::new(),
+            model_environment: crate::skirmish::ModelEnvironment::default(),
             height_map: None,
             map_sides: Vec::new(),
             map_teams: Vec::new(),

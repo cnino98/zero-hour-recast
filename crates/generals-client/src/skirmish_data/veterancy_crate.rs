@@ -47,11 +47,6 @@ fn parse(files: &[ContentFile], module: &[ContentLine]) -> Result<Rules, Box<dyn
         }
     }
     let text = |key| field(module, 1, key).map(scalar).transpose();
-    if finite_number(text("EffectRange")?.unwrap_or("0"))? != 0.0 {
-        return Err(
-            "VeterancyCrateCollide radius dispatch requires source partition iteration".into(),
-        );
-    }
     if text("ExecuteAnimation")?
         .is_some_and(|name| !name.is_empty() && !name.eq_ignore_ascii_case("NONE"))
     {
@@ -77,6 +72,7 @@ fn parse(files: &[ContentFile], module: &[ContentLine]) -> Result<Rules, Box<dyn
             human_only: boolean(module, "HumanOnly", false)?,
             science,
         },
+        effect_range: finite_number(text("EffectRange")?.unwrap_or("0"))?,
         adds_owner_veterancy: boolean(module, "AddsOwnerVeterancy", false)?,
         is_pilot: boolean(module, "IsPilot", false)?,
         allow_multi_pickup: boolean(module, "AllowMultiPickup", false)?,
@@ -87,7 +83,7 @@ fn parse(files: &[ContentFile], module: &[ContentLine]) -> Result<Rules, Box<dyn
     })
 }
 
-fn kinds(module: &[ContentLine], key: &str) -> Result<Vec<String>, Box<dyn Error>> {
+pub(super) fn kinds(module: &[ContentLine], key: &str) -> Result<Vec<String>, Box<dyn Error>> {
     let mut result = Vec::new();
     if let Some(line) = field(module, 1, key) {
         for word in &line.tokens[1..] {
@@ -110,7 +106,11 @@ fn kinds(module: &[ContentLine], key: &str) -> Result<Vec<String>, Box<dyn Error
     Ok(result)
 }
 
-fn boolean(module: &[ContentLine], key: &str, default: bool) -> Result<bool, Box<dyn Error>> {
+pub(super) fn boolean(
+    module: &[ContentLine],
+    key: &str,
+    default: bool,
+) -> Result<bool, Box<dyn Error>> {
     field(module, 1, key).map_or(Ok(default), |line| {
         let value = scalar(line)?;
         if value.eq_ignore_ascii_case("Yes") {

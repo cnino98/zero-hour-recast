@@ -29,17 +29,40 @@ impl Inspection<'_, '_> {
     }
 
     pub(crate) fn at(&self, position: [f32; 3], radius: f32) -> Result<bool, Box<dyn Error>> {
+        self.buffer_at(position, radius, None)
+    }
+
+    pub(crate) fn placed_at(
+        &self,
+        position: [f32; 3],
+        radius: f32,
+        kind: i32,
+    ) -> Result<bool, Box<dyn Error>> {
+        self.buffer_at(position, radius, Some(kind))
+    }
+
+    fn buffer_at(
+        &self,
+        position: [f32; 3],
+        radius: f32,
+        kind: Option<i32>,
+    ) -> Result<bool, Box<dyn Error>> {
         let data = &self.particles.scorches;
-        let Some(mark) = data.marks().find(|mark| {
+        let mut entries = if kind.is_some() {
+            data.placed.entries.iter()
+        } else {
+            data.marks()
+        };
+        let Some(mark) = entries.find(|mark| {
             mark.position.map(f32::to_bits) == position.map(f32::to_bits)
                 && mark.radius.to_bits() == radius.to_bits()
                 && mark.radius > 0.0
-                && (0..4).contains(&mark.kind)
+                && kind.map_or_else(|| (0..4).contains(&mark.kind), |kind| mark.kind == kind)
         }) else {
             return Ok(false);
         };
         for (visual, material, visible) in &self.visuals {
-            if !visible.get() {
+            if visual.placed != kind.is_some() || !visible.get() {
                 continue;
             }
             let material = self

@@ -86,6 +86,7 @@ pub(super) fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         }
     }
     measured.report(&game);
+    super::activity::require_supported(&game)?;
     if measured.ticks.is_empty()
         || measured.paid_units == 0
         || measured.shots.iter().sum::<u64>() == 0

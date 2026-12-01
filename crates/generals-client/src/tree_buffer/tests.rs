@@ -1,3 +1,4 @@
+mod dynamic;
 use super::{
     data::Data,
     state::{Buffer, Topple},
@@ -69,7 +70,7 @@ fn original_tree_uses_tga_mesh_colors_atlas_and_real_shader_vertex_payload() {
     assert!(data.radius > 0.0);
     assert!(data.pixels.width > 0);
     let mut buffer = Buffer::new([1000.0; 2]);
-    buffer.add(0, data, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
+    buffer.add(Some(0), data, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
     buffer.trees[0].visible = true;
     let atlas = super::atlas::Atlas::new(&buffer.types).unwrap();
     let light = super::Lighting {
@@ -101,8 +102,8 @@ fn ordered_buckets_keep_strict_contact_height_and_crusher_topple_precedence() {
     rules.outward = 4;
     rules.inward = 2;
     let mut buffer = Buffer::new([1000.0; 2]);
-    buffer.add(0, Arc::clone(&data), [500.0, 500.0, 0.0], 0.0, 1.0, 1);
-    buffer.add(1, data, [500.0, 500.0, 0.0], 0.0, 1.0, 2);
+    buffer.add(Some(0), Arc::clone(&data), [500.0, 500.0, 0.0], 0.0, 1.0, 1);
+    buffer.add(Some(1), data, [500.0, 500.0, 0.0], 0.0, 1.0, 2);
     buffer.moved(3, 9, [488.0, 500.0, 0.0], [1.0, 0.0, 0.0], &movable(), 2);
     assert!(
         buffer
@@ -136,7 +137,7 @@ fn push_progress_is_per_terrain_draw_while_sway_and_topple_follow_logic_ratio() 
     rules.outward = 4;
     rules.inward = 2;
     let mut buffer = Buffer::new([1000.0; 2]);
-    buffer.add(0, data, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
+    buffer.add(Some(0), data, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
     buffer.moved(3, 9, [495.0, 501.0, 0.0], [1.0, 0.0, 0.0], &movable(), 1);
     let mut draws = 0;
     let wave = buffer.draw(
@@ -181,7 +182,7 @@ fn fogged_topple_pauses_then_reveal_snaps_down_before_expiring_sink() {
     rules.topple = true;
     rules.kill = true;
     let mut buffer = Buffer::new([1000.0; 2]);
-    buffer.add(0, data, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
+    buffer.add(Some(0), data, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
     buffer.moved(3, 9, [495.0, 500.0, 0.0], [1.0, 0.0, 0.0], &movable(), 2);
     buffer.draw(&breeze(), 1.0, |low, high| (low + high) * 0.5, |_| true);
     assert!(matches!(buffer.trees[0].topple, Topple::Fogged));
@@ -228,6 +229,7 @@ fn recording_world() -> bevy::prelude::World {
     world.insert_resource(crate::playtest_view::WorldObjects(
         (0..2)
             .map(|index| crate::playtest_view::WorldObject {
+                native_object: None,
                 terrain_bridge: false,
                 animation: None,
                 model_index: 0,
@@ -325,8 +327,8 @@ fn original_vines_missing_tga_keeps_mesh_and_samples_actual_atlas_origin() {
     assert!(neighbor.pixels.width > 0);
     let expected = super::atlas::Atlas::new(&[Arc::clone(&neighbor)]).unwrap();
     let mut buffer = Buffer::new([1000.0; 2]);
-    buffer.add(0, vines, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
-    buffer.add(1, neighbor, [600.0, 500.0, 0.0], 0.0, 1.0, 2);
+    buffer.add(Some(0), vines, [500.0, 500.0, 0.0], 0.0, 1.0, 1);
+    buffer.add(Some(1), neighbor, [600.0, 500.0, 0.0], 0.0, 1.0, 2);
     for tree in &mut buffer.trees {
         tree.visible = true;
     }
@@ -479,7 +481,7 @@ fn aggregate_tree_mesh_detaches_when_empty_and_reuses_current_geometry_when_visi
     let mut trees = super::Trees::new([1000.0; 2], lighting);
     trees
         .buffer
-        .add(0, original(), [500.0, 400.0, 0.0], 0.0, 1.0, 1);
+        .add(Some(0), original(), [500.0, 400.0, 0.0], 0.0, 1.0, 1);
     let mut world = World::new();
     let mut commands = CommandQueue::default();
     let mut meshes = Assets::<Mesh>::default();

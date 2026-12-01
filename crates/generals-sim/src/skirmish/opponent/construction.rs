@@ -273,61 +273,47 @@ fn build_position(
     None
 }
 
-pub(super) fn supply(game: &Skirmish, state: &mut State, name: &str, mut minimum: u32) {
-    let Some(type_index) = game
-        .catalog
+pub(super) fn supply(game: &Skirmish, state: &mut State, name: &str, minimum: i32) {
+    let Some(type_index) = game.catalog.iter().position(|unit| unit.name == name) else {
+        state.report(&format!(
+            "AI_PLAYER_BUILD_SUPPLY_CENTER: unknown template {name}"
+        ));
+        return;
+    };
+    let cash_generator = game.catalog[type_index]
+        .kind_of
         .iter()
-        .position(|unit| unit.name == name && unit.kind == Kind::SupplyCenter)
-    else {
-        state.report("AI_PLAYER_BUILD_SUPPLY_CENTER: unsupported non-supply template");
+        .any(|kind| kind == "CASH_GENERATOR");
+    let warehouse = find_supply(game, state, minimum).map(|index| game.supplies[index].object);
+    // AIPlayer::buildBySupplies retains the last warehouse for defenses, even
+    // when the new minimum-cash search selects another warehouse or finds none.
+    let warehouse = if cash_generator {
+        warehouse
+    } else {
+        state
+            .current_warehouse
+            .filter(|&id| game.entities[id].exists())
+            .or(warehouse)
+    };
+    let Some(warehouse) = warehouse else {
         return;
     };
-    let center = game.layout.starts[state.start].position;
-    let enemy = game.layout.starts[state.enemy_start].position;
-    let mut best = None;
-    loop {
-        for (id, depot) in game.supplies.iter().enumerate() {
-            if depot.boxes.saturating_mul(game.rules.supply_value) < minimum {
-                continue;
-            }
-            let mine = distance_squared(center, game.entities[depot.object].position);
-            let theirs = distance_squared(enemy, game.entities[depot.object].position);
-            if mine * 0.4 > theirs * 0.6 {
-                continue;
-            }
-            if game.entities.iter().any(|entity| {
-                entity.owner == state.owner
-                    && entity.alive()
-                    && game.catalog[entity.type_index].kind == Kind::SupplyCenter
-                    && distance_squared(entity.position, game.entities[depot.object].position)
-                        .sqrt()
-                        < 200.0
-                            + game.catalog[game.entities[depot.object].type_index]
-                                .geometry
-                                .major
-                            + game.catalog[entity.type_index].geometry.major
-            }) {
-                continue;
-            }
-            if best
-                .is_none_or(|old: usize| mine < distance_squared(center, game.supply_position(old)))
-            {
-                best = Some(id);
-            }
-        }
-        if best.is_some() || minimum <= 200 {
-            break;
-        }
-        minimum /= 2;
-    }
-    let Some(id) = best else {
-        return;
+    let position = game.entities[warehouse].position;
+    let center = if cash_generator {
+        state.base_center
+    } else {
+        super::enemies::structure_center(game, state.enemy.unwrap_or(0))
     };
-    let position = game.supply_position(id);
     let delta = [position[0] - center[0], position[1] - center[1]];
-    let length = delta[0].hypot(delta[1]);
+    let squared = delta.map(|value| value * value);
+    let length = (squared[0] + squared[1]).sqrt();
+    let radius = if cash_generator {
+        30.0
+    } else {
+        game.object_radius(warehouse)
+    };
     let point = if length > 0.0 {
-        let offset = [delta[0] / length * 30.0, delta[1] / length * 30.0];
+        let offset = delta.map(|value| value / length * radius);
         [position[0] - offset[0], position[1] - offset[1]]
     } else {
         position
@@ -349,7 +335,88 @@ pub(super) fn supply(game: &Skirmish, state: &mut State, name: &str, mut minimum
             supply: None,
         },
     );
+    state.current_warehouse = Some(warehouse);
     state.build_delay = 0;
+}
+
+pub(super) fn supply_safe(
+    game: &Skirmish,
+    rules: &OpponentRules,
+    state: &State,
+    minimum: i32,
+) -> bool {
+    find_supply(game, state, minimum).is_none_or(|index| {
+        let object = game.supplies[index].object;
+        safe(
+            game,
+            state.owner,
+            game.entities[object].type_index,
+            game.entities[object].position,
+            rules.supply_center_safe_radius,
+        )
+    })
+}
+
+fn find_supply(game: &Skirmish, state: &State, mut minimum: i32) -> Option<usize> {
+    let center = state.base_center;
+    let enemy = state
+        .enemy
+        .map(|owner| super::enemies::structure_center(game, owner));
+    loop {
+        let mut best = None;
+        for object in (0..game.entities.len()).rev() {
+            let actor = &game.entities[object];
+            if !actor.exists()
+                || !game.attack_kind(object, "STRUCTURE")
+                || !game.attack_kind(object, "SUPPLY_SOURCE")
+                || game.enemies(state.owner, actor.owner)
+            {
+                continue;
+            }
+            let Some((index, depot)) = game
+                .supplies
+                .iter()
+                .enumerate()
+                .find(|(_, depot)| depot.object == object)
+            else {
+                continue;
+            };
+            if i64::from(depot.boxes.saturating_mul(game.rules.supply_value)) < i64::from(minimum) {
+                continue;
+            }
+            let mine = distance_squared(center, actor.position);
+            // Native 0.4 is double; the right-hand 0.6f product rounds first.
+            if enemy.is_some_and(|enemy| {
+                f64::from(mine) * 0.4 > f64::from(distance_squared(enemy, actor.position) * 0.6)
+            }) {
+                continue;
+            }
+            let radius = 200.0 + game.object_radius(object);
+            if game.entities.iter().enumerate().any(|(id, entity)| {
+                entity.exists()
+                    && entity.owner == state.owner
+                    && !entity.is_off_map()
+                    && game.attack_kind(id, "CASH_GENERATOR")
+                    && distance_squared(entity.position, actor.position).sqrt()
+                        - game.object_radius(id)
+                        < radius
+            }) {
+                continue;
+            }
+            if best
+                .is_none_or(|old: usize| mine < distance_squared(center, game.supply_position(old)))
+            {
+                best = Some(index);
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+        minimum /= 2;
+        if minimum <= 100 {
+            return None;
+        }
+    }
 }
 
 fn supply_position(game: &Skirmish, type_index: usize, position: [f32; 2], angle: f32) -> [f32; 2] {
@@ -360,26 +427,31 @@ fn supply_position(game: &Skirmish, type_index: usize, position: [f32; 2], angle
         return position;
     }
     for span in (0_u16..400).step_by(20) {
-        let half = f32::from(span) / 2.0;
+        let span = f32::from(span);
+        let half = span / 2.0;
+        let low = position.map(|value| value - half);
         for vertical in [false, true] {
-            for along in (0..=span).step_by(10) {
-                let along = f32::from(along);
+            let axis = usize::from(vertical);
+            let mut along = low[axis];
+            loop {
+                if !matches!(
+                    along.partial_cmp(&(position[axis] + half)),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                ) {
+                    break;
+                }
+                // Native pairs add the full span to the already-rounded lower edge.
                 let points = if vertical {
-                    [
-                        [position[0] - half, position[1] - half + along],
-                        [position[0] + half, position[1] - half + along],
-                    ]
+                    [[low[0], along], [low[0] + span, along]]
                 } else {
-                    [
-                        [position[0] - half + along, position[1] - half],
-                        [position[0] - half + along, position[1] + half],
-                    ]
+                    [[along, low[1]], [along, low[1] + span]]
                 };
                 for point in points {
                     if game.can_place_at_angle(type_index, point, angle, true) {
                         return point;
                     }
                 }
+                along += 10.0;
             }
         }
     }
@@ -392,6 +464,39 @@ fn supply_position(game: &Skirmish, type_index: usize, position: [f32; 2], angle
 mod tests {
     use super::*;
     use crate::collision_geometry::Shape;
+
+    #[test]
+    fn supply_fitting_preserves_rounded_lower_edge_before_opposite_edge_addition() {
+        use crate::skirmish::{Faction, Footprint};
+        let mut game = crate::skirmish::tests::game();
+        let mut defense = crate::skirmish::tests::fixture_type(Faction::Usa, Kind::Defense);
+        defense.geometry.shape = Shape::Box;
+        let type_index = game.catalog.len();
+        game.catalog.push(defense);
+        let position = [300.0, f32::from_bits(0x4148_af95)];
+        game.layout.obstacles.push(Footprint {
+            position,
+            angle: 0.0,
+            major: 200.0,
+            minor: 30.0,
+            shape: Shape::Box,
+        });
+        // BuildAssistant::isLocationClearOfObjects: the computer bib expands
+        // the candidate's 25-unit half-width to 55 and the other box's minor
+        // 30 by myExtraWidth 30: summed Y extent 115. Upper edges through
+        // span 220 (dy 110) overlap; lower edges are off-map. Span 240 first
+        // admits x=180. Native (12.542866706848145 -120)+240 rounds to
+        // 0x43048afa; reassociated +120 rounds to 0x43048af9.
+        let previous_lower = position[1] - 110.0;
+        let previous_upper = previous_lower + 220.0;
+        assert!(!game.can_place_at_angle(type_index, [190.0, previous_upper], 0.0, true));
+        let reassociated = position[1] + 120.0;
+        assert_eq!(reassociated.to_bits(), 0x4304_8af9);
+        let point = supply_position(&game, type_index, position, 0.0);
+        assert_eq!(point.map(f32::to_bits), [0x4334_0000, 0x4304_8afa]);
+        assert_ne!(point[1].to_bits(), reassociated.to_bits());
+        assert!(game.can_place_at_angle(type_index, point, 0.0, true));
+    }
 
     #[test]
     fn construction_safety_ignores_neutral_and_allied_structures() {

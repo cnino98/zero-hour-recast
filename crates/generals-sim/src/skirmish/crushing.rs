@@ -2,6 +2,13 @@
 use super::{DamageType, DeathType, Order, Skirmish};
 use crate::collision_geometry::{Body, Geometry, Shape, intersects};
 
+struct CollisionOrdinals {
+    sabotage: usize,
+    mine: usize,
+    veterancy: usize,
+    units: usize,
+}
+
 pub(in crate::skirmish) fn validate(unit: &super::UnitType) -> Result<(), String> {
     for module in &unit.behavior_modules {
         if module.interfaces & 0x10 != 0
@@ -10,6 +17,7 @@ pub(in crate::skirmish) fn validate(unit: &super::UnitType) -> Result<(), String
                 "FireWeaponCollide"
                     | "ToppleUpdate"
                     | "PhysicsBehavior"
+                    | "RailroadBehavior"
                     | "ParachuteContain"
                     | "OpenContain"
                     | "HealContain"
@@ -25,6 +33,7 @@ pub(in crate::skirmish) fn validate(unit: &super::UnitType) -> Result<(), String
                     | "ConvertToCarBombCrateCollide"
                     | "ConvertToHijackedVehicleCrateCollide"
                     | "MoneyCrateCollide"
+                    | "UnitCrateCollide"
                     | "VeterancyCrateCollide"
                     | "SalvageCrateCollide"
                     | "MinefieldBehavior"
@@ -47,6 +56,17 @@ pub(in crate::skirmish) fn validate(unit: &super::UnitType) -> Result<(), String
                 module.source.origin
             ));
         }
+    }
+    let units = unit
+        .behavior_modules
+        .iter()
+        .filter(|module| module.family == "UnitCrateCollide")
+        .count();
+    if units != unit.behavior.unit_crates.len() {
+        return Err(format!(
+            "{}: UnitCrateCollide data count differs from registrations",
+            unit.name
+        ));
     }
     let veterancy = unit
         .behavior_modules
@@ -81,10 +101,13 @@ impl Skirmish {
     /// Object.cpp:2438 visits COLLIDE interfaces in authored behavior order.
     pub(in crate::skirmish) fn object_collide(&mut self, id: usize, other: Option<usize>) {
         let kind = self.entities[id].type_index;
-        let mut sabotage = 0;
-        let mut mine = 0;
         let mut weapon = 0;
-        let mut veterancy = 0;
+        let mut ordinals = CollisionOrdinals {
+            sabotage: 0,
+            mine: 0,
+            veterancy: 0,
+            units: 0,
+        };
         for index in 0..self.catalog[kind].behavior_modules.len() {
             let module = &self.catalog[kind].behavior_modules[index];
             if module.interfaces & 0x10 == 0 {
@@ -107,6 +130,11 @@ impl Skirmish {
                     weapon += 1;
                 }
                 "PhysicsBehavior" => self.physics_contact(id, other),
+                "RailroadBehavior" => {
+                    if let Some(other) = other {
+                        self.railroad_collision(id, other, self.object_position(id));
+                    }
+                }
                 "ParachuteContain" if other.is_none() => self.parachute_ground_contact(id),
                 "ParachuteContain" => {}
                 "OpenContain"
@@ -128,56 +156,91 @@ impl Skirmish {
                         self.squish_contact(id, other);
                     }
                 }
-                "ConvertToCarBombCrateCollide" => {
-                    if let Some(other) = other {
-                        self.car_bomb_contact(id, other);
-                    }
-                }
-                "ConvertToHijackedVehicleCrateCollide" => {
-                    if let Some(other) = other {
-                        self.hijacker_contact(id, other);
-                    }
-                }
-                "VeterancyCrateCollide" => {
-                    if let Some(other) = other {
-                        self.veterancy_crate_contact(id, veterancy, other);
-                    }
-                    veterancy += 1;
-                }
-                "MoneyCrateCollide" => {
-                    if let Some(other) = other
-                        && self.entities[id].salvage.money_active
-                    {
-                        self.money_crate_contact(id, other);
-                    }
-                }
-                "SalvageCrateCollide" => {
-                    if let Some(other) = other
-                        && self.entities[id].crate_present()
-                    {
-                        self.salvage_contact(id, other);
-                    }
-                }
-                "MinefieldBehavior" => {
-                    if let Some(other) = other {
-                        self.land_mine_contact(id, mine, other);
-                    }
-                    mine += 1;
-                }
-                "SabotagePowerPlantCrateCollide"
+                "ConvertToCarBombCrateCollide"
+                | "ConvertToHijackedVehicleCrateCollide"
+                | "UnitCrateCollide"
+                | "VeterancyCrateCollide"
+                | "MoneyCrateCollide"
+                | "SalvageCrateCollide"
+                | "MinefieldBehavior"
+                | "SabotagePowerPlantCrateCollide"
                 | "SabotageSuperweaponCrateCollide"
                 | "SabotageCommandCenterCrateCollide"
                 | "SabotageSupplyCenterCrateCollide"
                 | "SabotageMilitaryFactoryCrateCollide"
                 | "SabotageFakeBuildingCrateCollide"
                 | "SabotageInternetCenterCrateCollide" => {
-                    if let Some(other) = other {
-                        self.sabotage_module_contact(id, other, sabotage);
-                    }
-                    sabotage += 1;
+                    self.collide_reward_module(id, other, index, &mut ordinals);
                 }
                 family => unreachable!("unbound authored COLLIDE interface: {family}"),
             }
+        }
+    }
+
+    fn collide_reward_module(
+        &mut self,
+        id: usize,
+        other: Option<usize>,
+        index: usize,
+        ordinals: &mut CollisionOrdinals,
+    ) {
+        let kind = self.entities[id].type_index;
+        match self.catalog[kind].behavior_modules[index].family.as_str() {
+            "ConvertToCarBombCrateCollide" => {
+                if let Some(other) = other {
+                    self.car_bomb_contact(id, other);
+                }
+            }
+            "ConvertToHijackedVehicleCrateCollide" => {
+                if let Some(other) = other {
+                    self.hijacker_contact(id, other);
+                }
+            }
+            "UnitCrateCollide" => {
+                if let Some(other) = other {
+                    self.unit_crate_contact(id, ordinals.units, other);
+                }
+                ordinals.units += 1;
+            }
+            "VeterancyCrateCollide" => {
+                if let Some(other) = other {
+                    self.veterancy_crate_contact(id, ordinals.veterancy, other);
+                }
+                ordinals.veterancy += 1;
+            }
+            "MoneyCrateCollide" => {
+                if let Some(other) = other
+                    && self.entities[id].salvage.ordinary_active
+                {
+                    self.money_crate_contact(id, other);
+                }
+            }
+            "SalvageCrateCollide" => {
+                if let Some(other) = other
+                    && self.entities[id].crate_present()
+                {
+                    self.salvage_contact(id, other);
+                }
+            }
+            "MinefieldBehavior" => {
+                if let Some(other) = other {
+                    self.land_mine_contact(id, ordinals.mine, other);
+                }
+                ordinals.mine += 1;
+            }
+            "SabotagePowerPlantCrateCollide"
+            | "SabotageSuperweaponCrateCollide"
+            | "SabotageCommandCenterCrateCollide"
+            | "SabotageSupplyCenterCrateCollide"
+            | "SabotageMilitaryFactoryCrateCollide"
+            | "SabotageFakeBuildingCrateCollide"
+            | "SabotageInternetCenterCrateCollide" => {
+                if let Some(other) = other {
+                    self.sabotage_module_contact(id, other, ordinals.sabotage);
+                }
+                ordinals.sabotage += 1;
+            }
+            family => unreachable!("unbound crate COLLIDE interface: {family}"),
         }
     }
 

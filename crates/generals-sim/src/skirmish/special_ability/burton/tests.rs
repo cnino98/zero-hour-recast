@@ -60,6 +60,7 @@ fn register_charge_power(burton: &mut UnitType, charge: BurtonCharge, child: &st
             public: false,
         },
         view_range: 0.0,
+        radius_cursor_radius: 0.0,
         view_frames: 0,
         view_template: None,
         initiate_sound: String::new(),

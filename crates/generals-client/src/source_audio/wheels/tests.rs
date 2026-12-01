@@ -14,6 +14,11 @@ fn installed() -> (
             for (name, x) in [("WheelOne", 1000.0), ("WheelTwo", 1020.0)] {
                 let index = layout.neutral_objects.len();
                 layout.neutral_objects.push(NeutralObject {
+                    time: None,
+                    weather: None,
+                    enabled: None,
+                    powered: None,
+                    unsellable: None,
                     name: "GLAVehicleCombatBike".into(),
                     script_name: Some(name.into()),
                     position: [x, 1000.0, 0.0],

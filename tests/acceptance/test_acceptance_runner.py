@@ -41,6 +41,21 @@ def help_fixture():
 
 
 class AcceptanceInventoryTests(unittest.TestCase):
+    def test_alpine_train_requires_every_segment_before_and_after_image(self):
+        source = (PROJECT / "crates/generals-client/src/p04_world_capture.rs").read_text()
+        declared = source.split("const TRAIN_IMAGES:", 1)[1].split("\n];", 1)[0]
+        images = tuple(re.findall(r'p04-train-[1-5]-(?:before|after)\.png', declared))
+        self.assertEqual(len(images), 10)
+        self.assertEqual(RUNNER.REQUIRED_IMAGES["native-p04-world-train-capture"], images)
+
+    def test_p04_money_capture_keeps_all_four_original_crates_and_later_views(self):
+        source = (PROJECT / "crates/generals-client/src/p04_world_capture.rs").read_text()
+        declared = source.split("const MONEY_IMAGES:", 1)[1].split("\n];", 1)[0]
+        images = tuple(re.findall(r'p04-money-[1-4]\.png', declared))
+        self.assertEqual(len(images), 4)
+        self.assertEqual(RUNNER.REQUIRED_IMAGES["native-p04-world-crates-capture"],
+                         images + ("p04-salvage.png", "p04-trawler-ambient.png", "p04-static-scorch.png"))
+
     def test_runtime_rejects_repository_and_nested_output_paths(self):
         for path in (PROJECT, PROJECT / "output", PROJECT / "private"):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "outside the repository"):
@@ -52,10 +67,10 @@ class AcceptanceInventoryTests(unittest.TestCase):
         cases = RUNNER.inventory(help_fixture(), SOURCE)
         self.assertEqual(RUNNER.counts(cases), {
             "validation": 1, "installed": 31, "benchmarks": 3, "scaling": 1,
-            "native": 143, "profiles": 3, "total": 182, "cases_requiring_images": 145,
+            "native": 152, "profiles": 3, "total": 191, "cases_requiring_images": 154,
         })
         native = [case for case in cases if case["group"] == "native"]
-        self.assertEqual(sum(case["requires_image"] for case in native), 142)
+        self.assertEqual(sum(case["requires_image"] for case in native), 151)
         self.assertTrue(all(len(case["arguments"]) == 1 for case in native))
         audio = next(case for case in native if case["arguments"] == ["--verify-audio"])
         self.assertFalse(audio["requires_image"])

@@ -118,6 +118,8 @@ impl Skirmish {
         self.move_objects_for_construction(owner, type_index, position, entry.angle);
         let id = self.spawn(type_index, owner, entry.position, true);
         self.set_object_orientation(id, entry.angle);
+        // BuildAssistant::buildObjectNow notifies completion for units and structures.
+        self.notify_script_object_count_changed();
         let team = self
             .map_side_state
             .owners

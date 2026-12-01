@@ -1,6 +1,7 @@
 //! Device-free fixtures use the production map, navigation and art loaders.
 mod bridge_tests;
 mod texture_tests;
+mod water_tests;
 
 use super::*;
 
@@ -17,6 +18,11 @@ impl Fixture {
         let world = World::new();
         let (assets, map, metadata, _) = load_map_inputs(&world, root, path)?;
         let mut data = skirmish_data::load(&assets, &map.objects)?;
+        let preferences = crate::options_preferences::Preferences::load(
+            &assets,
+            &root.join("UserData/Options.ini"),
+        )?;
+        data.visibility.enable_player_observer = preferences.player_observer_enabled();
         let settings = world_data::camera_settings(&assets, root)?;
         let graph = crate::opponent_data::map_data(&map)?;
         let terrain = Terrain::new(
@@ -28,7 +34,10 @@ impl Fixture {
         let (movement, bridges) = load_navigation(&assets, &terrain, &map.triggers, &map.objects)?;
         let (layout, objects) = load_map_world(
             &assets,
-            &metadata,
+            (
+                &metadata,
+                map.lighting.as_ref().map(|lighting| lighting.time_of_day),
+            ),
             &map.objects,
             &terrain,
             &mut data,
@@ -48,6 +57,11 @@ impl Fixture {
     #[must_use]
     pub fn draw_region(&self) -> [[f32; 2]; 2] {
         self.terrain.draw_region()
+    }
+
+    #[cfg(test)]
+    pub fn terrain(&self) -> &Terrain {
+        &self.terrain
     }
 
     pub fn into_simulation(self) -> Result<Skirmish, Box<dyn Error>> {

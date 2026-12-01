@@ -12,6 +12,7 @@ pub struct Restrictions {
 
 pub struct Rules {
     pub restrictions: Restrictions,
+    pub effect_range: f32,
     pub adds_owner_veterancy: bool,
     pub is_pilot: bool,
     pub allow_multi_pickup: bool,
@@ -122,7 +123,25 @@ impl Skirmish {
         let levels = self.veterancy_crate_levels(id, rules);
         let pilot = rules.is_pilot;
         let effect = rules.execute_fx.clone();
-        self.gain_experience_levels(target, levels, !pilot);
+        let range = rules.effect_range;
+        if range == 0.0 {
+            self.gain_experience_levels(target, levels, !pilot);
+        } else if range > 0.0 {
+            let origin = self.entities[target].position;
+            let owner = self.entities[target].owner;
+            let off_map = self.entities[target].is_off_map();
+            for other in self.partition.fastest_range_objects(origin, range) {
+                if other != target
+                    && self.entities[other].exists()
+                    && self.entities[other].owner == owner
+                    && self.entities[other].is_off_map() == off_map
+                    && super::movement::distance_squared(origin, self.entities[other].position)
+                        < range * range
+                {
+                    self.gain_experience_levels(other, levels, !pilot);
+                }
+            }
+        }
         if pilot {
             self.transfer_crew_name(id, target);
         }

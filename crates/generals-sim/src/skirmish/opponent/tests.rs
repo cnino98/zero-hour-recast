@@ -1,10 +1,15 @@
 use super::*;
+use crate::skirmish::Kind;
 
+mod count_cache;
 mod idle;
+mod missing_area;
+mod production_membership;
+mod scheduler;
 mod tech;
 mod translated;
 
-fn parameter(text: &str, integer: i32) -> AiParameter {
+pub(super) fn parameter(text: &str, integer: i32) -> AiParameter {
     AiParameter {
         text: text.into(),
         integer,
@@ -13,7 +18,7 @@ fn parameter(text: &str, integer: i32) -> AiParameter {
     }
 }
 
-fn call(name: &str, parameters: Vec<AiParameter>) -> AiCall {
+pub(super) fn call(name: &str, parameters: Vec<AiParameter>) -> AiCall {
     AiCall {
         name: name.into(),
         parameters,
@@ -324,6 +329,9 @@ fn result_countdown_keeps_ai_production_but_blocks_global_scripts_and_player_ord
 
 fn supply_placement_game() -> Skirmish {
     let mut game = super::super::tests::game();
+    let supply = game.type_for(1, Kind::SupplyCenter).unwrap();
+    game.catalog[supply].name = "SupplyFixture".into();
+    game.catalog[supply].kind_of.push("CASH_GENERATOR".into());
     // Supply warehouses are live map objects. Remove only the starting
     // buildings and units through GameLogic's deferred destruction.
     for id in 0..game.entities.len() {
@@ -332,22 +340,43 @@ fn supply_placement_game() -> Skirmish {
         }
     }
     game.process_update_destruction();
+    // AIPlayer::findSupplyCenter admits STRUCTURE + SUPPLY_SOURCE warehouses.
+    for supply in &game.supplies {
+        game.catalog[game.entities[supply.object].type_index]
+            .kind_of
+            .push("STRUCTURE".into());
+    }
     game
+}
+
+fn supply_placement_rules() -> OpponentRules {
+    let mut rules = rules(Vec::new());
+    // Native baseCenter comes from the authored build list, even after sale.
+    rules.factions[0].buildings.push(AiBuilding {
+        bounding_radius: 0.0,
+        name: "SupplyFixture".into(),
+        position: [0.0; 2],
+        angle: 0.0,
+        rebuilds: 0,
+        automatic: false,
+    });
+    rules
 }
 
 #[test]
 fn supply_request_uses_native_fine_scan_first_legal_edge_position() {
     let mut game = supply_placement_game();
-    let rules = rules(Vec::new());
+    let rules = supply_placement_rules();
     let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Easy, 0);
     // Right-hand warehouse [615,175], base [615,305], requested point [615,205].
-    // Expanded warehouse radius36 plus supply radius25 rejects the first rings.
-    // Native span60 visits [585,175] then [585,235]; the latter is first legal.
-    construction::supply(&game, &mut state, "Fixture", 10_000);
+    // BuildAssistant adds the computer's 30-unit bib: supply half-width55
+    // plus warehouse16 requires separation greater than71 on either axis.
+    // Span80's lower edge is only70 away; span100 first admits [565,255].
+    construction::supply(&game, &mut state, "SupplyFixture", 10_000);
     let building = &state.buildings[0];
     assert_eq!(
         building.position.map(f32::to_bits),
-        [585.0_f32.to_bits(), 235.0_f32.to_bits()]
+        [565.0_f32.to_bits(), 255.0_f32.to_bits()]
     );
     let supply = game.type_for(1, super::super::Kind::SupplyCenter).unwrap();
     assert!(game.can_place_at_angle(supply, building.position, building.angle, true));
@@ -362,21 +391,147 @@ fn initial_supply_overlap_test_does_not_apply_the_fine_scans_terrain_option() {
     game.catalog[supply]
         .kind_of
         .retain(|kind| kind != "CANNOT_BUILD_NEAR_SUPPLIES");
-    // The center is 30 units from a radius-16 warehouse. A narrow supply
-    // center fits there, leaving the blocked terrain cell as the only veto.
-    game.catalog[supply].geometry.major = 10.0;
-    game.catalog[supply].geometry.minor = 10.0;
-    game.catalog[supply].geometry_bounds.sphere_radius = 10.0;
+    // The center is30 from a radius16 warehouse. A radius3 supply center's
+    // native exit-area query is12, less than separation14, so it excludes
+    // the warehouse; ordinary collision also fits. Terrain is the only veto.
+    game.catalog[supply].geometry.major = 3.0;
+    game.catalog[supply].geometry.minor = 3.0;
+    game.catalog[supply].geometry_bounds.sphere_radius = 3.0;
     game.grid = crate::Grid::new(80, 60, [crate::Cell { x: 61, y: 20 }]).unwrap();
-    let rules = rules(Vec::new());
+    let rules = supply_placement_rules();
     let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Easy, 0);
-    construction::supply(&game, &mut state, "Fixture", 10_000);
+    assert!(game.placement_objects_clear(
+        supply,
+        [615.0, 205.0],
+        game.catalog[supply].placement_angle,
+        true
+    ));
+    construction::supply(&game, &mut state, "SupplyFixture", 10_000);
     let building = &state.buildings[0];
     assert_eq!(
         building.position.map(f32::to_bits),
         [615.0_f32.to_bits(), 205.0_f32.to_bits()]
     );
     assert!(!game.can_place_at_angle(supply, building.position, building.angle, true));
+}
+
+#[test]
+fn original_supply_action_fits_enemy_offset_defense_at_retained_warehouse() {
+    let mut game = supply_placement_game();
+    let rules = supply_placement_rules();
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
+    construction::supply(&game, &mut state, "SupplyFixture", 10_000);
+    let right = game
+        .supplies
+        .iter()
+        .find(|supply| game.entities[supply.object].position[0] > 600.0)
+        .unwrap()
+        .object;
+    assert_eq!(state.current_warehouse, Some(right));
+    // A fresh search now prefers the left warehouse. Non-cash templates must
+    // still use the retained right warehouse, even after it has no supplies.
+    state.base_center = [185.0, 305.0];
+    game.supplies
+        .iter_mut()
+        .find(|supply| supply.object == right)
+        .unwrap()
+        .boxes = 0;
+    let center = game.type_for(0, Kind::CommandCenter).unwrap();
+    // This enemy also obstructs the first warehouse-clear lower-edge point.
+    game.spawn(center, 0, [750.0, 50.0], true);
+    state.enemy = Some(0);
+    let mut defense = crate::skirmish::tests::fixture_type(Faction::Usa, Kind::Defense);
+    defense.name = "AmericaPatriotBattery".into();
+    let defense_type = game.catalog.len();
+    game.catalog.push(defense);
+    scripts::execute(
+        &mut game,
+        &rules,
+        &mut state,
+        &call(
+            "AI_PLAYER_BUILD_SUPPLY_CENTER",
+            vec![
+                parameter("<This Player>", 0),
+                parameter("AmericaPatriotBattery", 0),
+                parameter("", 25_000),
+            ],
+        ),
+        None,
+    );
+    assert!(state.unsupported.is_empty());
+    assert_eq!(state.current_warehouse, Some(right));
+    assert_eq!(state.buildings[0].name, "AmericaPatriotBattery");
+    assert!(
+        state.buildings[0].position[0] > 400.0,
+        "defense lost the retained warehouse"
+    );
+    // Source offset16 along [135,-125] gives [626.7401733,164.1294708].
+    // Span100 still overlaps the warehouse's16 + computer bib55 on both axes.
+    // Span120 scans paired lower/upper horizontal edges before vertical edges:
+    // the last lower point overlaps the enemy's25 + bib55, but upper is clear.
+    let point = state.buildings[0].position;
+    assert_eq!(point.map(f32::to_bits), [0x442b_af5f, 0x4360_2125]);
+    assert!(!game.can_place_at_angle(defense_type, [point[0], point[1] - 120.0], 0.0, true));
+    assert!(!game.can_place_at_angle(defense_type, [point[0] - 10.0, point[1]], 0.0, true));
+    assert!(game.can_place_at_angle(defense_type, point, 0.0, true));
+    let cash_supply = state
+        .buildings
+        .iter()
+        .find(|building| building.priority && building.name == "SupplyFixture")
+        .unwrap();
+    assert!(cash_supply.position[1] > 175.0);
+    // A new cash-generator action really does select the other, funded depot.
+    construction::supply(&game, &mut state, "SupplyFixture", 25_000);
+    assert_ne!(state.current_warehouse, Some(right));
+    assert!(state.current_warehouse.is_some());
+}
+
+#[test]
+fn supply_search_preserves_native_double_threshold_comparison() {
+    let mut game = supply_placement_game();
+    let rules = supply_placement_rules();
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
+    for depot in &mut game.supplies {
+        if game.entities[depot.object].position[0] > 600.0 {
+            depot.boxes = 0;
+        }
+    }
+    state.base_center = [185.0 + 41.641_327, 175.0];
+    let center = game.type_for(0, Kind::CommandCenter).unwrap();
+    game.spawn(center, 0, [219.0, 175.0], true);
+    state.enemy = Some(0);
+    // The two float products round equal. Native double0.4 retains the
+    // positive difference and rejects this warehouse just over the boundary.
+    construction::supply(&game, &mut state, "SupplyFixture", 10_000);
+    assert_eq!(state.current_warehouse, None);
+    assert!(!state.buildings.iter().any(|building| building.priority));
+}
+
+#[test]
+fn supply_action_accepts_native_signed_minimum_cash() {
+    let mut game = supply_placement_game();
+    let rules = supply_placement_rules();
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
+    for depot in &mut game.supplies {
+        depot.boxes = 0;
+    }
+    scripts::execute(
+        &mut game,
+        &rules,
+        &mut state,
+        &call(
+            "AI_PLAYER_BUILD_SUPPLY_CENTER",
+            vec![
+                parameter("<This Player>", 0),
+                parameter("SupplyFixture", 0),
+                parameter("", -1),
+            ],
+        ),
+        None,
+    );
+    assert!(state.unsupported.is_empty());
+    assert!(state.current_warehouse.is_some());
+    assert!(state.buildings[0].priority);
 }
 
 pub(super) fn recipe() -> AiTeam {
@@ -463,13 +618,13 @@ fn destroyed_threshold_fires_once_and_changes_shared_template_priority() {
     game.team_membership.activate(native);
     state.teams.push(team);
     lifecycle::update_states(&mut game, &rules, &mut state);
-    game.entities[state.teams[0].members[0]].health = 0.0;
+    game.entities[state.teams[0].members[0]].set_effectively_dead(true);
     lifecycle::update_states(&mut game, &rules, &mut state);
     assert_eq!(state.priorities[0], 10);
-    game.entities[state.teams[0].members[1]].health = 0.0;
+    game.entities[state.teams[0].members[1]].set_effectively_dead(true);
     lifecycle::update_states(&mut game, &rules, &mut state);
     assert_eq!(state.priorities[0], 6);
-    game.entities[state.teams[0].members[2]].health = 0.0;
+    game.entities[state.teams[0].members[2]].set_effectively_dead(true);
     lifecycle::update_states(&mut game, &rules, &mut state);
     assert_eq!(state.priorities[0], 6);
 }
@@ -677,6 +832,8 @@ fn singleton_build_requests_share_members_without_discarding_other_pending_produ
     assert_eq!(state.teams.len(), 1);
     assert_eq!(state.requests.len(), 2);
     state.teams[0].members.push(3);
+    game.team_membership
+        .set_team(3, state.teams[0].native_instance);
     teams::queue(&mut game, &rules, &mut state, 0, true);
     assert_eq!(state.requests.len(), 2);
     state.requests[1].phase = RequestPhase::Ready;
@@ -872,6 +1029,7 @@ fn pilot_returns_once_to_actual_ai_build_list_center_without_reissuing_after_idl
             human_only: false,
             science: None,
         },
+        effect_range: 0.0,
         adds_owner_veterancy: false,
         is_pilot: true,
         allow_multi_pickup: false,
@@ -921,4 +1079,267 @@ fn pilot_returns_once_to_actual_ai_build_list_center_without_reissuing_after_idl
     assert_eq!(game.update_pilot_find_vehicle(pilot, 0), 30);
     assert!(game.entities[pilot].ai_idle());
     assert_eq!(game.entities[pilot].ai.command_revision, revision);
+}
+
+#[test]
+fn science_notification_is_consumed_by_first_ai_condition() {
+    let mut game = super::super::tests::game();
+    let consumer = |name| {
+        script(
+            name,
+            vec![call(
+                "PLAYER_ACQUIRED_SCIENCE",
+                vec![
+                    parameter("<This Player>", 0),
+                    parameter("SCIENCE_DaisyCutter", 0),
+                ],
+            )],
+            vec![call(
+                "INCREMENT_COUNTER",
+                vec![parameter("", 1), parameter("Consumed", 0)],
+            )],
+        )
+    };
+    let rules = rules(vec![consumer("First"), consumer("Second")]);
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Easy, 0);
+    game.players[1]
+        .acquired_sciences
+        .push("SCIENCE_DaisyCutter".into());
+    scripts::update(&mut game, &rules, &mut state);
+    assert_eq!(state.counters["Consumed"].value, 1);
+    assert!(game.players[1].acquired_sciences.is_empty());
+    scripts::update(&mut game, &rules, &mut state);
+    assert_eq!(state.counters["Consumed"].value, 1);
+}
+
+#[test]
+fn subroutine_call_respects_activation_difficulty_delay_and_one_shot() {
+    let mut game = super::super::tests::game();
+    let invoke = call("CALL_SUBROUTINE", vec![parameter("Expand", 0)]);
+    let mut expand = script(
+        "Expand",
+        vec![call("CONDITION_TRUE", vec![])],
+        vec![call(
+            "INCREMENT_COUNTER",
+            vec![parameter("", 1), parameter("Expansions", 0)],
+        )],
+    );
+    expand.flags |= 32 | 2;
+    expand.delay_frames = 30;
+    let rules = rules(vec![expand]);
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Easy, 0);
+    state.scripts[0].next = 30;
+    scripts::execute(&mut game, &rules, &mut state, &invoke, None);
+    assert!(!state.counters.contains_key("Expansions"));
+    game.tick = 30;
+    state.difficulty = OpponentDifficulty::Hard;
+    scripts::execute(&mut game, &rules, &mut state, &invoke, None);
+    assert!(!state.counters.contains_key("Expansions"));
+    state.difficulty = OpponentDifficulty::Easy;
+    scripts::execute(&mut game, &rules, &mut state, &invoke, None);
+    assert_eq!(state.counters["Expansions"].value, 1);
+    game.tick = 60;
+    scripts::execute(&mut game, &rules, &mut state, &invoke, None);
+    assert_eq!(state.counters["Expansions"].value, 1);
+}
+
+#[test]
+fn ai_power_ratio_preserves_zero_consumption_and_sabotage() {
+    let mut game = super::super::tests::game();
+    let rules = rules(vec![
+        script(
+            "Power",
+            vec![call(
+                "PLAYER_POWER_COMPARE_PERCENT",
+                vec![
+                    parameter("<This Player>", 0),
+                    parameter("", 3),
+                    parameter("", 200),
+                ],
+            )],
+            Vec::new(),
+        ),
+        script(
+            "Powered",
+            vec![call(
+                "PLAYER_HAS_POWER",
+                vec![parameter("<This Player>", 0)],
+            )],
+            Vec::new(),
+        ),
+    ]);
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Easy, 0);
+    game.players[1].energy.production = 2.0;
+    game.players[1].energy.consumption = 0.0;
+    assert_eq!(
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
+        Some(true)
+    );
+    game.players[1].energy.consumption = 2.0;
+    assert_eq!(
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
+        Some(false)
+    );
+    assert_eq!(
+        scripts::conditions(&mut game, &rules, &mut state, 1, None),
+        Some(true)
+    );
+    game.players[1].energy.sabotaged_until = 30;
+    assert_eq!(
+        scripts::conditions(&mut game, &rules, &mut state, 1, None),
+        Some(false)
+    );
+    game.tick = 30;
+    assert_eq!(
+        scripts::conditions(&mut game, &rules, &mut state, 1, None),
+        Some(true)
+    );
+}
+
+#[test]
+fn sell_everything_filters_faction_structures_without_selling_captured_tech() {
+    use crate::skirmish::{Kind, maintenance};
+    let mut game = super::super::tests::game();
+    let rules = rules(Vec::new());
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Easy, 0);
+    let mut factory = super::super::tests::fixture_type(Faction::Gla, Kind::Factory);
+    factory.kind_of.push("FS_FACTORY".into());
+    factory.maintenance.kind_flags |= maintenance::MaintenanceRules::UNSELLABLE;
+    let kind = game.catalog.len();
+    game.catalog.push(factory);
+    let building = game.spawn(kind, 1, [400.0, 200.0], true);
+    let foundation = game.spawn(kind, 1, [400.0, 300.0], false);
+    let other = game.spawn(kind, 0, [200.0, 200.0], true);
+    let tech = game.spawn(3, 1, [450.0, 350.0], true);
+    scripts::execute(
+        &mut game,
+        &rules,
+        &mut state,
+        &call(
+            "PLAYER_SELL_EVERYTHING",
+            vec![parameter("<This Player>", 0)],
+        ),
+        None,
+    );
+    assert!(game.entities[building].selling());
+    assert!(game.entities[foundation].selling());
+    assert!(!game.entities[other].selling());
+    assert!(!game.entities[tech].selling());
+}
+
+pub(super) fn register_button(game: &mut Skirmish, name: &str, upgrade: Option<&str>) -> usize {
+    let id = game.command_buttons.buttons.len();
+    game.command_buttons
+        .buttons
+        .push(crate::skirmish::command_button_hunt::Button {
+            name: name.into(),
+            command: if upgrade.is_some() {
+                crate::skirmish::command_button_hunt::Command::ObjectUpgrade
+            } else {
+                crate::skirmish::command_button_hunt::Command::Other
+            },
+            weapon_slot: 0,
+            power: None,
+            upgrade: upgrade.map(str::to_owned),
+            needs_object: false,
+        });
+    id
+}
+
+fn bind_team(game: &mut Skirmish, state: &mut State, team: usize) {
+    let template = state.teams[team].template.unwrap();
+    let native = game
+        .team_membership
+        .create_team(state.team_prototypes[template]);
+    state.teams[team].native_instance = Some(native);
+    for &id in state.teams[team].members.iter().rev() {
+        game.team_membership.set_team(id, Some(native));
+    }
+    game.team_membership.activate(native);
+}
+
+#[test]
+fn team_entered_area_requires_last_arrival_and_clears_at_native_team_state_phase() {
+    let mut game = crate::skirmish::tests::game();
+    let mut rules = rules(Vec::new());
+    rules.factions[0].teams.push(recipe());
+    rules.map.areas.push(AiArea {
+        name: "CombatZone".into(),
+        points: vec![
+            [400.0, 250.0],
+            [600.0, 250.0],
+            [600.0, 450.0],
+            [400.0, 450.0],
+        ],
+    });
+    let rules = std::sync::Arc::new(rules);
+    game.opponent_rules = Some(rules.clone());
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
+    let kind = game.type_for(1, Kind::Infantry).unwrap();
+    let first = game.spawn(kind, 1, [300.0, 300.0], true);
+    let second = game.spawn(kind, 1, [300.0, 350.0], true);
+    state.teams.push(Team::new(Some(0), 0, 0));
+    state.teams[0].members = vec![first, second];
+    bind_team(&mut game, &mut state, 0);
+    let condition = call(
+        "TEAM_ENTERED_AREA_ENTIRELY",
+        vec![
+            parameter("<This Team>", 0),
+            parameter("CombatZone", 0),
+            parameter("", 3),
+        ],
+    );
+    game.tick = 10;
+    game.set_object_position(first, [500.0, 300.0, 0.0]);
+    assert_eq!(
+        teams::condition(&game, &rules, &state, &condition, Some(0)),
+        Some(false)
+    );
+    game.set_object_position(second, [500.0, 350.0, 0.0]);
+    assert_eq!(
+        teams::condition(&game, &rules, &state, &condition, Some(0)),
+        Some(true)
+    );
+    game.tick += 1;
+    assert_eq!(
+        teams::condition(&game, &rules, &state, &condition, Some(0)),
+        Some(true)
+    );
+    lifecycle::update_states(&mut game, &rules, &mut state);
+    assert_eq!(
+        teams::condition(&game, &rules, &state, &condition, Some(0)),
+        Some(false)
+    );
+}
+
+#[test]
+fn native_trigger_history_retains_old_coordinate_exit_and_five_area_capacity() {
+    let mut game = crate::skirmish::tests::game();
+    let mut rules = rules(Vec::new());
+    for index in 0..6 {
+        rules.map.areas.push(AiArea {
+            name: format!("Nested{index}"),
+            points: vec![
+                [400.0, 250.0],
+                [600.0, 250.0],
+                [600.0, 450.0],
+                [400.0, 450.0],
+            ],
+        });
+    }
+    game.opponent_rules = Some(std::sync::Arc::new(rules));
+    let kind = game.type_for(1, Kind::Infantry).unwrap();
+    let actor = game.spawn(kind, 1, [300.0, 300.0], true);
+    game.tick = 10;
+    game.set_object_position(actor, [500.0, 300.0, 0.0]);
+    assert!(game.trigger_state.entered(actor, 4, game.tick));
+    assert!(!game.trigger_state.inside(actor, 5));
+    game.tick = 11;
+    game.set_object_position(actor, [700.0, 300.0, 0.0]);
+    // Object's exit test uses its stored old integer position.
+    assert!(game.trigger_state.inside(actor, 0));
+    assert!(!game.trigger_state.entered(actor, 0, game.tick));
+    game.tick = 12;
+    game.set_object_position(actor, [701.0, 300.0, 0.0]);
+    assert!(!game.trigger_state.inside(actor, 0));
 }

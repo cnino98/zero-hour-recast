@@ -13,7 +13,7 @@ use std::{collections::BTreeSet, error::Error};
 
 pub(super) struct State {
     pub(super) sounds: [String; 2],
-    seen: BTreeSet<(u64, usize, u8)>,
+    seen: BTreeSet<(u64, u32)>,
     pub(super) stealth_frame: Option<u64>,
 }
 
@@ -83,7 +83,7 @@ impl SourceAudio {
         let game = &battle.simulation;
         self.capture
             .seen
-            .retain(|&(frame, _, _)| frame + 1 >= game.tick);
+            .retain(|&(frame, _)| frame + 1 >= game.tick);
         for event in &game.presentation.capture_events {
             let (kind, target) = match event.effect {
                 CaptureEffect::Captured => (4, event.target),
@@ -94,7 +94,7 @@ impl SourceAudio {
                     continue;
                 }
             };
-            if !self.capture.seen.insert((event.frame, event.object, kind)) {
+            if !self.capture.seen.insert((event.frame, event.ordinal)) {
                 continue;
             }
             let actor = &game.entities[target];
@@ -202,5 +202,60 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].object, Some(target));
         assert_eq!(battle.simulation.entities[target].owner, 0);
+    }
+
+    #[ignore = "requires original game installation"]
+    #[test]
+    fn same_object_same_frame_capture_records_each_play_once_across_repeated_render_updates() {
+        let (assets, mut battle, _) =
+            crate::cleanup_verification::tests::installed_with_animations();
+        let (target, _) =
+            crate::neutral_expanded_verification::prepare(&mut battle.simulation, "TechOilDerrick")
+                .unwrap();
+        let event = battle
+            .simulation
+            .presentation
+            .capture_events
+            .iter()
+            .find(|event| event.target == target && matches!(event.effect, CaptureEffect::Captured))
+            .unwrap();
+        let (object, owner, frame) = (event.object, event.owner, event.frame);
+        let ordinal = battle
+            .simulation
+            .presentation
+            .capture_events
+            .last()
+            .unwrap()
+            .ordinal
+            + 1;
+        // The simulation's named-team regression proves both accepted transfers
+        // retain records; this exercises their actual client playback contract.
+        battle
+            .simulation
+            .presentation
+            .capture_events
+            .push(generals_sim::skirmish::CaptureEvent {
+                object,
+                target,
+                owner,
+                frame,
+                ordinal,
+                effect: CaptureEffect::Captured,
+            });
+        let options = generals_assets::game_root()
+            .unwrap()
+            .join("UserData/Options.ini");
+        let mut audio = super::super::load(&assets, &battle.simulation.catalog, &options).unwrap();
+        let tick = audio.capture.sounds[0].clone();
+        audio.update_capture(&battle);
+        audio.update_capture(&battle);
+        assert_eq!(
+            audio
+                .requests
+                .iter()
+                .filter(|request| request.event == tick && request.object == Some(target))
+                .count(),
+            2
+        );
     }
 }

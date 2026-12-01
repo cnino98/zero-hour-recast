@@ -78,28 +78,7 @@ fn in_bad_shape(game: &Skirmish, rules: &OpponentRules, owner: usize) -> bool {
 }
 
 pub(super) fn structure_center(game: &Skirmish, owner: usize) -> [f32; 2] {
-    // AIPlayer::getPlayerStructureBounds unites structure origin points. Its
-    // original no-structure branch leaves the zero bounds unchanged.
-    let mut bounds: Option<([f32; 2], [f32; 2])> = None;
-    for entity in &game.entities {
-        if entity.owner != owner
-            || !entity.alive()
-            || !game.catalog[entity.type_index].kind.is_building()
-        {
-            continue;
-        }
-        if let Some((low, high)) = &mut bounds {
-            for axis in 0..2 {
-                low[axis] = low[axis].min(entity.position[axis]);
-                high[axis] = high[axis].max(entity.position[axis]);
-            }
-        } else {
-            bounds = Some((entity.position, entity.position));
-        }
-    }
-    bounds.map_or([0.0; 2], |(low, high)| {
-        let half_width = (high[0] - low[0]) * 0.5;
-        let half_height = (high[1] - low[1]) * 0.5;
-        [low[0] + half_width, low[1] + half_height]
-    })
+    let bounds = super::powers::structure_bounds(game, owner);
+    let sums = [bounds[0][0] + bounds[1][0], bounds[0][1] + bounds[1][1]];
+    sums.map(|sum| sum * 0.5)
 }

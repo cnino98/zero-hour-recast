@@ -4,7 +4,7 @@ use crate::skirmish::Skirmish;
 
 pub(super) fn descriptor(family: &str) -> Option<Descriptor> {
     let (phase, disabled_types, constructor_wakes): (u32, u32, &[u32]) = match family {
-        "PhysicsBehavior" => (1, (1 << 13) - 1, &[1]),
+        "PhysicsBehavior" | "RailroadBehavior" => (1, (1 << 13) - 1, &[1]),
         "AIUpdateInterface"
         | "DozerAIUpdate"
         | "SupplyTruckAIUpdate"
@@ -18,7 +18,8 @@ pub(super) fn descriptor(family: &str) -> Option<Descriptor> {
         | "AssaultTransportAIUpdate"
         | "DeliverPayloadAIUpdate"
         | "MissileAIUpdate" => (0, 1 << 3, &[]),
-        "SupplyWarehouseDockUpdate"
+        "FloatUpdate"
+        | "SupplyWarehouseDockUpdate"
         | "SupplyCenterDockUpdate"
         | "RepairDockUpdate"
         | "TunnelContain"
@@ -443,20 +444,8 @@ fn instance_counts(
 ) -> impl Iterator<Item = (&'static str, usize)> {
     let behavior = &unit.behavior;
     [
-        (
-            "DumbProjectileBehavior",
-            unit.projectile_rules
-                .iter()
-                .filter(|rules| matches!(rules, crate::skirmish::FlightRules::Shell(_)))
-                .count(),
-        ),
-        (
-            "MissileAIUpdate",
-            unit.projectile_rules
-                .iter()
-                .filter(|rules| matches!(rules, crate::skirmish::FlightRules::Missile(_)))
-                .count(),
-        ),
+        ("FloatUpdate", behavior.float_updates.len()),
+        ("RailroadBehavior", usize::from(unit.railroad.is_some())),
         ("RadarUpdate", behavior.radar_updates.len()),
         ("GenerateMinefieldBehavior", behavior.mine_generators.len()),
         ("MinefieldBehavior", behavior.minefields.len()),
@@ -540,7 +529,27 @@ fn instance_counts(
         ),
     ]
     .into_iter()
+    .chain(projectile_instance_counts(unit))
     .chain(power_instance_counts(unit))
+}
+
+fn projectile_instance_counts(unit: &crate::skirmish::UnitType) -> [(&'static str, usize); 2] {
+    [
+        (
+            "DumbProjectileBehavior",
+            unit.projectile_rules
+                .iter()
+                .filter(|rules| matches!(rules, crate::skirmish::FlightRules::Shell(_)))
+                .count(),
+        ),
+        (
+            "MissileAIUpdate",
+            unit.projectile_rules
+                .iter()
+                .filter(|rules| matches!(rules, crate::skirmish::FlightRules::Missile(_)))
+                .count(),
+        ),
+    ]
 }
 
 fn power_instance_counts(unit: &crate::skirmish::UnitType) -> [(&'static str, usize); 9] {
@@ -670,6 +679,8 @@ impl Skirmish {
             "DumbProjectileBehavior" => self.update_shell_module(owner, registration),
             "MissileAIUpdate" => self.update_missile_module(owner, registration),
             "PhysicsBehavior" => self.update_object_physics(owner),
+            "RailroadBehavior" => self.update_railroad(owner),
+            "FloatUpdate" => self.update_float(owner, ordinal),
             "SlowDeathBehavior" => self.update_slow_death(owner, ordinal),
             "JetSlowDeathBehavior" => self.update_jet_slow_death(owner, ordinal),
             "HelicopterSlowDeathBehavior" => self.update_helicopter_slow_death(owner, ordinal),
@@ -974,7 +985,8 @@ impl Skirmish {
             "OverchargeBehavior" => self.construct_overcharge(owner, ordinal),
             "AutoDepositUpdate" => self.construct_auto_deposit(owner, ordinal),
             "ProductionUpdate" => self.construct_production_instance(owner, ordinal),
-            "PhysicsBehavior" => self.construct_object_physics(owner),
+            "PhysicsBehavior" | "RailroadBehavior" => self.construct_object_physics(owner),
+            "FloatUpdate" => self.construct_float(owner, ordinal),
             "PointDefenseLaserUpdate" => self.construct_point_defense(owner, ordinal),
             "BunkerBusterBehavior" => self.construct_bunker_buster(owner, ordinal),
             "CountermeasuresBehavior" => self.construct_countermeasures(owner, ordinal),

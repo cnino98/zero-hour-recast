@@ -13,6 +13,7 @@ mod battle_bus_capture;
 mod battle_bus_verification;
 mod capture_framing;
 mod capture_verification;
+mod car_bomb_capture;
 mod china_aircraft_capture;
 mod china_aircraft_verification;
 mod china_power_verification;
@@ -78,6 +79,7 @@ mod neutral_expanded_verification;
 mod neutral_tech_capture;
 mod neutral_tech_verification;
 mod notifications;
+mod observer_memory_capture;
 mod opponent_data;
 mod opponent_verification;
 mod options_preferences;
@@ -89,6 +91,7 @@ mod p03_capture;
 mod p03_china_capture;
 mod p03_gla_capture;
 mod p03_recon_capture;
+mod p04_world_capture;
 mod paladin_capture;
 mod particle_uplink;
 mod particles;
@@ -380,7 +383,7 @@ fn validate_arguments(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-const SCREEN_CAPTURES: [(&str, playtest::ScreenCapture); 143] = {
+const SCREEN_CAPTURES: [(&str, playtest::ScreenCapture); 152] = {
     use generals_sim::skirmish::Faction;
     use playtest::ScreenCapture;
     [
@@ -388,6 +391,35 @@ const SCREEN_CAPTURES: [(&str, playtest::ScreenCapture); 143] = {
         ("--microwave-capture", ScreenCapture::Microwave),
         ("--ecm-capture", ScreenCapture::Ecm),
         ("--lightpulse-capture", ScreenCapture::LightPulse),
+        (
+            "--p04-world-train-capture",
+            ScreenCapture::P04World(p04_world_capture::Mode::Train),
+        ),
+        (
+            "--p04-world-float-capture",
+            ScreenCapture::P04World(p04_world_capture::Mode::Float),
+        ),
+        (
+            "--p04-world-fountain-capture",
+            ScreenCapture::P04World(p04_world_capture::Mode::Fountain),
+        ),
+        (
+            "--p04-world-crates-capture",
+            ScreenCapture::P04World(p04_world_capture::Mode::Crates),
+        ),
+        (
+            "--p04-world-water-capture",
+            ScreenCapture::P04World(p04_world_capture::Mode::Water),
+        ),
+        (
+            "--p04-world-fire-capture",
+            ScreenCapture::P04World(p04_world_capture::Mode::Fire),
+        ),
+        ("--smoke-observer-memory", ScreenCapture::ObserverMemory),
+        (
+            "--p04-radar-interaction-capture",
+            ScreenCapture::RadarInteraction,
+        ),
         ("--world-rain-capture", ScreenCapture::World(false)),
         ("--world-bridge-capture", ScreenCapture::World(true)),
         (
@@ -450,6 +482,7 @@ const SCREEN_CAPTURES: [(&str, playtest::ScreenCapture); 143] = {
             ScreenCapture::HijackerAirborne,
         ),
         ("--smoke-terrorist", ScreenCapture::Terrorist),
+        ("--p04-car-bomb-capture", ScreenCapture::CarBomb),
         ("--sabotage-capture", ScreenCapture::Sabotage),
         ("--hijacker-capture", ScreenCapture::Hijacker),
         ("--helix-capture", ScreenCapture::Helix),

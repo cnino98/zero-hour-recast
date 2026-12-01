@@ -11,6 +11,45 @@ const EMP: u32 = 1 << 2;
 const POWER_LOSS: u32 = (1 << 1) | (1 << 2) | (1 << 6) | (1 << 10);
 
 impl Skirmish {
+    pub(in crate::skirmish) fn set_map_script_enabled(&mut self, id: usize, enabled: bool) {
+        self.set_script_disabled(id, 1 << 11, !enabled);
+    }
+
+    pub(in crate::skirmish) fn set_map_script_powered(&mut self, id: usize, powered: bool) {
+        self.set_script_disabled(id, 1 << 12, !powered);
+    }
+
+    // Object::setScriptStatus only invokes set/clearDisabled on a script-bit edge.
+    fn set_script_disabled(&mut self, id: usize, flag: u32, disabled: bool) {
+        let old = self.object_disabled_mask(id);
+        if (old & flag != 0) == disabled {
+            return;
+        }
+        self.native_timed_power_change(id, flag, disabled);
+        if disabled {
+            self.entities[id].disabled_status |= flag;
+        } else {
+            self.entities[id].disabled_status &= !flag;
+        }
+        let new = self.object_disabled_mask(id);
+        self.observe_native_disabled_tint(id, old, new);
+        if let Some(rider) = self.native_disabled_rider(id) {
+            self.set_script_disabled(rider, flag, disabled);
+        }
+        if self.uses_spawn_weapons(id) {
+            for child in self.spawned_children(id).to_vec() {
+                if self.entities[child].exists() {
+                    self.set_script_disabled(child, flag, disabled);
+                }
+            }
+        }
+        if (old == 0) != (new == 0) {
+            self.native_disabled_edge(id, new != 0, old != 0);
+        }
+        self.remember_disabled_observer_mask(id);
+        self.observe_spy_vision_disabled(id);
+    }
+
     pub(in crate::skirmish) fn set_emp_disabled_until(&mut self, id: usize, frame: u32) {
         self.set_timed_disabled_until(id, frame, EMP);
     }
@@ -395,6 +434,7 @@ mod tests {
                 public: false,
             },
             view_range: 0.0,
+            radius_cursor_radius: 0.0,
             view_frames: 0,
             view_template: None,
             initiate_sound: String::new(),

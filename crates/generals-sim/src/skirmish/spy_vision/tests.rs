@@ -45,6 +45,7 @@ fn fixture() -> (Skirmish, usize, usize) {
         actor.position = [100.0, 100.0];
     }
     game.configure_visibility(VisibilityRules {
+        enable_player_observer: false,
         cell_size: 40.0,
         unlook_persist_frames: 30,
         use_shroud: true,

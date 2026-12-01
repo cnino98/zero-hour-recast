@@ -1,16 +1,16 @@
 # Zero Hour Recast
 
-Zero Hour Recast is a work-in-progress Rust and Bevy translation of *Command & Conquer: Generals – Zero Hour* for local skirmish. Play as USA, China or GLA against computer opponents using the maps, models, interface and sounds from your own installation. Faction rosters and map support are still incomplete. The [roadmap](ROADMAP.md) tracks known issues and planned work.
+Zero Hour Recast is a work-in-progress Rust and Bevy translation of *Command & Conquer: Generals – Zero Hour* for local skirmish. Play as USA, China or GLA against computer opponents using the maps, models, interface and sounds from your own installation. Generals variants and broader custom-map compatibility remain in development. The [roadmap](ROADMAP.md) tracks known issues and planned work.
 
 ## Development releases
 
-Local development checkpoint 0.3.0 adds the base factions' upgrades and general
-powers, plus the Particle Cannon, Nuclear Missile and SCUD Storm. The latest
-published prerelease is 0.2.1, which fixed main-menu startup. Development builds
-remain incomplete; work next covers maps, skirmish AI and visibility. Releases
-identify a source revision and use game assets from your own installation.
-Version 1.0 is reserved for completion of the skirmish scope and final acceptance
-in the [roadmap](ROADMAP.md).
+Development checkpoint 0.4.0 adds original skirmish maps, base-faction AI,
+neutral-world interactions, radar and observer behavior. It also fixes a crash
+when projectiles remained active after victory. The latest tagged prerelease is
+0.2.1; newer checkpoints are available from the source branch. Work next covers
+all nine Generals variants and their shared gameplay interactions. Builds use
+game assets from your own installation. Version 1.0 is reserved for completion
+of the skirmish scope and final acceptance in the [roadmap](ROADMAP.md).
 
 ## Build and play
 

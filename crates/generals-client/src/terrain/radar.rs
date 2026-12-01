@@ -4,7 +4,17 @@ use super::Terrain;
 use crate::source_texture;
 use bevy::{prelude::Vec2, render::render_resource::TextureFormat};
 use generals_assets::{content, map::PolygonTrigger, virtual_assets::VirtualAssets};
+use num_traits::ToPrimitive;
 use std::{collections::BTreeMap, error::Error};
+
+pub struct RadarSamples {
+    colors: Vec<[f32; 3]>,
+    heights: Vec<f32>,
+    low: f32,
+    water_color: [f32; 3],
+    step: Vec2,
+    pub average: f32,
+}
 
 impl Terrain {
     pub(crate) fn radar_bridge_color(
@@ -20,54 +30,35 @@ impl Terrain {
         height_color(color, height, average, high, low)
     }
 
-    pub fn radar_pixels(
+    pub fn radar_samples(
         &self,
         assets: &VirtualAssets,
         water: &[PolygonTrigger],
-    ) -> Result<(Vec<u8>, f32), Box<dyn Error>> {
+    ) -> Result<RadarSamples, Box<dyn Error>> {
         let tile_colors = self.radar_tile_colors(assets)?;
-        let (mut total, mut count) = (0.0, 0_u16);
+        let sample = Vec2::new(f32::from(self.width), f32::from(self.height)) * 10.0 / 128.0;
         let mut heights = Vec::with_capacity(128 * 128);
-        let mut waters = Vec::with_capacity(128 * 128);
         for y in 0..128_u16 {
             for x in 0..128_u16 {
-                let point = Vec2::new(
-                    f32::from(x) * f32::from(self.width) / 128.0,
-                    f32::from(y) * f32::from(self.height) / 128.0,
-                );
-                let height = self.sample(point) * 10.0;
-                let polygon = super::movement::water_height(
-                    water,
-                    [
-                        i32::from(x) * i32::from(self.width) * 10 / 128,
-                        i32::from(y) * i32::from(self.height) * 10 / 128,
-                    ],
-                )?
-                .filter(|&level| height < level);
-                if x % 2 == 0 && y % 2 == 0 && polygon.is_none() {
-                    total += height;
-                    count += 1;
-                }
+                let world = Vec2::new(f32::from(x) * sample.x, f32::from(y) * sample.y);
+                let height = self.sample(world * 0.1) * 10.0;
                 heights.push(height);
-                waters.push(polygon);
             }
         }
-        let average = total / f32::from(count.max(1));
+        let average = self.radar_average_height(water, sample)?;
         let low = f32::from(*self.heights.iter().min().ok_or("empty radar heights")?) * 0.625;
         let high = f32::from(*self.heights.iter().max().ok_or("empty radar heights")?) * 0.625;
-        let water_color = if waters.iter().any(Option::is_some) {
-            load_water_color(assets)?
-        } else {
-            [0.0; 3]
-        };
+        let water_color = load_water_color(assets)?;
         let mut samples = Vec::with_capacity(128 * 128);
         for y in 0..128_u16 {
             for x in 0..128_u16 {
                 let index = usize::from(y) * 128 + usize::from(x);
-                let raw_x = u16::try_from(u32::from(x) * u32::from(self.width) / 128)
+                let raw_x = (f32::from(x) * sample.x * 0.1)
+                    .to_u16()
                     .expect("sample within map")
                     + self.border;
-                let raw_y = u16::try_from(u32::from(y) * u32::from(self.height) / 128)
+                let raw_y = (f32::from(y) * sample.y * 0.1)
+                    .to_u16()
                     .expect("sample within map")
                     + self.border;
                 let tile = self.tiles.base_tiles[self.index(raw_x, raw_y)] >> 2;
@@ -78,37 +69,39 @@ impl Terrain {
                 samples.push(height_color(color, heights[index], average, high, low));
             }
         }
-        let mut pixels = vec![0; 128 * 128 * 4];
-        for y in 0..128_u16 {
-            for x in 0..128_u16 {
-                let index = usize::from(y) * 128 + usize::from(x);
-                let mut color = [0.0; 3];
-                let mut count = 0_u16;
-                for row in y.saturating_sub(1)..=(y + 1).min(127) {
-                    for column in x.saturating_sub(1)..=(x + 1).min(127) {
-                        let sample = usize::from(row) * 128 + usize::from(column);
-                        if waters[index].is_none() || waters[sample].is_some() {
-                            let sample_color = waters[index].map_or_else(
-                                || samples[sample],
-                                |level| {
-                                    height_color(water_color, heights[sample], level, level, low)
-                                },
-                            );
-                            for (target, value) in color.iter_mut().zip(sample_color) {
-                                *target += value;
-                            }
-                            count += 1;
-                        }
-                    }
+        Ok(RadarSamples {
+            colors: samples,
+            heights,
+            low,
+            water_color,
+            step: sample,
+            average,
+        })
+    }
+
+    fn radar_average_height(
+        &self,
+        water: &[PolygonTrigger],
+        sample: Vec2,
+    ) -> Result<f32, Box<dyn Error>> {
+        // Radar::newMap accumulates every second world sample independently of
+        // W3DRadar's direct radarToWorld2D texture sampling.
+        let mut point = Vec2::ZERO;
+        let increment = sample * 2.0;
+        let (mut total, mut count) = (0.0, 0_u16);
+        for _ in 0..64 {
+            point.x = 0.0;
+            for _ in 0..64 {
+                let height = self.sample(point * 0.1) * 10.0;
+                if water_sample(water, point)?.is_none_or(|water| height >= water) {
+                    total += height;
+                    count += 1;
                 }
-                let index = (usize::from(127 - y) * 128 + usize::from(x)) * 4;
-                for (channel, value) in color.into_iter().enumerate() {
-                    pixels[index + channel] = byte(value / f32::from(count.max(1)) * 255.0);
-                }
-                pixels[index + 3] = 255;
+                point.x += increment.x;
             }
+            point.y += increment.y;
         }
-        Ok((pixels, average))
+        Ok(total / f32::from(count.max(1)))
     }
 
     fn radar_tile_colors(
@@ -147,6 +140,73 @@ impl Terrain {
         }
         Ok(colors)
     }
+}
+
+impl RadarSamples {
+    pub fn initial_pixels(&self, water: &[PolygonTrigger]) -> Result<Vec<u8>, &'static str> {
+        self.pixels(|point| water_sample(water, point))
+    }
+
+    pub fn pixels(
+        &self,
+        mut water: impl FnMut(Vec2) -> Result<Option<f32>, &'static str>,
+    ) -> Result<Vec<u8>, &'static str> {
+        let mut waters = Vec::with_capacity(128 * 128);
+        for y in 0..128_u16 {
+            for x in 0..128_u16 {
+                let point = Vec2::new(f32::from(x) * self.step.x, f32::from(y) * self.step.y);
+                let index = usize::from(y) * 128 + usize::from(x);
+                waters.push(water(point)?.filter(|&level| self.heights[index] < level));
+            }
+        }
+        let mut pixels = vec![0; 128 * 128 * 4];
+        for y in 0..128_u16 {
+            for x in 0..128_u16 {
+                let index = usize::from(y) * 128 + usize::from(x);
+                let mut color = [0.0; 3];
+                let mut count = 0_u16;
+                for row in y.saturating_sub(1)..=(y + 1).min(127) {
+                    for column in x.saturating_sub(1)..=(x + 1).min(127) {
+                        let sample = usize::from(row) * 128 + usize::from(column);
+                        if waters[index].is_none() || waters[sample].is_some() {
+                            let sample_color = waters[index].map_or_else(
+                                || self.colors[sample],
+                                |level| {
+                                    height_color(
+                                        self.water_color,
+                                        self.heights[sample],
+                                        level,
+                                        level,
+                                        self.low,
+                                    )
+                                },
+                            );
+                            for (target, value) in color.iter_mut().zip(sample_color) {
+                                *target += value;
+                            }
+                            count += 1;
+                        }
+                    }
+                }
+                let index = (usize::from(127 - y) * 128 + usize::from(x)) * 4;
+                for (channel, value) in color.into_iter().enumerate() {
+                    pixels[index + channel] = byte(value / f32::from(count.max(1)) * 255.0);
+                }
+                pixels[index + 3] = 255;
+            }
+        }
+        Ok(pixels)
+    }
+}
+
+fn water_sample(water: &[PolygonTrigger], point: Vec2) -> Result<Option<f32>, &'static str> {
+    let coordinate = |value: f32| {
+        (value + 0.5)
+            .floor()
+            .to_i32()
+            .ok_or("radar water query exceeds native coordinate domain")
+    };
+    super::movement::water_height(water, [coordinate(point.x)?, coordinate(point.y)?])
 }
 
 fn rgba_pixels(image: &bevy::prelude::Image) -> Result<&[u8], &'static str> {
@@ -264,6 +324,26 @@ fn byte(value: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fractional_radar_shore_sample_uses_native_nearest_integer_water_query() {
+        let water = [PolygonTrigger {
+            name: "Shore".into(),
+            layer: String::new(),
+            id: 1,
+            water: true,
+            river: false,
+            river_start: 0,
+            points: vec![[22, 20, 10], [80, 20, 10], [80, 80, 10], [22, 80, 10]],
+        }];
+        // Native intersectionX >= point.x excludes this polygon's left edge:
+        // truncating22.875 would query22 (outside), rounding queries23 (inside).
+        assert_eq!(
+            water_sample(&water, Vec2::new(22.875, 50.0)).unwrap(),
+            Some(10.0)
+        );
+        assert_eq!(water_sample(&water, Vec2::new(22.49, 50.0)).unwrap(), None);
+    }
 
     #[test]
     fn bridge_radar_uses_four_corner_height_and_original_height_color_operation_order() {

@@ -11,6 +11,7 @@ pub struct State {
     generation: Option<u32>,
     seen: BTreeSet<(u64, usize, bool)>,
     ability_seen: BTreeSet<(u64, usize)>,
+    capture_seen: BTreeSet<(u64, u32)>,
 }
 
 pub fn record(
@@ -27,12 +28,16 @@ pub fn record(
         state.generation = Some(battle.generation);
         state.seen.clear();
         state.ability_seen.clear();
+        state.capture_seen.clear();
     }
     if !battle.started || battle.paused {
         return;
     }
     let game = &battle.simulation;
     state.seen.retain(|&(frame, _, _)| frame + 1 >= game.tick);
+    state
+        .capture_seen
+        .retain(|&(frame, _)| frame + 1 >= game.tick);
     let viewed = battle.observer_player.unwrap_or(0);
     state
         .ability_seen
@@ -58,7 +63,7 @@ pub fn record(
     for event in &game.presentation.capture_events {
         if let generals_sim::skirmish::CaptureEffect::Infiltrated(position) = event.effect
             && event.owner == viewed
-            && state.seen.insert((event.frame, event.target, true))
+            && state.capture_seen.insert((event.frame, event.ordinal))
         {
             radar.infiltration(position, event.frame, battle.generation);
             messages.add(ui.label("RADAR:Infiltration").to_owned(), event.frame);

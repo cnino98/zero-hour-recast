@@ -13,6 +13,42 @@ use num_traits::ToPrimitive;
 use std::{collections::BTreeMap, error::Error};
 
 mod startup;
+
+fn dynamic_water_action(call: &ScriptCall) -> Result<Action, BoxError> {
+    let name = named(call)?;
+    if name == "Water Grid" {
+        return Err("Scripted grid water requires its native grid renderer".into());
+    }
+    let real = |index: usize| -> Result<f32, BoxError> {
+        let value = call
+            .parameters
+            .get(index)
+            .ok_or("Missing water scalar parameter")?
+            .real;
+        if !value.is_finite() {
+            return Err("Water scalar is outside supported native arithmetic".into());
+        }
+        Ok(value)
+    };
+    let height = real(1)?;
+    if !(-2_147_483_648.0..2_147_483_648.0).contains(&height) {
+        return Err("Water height is outside native signed polygon arithmetic".into());
+    }
+    if operation(call)? == "WATER_CHANGE_HEIGHT" {
+        return Ok(Action::WaterHeight(name.into(), height));
+    }
+    let seconds = real(2)?;
+    if seconds == 0.0 {
+        return Err("Zero-duration water changes require undefined native conversion".into());
+    }
+    Ok(Action::WaterTransition(
+        name.into(),
+        height,
+        seconds,
+        real(3)?,
+    ))
+}
+
 #[cfg(test)]
 mod startup_tests;
 #[cfg(test)]
@@ -211,6 +247,9 @@ fn comparison(value: i32) -> Result<u8, BoxError> {
 fn operation(call: &ScriptCall) -> Result<&str, BoxError> {
     // Native action/condition templates require UNIT=14 and INT=0.
     let (name, kinds): (&str, &[i32]) = match call.id {
+        333 => ("SET_TRAIN_HELD", &[14, 8]),
+        197 => ("WATER_CHANGE_HEIGHT", &[9, 1]),
+        200 => ("WATER_CHANGE_HEIGHT_OVER_TIME", &[9, 1, 1, 1]),
         253 => ("PLAYER_REPAIR_NAMED_STRUCTURE", &[11, 14]),
         278 => ("TEAM_HUNT_WITH_COMMAND_BUTTON", &[3, 41]),
         62 => ("PLAYER_DISABLE_BASE_CONSTRUCTION", &[11]),
@@ -439,6 +478,8 @@ fn translate_action(
     map: &generals_sim::skirmish::OpponentMap,
 ) -> Result<Action, BoxError> {
     Ok(match operation(call)? {
+        "WATER_CHANGE_HEIGHT" | "WATER_CHANGE_HEIGHT_OVER_TIME" => dynamic_water_action(call)?,
+        "SET_TRAIN_HELD" => Action::TrainHeld(named(call)?.into(), call.parameters[1].integer != 0),
         "PLAYER_REPAIR_NAMED_STRUCTURE" => {
             Action::PlayerRepair(player_name(call)?.into(), call.parameters[1].text.clone())
         }
@@ -593,6 +634,7 @@ fn world_action(
                 .waypoints
                 .iter()
                 .map(|waypoint| generals_sim::skirmish::AiWaypoint {
+                    name: waypoint.name.clone(),
                     id: waypoint.id,
                     position: waypoint.position,
                     labels: waypoint.labels.clone(),
@@ -660,6 +702,7 @@ mod tests {
             &terrain,
             &data.types,
             &mut data.models,
+            map.lighting.as_ref().map(|lighting| lighting.time_of_day),
         )
         .unwrap();
         let scripts = load(
@@ -756,6 +799,69 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("enemy-player consumer")
+        );
+    }
+
+    #[test]
+    fn native_water_actions_preserve_scalar_values_and_reject_unrepresented_grid_or_time() {
+        let parameter = |kind, text: &str, real| generals_assets::scripts::ScriptParameter {
+            kind,
+            text: text.into(),
+            integer: 0,
+            real,
+            position: None,
+        };
+        let mut call = ScriptCall {
+            id: 200,
+            name: Some("WATER_CHANGE_HEIGHT_OVER_TIME".into()),
+            parameters: vec![
+                parameter(9, "Reservoir", 0.0),
+                parameter(1, "", 26.5),
+                parameter(1, "", 5.0),
+                parameter(1, "", 5000.0),
+            ],
+        };
+        let Action::WaterTransition(name, height, seconds, damage) =
+            dynamic_water_action(&call).unwrap()
+        else {
+            panic!("wrong native action");
+        };
+        assert_eq!(name, "Reservoir");
+        assert_eq!(height.to_bits(), 26.5_f32.to_bits());
+        assert_eq!(seconds.to_bits(), 5.0_f32.to_bits());
+        assert_eq!(damage.to_bits(), 5000.0_f32.to_bits());
+        call.parameters[2].real = 0.0;
+        assert!(dynamic_water_action(&call).is_err());
+        call.parameters[2].real = -5.0;
+        call.parameters[3].real = -1.0e30;
+        assert!(
+            matches!(dynamic_water_action(&call).unwrap(), Action::WaterTransition(_, _, _, damage) if damage < -1.0e29)
+        );
+        call.parameters[0].text = "Water Grid".into();
+        assert!(dynamic_water_action(&call).is_err());
+    }
+
+    #[test]
+    fn train_hold_opcode_preserves_native_unit_and_boolean_parameters() {
+        let parameter = |kind, text: &str, integer| generals_assets::scripts::ScriptParameter {
+            kind,
+            text: text.into(),
+            integer,
+            real: 0.0,
+            position: None,
+        };
+        let mut call = ScriptCall {
+            id: 333,
+            name: Some("SET_TRAIN_HELD".into()),
+            parameters: vec![parameter(14, "Locomotive", 0), parameter(8, "", 1)],
+        };
+        assert_eq!(operation(&call).unwrap(), "SET_TRAIN_HELD");
+        call.parameters[1].kind = 0;
+        assert!(
+            operation(&call)
+                .unwrap_err()
+                .to_string()
+                .contains("parameter types")
         );
     }
 

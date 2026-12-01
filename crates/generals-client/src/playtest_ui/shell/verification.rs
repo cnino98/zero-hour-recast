@@ -14,12 +14,15 @@ use bevy::{
     window::PrimaryWindow,
 };
 
+const REJECTED_MAP: &str = "user-maps/p04invalidmap/p04invalidmap.map";
+
 #[derive(Resource)]
 struct Check {
     stage: u8,
     phase: u8,
     began: Option<f64>,
     build: Option<BuildCheck>,
+    changing_category: bool,
 }
 
 struct BuildCheck {
@@ -39,6 +42,7 @@ pub fn register(app: &mut App) {
         phase: 0,
         began: None,
         build: None,
+        changing_category: false,
     });
     app.world_mut()
         .resource_mut::<Capture>()
@@ -106,7 +110,7 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
         }
         8 | 14 => {
             let path = if check.stage == 8 {
-                "maps/thefrontline/thefrontline.map".to_owned()
+                REJECTED_MAP.to_owned()
             } else {
                 crate::playtest::MAP_NAME.replace('\\', "/").to_lowercase()
             };
@@ -124,7 +128,7 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
             if !maps.maps[maps.current]
                 .admission
                 .rejection()
-                .is_some_and(|reason| reason.contains("unsupported second texture stage"))
+                .is_some_and(|reason| reason.contains("Malformed map-local INI"))
             {
                 return Err("original invalid-map error did not reach the dialog");
             }
@@ -467,19 +471,47 @@ fn select_map(world: &mut World, check: &mut Check, path: &str) -> Result<bool, 
     if !world.resource::<MapSelection>().open {
         return Ok(false);
     }
+    let custom = path.starts_with("user-maps/");
+    if check.changing_category || world.resource::<MapSelection>().user_maps != custom {
+        check.changing_category = true;
+        if click(
+            world,
+            &mut check.phase,
+            |action| matches!(action, Action::MapCategory(category) if *category == custom),
+        )? {
+            check.changing_category = false;
+            if world.resource::<MapSelection>().user_maps != custom {
+                return Err("original map category click did not change the list");
+            }
+        }
+        return Ok(false);
+    }
     let wanted = world
         .resource::<MapSelection>()
         .maps
         .iter()
-        .filter(|entry| !entry.path.starts_with("user-maps/"))
+        .filter(|entry| entry.path.starts_with("user-maps/") == custom)
         .position(|entry| entry.path == path)
         .ok_or("native shell map fixture absent")?;
-    let mut rows = world.query::<(&Action, &InheritedVisibility, &ComputedNode)>();
+    let mut rows = world.query::<(
+        &Action,
+        &InheritedVisibility,
+        &ComputedNode,
+        &UiGlobalTransform,
+        Option<&CalculatedClip>,
+    )>();
     let visible: Vec<_> = rows
         .iter(world)
-        .filter_map(|(action, visible, node)| {
+        .filter_map(|(action, visible, node, transform, clip)| {
             if let Action::MapRow(row) = action {
-                (visible.get() && !node.is_empty()).then_some(*row)
+                (visible.get()
+                    && visible_click_point(
+                        transform.translation,
+                        node.size(),
+                        clip.map(|clip| clip.clip),
+                    )
+                    .is_some())
+                .then_some(*row)
             } else {
                 None
             }
@@ -511,6 +543,16 @@ fn select_map(world: &mut World, check: &mut Check, path: &str) -> Result<bool, 
     Ok(false)
 }
 
+fn visible_click_point(center: Vec2, size: Vec2, clip: Option<Rect>) -> Option<Vec2> {
+    let bounds = Rect::from_center_size(center, size);
+    let visible = clip.map_or(bounds, |clip| bounds.intersect(clip));
+    visible
+        .size()
+        .cmpgt(Vec2::ZERO)
+        .all()
+        .then_some(visible.center())
+}
+
 fn click(
     world: &mut World,
     phase: &mut u8,
@@ -527,11 +569,19 @@ fn click(
             &ComputedNode,
             &UiGlobalTransform,
             &InheritedVisibility,
+            Option<&CalculatedClip>,
         )>()
         .iter(world)
-        .find_map(|(action, interaction, node, transform, visible)| {
-            (target(action) && visible.get() && !node.is_empty())
-                .then_some((transform.translation, *interaction))
+        .find_map(|(action, interaction, node, transform, visible, clip)| {
+            if !target(action) || !visible.get() || node.is_empty() {
+                return None;
+            }
+            visible_click_point(
+                transform.translation,
+                node.size(),
+                clip.map(|clip| clip.clip),
+            )
+            .map(|point| (point, *interaction))
         });
     let Some((point, interaction)) = point else {
         return Ok(false);
@@ -616,6 +666,90 @@ mod tests {
     };
     use generals_sim::skirmish::{Faction, Kind};
 
+    #[test]
+    fn shell_click_uses_clipped_intersection_and_rejects_fully_clipped_targets() {
+        let clip = Rect::new(330.0, 195.0, 926.0, 393.0);
+        let partial = Rect::new(330.0, 386.0, 926.0, 408.0);
+        assert_eq!(
+            visible_click_point(partial.center(), partial.size(), Some(clip)),
+            Some(Vec2::new(628.0, 389.5)),
+        );
+
+        let hidden = Rect::new(330.0, 394.0, 926.0, 416.0);
+        assert_eq!(
+            visible_click_point(hidden.center(), hidden.size(), Some(clip)),
+            None,
+        );
+
+        let mut world = World::new();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        world.spawn((
+            Action::MapRow(12),
+            Interaction::None,
+            ComputedNode {
+                size: partial.size(),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(partial.center()),
+            InheritedVisibility::VISIBLE,
+            CalculatedClip { clip },
+        ));
+        let mut phase = 0;
+        assert!(
+            !click(&mut world, &mut phase, |action| matches!(
+                action,
+                Action::MapRow(12)
+            ))
+            .unwrap()
+        );
+        assert_eq!(phase, 1);
+        assert_eq!(
+            world.get::<Window>(window).unwrap().cursor_position(),
+            Some(Vec2::new(628.0, 389.5))
+        );
+    }
+
+    #[ignore = "requires original game installation and private invalid-map fixture"]
+    #[test]
+    fn invalid_custom_shell_map_stays_selectable_and_category_release_cannot_select_a_row() {
+        let root = generals_assets::game_root().unwrap();
+        let assets = crate::content_overlay::assets(&root, None).unwrap();
+        let bytes = assets.read(REJECTED_MAP).unwrap().bytes;
+        generals_assets::map::MapData::parse(&bytes).unwrap();
+        let error = crate::world_data::map_content(&assets, REJECTED_MAP)
+            .err()
+            .expect("the valid map must reject its malformed local INI");
+        assert_eq!(error.to_string(), "Malformed map-local INI");
+        let mut data =
+            crate::control_bar::load_shell(&assets, &root.join("UserData/Options.ini")).unwrap();
+        let mut maps =
+            crate::map_selection::load_shell(&assets, &mut data, crate::playtest::MAP_NAME)
+                .unwrap();
+        assert!(
+            maps.maps
+                .iter()
+                .any(|map| map.path == REJECTED_MAP && matches!(map.admission, Admission::Unknown))
+        );
+        maps.activate(&Action::SelectMap);
+        maps.activate(&Action::MapCategory(true));
+        let mut world = World::new();
+        world.insert_resource(maps);
+        let mut check = Check {
+            stage: 8,
+            phase: 3,
+            began: None,
+            build: None,
+            changing_category: true,
+        };
+        // The release changed the category before the click helper acknowledges
+        // it. That acknowledgement must not count as a click on the desired row.
+        assert!(!select_map(&mut world, &mut check, REJECTED_MAP).unwrap());
+        assert_eq!(check.phase, 0);
+        assert!(!check.changing_category);
+        assert!(world.resource::<MapSelection>().requested.is_none());
+        assert!(!world.contains_resource::<Match>());
+    }
+
     #[ignore = "requires original game installation"]
     #[test]
     fn paid_build_observer_waits_for_update_admission_then_fixed_execution_and_rejects_lost_queue()
@@ -645,6 +779,7 @@ mod tests {
                 stage: 24,
                 phase: 0,
                 began: None,
+                changing_category: false,
                 build: Some(BuildCheck {
                     builder,
                     product,

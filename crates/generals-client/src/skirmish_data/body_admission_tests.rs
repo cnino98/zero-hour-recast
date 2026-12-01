@@ -28,7 +28,40 @@ fn original_hedge_inherits_inactive_body_and_retains_real_topple_and_death_modul
     generals_sim::skirmish::module_updates::validate_registrations(&unit).unwrap();
     assert!(validate_health(&unit).is_ok());
     unit.body_kind = generals_sim::skirmish::BodyKind::Active;
+    // ActiveBody permits its native zero defaults; a positive maximum with an
+    // omitted initial value is still rejected by roster admission.
+    assert!(validate_health(&unit).is_ok());
+    unit.max_health = 100.0;
     assert!(validate_health(&unit).is_err());
+}
+
+#[ignore = "requires original game installation"]
+#[test]
+fn original_statue_preserves_empty_active_body_zero_health_defaults() {
+    let root = generals_assets::game_root().unwrap();
+    let assets = VirtualAssets::for_zero_hour(
+        root.join("GameData/Command and Conquer Generals"),
+        root.join("GameData/Command and Conquer Generals Zero Hour"),
+    )
+    .unwrap();
+    let mut roster = vec![(
+        "AncientSoldierStatue02".into(),
+        Faction::Civilian,
+        Kind::TechBuilding,
+    )];
+    let (files, _) = source_files::with_runtime_dependencies(&assets, &mut roster).unwrap();
+    let object = definition(&files, "Object", "AncientSoldierStatue02").unwrap();
+    let unit = unit_type(&files, object, Faction::Civilian, Kind::TechBuilding)
+        .and_then(|unit| finish_type(&files, object, unit))
+        .unwrap();
+    assert!(matches!(
+        unit.body_kind,
+        generals_sim::skirmish::BodyKind::Active
+    ));
+    assert_eq!(unit.max_health.to_bits(), 0.0_f32.to_bits());
+    assert_eq!(unit.initial_health.to_bits(), 0.0_f32.to_bits());
+    assert!(validate_health(&unit).is_ok());
+    assert!(!normal_model(&assets, object).unwrap().meshes.is_empty());
 }
 
 fn placed_original_hedge() -> generals_sim::skirmish::Skirmish {
@@ -71,11 +104,17 @@ fn placed_original_hedge() -> generals_sim::skirmish::Skirmish {
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let [x, y] = layout.starts[0].position;
     let index = layout.neutral_objects.len();
     layout.neutral_objects.push(NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,

@@ -63,6 +63,55 @@ pub(super) fn stealth_bindings(lines: &[ContentLine]) -> Result<[String; 2], Box
     Ok([name("SoundStealthOn")?, name("SoundStealthOff")?])
 }
 
+pub(super) fn detection_bindings(lines: &[ContentLine]) -> Result<[String; 2], Box<dyn Error>> {
+    let modules = blocks(lines, 0, "Behavior")?;
+    let module = modules.iter().find(|module| {
+        module[0]
+            .tokens
+            .get(1)
+            .is_some_and(|name| name == "StealthUpdate")
+    });
+    ["EnemyDetectionEvaEvent", "OwnDetectionEvaEvent"]
+        .map(|key| {
+            let name = module
+                .and_then(|module| field(module, 1, key))
+                .map(scalar)
+                .transpose()?
+                .unwrap_or_default();
+            if !name.is_empty() && name != "Invalid" && !super::sabotage::supports_eva(name) {
+                return Err(format!("unsupported stealth detection EVA event {name}").into());
+            }
+            Ok(if name == "Invalid" {
+                String::new()
+            } else {
+                name.into()
+            })
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?
+        .try_into()
+        .map_err(|_| "stealth detection EVA pair".into())
+}
+
+#[cfg(test)]
+mod detection_tests {
+    use super::detection_bindings;
+    use generals_assets::{content, virtual_assets::Asset};
+
+    #[test]
+    fn hero_detection_retains_distinct_enemy_and_own_eva_names_and_rejects_unmapped_events() {
+        let file = content::scan(Asset { path: "hero.ini".into(), origin: "native StealthUpdate fields".into(),
+            bytes: b"Object Hero\nBehavior=StealthUpdate Cloak\nEnemyDetectionEvaEvent=EnemyBlackLotusDetected\nOwnDetectionEvaEvent=OwnBlackLotusDetected\nEnd\nEnd\n".to_vec() }).unwrap();
+        assert_eq!(
+            detection_bindings(&file.declarations[0].lines).unwrap(),
+            ["EnemyBlackLotusDetected", "OwnBlackLotusDetected"]
+        );
+        let invalid = content::scan(Asset { path: "hero.ini".into(), origin: "unsupported authored EVA".into(),
+            bytes: b"Object Hero\nBehavior=StealthUpdate Cloak\nOwnDetectionEvaEvent=UnmappedHeroWarning\nEnd\nEnd\n".to_vec() }).unwrap();
+        assert!(detection_bindings(&invalid.declarations[0].lines).is_err());
+    }
+}
+
 pub(super) fn detector_bindings(unit: &UnitType) -> Vec<[String; 2]> {
     unit.behavior
         .detectors

@@ -21,18 +21,21 @@ use generals_assets::{content, virtual_assets::VirtualAssets};
 use generals_sim::skirmish::{TerrainDecal, UnitType, visibility::Status};
 use std::error::Error;
 
-const TEXTURES: [&str; 6] = [
+const TEXTURES: [&str; 7] = [
     "EXHorde",
     "EXHorde_UP",
     "EXHordeB",
     "EXHordeC_UP",
     "EXChemSuit",
     "fake_supply",
+    "EXJunkCrate",
 ];
 
 #[cfg(test)]
 mod chem_tests;
 pub mod chem_verification;
+#[cfg(test)]
+mod crate_tests;
 #[cfg(test)]
 mod fake_tests;
 
@@ -41,6 +44,7 @@ struct Template {
     offset: Vec2,
     chemical_suit: bool,
     fake: bool,
+    crate_marker: bool,
 }
 
 struct ObjectDecal {
@@ -155,6 +159,17 @@ pub fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<HordeDecals, B
             .as_ref()
             .is_some_and(|upgrade| upgrade.trigger == "Upgrade_AmericaChemicalSuits");
         let fake = unit.kind_of.iter().any(|kind| kind == "FS_FAKE");
+        let crate_marker = unit.kind == generals_sim::skirmish::Kind::Crate;
+        if crate_marker {
+            templates.push(Some(Template {
+                chemical_suit: false,
+                fake: false,
+                crate_marker: true,
+                size: Vec2::splat(2.5 * unit.geometry.major),
+                offset: Vec2::ZERO,
+            }));
+            continue;
+        }
         if unit.behavior.horde.is_none() && !chemical_suit && !fake {
             templates.push(None);
             continue;
@@ -171,6 +186,7 @@ pub fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<HordeDecals, B
         templates.push(Some(Template {
             chemical_suit,
             fake,
+            crate_marker: false,
             size: Vec2::new(
                 optional_number(lines, "ShadowSizeX", 0.0)?,
                 optional_number(lines, "ShadowSizeY", 0.0)?,
@@ -261,7 +277,10 @@ pub fn update(
         let Some((model, bounds)) = animations.decal_model(players, actor.type_index) else {
             continue;
         };
-        if !data.objects[visual.index].spawned && actor.alive() {
+        if !data.objects[visual.index].spawned
+            && (actor.alive()
+                || actor.crate_present() && matches!(actor.terrain_decal(), TerrainDecal::Crate))
+        {
             spawn_decal(
                 &mut commands,
                 &mut art,
@@ -308,10 +327,14 @@ pub fn update(
                     || !actor.terrain_decal_none())
                 // Drawable::setStealthLook -> updateHiddenStatus -> setHidden
                 // suppresses the terrain decal together with an unseen actor.
-                && battle.simulation.logically_visible(0, decal.object)
+                && if data.templates[actor.type_index].as_ref().is_some_and(|template| template.crate_marker) {
+                    battle.simulation.crate_visible_to(battle.observer_player.unwrap_or(0), decal.object)
+                } else {
+                    battle.simulation.logically_visible(battle.observer_player.unwrap_or(0), decal.object)
+                }
                 && data.objects[decal.object].opacity > 0.0
                 && !matches!(
-                    battle.simulation.visibility_status(0, decal.object),
+                    battle.simulation.visibility_status(battle.observer_player.unwrap_or(0), decal.object),
                     Status::Fogged | Status::Shrouded
                 )
             {
@@ -416,6 +439,7 @@ fn update_decal(
     } else {
         match actor.terrain_decal() {
             TerrainDecal::None => None,
+            TerrainDecal::Crate => Some(6),
             TerrainDecal::Horde => Some(0),
             TerrainDecal::HordeNationalism => Some(1),
             TerrainDecal::HordeVehicle => Some(2),
@@ -423,7 +447,9 @@ fn update_decal(
             TerrainDecal::ChemicalSuit => Some(4),
         }
     };
-    let present = if template.fake {
+    let present = if template.crate_marker {
+        actor.crate_present() && matches!(actor.terrain_decal(), TerrainDecal::Crate)
+    } else if template.fake {
         fake_visible(battle, actor.owner)
     } else if template.chemical_suit {
         actor.chemical_suit()

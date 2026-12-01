@@ -42,6 +42,7 @@ pub fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )?;
     let mut animations = crate::model_animation::load(&assets, &mut data.models, &data.types)?;
     animations.bind_logical_bones(&mut data.types);

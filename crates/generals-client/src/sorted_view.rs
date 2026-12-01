@@ -384,8 +384,10 @@ fn collect_nodes(
 // Compare every remaining uniform/pipeline/texture bit before sharing a draw.
 fn interchangeable_materials(left: &SourceMaterial, right: &SourceMaterial) -> bool {
     let SourceMaterial {
+        mapper,
         parameters,
         texture,
+        detail_texture,
         shroud,
         alpha_mode,
         double_sided,
@@ -410,6 +412,9 @@ fn interchangeable_materials(left: &SourceMaterial, right: &SourceMaterial) -> b
         primary_gradient,
         shroud_extent,
         uv_transform,
+        detail_uv_transform,
+        detail_color,
+        detail_alpha,
         shroud_mode,
     } = parameters;
     let bits = |value: Vec4| value.to_array().map(f32::to_bits);
@@ -419,9 +424,14 @@ fn interchangeable_materials(left: &SourceMaterial, right: &SourceMaterial) -> b
         (a, b) => a == b,
     };
     alpha
+        && mapper == &right.mapper
         && *shroud_mode == b.shroud_mode
         && bits(*uv_transform) == bits(b.uv_transform)
         && texture == &right.texture
+        && detail_texture == &right.detail_texture
+        && bits(*detail_uv_transform) == bits(b.detail_uv_transform)
+        && *detail_color == b.detail_color
+        && *detail_alpha == b.detail_alpha
         && shroud == &right.shroud
         && *double_sided == right.double_sided
         && *depth_write == right.depth_write

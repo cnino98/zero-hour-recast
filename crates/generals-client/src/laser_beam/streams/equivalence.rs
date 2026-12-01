@@ -506,6 +506,7 @@ fn feedback_visibility_uses_the_laser_object_instead_of_its_parent() {
     game.entities[pair[0]].position = [1500.0, 1500.0];
     game.entities[object].position = [100.0, 100.0];
     game.configure_visibility(generals_sim::skirmish::visibility::VisibilityRules {
+        enable_player_observer: false,
         cell_size: 10.0,
         unlook_persist_frames: 0,
         use_shroud: true,

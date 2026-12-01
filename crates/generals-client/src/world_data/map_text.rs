@@ -7,6 +7,7 @@ pub(super) fn load(
     map_path: &str,
     labels: &mut BTreeMap<String, String>,
 ) -> Result<(), Box<dyn Error>> {
+    let map_path = map_path.replace('\\', "/");
     let Some((directory, _)) = map_path.rsplit_once('/') else {
         return Ok(());
     };

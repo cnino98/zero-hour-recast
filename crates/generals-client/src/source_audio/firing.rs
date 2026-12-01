@@ -182,14 +182,16 @@ impl FiringAudioInspection<'_, '_> {
     }
 
     pub fn played_events<const N: usize>(self, events: [(Option<usize>, &str); N]) -> [bool; N] {
+        events.map(|(object, event)| self.event_played(object, event))
+    }
+
+    pub fn event_played(&self, object: Option<usize>, event: &str) -> bool {
         use bevy::audio::AudioSinkPlayback;
-        events.map(|(object, event)| {
-            self.sinks.iter().any(|(playing, sink)| {
-                playing.object == object
-                    && playing.event == event
-                    && (object.is_some() || !sink.empty())
-                    && sink.position().as_secs_f64() > 0.01
-            })
+        self.sinks.iter().any(|(playing, sink)| {
+            playing.object == object
+                && playing.event == event
+                && (object.is_some() || !sink.empty())
+                && sink.position().as_secs_f64() > 0.01
         })
     }
 }

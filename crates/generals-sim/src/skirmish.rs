@@ -39,6 +39,7 @@ pub mod death_callbacks;
 pub mod death_lifecycle;
 pub mod death_weapons;
 pub mod defenses;
+mod dynamic_water;
 pub mod eject_pilot;
 pub mod neutron_blast;
 mod terrain_flatten;
@@ -53,6 +54,7 @@ pub mod diagnostics;
 pub mod drones;
 pub mod dynamic_shroud;
 pub mod emp;
+mod float_update;
 pub mod gps_scrambler;
 pub mod helicopter_death;
 pub mod helix;
@@ -60,6 +62,7 @@ pub mod hijacker;
 pub mod hive_body;
 pub mod instant_death;
 pub mod leaflet_drop;
+pub mod map_ambient;
 pub mod map_crates;
 pub mod microwave;
 pub mod neutron_missile;
@@ -75,6 +78,7 @@ pub mod pilot_find_vehicle;
 pub mod power_ocl;
 mod prone;
 pub mod radius_decal;
+pub mod railroad;
 mod relationship;
 mod retaliation;
 pub mod sabotage;
@@ -96,6 +100,7 @@ pub mod supply;
 pub mod supply_crippling;
 pub mod toppling;
 pub mod turret;
+pub mod unit_crate;
 mod variations;
 pub mod veterancy_crate;
 pub mod weapon_bonus_update;
@@ -379,6 +384,7 @@ impl BodyKind {
 
 /// Typed authored `Behavior` module data; order remains in `behavior_modules`.
 pub struct BehaviorData {
+    pub float_updates: Vec<bool>,
     pub particle_uplinks: Vec<particle_uplink::Rules>,
     pub ocl_powers: Vec<power_ocl::Rules>,
     pub power_weapons: Vec<WeaponRules>,
@@ -428,6 +434,7 @@ pub struct BehaviorData {
     pub radar_grants: Vec<radar_update::Grant>,
     pub money_crate: Option<map_crates::Rules>,
     pub veterancy_crates: Vec<veterancy_crate::Rules>,
+    pub unit_crates: Vec<unit_crate::Rules>,
     pub pilot_find_vehicle: Vec<pilot_find_vehicle::Rules>,
     pub stealth: Option<stealth::Rules>,
     pub detectors: Vec<stealth::Detector>,
@@ -480,6 +487,7 @@ pub struct UnitType {
     pub battle_bus: Option<battle_bus::Rules>,
     pub combat_bike: Option<combat_bike::Rules>,
     pub live_physics: Option<physical_ocl::LiveRules>,
+    pub railroad: Option<std::sync::Arc<railroad::Rules>>,
     pub aircraft: Option<aircraft::Rules>,
     pub hijacker: Option<hijacker::Rules>,
     pub parachute: Option<parachute::Rules>,
@@ -759,6 +767,7 @@ pub struct Player {
     pub science_points: u32,
     sciences: Vec<String>,
     acquired_sciences: Vec<String>,
+    completed_upgrades: Vec<String>,
     cash_bounty: f32,
     power_ready_at: Vec<Option<u64>>,
     special_power_ready: std::collections::BTreeMap<String, u32>,
@@ -899,6 +908,7 @@ pub struct Entity {
     battle_bus: Option<battle_bus::State>,
     combat_bike: combat_bike::State,
     live_physics: Option<physical_ocl::LiveState>,
+    railroad: Option<railroad::State>,
     producer: Option<usize>,
     pub construction_percent: f32,
 }
@@ -945,6 +955,7 @@ impl Entity {
 // Drawable.h TerrainDecalType values selected by the admitted logic consumers.
 pub enum TerrainDecal {
     None,
+    Crate,
     Horde,
     HordeNationalism,
     HordeVehicle,
@@ -978,7 +989,7 @@ struct DrawableState {
 }
 
 impl DrawableState {
-    const fn for_construction(complete: bool) -> Self {
+    const fn for_construction(complete: bool, environment: ModelEnvironment) -> Self {
         Self {
             birth: 0,
             present: true,
@@ -999,7 +1010,18 @@ impl DrawableState {
             instance_matrix: None,
             safe_occlusion_frame: 0,
             slave_condition: None,
-            model_conditions: ModelConditions::for_construction(complete),
+            model_conditions: {
+                let mut conditions = ModelConditions::for_construction(complete);
+                conditions.set_flag(
+                    ModelConditions::NIGHT,
+                    matches!(environment.night, Some(true)),
+                );
+                conditions.set_flag(
+                    ModelConditions::SNOW,
+                    matches!(environment.snow, Some(true)),
+                );
+                conditions
+            },
             sub_objects: Vec::new(),
         }
     }
@@ -1017,6 +1039,8 @@ struct ModelConditions {
 impl ModelConditions {
     // Native ModelState.h saved flag indices.
     const TOPPLED: u128 = 1;
+    const NIGHT: u128 = 1 << 7;
+    const SNOW: u128 = 1 << 8;
     const BURNED: u128 = 1 << 63;
     const PARACHUTING: u128 = 1 << 9;
     const EXPLODED_FLAILING: u128 = 1 << 89;
@@ -1154,7 +1178,25 @@ pub struct PlayerStart {
     pub rally: Option<[f32; 2]>,
 }
 
+/// Native drawable bind assignments; None preserves constructor flags when follow is disabled.
+#[derive(Clone, Copy)]
+pub struct ModelEnvironment {
+    pub night: Option<bool>,
+    pub snow: Option<bool>,
+}
+
+impl Default for ModelEnvironment {
+    fn default() -> Self {
+        Self {
+            night: Some(false),
+            snow: Some(false),
+        }
+    }
+}
+
 pub struct MapLayout {
+    pub model_environment: ModelEnvironment,
+    pub ambient: Vec<map_ambient::Placement>,
     pub height_map: Option<TerrainHeights>,
     pub map_sides: Vec<map_scripts::SideDefinition>,
     pub map_teams: Vec<map_scripts::TeamDefinition>,
@@ -1390,6 +1432,7 @@ pub struct PresentationEvents {
     pub money_deposit_events: Vec<MoneyDepositEvent>,
     pub capture_events: Vec<CaptureEvent>,
     pub radar_events: Vec<radar_update::Event>,
+    pub radar_attack_events: Vec<visibility::AttackWarning>,
     pub disable_events: Vec<hacker_disable::Event>,
     pub propaganda_events: Vec<overlord::Pulse>,
     pub assistance_events: Vec<defenses::Assistance>,
@@ -1439,6 +1482,7 @@ impl PresentationEvents {
             money_deposit_events: Vec::new(),
             capture_events: Vec::new(),
             radar_events: Vec::new(),
+            radar_attack_events: Vec::new(),
             disable_events: Vec::new(),
             propaganda_events: Vec::new(),
             assistance_events: Vec::new(),
@@ -1548,6 +1592,7 @@ pub struct Skirmish {
     opponent_rules: Option<std::sync::Arc<OpponentRules>>,
     attack_priorities: Vec<opponent::priorities::AttackPriority>,
     trigger_state: opponent::map::TriggerState,
+    opponent_sequences: Vec<(usize, usize)>,
 }
 
 impl Skirmish {
@@ -1676,6 +1721,7 @@ impl Skirmish {
             opponent_rules: None,
             attack_priorities: Vec::new(),
             trigger_state: opponent::map::TriggerState::new(),
+            opponent_sequences: Vec::new(),
             random: startup::seed_random(layout.random_seed),
             layout,
         })
@@ -1744,7 +1790,7 @@ impl Skirmish {
         for object in (0..self.update_objects.len()).rev() {
             self.destroy_maintenance_object(self.update_objects[object].entity);
         }
-        self.process_update_destruction();
+        self.process_update_destruction_with_navigation(false);
         self.logic_update = false;
         self.update_scheduler.reset();
         self.update_objects.clear();
@@ -1792,14 +1838,12 @@ impl Skirmish {
         self.caves.clear();
         self.removed_map_names.clear();
         self.map_scripts.reset(&mut self.random);
-        self.rubble_navigation = None;
-        self.cliff_navigation = None;
-        self.movement_terrain.reset_path_classification();
-        self.movement_terrain.reset_bridges();
-        self.grid.restore_ground_terrain(&self.movement_terrain);
+        self.opponent_sequences.clear();
+        self.reset_map_navigation();
         self.presentation.hacking_events.clear();
         self.presentation.capture_events.clear();
         self.presentation.radar_events.clear();
+        self.presentation.radar_attack_events.clear();
         self.radar_event_serial = 0;
         self.presentation.disable_events.clear();
         self.occupancy.clear();
@@ -1829,6 +1873,15 @@ impl Skirmish {
         self.end_game_at = None;
         self.defeated.fill(false);
         self.rebuild_navigation();
+    }
+
+    fn reset_map_navigation(&mut self) {
+        self.rubble_navigation = None;
+        self.cliff_navigation = None;
+        self.movement_terrain.reset_path_classification();
+        self.movement_terrain.reset_water();
+        self.movement_terrain.reset_bridges();
+        self.grid.restore_ground_terrain(&self.movement_terrain);
     }
 
     fn reset_players(&mut self, factions: Vec<Faction>) -> Result<(), &'static str> {
@@ -1878,6 +1931,8 @@ impl Skirmish {
             }
             let command_center = self.spawn(center, owner, position, true);
             self.native_build_complete(command_center);
+            // GameLogic notifies the player after placeObjectAtPosition's build callbacks.
+            self.notify_script_object_count_changed();
             self.record_built(command_center);
             self.players[owner].statistics.money_spent += self.catalog[center].cost;
             self.update_ground_contacts();
@@ -1903,6 +1958,8 @@ impl Skirmish {
             let exit = exit.ok_or("No builder spawn space")?;
             let builder = self.spawn(builder, owner, exit, true);
             self.native_build_complete(builder);
+            // GameLogic::placeNetworkBuildingsForPlayer calls Player::onUnitCreated.
+            self.notify_script_object_count_changed();
             self.record_built(builder);
         }
         self.update_ground_contacts();
@@ -2448,6 +2505,9 @@ impl Skirmish {
         self.presentation
             .radar_events
             .retain(|event| event.frame + 1 >= self.tick);
+        self.presentation
+            .radar_attack_events
+            .retain(|event| event.frame + 1 >= self.tick);
         self.expire_crates();
         self.presentation
             .hacking_events
@@ -2462,6 +2522,7 @@ impl Skirmish {
         self.update_bridge_states();
         self.update_map_scripts();
         self.update_opponent_scripts();
+        self.update_dynamic_water();
         true
     }
 
@@ -2832,6 +2893,7 @@ impl Skirmish {
         }
         self.cancel_hacking(id);
         self.exit_hunt(id);
+        self.exit_guard_tunnel(id);
         self.exit_rappel(id);
         self.exit_native_follow_path(id);
         self.exit_chinook_phase(id);
@@ -3056,7 +3118,7 @@ impl Skirmish {
             behaviors: behavior_instances::State::new(),
             mines: minefield::State::new(),
             selectable: unit.selectable,
-            drawable: DrawableState::for_construction(complete),
+            drawable: DrawableState::for_construction(complete, self.layout.model_environment),
             native_projectile: None,
             projectile_flight: None,
             native_hazard: None,
@@ -3095,7 +3157,7 @@ impl Skirmish {
             poison: hazards::PoisonState::new(),
             battle_plan: battle_plan::State::for_unit(unit),
             battle_bonuses: battle_plan::Bonuses::new(),
-            salvage: salvage::State::new(unit.behavior.money_crate.is_some()),
+            salvage: salvage::State::new(unit.kind == Kind::Crate && unit.salvage.pickup.is_none()),
             attachment: overlord::State::new(),
             helpers: object_helpers::State::new(),
             object_status: 0,
@@ -3144,6 +3206,10 @@ impl Skirmish {
             battle_bus: unit.battle_bus.as_ref().map(|_| battle_bus::State::new()),
             combat_bike: combat_bike::State::new(),
             live_physics: None,
+            railroad: unit
+                .railroad
+                .as_ref()
+                .map(|rules| railroad::State::new(rules)),
             producer: None,
             construction_percent: if complete { 100.0 } else { 0.0 },
         }
@@ -3178,6 +3244,10 @@ impl Skirmish {
         self.initialize_crate(id);
         self.activate_upgrade_modules(id);
         self.initialize_progression_modules(id);
+        // Object constructor excludes the frequently created projectile/inert objects.
+        if !self.attack_kind(id, "PROJECTILE") && !self.attack_kind(id, "INERT") {
+            self.notify_script_object_count_changed();
+        }
         self.observe_ground_partition(id);
     }
 }
@@ -3280,6 +3350,7 @@ fn validate_unit_values(unit: &UnitType) -> Result<(), &'static str> {
         || (unit.build_seconds <= 0.0 && unit.behavior.mobs.is_empty())
         || unit.build_seconds > 3600.0
         || (unit.initial_health <= 0.0
+            && unit.max_health > 0.0
             && !matches!(unit.body_kind, BodyKind::Inactive)
             && unit.kind != Kind::Effect
             && unit.kind != Kind::Crate
@@ -3374,6 +3445,7 @@ const fn new_player(faction: Faction, cash: u32) -> Player {
         science_points: 0,
         sciences: Vec::new(),
         acquired_sciences: Vec::new(),
+        completed_upgrades: Vec::new(),
         cash_bounty: 0.0,
         power_ready_at: Vec::new(),
         special_power_ready: std::collections::BTreeMap::new(),

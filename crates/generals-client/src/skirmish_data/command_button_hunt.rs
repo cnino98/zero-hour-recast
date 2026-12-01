@@ -89,6 +89,7 @@ fn button(files: &[ContentFile], definition: &Declaration) -> Result<Button, Box
         .as_str()
     {
         "SPECIAL_POWER" => Command::SpecialPower,
+        "OBJECT_UPGRADE" => Command::ObjectUpgrade,
         "SWITCH_WEAPON" => Command::SwitchWeapon,
         "FIRE_WEAPON" => Command::FireWeapon,
         "HIJACK_VEHICLE" => Command::Hijack,
@@ -100,7 +101,6 @@ fn button(files: &[ContentFile], definition: &Declaration) -> Result<Button, Box
         | "UNIT_BUILD"
         | "CANCEL_UNIT_BUILD"
         | "PLAYER_UPGRADE"
-        | "OBJECT_UPGRADE"
         | "CANCEL_UPGRADE"
         | "ATTACK_MOVE"
         | "GUARD"

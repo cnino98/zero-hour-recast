@@ -53,25 +53,7 @@ pub(super) fn names(catalog: &[UnitType]) -> impl Iterator<Item = &str> {
         let hijacker = unit.hijacker.iter().map(|_| "HijackDriver");
         let parachute = unit.parachute.iter().map(|rules| rules.open_sound.as_str());
         loops
-            .chain([
-                unit.damaged_sound.as_str(),
-                unit.really_damaged_sound.as_str(),
-                unit.fear_sound.as_str(),
-            ])
-            .chain(unit.aircraft.iter().flat_map(|rules| {
-                [
-                    rules.lockon.tick_sound.as_str(),
-                    rules.sounds.afterburner.as_str(),
-                    rules.sounds.low_fuel.as_str(),
-                    rules.sounds.wheel_screech.as_str(),
-                ]
-            }))
-            .chain(
-                unit.behavior
-                    .sticky_bombs
-                    .iter()
-                    .flat_map(|rules| [rules.created_sound.as_str(), rules.ping_sound.as_str()]),
-            )
+            .chain(module_sounds(unit))
             .chain(unit.behavior.special_abilities.iter().flat_map(|rules| {
                 rules.feedback.sounds.iter().map(String::as_str).chain([
                     rules.feedback.completion_voice.as_str(),
@@ -125,10 +107,47 @@ pub(super) fn names(catalog: &[UnitType]) -> impl Iterator<Item = &str> {
     })
 }
 
+fn module_sounds(unit: &UnitType) -> impl Iterator<Item = &str> {
+    unit.behavior
+        .unit_crates
+        .iter()
+        .map(|rules| rules.sound.as_str())
+        .chain(unit.railroad.iter().flat_map(|rules| {
+            [
+                rules.running_sound.as_str(),
+                rules.clack_sound.as_str(),
+                rules.whistle_sound.as_str(),
+                rules.big_impact_sound.as_str(),
+                rules.small_impact_sound.as_str(),
+                rules.meaty_impact_sound.as_str(),
+            ]
+        }))
+        .chain([
+            unit.damaged_sound.as_str(),
+            unit.really_damaged_sound.as_str(),
+            unit.fear_sound.as_str(),
+        ])
+        .chain(unit.aircraft.iter().flat_map(|rules| {
+            [
+                rules.lockon.tick_sound.as_str(),
+                rules.sounds.afterburner.as_str(),
+                rules.sounds.low_fuel.as_str(),
+                rules.sounds.wheel_screech.as_str(),
+            ]
+        }))
+        .chain(
+            unit.behavior
+                .sticky_bombs
+                .iter()
+                .flat_map(|rules| [rules.created_sound.as_str(), rules.ping_sound.as_str()]),
+        )
+}
+
 impl SourceAudio {
     pub fn object_sound(&mut self, event: &Event, viewer: usize) {
         if matches!(event.action, Action::StopAmbient) {
             self.stop_aircraft_ambient(event.object);
+            self.stop_map_ambient(event.object);
             return;
         }
         let instance = match event.action {
@@ -167,6 +186,11 @@ impl SourceAudio {
         ))
         .then_some(event.object);
         let _ = self.queue(&event.name, bound, Some(point), None, false);
+        if let Some(volume) = event.volume
+            && let Some(request) = self.requests.get_mut(count)
+        {
+            request.volume = volume * request.volume_shift;
+        }
         if hidden {
             self.requests.truncate(count);
         }
@@ -202,6 +226,7 @@ mod tests {
             event.pitch = [0.8, 1.2];
         }
         let mut event = Event {
+            volume: None,
             object: 13,
             position: [10.0, 20.0, 30.0],
             owner: 1,
@@ -230,6 +255,7 @@ mod tests {
         let mut audio = crate::source_audio::speech_tests::audio();
         audio.events.get_mut("click").unwrap().restrictions = data::ST_PLAYER;
         let event = Event {
+            volume: None,
             object: 9,
             position: [10.0, 20.0, 30.0],
             owner: 2,
@@ -252,6 +278,7 @@ mod tests {
         let mut audio = crate::source_audio::speech_tests::audio();
         audio.events.get_mut("click").unwrap().control = data::LOOP | data::ALL | data::RANDOM;
         let mut event = Event {
+            volume: None,
             object: 4,
             position: [0.0; 3],
             owner: 0,
@@ -278,6 +305,7 @@ mod tests {
         let mut audio = crate::source_audio::speech_tests::audio();
         audio.events.get_mut("click").unwrap().control = data::LOOP | data::ALL | data::RANDOM;
         let mut event = Event {
+            volume: None,
             object: 4,
             position: [0.0; 3],
             owner: 0,
@@ -300,6 +328,7 @@ mod tests {
     fn unowned_ejection_sound_obeys_owner_requirement_and_never_binds_to_copter() {
         let mut audio = crate::source_audio::speech_tests::audio();
         let event = Event {
+            volume: None,
             object: 4,
             position: [1.0, 2.0, 3.0],
             owner: 0,

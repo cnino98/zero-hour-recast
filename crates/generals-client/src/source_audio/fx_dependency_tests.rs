@@ -303,3 +303,26 @@ fn paid_manual_and_proximity_trap_final_weapon_fx_queue_the_original_explosion()
         );
     }
 }
+
+#[ignore = "requires original game installation"]
+#[test]
+fn installed_empty_radar_event_is_silent_while_authored_attack_warning_queues() {
+    let (assets, battle) = cleanup_verification::tests::installed();
+    let options = generals_assets::game_root()
+        .unwrap()
+        .join("UserData/Options.ini");
+    let mut audio = load(&assets, &battle.simulation.catalog, &options).unwrap();
+    // W3DRadar::drawEvents requests RadarEvent even though original INIZH
+    // supplies no Sounds. Requiring an AudioSink for it can never succeed.
+    assert!(audio.events["RadarEvent"].sounds.is_empty());
+    assert!(audio.requests.is_empty());
+    audio.ui("RadarEvent");
+    assert!(audio.requests.is_empty());
+    audio.ui("RadarNotifyStructureUnderAttack");
+    let [request] = audio.requests.as_slice() else {
+        panic!("original structure-under-attack warning must queue one request")
+    };
+    assert_eq!(request.event, "RadarNotifyStructureUnderAttack");
+    assert!(!request.samples.is_empty());
+    assert!(!request.sample_names.is_empty());
+}

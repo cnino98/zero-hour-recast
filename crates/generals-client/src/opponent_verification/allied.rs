@@ -15,6 +15,7 @@ pub(super) fn run(game: &mut Skirmish) -> Result<(), Box<dyn Error>> {
     let mut moved = false;
     for iteration in 0..18_000 {
         game.step();
+        super::activity::require_supported(game)?;
         moved |= game.entities[tank].position.map(f32::to_bits) != before.map(f32::to_bits);
         for shot in &game.presentation.shots {
             if let Some(fired) = fired.get_mut(shot.owner) {

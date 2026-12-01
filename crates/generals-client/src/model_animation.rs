@@ -12,6 +12,7 @@ mod civilian_props_tests;
 mod clock;
 mod combat_bike;
 mod data;
+pub use data::condition_state;
 mod defenses;
 mod detectors;
 #[cfg(test)]
@@ -104,6 +105,7 @@ impl State {
 
 #[derive(Resource)]
 pub struct Animations {
+    pub(crate) tree_draws: BTreeMap<usize, (std::sync::Arc<crate::tree_buffer::data::Data>, f32)>,
     logical_bones: Vec<Vec<generals_sim::skirmish::model_bones::Draw>>,
     draws: Vec<Vec<Draw>>,
     weapon_contexts: Vec<Vec<(usize, u16)>>,
@@ -262,6 +264,7 @@ impl Animations {
         damage_thresholds: [f32; 2],
     ) -> Self {
         Self {
+            tree_draws: BTreeMap::new(),
             logical_bones: Vec::new(),
             draws,
             weapon_contexts: Vec::new(),
@@ -725,6 +728,7 @@ impl Players {
 pub struct WorldDraw {
     pub template: String,
     pub module: String,
+    pub conditions: BTreeSet<String>,
 }
 
 #[derive(Component)]
@@ -921,7 +925,7 @@ pub fn update_truck_chassis(
         if visual.generation != battle.generation
             || *visibility == Visibility::Hidden
             || !matches!(
-                game.visibility_status(0, visual.index),
+                game.visibility_status(battle.observer_player.unwrap_or(0), visual.index),
                 generals_sim::skirmish::visibility::Status::Clear
                     | generals_sim::skirmish::visibility::Status::Partial
             )
@@ -993,6 +997,80 @@ pub struct DrawableResources<'w, 's> {
     camera: Query<'w, 's, DrawCamera, DrawCameraFilter>,
 }
 
+/// Native draw-module construction installs its empty-condition model before
+/// `GameClient` asks for any player's first fog snapshot.
+pub fn initialize(
+    mut commands: Commands,
+    battle: Res<Match>,
+    mut animations: ResMut<Animations>,
+    geometry: Res<Geometry>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut visuals: Query<AnimatedVisual>,
+    parts: Query<&AnimatedPart>,
+) {
+    let battle = battle.into_inner();
+    let geometry = geometry.into_inner();
+    if !battle.started {
+        return;
+    }
+    let animations = animations.as_mut();
+    animations.reset_random(battle.generation);
+    let mut order: Vec<_> = visuals
+        .iter()
+        .filter(|(_, visual, players, _, _)| {
+            visual.generation == battle.generation
+                && (players.0.is_empty()
+                    || players.0.iter().any(|player| player.state == usize::MAX))
+        })
+        .map(|(entity, visual, _, _, _)| {
+            (
+                battle.simulation.entities[visual.index].drawable_birth(),
+                entity,
+            )
+        })
+        .collect();
+    // Constructors run in creation order, independently of the later prepended
+    // drawable update list. Each viewer shares this one client RNG stream.
+    order.sort_unstable_by_key(|&(birth, _)| birth);
+    for (_, entity) in order {
+        let (_, visual, mut players, children, _) = visuals.get_mut(entity).expect("new drawable");
+        let game = &battle.simulation;
+        let actor = &game.entities[visual.index];
+        let draw_type = animations.bind_unit_draws(
+            &mut commands,
+            children,
+            &parts,
+            &mut players,
+            actor,
+            game.tick,
+        );
+        let (owner, color) = draw_owner(battle, visual.index);
+        for (module, player) in players.0.iter_mut().enumerate() {
+            if player.state != usize::MAX {
+                continue;
+            }
+            let draw = &animations.draws[draw_type][module];
+            let initial = draw.select(&BTreeSet::new());
+            playback::select(
+                player,
+                draw,
+                &animations.clips,
+                initial,
+                &mut animations.random,
+            );
+            let state = &animations.draws[draw_type][module].states[player.state];
+            let model = state.render_model;
+            player.model = model;
+            player.owner = Some(owner);
+            if let Some(model) = model {
+                let pose = animations.pose(player, actor, module, game.tick, None);
+                let frame = animations.draw_frame(player, game, visual.index, module, pose);
+                geometry.spawn_unit_parts(&mut commands, entity, model, color, &mut meshes, &frame);
+            }
+        }
+    }
+}
+
 pub fn update(
     mut commands: Commands,
     battle: Res<Match>,
@@ -1007,7 +1085,6 @@ pub fn update(
         .as_deref()
         .map(|timings| timings.span("animation"));
     let battle = battle.into_inner();
-    let geometry = resources.geometry.into_inner();
     if !battle.started {
         return;
     }
@@ -1038,8 +1115,9 @@ pub fn update(
         if !crate::playtest_view::drawable_present(&battle.simulation, visual.index) {
             continue;
         }
-        let can_draw = !draw_visibility::hidden(draw.visibility.as_deref(), battle, id)
-            && frame.as_ref().is_none_or(|frame| frame.in_view(id));
+        let can_draw = tracked_building_visible(battle, id)
+            || (!draw_visibility::hidden(draw.visibility.as_deref(), battle, id)
+                && frame.as_ref().is_none_or(|frame| frame.in_view(id)));
         let draw_type = resources.animations.bind_unit_draws(
             &mut commands,
             children,
@@ -1071,7 +1149,7 @@ pub fn update(
                     &draw_parts,
                 ) {
                     if let Some(model) = state.render_model {
-                        geometry.spawn_unit_parts(
+                        resources.geometry.spawn_unit_parts(
                             &mut commands,
                             entity,
                             model,
@@ -1121,6 +1199,19 @@ fn draw_owner(battle: &Match, id: usize) -> (usize, Option<usize>) {
             .copied()
             .flatten(),
     )
+}
+
+fn tracked_building_visible(battle: &Match, id: usize) -> bool {
+    let game = &battle.simulation;
+    game.player_observer_enabled()
+        && game.catalog[game.entities[id].type_index].sight.immobile
+        && (0..game.slots.len()).any(|owner| {
+            matches!(
+                game.visibility_status(owner, id),
+                generals_sim::skirmish::visibility::Status::Clear
+                    | generals_sim::skirmish::visibility::Status::Partial
+            )
+        })
 }
 
 fn replace_draw_model(

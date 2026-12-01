@@ -394,6 +394,7 @@ fn rendered_projectile_clear_footprint_records_observer_grace() {
             AnimatedPart {
                 model: 0,
                 binding: std::sync::Arc::new(PartBinding {
+                    vertex_material: 0,
                     mesh: 0,
                     pass: 0,
                     vertices: Vec::new(),

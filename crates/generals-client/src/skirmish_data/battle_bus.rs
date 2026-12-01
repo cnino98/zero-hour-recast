@@ -96,6 +96,187 @@ mod tests {
     use generals_assets::{content, virtual_assets::Asset};
     use std::fmt::Write;
 
+    fn original_bus_salvage_fixture(root: &std::path::Path) -> generals_sim::skirmish::Skirmish {
+        use generals_sim::skirmish::{MapObstacle, MapWorldPlacement, NeutralObject};
+        let mut fixture = crate::playtest::map_fixture::Fixture::load(
+            root,
+            "maps/tournament desert/tournament desert.map",
+        )
+        .unwrap();
+        for (label, template, position, team) in [
+            (
+                "P04ArmorBus",
+                "GLAVehicleBattleBus",
+                [900.0, 900.0, 0.0],
+                "teamplayer0",
+            ),
+            (
+                "P04ArmorAttacker",
+                "GLAInfantryRebel",
+                [950.0, 975.0, 0.0],
+                "teamplayer1",
+            ),
+            (
+                "P04ArmorCrateOne",
+                "SalvageCrate",
+                [1000.0, 900.0, 0.0],
+                "team",
+            ),
+            (
+                "P04ArmorCrateTwo",
+                "SalvageCrate",
+                [1100.0, 900.0, 0.0],
+                "team",
+            ),
+        ] {
+            let index = fixture.layout.neutral_objects.len();
+            fixture.layout.neutral_objects.push(NeutralObject {
+                time: None,
+                weather: None,
+                enabled: None,
+                powered: None,
+                unsellable: None,
+                initial_health: None,
+                attitude: None,
+                recruitable: None,
+                original_team: team.into(),
+                script_name: Some(label.into()),
+                name: template.into(),
+                position,
+                angle: 0.0,
+                script_targetable: true,
+                indestructible: false,
+                selectable: None,
+            });
+            fixture
+                .layout
+                .obstacle_order
+                .push(MapObstacle::Neutral(index));
+            fixture
+                .layout
+                .world_object_order
+                .push(MapWorldPlacement::Neutral(index));
+        }
+        fixture.into_simulation().unwrap()
+    }
+
+    fn check_original_rifle_hit(
+        game: &mut generals_sim::skirmish::Skirmish,
+        attacker: usize,
+        bus: usize,
+        damage: f32,
+        tier: u8,
+    ) {
+        use crate::skirmish_verification::advance_until;
+        // Armor measurement uses a stationary recipient and a fresh ordinary
+        // attack; retained pursuit of a moving crate collector is separate proof.
+        game.stop(bus).unwrap();
+        game.stop(attacker).unwrap();
+        let position = game.entities[bus].position;
+        let goal = [position[0] + 50.0, position[1] - 30.0];
+        game.move_to(attacker, goal).unwrap();
+        advance_until(
+            game,
+            600,
+            "rifle attacker staging beside original Bus",
+            |game| {
+                let actual = game.entities[attacker].position;
+                (actual[0] - goal[0]).hypot(actual[1] - goal[1]) < 15.0
+            },
+        )
+        .unwrap();
+        game.stop(attacker).unwrap();
+        let health = game.entities[bus].health;
+        game.attack(attacker, bus).unwrap();
+        advance_until(game, 600, "original rifle hit against salvaged Bus armor", |game| {
+            game.entities[bus].health < health
+        }).unwrap_or_else(|error| panic!(
+            "{error}; tier={tier}, bus={:?} health={}/{health}, attacker={:?} health={} attacker_movement={}, visible={} targetable={}",
+            game.entities[bus].position, game.entities[bus].health,
+            game.entities[attacker].position, game.entities[attacker].health, generals_sim::skirmish::diagnostics::movement_details(game, attacker),
+            game.visible_to(game.entities[attacker].owner, bus), game.player_attack_target_reachable(attacker, bus)
+        ));
+        assert_eq!(
+            game.entities[bus].health.to_bits(),
+            (health - damage).to_bits()
+        );
+        assert!(!game.entities[bus].battle_bus_second_life());
+        game.stop(attacker).unwrap();
+    }
+
+    #[ignore = "requires original game installation"]
+    #[test]
+    fn original_bus_collects_armor_salvage_and_real_rifle_hits_use_each_parsed_armor_set() {
+        use crate::skirmish_verification::advance_until;
+        use generals_sim::skirmish::Faction;
+        let root = generals_assets::game_root().unwrap();
+        let mut game = original_bus_salvage_fixture(&root);
+        game.reset(Faction::Gla, Faction::Usa).unwrap();
+        let kind = |name: &str| {
+            game.catalog
+                .iter()
+                .position(|unit| unit.name == name)
+                .unwrap()
+        };
+        let bus_type = kind("GLAVehicleBattleBus");
+        let attacker_type = kind("GLAInfantryRebel");
+        assert!(
+            game.catalog[bus_type]
+                .kind_of
+                .iter()
+                .any(|kind| kind == "ARMOR_SALVAGER")
+        );
+        let bus = game.named_map_object("P04ArmorBus").unwrap();
+        let attacker = game.named_map_object("P04ArmorAttacker").unwrap();
+        assert_eq!(game.entities[bus].owner, 0);
+        assert_eq!(game.entities[attacker].owner, 1);
+        game.step();
+        for level in 0..=2 {
+            if level != 0 {
+                let position = [[1000.0, 900.0], [1100.0, 900.0]][usize::from(level - 1)];
+                let item = game
+                    .named_map_object(if level == 1 {
+                        "P04ArmorCrateOne"
+                    } else {
+                        "P04ArmorCrateTwo"
+                    })
+                    .unwrap();
+                game.move_to(bus, position).unwrap();
+                advance_until(
+                    &mut game,
+                    600,
+                    "original Bus ordinary salvage contact",
+                    |game| game.entities[bus].armor_salvage_level() == level,
+                )
+                .unwrap();
+                assert!(!game.entities[item].crate_present());
+                assert_eq!(game.entities[bus].salvage_level(), 0);
+                let flags = game.model_flags(
+                    &game.entities[bus],
+                    game.catalog[bus_type].body_damage_thresholds,
+                );
+                assert!(flags.contains(if level == 1 {
+                    "ARMORSET_CRATEUPGRADE_ONE"
+                } else {
+                    "ARMORSET_CRATEUPGRADE_TWO"
+                }));
+                assert!(!flags.contains("WEAPONSET_CRATEUPGRADE_ONE"));
+            }
+            let weapon = game.entities[attacker].active_weapon(&game.catalog[attacker_type]);
+            let coefficient = if level == 0 {
+                game.catalog[bus_type].armor[weapon.damage_type as usize]
+            } else {
+                game.catalog[bus_type]
+                    .battle_bus
+                    .as_ref()
+                    .unwrap()
+                    .first_armor[usize::from(level - 1)][weapon.damage_type as usize]
+            };
+            let damage = weapon.damage * coefficient;
+            check_original_rifle_hit(&mut game, attacker, bus, damage, level);
+        }
+    }
+
     #[test]
     fn original_bus_loads_six_armor_sets_and_separate_second_health() {
         let mut ini = String::from(

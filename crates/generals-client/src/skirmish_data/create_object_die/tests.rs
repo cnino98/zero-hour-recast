@@ -40,6 +40,11 @@ fn killing_fields() -> generals_sim::skirmish::Skirmish {
     ] {
         let index = fixture.layout.neutral_objects.len();
         fixture.layout.neutral_objects.push(NeutralObject {
+            time: None,
+            weather: None,
+            enabled: None,
+            powered: None,
+            unsellable: None,
             initial_health: None,
             attitude: None,
             recruitable: None,

@@ -185,6 +185,7 @@ impl Skirmish {
             }
             MainState::Busy => return FOREVER,
             MainState::Hunt => return self.update_hunt(id),
+            MainState::GuardTunnel => return self.update_guard_tunnel(id),
             MainState::Rappel => {
                 self.update_rappel(id);
                 return 1;
@@ -229,6 +230,7 @@ impl Skirmish {
     pub(in crate::skirmish) fn enter_primary_dead(&mut self, id: usize) {
         self.cancel_hacking(id);
         self.exit_hunt(id);
+        self.exit_guard_tunnel(id);
         self.exit_rappel(id);
         self.exit_native_follow_path(id);
         self.exit_chinook_phase(id);
@@ -258,6 +260,8 @@ impl Skirmish {
             .set_flag(crate::skirmish::ModelConditions::MOVING, false);
         actor.weapon_set.status.condition = [None; 3];
         actor.weapon_set.status.pre_attack_animation = None;
+        // AIDeadState::onEnter, distinct from AIUpdateInterface::markAsDead.
+        self.notify_script_object_count_changed();
     }
 }
 

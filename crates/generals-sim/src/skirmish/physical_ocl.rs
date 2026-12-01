@@ -464,6 +464,17 @@ impl Skirmish {
     /// `PhysicsBehavior::getMass` and `OpenContain::getContainedItemsMass`.
     pub(in crate::skirmish) fn object_physics_mass(&self, id: usize) -> Option<f32> {
         let actor = &self.entities[id];
+        // Object::init caches getPhysics only for the named PhysicsBehavior.
+        // RailroadBehavior inherits its state but does not populate that pointer.
+        if self.catalog[actor.type_index].railroad.is_some()
+            && !self.catalog[actor.type_index]
+                .behavior_modules
+                .iter()
+                .take(self.update_objects[actor.update_owner].constructed_behaviors)
+                .any(|module| module.family == "PhysicsBehavior")
+        {
+            return None;
+        }
         let base = if let Some(state) = &actor.physical {
             state.motion.mass
         } else if let Some(state) = &actor.live_physics {

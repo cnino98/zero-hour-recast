@@ -20,6 +20,8 @@ fn setup() -> (Skirmish, usize, usize) {
     game.entities[source].ai.mood.next_check = 0;
     game.entities[source].ai.mood.offset_check = false;
     game.set_order(source, Order::Move([450.0, 200.0]));
+    // Native acquisition queries cell membership after the partition update.
+    game.update_ground_contacts();
     game.update_visibility();
     (game, source, victim)
 }

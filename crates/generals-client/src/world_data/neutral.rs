@@ -13,6 +13,11 @@ pub(super) fn register(layout: &mut MapLayout, record: &MapObject) -> Result<(),
         .obstacle_order
         .push(MapObstacle::Neutral(layout.neutral_objects.len()));
     layout.neutral_objects.push(NeutralObject {
+        time: property_int(record, "objectTime")?,
+        weather: property_int(record, "objectWeather")?,
+        enabled: optional_bool(record, "objectEnabled")?,
+        powered: optional_bool(record, "objectPowered")?,
+        unsellable: optional_bool(record, "objectUnsellable")?,
         initial_health: property_int(record, "objectInitialHealth")?,
         attitude: property_int(record, "objectAggressiveness")?,
         recruitable: match record.properties.get("objectRecruitableAI") {
@@ -45,6 +50,34 @@ fn script_name(record: &MapObject) -> Option<String> {
 }
 
 fn validate(record: &MapObject) -> Result<(), Box<dyn Error>> {
+    for key in ["objectVisualRange", "objectShroudClearingDistance"] {
+        if property_int(record, key)?.is_some() {
+            return Err(
+                format!("{} has an unsupported map override {key}", record.template).into(),
+            );
+        }
+    }
+    if property_int(record, "objectVeterancy")?.is_some_and(|value| value != 0) {
+        return Err(format!("{} has unsupported objectVeterancy", record.template).into());
+    }
+    match record.properties.get("objectStoppingDistance") {
+        None => {}
+        Some(MapValue::Real(distance)) if distance.is_finite() && *distance < 0.5 => {}
+        _ => {
+            return Err(
+                format!("{} has unsupported objectStoppingDistance", record.template).into(),
+            );
+        }
+    }
+    // Object::updateObjValuesFromMapProperties stops at the first missing or
+    // empty upgrade. Later numbered entries cannot grant an upgrade alone.
+    match record.properties.get("objectGrantUpgrade0") {
+        None => {}
+        Some(MapValue::Ascii(name)) if name.is_empty() => {}
+        _ => {
+            return Err(format!("{} has unsupported objectGrantUpgrade0", record.template).into());
+        }
+    }
     property_bool(record, "objectTargetable")?;
     property_bool(record, "objectIndestructible")?;
     property_bool(record, "objectRecruitableAI")?;
@@ -64,21 +97,11 @@ fn validate(record: &MapObject) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
+    property_int(record, "objectTime")?;
+    property_int(record, "objectWeather")?;
     property_bool(record, "objectSelectable")?;
-    for (key, expected) in [
-        ("objectEnabled", true),
-        ("objectPowered", true),
-        ("objectUnsellable", false),
-    ] {
-        if record
-            .properties
-            .get(key)
-            .is_some_and(|value| !matches!(value,MapValue::Bool(value) if *value==expected))
-        {
-            return Err(
-                format!("{} has an unsupported map override {key}", record.template).into(),
-            );
-        }
+    for key in ["objectEnabled", "objectPowered", "objectUnsellable"] {
+        optional_bool(record, key)?;
     }
     if !record.position[2].is_finite()
         || record.flags != 0
@@ -100,7 +123,15 @@ fn validate(record: &MapObject) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn property_int(record: &MapObject, key: &str) -> Result<Option<i32>, Box<dyn Error>> {
+fn optional_bool(record: &MapObject, key: &str) -> Result<Option<bool>, Box<dyn Error>> {
+    match record.properties.get(key) {
+        None => Ok(None),
+        Some(MapValue::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(format!("{} has a non-boolean map property {key}", record.template).into()),
+    }
+}
+
+pub(super) fn property_int(record: &MapObject, key: &str) -> Result<Option<i32>, Box<dyn Error>> {
     match record.properties.get(key) {
         None => Ok(None),
         Some(MapValue::Int(value)) => Ok(Some(*value)),
@@ -279,12 +310,8 @@ mod tests {
         record
             .properties
             .insert("objectEnabled".into(), MapValue::Bool(false));
-        assert!(
-            validate(&record)
-                .unwrap_err()
-                .to_string()
-                .contains("objectEnabled")
-        );
+        register(&mut layout, &record).unwrap();
+        assert_eq!(layout.neutral_objects.last().unwrap().enabled, Some(false));
     }
     #[test]
     fn map_team_names_are_preserved_while_untranslated_controls_are_rejected() {
@@ -325,7 +352,7 @@ mod tests {
         record
             .properties
             .insert("objectEnabled".into(), MapValue::Bool(false));
-        assert!(validate(&record).is_err());
+        assert!(validate(&record).is_ok());
         record.properties.remove("objectEnabled");
         record.position[2] = 30.0;
         assert!(validate(&record).is_ok());
@@ -374,6 +401,8 @@ mod tests {
     #[test]
     fn editor_layer_names_preserve_registered_object_data_and_reject_malformed_values() {
         let mut layout = MapLayout {
+            ambient: Vec::new(),
+            model_environment: generals_sim::skirmish::ModelEnvironment::default(),
             partition_cell_size: 10.0,
             random_seed: 1,
             starts: Vec::new(),

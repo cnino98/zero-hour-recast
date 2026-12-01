@@ -1,5 +1,5 @@
 //! Regression for the reported Whiteout match: seven Hard computers and a sold-off human.
-use super::{Faction, Kind, OpponentDifficulty, Skirmish, load_game};
+use super::{Faction, Kind, OpponentDifficulty, Skirmish, activity, load_game};
 use generals_sim::skirmish::PlayerSlot;
 
 fn reset(game: &mut Skirmish, cash: u32) {
@@ -52,8 +52,13 @@ fn economy_ready(game: &Skirmish, owner: usize) -> bool {
 
 fn case(game: &mut Skirmish, cash: u32) {
     reset(game, cash);
+    let mut activity: [activity::Activity; 8] = std::array::from_fn(|_| activity::Activity::new());
     for _ in 0..6000 {
         game.step();
+        activity::require_supported(game).unwrap();
+        for (owner, observed) in activity.iter_mut().enumerate().skip(1) {
+            observed.observe(game, owner);
+        }
         if (1..8).all(|owner| economy_ready(game, owner)) {
             break;
         }
@@ -91,12 +96,21 @@ fn case(game: &mut Skirmish, cash: u32) {
     let mut fired = [false; 8];
     for _ in 0..18_000 {
         game.step();
+        activity::require_supported(game).unwrap();
+        for (owner, observed) in activity.iter_mut().enumerate().skip(1) {
+            observed.observe(game, owner);
+        }
         for shot in &game.presentation.shots {
             if let Some(did_fire) = fired.get_mut(shot.owner) {
                 *did_fire = true;
             }
         }
-        if game.defeated[0] && (1..8).all(|owner| fired[owner]) {
+        if game.defeated[0]
+            && (1..8).all(|owner| fired[owner])
+            && activity.iter().any(activity::Activity::researched)
+            && activity.iter().any(activity::Activity::used_power)
+            && activity.iter().any(activity::Activity::transported)
+        {
             break;
         }
         assert!(
@@ -104,6 +118,7 @@ fn case(game: &mut Skirmish, cash: u32) {
             "spare enemy alliances must keep observer match running"
         );
     }
+    verify_activity(game, &activity, cash);
     assert!(
         game.defeated[0],
         "normal human sale did not reach elimination"
@@ -123,6 +138,27 @@ fn case(game: &mut Skirmish, cash: u32) {
             "Whiteout AI {owner} did not produce a paid army"
         );
     }
+}
+
+fn verify_activity(game: &Skirmish, activity: &[activity::Activity; 8], cash: u32) {
+    for (owner, observed) in activity.iter().enumerate().skip(1) {
+        observed.report(owner);
+    }
+    assert!(
+        activity.iter().any(activity::Activity::researched),
+        "Whiteout cash {cash}: no original AI queued and completed research by {}",
+        game.tick
+    );
+    assert!(
+        activity.iter().any(activity::Activity::used_power),
+        "Whiteout cash {cash}: no original SCB strategic power fired by {}",
+        game.tick
+    );
+    assert!(
+        activity.iter().any(activity::Activity::transported),
+        "Whiteout cash {cash}: no natural AI transport occupancy by {}",
+        game.tick
+    );
 }
 
 #[ignore = "requires original game installation"]

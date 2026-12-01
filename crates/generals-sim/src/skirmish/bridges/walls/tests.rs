@@ -9,6 +9,11 @@ use crate::{
 
 fn record(name: &str, label: &str, position: [f32; 3]) -> NeutralObject {
     NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,

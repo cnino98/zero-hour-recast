@@ -11,6 +11,7 @@ pub mod changes;
 mod decal;
 mod movement;
 mod radar;
+pub use radar::RadarSamples;
 mod road;
 mod scorch;
 mod water;

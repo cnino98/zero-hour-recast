@@ -46,28 +46,28 @@ fn tech_detection_caches_the_first_valid_query_and_ignores_owned_allied_and_off_
     let rules = tech_rule();
     let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
     assert_eq!(
-        scripts::conditions(&game, &rules, &mut state, 0, None),
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
         Some(false)
     );
     game.entities[provider].set_off_map(false);
     game.update_ground_contacts();
     assert_eq!(
-        scripts::conditions(&game, &rules, &mut state, 0, None),
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
         Some(false)
     );
     let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
     assert_eq!(
-        scripts::conditions(&game, &rules, &mut state, 0, None),
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
         Some(true)
     );
     game.entities[provider].owner = 1;
     assert_eq!(
-        scripts::conditions(&game, &rules, &mut state, 0, None),
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
         Some(true)
     );
     let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
     assert_eq!(
-        scripts::conditions(&game, &rules, &mut state, 0, None),
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
         Some(false)
     );
 }
@@ -79,13 +79,13 @@ fn missing_tech_perimeter_does_not_poison_the_condition_cache() {
     let area = rules.map.areas.pop().unwrap();
     let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);
     assert_eq!(
-        scripts::conditions(&game, &rules, &mut state, 0, None),
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
         Some(false)
     );
     assert!(state.tech_conditions.is_empty());
     rules.map.areas.push(area);
     assert_eq!(
-        scripts::conditions(&game, &rules, &mut state, 0, None),
+        scripts::conditions(&mut game, &rules, &mut state, 0, None),
         Some(false)
     );
     assert_eq!(state.tech_conditions.len(), 1);
@@ -162,7 +162,13 @@ fn sequential_capture_wait_stalls_until_research_unpauses_the_original_power() {
             .to_bits(),
         1.0_f32.to_bits()
     );
-    teams::sequence(&mut game, &rules, &mut state, 0);
+    game.opponent_sequences.push((1, 0));
+    game.opponents[1] = Some(super::super::Opponent {
+        rules: Arc::new(rules),
+        state,
+    });
+    game.progress_opponent_sequences();
+    let state = &game.opponents[1].as_ref().unwrap().state;
     assert!(state.teams[0].sequence.is_none());
     assert_eq!(state.counters["advanced"].value, 1);
     assert!(state.unsupported.is_empty());

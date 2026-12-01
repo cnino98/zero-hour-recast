@@ -7,7 +7,7 @@ use crate::skirmish::{
 use std::f32::consts::PI;
 
 pub(super) struct Placement {
-    radius: f32,
+    pub(super) radius: f32,
     front: u32,
     flank: u32,
     angles: [[f32; 2]; 3],
@@ -177,6 +177,7 @@ mod tests {
         state.base_center = [300.0, 300.0];
         state.defenses.radius = 100.0;
         rules.map.waypoints.push(AiWaypoint {
+            name: String::new(),
             id: 1,
             position: [500.0, 300.0],
             labels: vec![format!("Center{}", state.start + 1)],
@@ -226,6 +227,7 @@ mod tests {
         assert_eq!(state.defenses.flank, 0);
         for (name, point) in [("Backdoor", [300.0, 100.0]), ("Flank", [300.0, 500.0])] {
             rules.map.waypoints.push(AiWaypoint {
+                name: String::new(),
                 id: 2,
                 position: point,
                 labels: vec![format!("{name}{}", state.start + 1)],

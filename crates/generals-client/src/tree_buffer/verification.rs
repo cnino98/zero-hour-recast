@@ -1,4 +1,5 @@
 //! Native-capture inspection of the actual optimized tree batch and bound shroud.
+mod stump;
 use super::{Trees, state::Topple};
 use crate::{
     playtest::Match, playtest_view::WorldCamera, tree_material::TreeMaterial, visibility_view::Fog,
@@ -32,7 +33,9 @@ pub struct Frame<'w, 's> {
 
 pub fn intact(trees: &Trees, placement: usize) -> bool {
     trees.buffer.trees.iter().any(|tree| {
-        tree.placement == placement && tree.kind.is_some() && matches!(tree.topple, Topple::Upright)
+        tree.placement == Some(placement)
+            && tree.kind.is_some()
+            && matches!(tree.topple, Topple::Upright)
     })
 }
 
@@ -76,7 +79,7 @@ impl Frame<'_, '_> {
             .buffer
             .trees
             .iter()
-            .find(|tree| tree.placement == placement)
+            .find(|tree| tree.placement == Some(placement))
             .ok_or("selected original tree missing from real buffer")?;
         let kind = tree
             .kind
@@ -145,7 +148,7 @@ impl Frame<'_, '_> {
             .buffer
             .trees
             .iter()
-            .find(|tree| tree.placement == placement)
+            .find(|tree| tree.placement == Some(placement))
             .ok_or("selected paid tree record disappeared")?;
         if tree.kind.is_some() || self.vertex_range(placement).is_some() {
             return Ok(false);
@@ -178,9 +181,19 @@ impl Frame<'_, '_> {
     }
 
     fn vertex_range(&self, placement: usize) -> Option<Range<usize>> {
+        let index = self
+            .trees
+            .buffer
+            .trees
+            .iter()
+            .position(|tree| tree.placement == Some(placement))?;
+        self.vertex_range_at(index)
+    }
+
+    fn vertex_range_at(&self, selected: usize) -> Option<Range<usize>> {
         let mut vertices = 0;
         let mut indices = 0;
-        for tree in &self.trees.buffer.trees {
+        for (index, tree) in self.trees.buffer.trees.iter().enumerate() {
             let Some(kind) = tree.kind.filter(|_| tree.visible) else {
                 continue;
             };
@@ -191,7 +204,7 @@ impl Frame<'_, '_> {
                 return None;
             }
             let range = vertices..vertices + data.vertices.len();
-            if tree.placement == placement {
+            if index == selected {
                 return Some(range);
             }
             vertices = range.end;

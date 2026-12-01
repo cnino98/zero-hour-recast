@@ -7,8 +7,11 @@ use crate::skirmish::{
 };
 
 impl Motion {
+    pub(in crate::skirmish) const fn set_bouncing(&mut self, bouncing: bool) {
+        self.bouncing = bouncing;
+    }
+
     pub(in crate::skirmish) const fn allow_ocl_bouncing(&mut self) {
-        // No admitted projectile producer sets nonzero extra friction.
         self.bouncing = true;
     }
 
@@ -36,7 +39,7 @@ impl Motion {
             acceleration: self.acceleration,
             rates: self.rates,
             mass: rules.mass,
-            extra_friction: 0.0,
+            extra_friction: self.extra_friction,
             bouncing: self.bouncing,
         };
         let ground = terrain_height([physical.position[0], physical.position[1]]);

@@ -94,8 +94,16 @@ fn step(phase: u8, scene: &mut Scene) -> Result<(), &'static str> {
                 .observer_players
                 .first()
                 .ok_or("observer has no surviving players")?;
-            if scene.battle.observer_player != Some(owner) {
-                return Err("original player button did not choose the displayed player");
+            if scene.battle.observer_look_at_player != Some(owner) {
+                return Err("original player button did not choose the information player");
+            }
+            let followed = scene
+                .battle
+                .simulation
+                .player_observer_enabled()
+                .then_some(owner);
+            if scene.battle.observer_player != followed {
+                return Err("render follow did not preserve the original observer enable gate");
             }
             let expected_money = format!("${}", scene.battle.simulation.players[owner].cash);
             if !scene.money.iter().any(|(field, text, node)| {

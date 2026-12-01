@@ -565,6 +565,7 @@ impl Skirmish {
                 "OverlordContain" => self.delete_overlord_containment(id),
                 "DozerAIUpdate" => self.delete_dozer(id),
                 "JetAIUpdate" => self.delete_jet_module(id),
+                "RailroadBehavior" => self.delete_railroad(id),
                 "PowerPlantUpgrade" => self.on_delete_power_upgrade(id, index),
                 "CostModifierUpgrade" => self.delete_cost_modifier(id, index),
                 "SpectreGunshipUpdate" => self.delete_spectre(id),
@@ -586,8 +587,12 @@ impl Skirmish {
         }
     }
 
-    pub(super) fn finalize_object_destruction(&mut self, id: usize) {
+    pub(super) fn finalize_object_destruction(&mut self, id: usize, rebuild_navigation: bool) {
         self.remove_wall_footprint(id);
+        // Object::~Object notifies at destruction, not when onDestroy queues it.
+        if !self.attack_kind(id, "PROJECTILE") && !self.attack_kind(id, "INERT") {
+            self.notify_script_object_count_changed();
+        }
         let actor = &self.entities[id];
         let changes_navigation = (actor.alive()
             && self.catalog[actor.type_index].kind.is_building())
@@ -601,7 +606,13 @@ impl Skirmish {
         self.observe_ground_partition(id);
         self.observe_visibility(id);
         if changes_navigation {
-            self.rebuild_navigation();
+            if rebuild_navigation {
+                self.rebuild_navigation();
+            } else {
+                // Complete reset retains each footprint removal and its callbacks;
+                // clear_match_state replaces these derived grids after the drain.
+                self.register_object_obstacle(id);
+            }
         }
         // Object::~Object destroys its Drawable before team and behavior teardown.
         if self.entities[id].drawable.present {

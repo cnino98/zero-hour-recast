@@ -20,7 +20,7 @@ pub(super) fn candidate(
     for (id, actor) in game.entities.iter().enumerate().rev() {
         if actor.owner != state.owner
             || !game.catalog[actor.type_index].equivalent_to(&game.catalog[type_index])
-            || !actor.complete()
+            || !actor.exists()
         {
             continue;
         }
@@ -48,6 +48,7 @@ pub(super) fn candidate(
         }) || source_priority >= priority
             || !recruitable
             || actor.ai.registration.is_some() && !actor.ai.recruitable
+            || actor.disabled_held()
         {
             continue;
         }

@@ -211,3 +211,63 @@ fn authored_car_scrap_without_conditional_carbomb_set_rejects_driver() {
     assert!(!game.entities[car].car_bomb());
     assert!(game.presentation.object_fx_events.is_empty());
 }
+
+#[test]
+fn conversion_detonates_hostile_car_traps_before_transfer_and_aborts_on_death() {
+    for (owner, damage, converts) in [(1, 7.0, true), (1, 10_000.0, false), (0, 10_000.0, true)] {
+        let (mut game, driver, car) = fixture();
+        let mut trap = fixture_type(Faction::Gla, Kind::Infantry);
+        trap.name = "CarBoobyTrap".into();
+        trap.ai.update = crate::skirmish::UnitAiUpdate::Absent;
+        trap.kind_of = vec!["BOOBY_TRAP".into()];
+        trap.weapon = WeaponRules::unarmed();
+        trap.update_modules = crate::skirmish::tests::fixture_update_helpers(false);
+        trap.behavior_modules.clear();
+        trap.behavior
+            .sticky_bombs
+            .push(crate::skirmish::sticky_bomb::Rules {
+                attach_bone: String::new(),
+                offset_z: 10.0,
+                geometry_weapon: Some(WeaponRules {
+                    damage,
+                    area: Some(AreaDamage {
+                        at_source: false,
+                        primary_radius: 100.0,
+                        secondary_radius: 100.0,
+                        secondary_damage: damage,
+                        affects: 0,
+                    }),
+                    ..WeaponRules::unarmed()
+                }),
+                geometry_fx: None,
+                created_sound: String::new(),
+                ping_sound: String::new(),
+            });
+        crate::skirmish::tests::register_update(&mut trap, "StickyBombUpdate");
+        let kind = game.catalog.len();
+        game.catalog.push(trap);
+        let bomb = game.spawn(kind, owner, game.entities[car].position, true);
+        game.init_sticky_bomb(bomb, 0, Some(car), None, None);
+        game.update_ground_contacts();
+        assert!(game.entities[car].booby_trapped());
+        game.make_car_bomb(driver, car).unwrap();
+        assert_eq!(game.car_bomb_contact(driver, car), converts);
+        assert_eq!(game.entities[car].car_bomb(), converts);
+        assert_eq!(game.entities[car].owner == 0, converts);
+        assert_eq!(game.entities[bomb].is_effectively_dead(), owner != 0);
+        assert_eq!(
+            game.presentation.car_bomb_events.len(),
+            usize::from(converts)
+        );
+        if !converts {
+            assert!(game.entities[driver].is_effectively_dead());
+        }
+    }
+}
+
+#[test]
+fn a_vehicle_without_native_ai_cannot_collect_the_converter() {
+    let (mut game, driver, car) = fixture();
+    game.entities[car].ai.registration = None;
+    assert!(!game.can_make_car_bomb(driver, car));
+}

@@ -13,7 +13,7 @@ use generals_sim::skirmish::{ResearchEvent, UnitType};
 use std::error::Error;
 
 pub(super) struct Bindings {
-    display: bool,
+    display: String,
     pub names: [String; 2],
 }
 
@@ -43,17 +43,33 @@ fn bindings(lines: &[ContentLine]) -> Result<Bindings, Box<dyn Error>> {
             .into())
     };
     Ok(Bindings {
-        display: !value("DisplayName")?.is_empty(),
+        display: value("DisplayName")?,
         names: [value("ResearchSound")?, value("UnitSpecificSound")?],
     })
 }
 
-pub fn record(mut battle: ResMut<Match>, mut audio: ResMut<SourceAudio>) {
+pub fn record(
+    mut battle: ResMut<Match>,
+    mut audio: ResMut<SourceAudio>,
+    mut radar: ResMut<crate::radar::Radar>,
+    mut messages: ResMut<crate::notifications::Notifications>,
+    data: Res<crate::control_bar::UiData>,
+) {
+    let data = data.into_inner();
     if !battle.started || battle.paused {
         return;
     }
     let viewed = battle.resource_owner();
     for event in std::mem::take(&mut battle.simulation.presentation.research_events) {
+        let label = &audio.research[event.type_index][event.upgrade].display;
+        if viewed == Some(event.owner) && !label.is_empty() {
+            messages.add(
+                data.label("UPGRADE:UpgradeComplete")
+                    .replace("%s", data.label(label)),
+                event.frame,
+            );
+            radar.upgrade(event.position, event.frame, battle.generation);
+        }
         play(&mut audio, &event, viewed);
     }
 }
@@ -61,7 +77,7 @@ pub fn record(mut battle: ResMut<Match>, mut audio: ResMut<SourceAudio>) {
 fn play(audio: &mut SourceAudio, event: &ResearchEvent, viewed: Option<usize>) {
     let bindings = &audio.research[event.type_index][event.upgrade];
     // ProductionUpdate gates both calls before AudioManager chooses play-info.
-    if viewed != Some(event.owner) || !bindings.display {
+    if viewed != Some(event.owner) || bindings.display.is_empty() {
         return;
     }
     let names = bindings.names.clone();
@@ -85,7 +101,7 @@ mod tests {
     fn completion_keeps_source_order_object_and_pre_capture_owner_and_position() {
         let mut audio = super::super::speech_tests::audio();
         audio.research = vec![vec![Bindings {
-            display: true,
+            display: "Upgrade:Authored".into(),
             names: ["click".into(), "first".into()],
         }]];
         let event = ResearchEvent {
@@ -111,7 +127,7 @@ mod tests {
         let mut audio = super::super::speech_tests::audio();
         audio.events.get_mut("click").unwrap().pitch = [0.9, 1.1];
         audio.research = vec![vec![Bindings {
-            display: true,
+            display: "Upgrade:Authored".into(),
             names: ["click".into(), "click".into()],
         }]];
         let event = ResearchEvent {
@@ -124,7 +140,7 @@ mod tests {
         };
         play(&mut audio, &event, Some(0));
         play(&mut audio, &event, None);
-        audio.research[0][0].display = false;
+        audio.research[0][0].display.clear();
         play(&mut audio, &event, Some(1));
         assert!(audio.requests.is_empty());
         assert_eq!(

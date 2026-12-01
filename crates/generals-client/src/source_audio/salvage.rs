@@ -28,7 +28,7 @@ pub(super) fn sounds(assets: &VirtualAssets) -> Result<[String; 3], Box<dyn Erro
 impl SourceAudio {
     pub fn salvage(&mut self, reward: &Reward, object: usize, position: [f32; 3]) {
         let index = match reward {
-            Reward::Weapon => 0,
+            Reward::Armor | Reward::Weapon => 0,
             Reward::Money(_) => 1,
             // The experience callback owns this sound and only plays it when
             // the reward actually crosses a veterancy threshold.

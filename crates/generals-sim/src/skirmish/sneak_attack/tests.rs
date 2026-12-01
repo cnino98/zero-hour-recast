@@ -14,6 +14,7 @@ fn sneak_attack_checks_reference_clear_shroud_and_hidden_overlap() {
     game.catalog[caster_type].kind_of.push("IMMOBILE".into());
     game.catalog[caster_type].sight.clearing_range = 200.0;
     game.configure_visibility(visibility::VisibilityRules {
+        enable_player_observer: false,
         cell_size: 25.0,
         unlook_persist_frames: 0,
         use_shroud: true,
@@ -88,6 +89,7 @@ fn sneak_attack_client_placement_uses_the_selected_angle() {
     game.catalog[caster_type].kind_of.push("IMMOBILE".into());
     game.catalog[caster_type].sight.clearing_range = 200.0;
     game.configure_visibility(visibility::VisibilityRules {
+        enable_player_observer: false,
         cell_size: 25.0,
         unlook_persist_frames: 0,
         use_shroud: true,

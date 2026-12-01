@@ -40,6 +40,16 @@ impl LiveState {
         self.flags & flag != 0
     }
 
+    fn clear_stun_before_landing(&mut self, height_above_ground: f32, gravity: f32) {
+        // PhysicsUpdate checks the old object's altitude before committing its new matrix.
+        if self.has(STUNNED)
+            && (self.motion.velocity.iter().all(|v| v.abs() < 0.5)
+                || height_above_ground <= -9.0 * gravity)
+        {
+            self.flags &= !STUNNED;
+        }
+    }
+
     fn land(
         &mut self,
         ground: f32,
@@ -98,6 +108,14 @@ impl LiveState {
     }
 
     fn synchronize(&mut self, actor: &mut Entity, unit: &UnitType, tick: u64) -> (bool, bool) {
+        self.motion.position[0] = actor.position[0];
+        self.motion.position[1] = actor.position[1];
+        self.motion.basis = actor.object_basis();
+        // Physics-only objects retain their OCL force and friction. Only an
+        // actual AI locomotor runs Locomotor::setPhysicsOptions.
+        if !has_locomotor(actor, unit) {
+            return (false, false);
+        }
         let locomotor = actor.active_locomotor(unit);
         self.motion.extra_friction = locomotor
             .ground
@@ -108,9 +126,6 @@ impl LiveState {
             } else {
                 0.0
             };
-        self.motion.position[0] = actor.position[0];
-        self.motion.position[1] = actor.position[1];
-        self.motion.basis = actor.object_basis();
         if let Some(input) = actor.aircraft_physics_input(unit) {
             self.motion.position[2] = input.height;
             self.motion.velocity = input.velocity;
@@ -133,7 +148,58 @@ impl LiveState {
     }
 }
 
+fn has_locomotor(actor: &Entity, unit: &UnitType) -> bool {
+    // AIUpdate::doLocomotor skips IMMOBILE and a missing current locomotor.
+    actor.ai.registration.is_some()
+        && !unit.kind_of.iter().any(|kind| kind == "IMMOBILE")
+        && actor.active_locomotor(unit).wander_length.is_some()
+}
+
 impl Entity {
+    pub(in crate::skirmish) fn physics_bounce_sound(&self) -> Option<&str> {
+        self.physical.as_ref().map_or_else(
+            || self.live_physics.as_ref().map(|_| ""),
+            |state| Some(state.bounce_sound.as_str()),
+        )
+    }
+
+    pub(in crate::skirmish) fn add_physics_velocity(&mut self, delta: [f32; 3]) {
+        let velocity = if let Some(state) = &mut self.projectile_flight {
+            Some(&mut state.motion.velocity)
+        } else if let Some(state) = &mut self.physical {
+            Some(&mut state.motion.velocity)
+        } else {
+            self.live_physics
+                .as_mut()
+                .map(|state| &mut state.motion.velocity)
+        };
+        if let Some(velocity) = velocity {
+            for (velocity, added) in velocity.iter_mut().zip(delta) {
+                *velocity += added;
+            }
+        }
+    }
+
+    pub(in crate::skirmish) fn set_physics_bouncing(&mut self, bouncing: bool) {
+        if let Some(state) = &mut self.projectile_flight {
+            state.motion.set_bouncing(bouncing);
+        } else if let Some(state) = &mut self.physical {
+            state.motion.bouncing = bouncing;
+        } else if let Some(state) = &mut self.live_physics {
+            state.motion.bouncing = bouncing;
+        }
+    }
+
+    pub(in crate::skirmish) fn set_physics_yaw_rate(&mut self, rate: f32) {
+        if let Some(state) = &mut self.projectile_flight {
+            state.motion.rates[2] = rate;
+        } else if let Some(state) = &mut self.physical {
+            state.motion.rates[2] = rate;
+        } else if let Some(state) = &mut self.live_physics {
+            state.motion.rates[2] = rate;
+        }
+    }
+
     pub(in crate::skirmish) const fn set_physics_airborne_friction(&mut self, allow: bool) {
         if let Some(flight) = &mut self.projectile_flight {
             flight.motion.airborne_friction = allow;
@@ -152,13 +218,14 @@ impl Entity {
         }
     }
 
-    pub(in crate::skirmish) fn clear_physics_extra_friction(&mut self) {
-        if let Some(state) = &mut self.physical {
-            state.motion.extra_friction = 0.0;
+    pub(in crate::skirmish) fn set_physics_extra_friction(&mut self, friction: f32) {
+        if let Some(state) = &mut self.projectile_flight {
+            state.motion.extra_friction = friction;
+        } else if let Some(state) = &mut self.physical {
+            state.motion.extra_friction = friction;
         } else if let Some(state) = &mut self.live_physics {
-            state.motion.extra_friction = 0.0;
+            state.motion.extra_friction = friction;
         }
-        // Admitted projectile Physics has constant zero extra friction.
     }
 
     pub(in crate::skirmish) fn prepare_ocl_physics(&mut self) {
@@ -522,7 +589,7 @@ impl Skirmish {
             return;
         };
         let locomotor = actor.active_locomotor(unit);
-        let stick = locomotor.stick_to_ground;
+        let stick = has_locomotor(actor, unit) && locomotor.stick_to_ground;
         let position = self.object_position(id);
         let airborne = self.height_above_ground(id) > 0.0;
         let mut rotation = [0.0; 3];
@@ -630,6 +697,9 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn integrate_live_physics(&mut self, id: usize) {
+        if self.entities[id].railroad.is_some() {
+            return;
+        }
         let Some(mass) = self.object_physics_mass(id) else {
             return;
         };
@@ -647,7 +717,7 @@ impl Skirmish {
         let unit = &self.catalog[actor.type_index];
         let rules = unit.live_physics.as_ref().expect("live PhysicsBehavior");
         let locomotor = actor.active_locomotor(unit);
-        let stick = locomotor.stick_to_ground;
+        let stick = has_locomotor(actor, unit) && locomotor.stick_to_ground;
         let friction_airborne = actor.physics_control.airborne_friction;
         let (braking, motive) = if let Some(physics) = state.synchronize_death(actor, self.tick) {
             physics
@@ -694,13 +764,7 @@ impl Skirmish {
             self.destroy_maintenance_object(id);
             return;
         }
-        // The source checks the old object's altitude before committing its new matrix.
-        if state.has(STUNNED)
-            && (state.motion.velocity.iter().all(|v| v.abs() < 0.5)
-                || height_above_ground <= -9.0 * rules.motion.gravity)
-        {
-            state.flags &= !STUNNED;
-        }
+        state.clear_stun_before_landing(height_above_ground, rules.motion.gravity);
         let ground =
             self.movement_layer_height(layer, [state.motion.position[0], state.motion.position[1]]);
         let active_z = state.motion.velocity[2];
@@ -918,6 +982,37 @@ mod tests {
             fall_damage_factor: 1.0,
         });
         (game, kind)
+    }
+
+    #[test]
+    fn physics_only_objects_keep_ocl_friction_and_velocity_across_scheduled_updates() {
+        let (mut game, builder) = fixture_catalog();
+        let mut unit =
+            crate::skirmish::tests::fixture_type(crate::skirmish::Faction::Civilian, Kind::Effect);
+        unit.live_physics = game.catalog[builder].live_physics.take();
+        unit.ai.update = crate::skirmish::UnitAiUpdate::Absent;
+        unit.behavior_modules.clear();
+        unit.update_modules.clear();
+        crate::skirmish::tests::register_update(&mut unit, "PhysicsBehavior");
+        let kind = game.catalog.len();
+        game.catalog.push(unit);
+        let id = game.spawn(kind, 0, [200.0, 200.0], true);
+        game.set_object_position(id, [200.0, 200.0, 100.0]);
+        assert!(game.entities[id].ai.registration.is_none());
+        game.entities[id].set_physics_extra_friction(1.0);
+        game.physical_force(id, [20.0, 0.0, 0.0]);
+        game.step();
+        assert_eq!(
+            game.entities[id].live_velocity().unwrap()[0].to_bits(),
+            10.0_f32.to_bits()
+        );
+        game.step();
+        let drag = 10.0 * -0.99_f32;
+        let expected = 10.0 + drag;
+        let state = game.entities[id].live_physics.as_ref().unwrap();
+        assert_eq!(state.motion.extra_friction.to_bits(), 1.0_f32.to_bits());
+        assert_eq!(state.motion.velocity[0].to_bits(), expected.to_bits());
+        assert!(state.motion.position[2] > 99.0);
     }
 
     #[test]
@@ -1665,7 +1760,7 @@ mod airborne_friction_tests {
         let second = game.new_object(kind, 0, true);
         for (id, x) in [(first, 200.0), (second, 300.0)] {
             game.set_object_position(id, [x, 200.0, 100.0]);
-            game.entities[id].ai.motion.velocity = [10.0, 0.0];
+            game.entities[id].add_physics_velocity([10.0, 0.0, 0.0]);
         }
         game.entities[first].set_physics_airborne_friction(true);
         assert!(!game.entities[second].physics_control.airborne_friction);

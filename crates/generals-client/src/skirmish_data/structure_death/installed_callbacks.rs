@@ -53,11 +53,17 @@ fn placed_original_structure() -> generals_sim::skirmish::Skirmish {
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let [x, y] = layout.starts[0].position;
     let index = layout.neutral_objects.len();
     layout.neutral_objects.push(NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,

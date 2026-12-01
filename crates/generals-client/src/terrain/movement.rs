@@ -77,11 +77,13 @@ impl Terrain {
         }
         let corners_width = usize::from(self.width) + 1;
         let mut underwater = Vec::with_capacity(corners_width * (usize::from(self.height) + 1));
+        let mut water_corners = Vec::with_capacity(underwater.capacity());
         for y in 0..=self.height {
             for x in 0..=self.width {
                 let point = [i32::from(x) * 10, i32::from(y) * 10];
                 let ground =
                     self.raw_height(x + self.border, y + self.border) * HeightMap::HEIGHT_SCALE;
+                water_corners.push(ground);
                 underwater.push(water_height(polygons, point)?.is_some_and(|water| ground < water));
             }
         }
@@ -117,9 +119,20 @@ impl Terrain {
         let water_polygons = polygons
             .iter()
             .filter(|polygon| polygon.water)
-            .map(|polygon| WaterPolygon::new(polygon.points.clone()))
+            .map(|polygon| WaterPolygon::named(polygon.name.clone(), polygon.points.clone()))
             .collect::<Result<Vec<_>, _>>()?;
         terrain.set_water_polygons(water_polygons);
+        let centers = (0..self.height)
+            .flat_map(|y| {
+                (0..self.width).map(move |x| {
+                    self.sample(bevy::prelude::Vec2::new(
+                        f32::from(x) + 0.5,
+                        f32::from(y) + 0.5,
+                    )) * 10.0
+                })
+            })
+            .collect();
+        terrain.set_water_classification_heights(water_corners, centers)?;
         Ok(terrain)
     }
 }

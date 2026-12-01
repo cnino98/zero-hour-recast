@@ -42,19 +42,18 @@ impl Skirmish {
                 self.entities[id].ai.current_victim = Some(flare);
             }
         }
-        // MissileAIUpdate calls its common AI base before its own event handling.
-        let FlightRules::Missile(rules) =
-            &self.catalog[self.entities[id].type_index].projectile_rules[ordinal]
-        else {
-            unreachable!("MissileAI data");
-        };
-        let allow = rules.physics.apply_friction_when_airborne;
-        self.entities[id].set_physics_airborne_friction(allow);
         let event = self.advance_missile(id, ordinal);
         self.complete_missile_event(id, ordinal, &event);
         if !matches!(event, Event::None) {
             self.finish_missile_movement(id, ordinal);
         }
+        let allow = self.entities[id]
+            .projectile_flight
+            .as_ref()
+            .expect("MissileAI object")
+            .motion
+            .airborne_friction;
+        self.entities[id].set_physics_airborne_friction(allow);
         self.synchronize_projectile_transform(id);
         self.wake_projectile_force(id);
         1

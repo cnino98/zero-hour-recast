@@ -43,20 +43,23 @@ pub struct Event {
     pub reward: Reward,
 }
 pub enum Reward {
+    Armor,
     Weapon,
     Level,
     Money(u32),
 }
 pub(super) struct State {
-    pub money_active: bool,
+    pub ordinary_active: bool,
     pub level: u8,
+    pub armor_level: u8,
     pub expires: Option<u64>,
 }
 impl State {
-    pub const fn new(money_active: bool) -> Self {
+    pub const fn new(ordinary_active: bool) -> Self {
         Self {
-            money_active,
+            ordinary_active,
             level: 0,
+            armor_level: 0,
             expires: None,
         }
     }
@@ -67,8 +70,13 @@ impl Entity {
         self.salvage.level
     }
     #[must_use]
+    pub const fn armor_salvage_level(&self) -> u8 {
+        self.salvage.armor_level
+    }
+    #[must_use]
     pub const fn crate_present(&self) -> bool {
-        self.salvage.expires.is_some() || self.salvage.money_active
+        !self.maintenance.deleted
+            && (self.salvage.expires.is_some() || self.salvage.ordinary_active)
     }
 }
 
@@ -122,11 +130,12 @@ impl Skirmish {
         let (Some(actor), Some(player)) = (self.entities.get(id), self.players.get(owner)) else {
             return false;
         };
-        if actor.salvage.money_active {
-            return matches!(
-                self.visibility_status(owner, id),
-                super::visibility::Status::Clear | super::visibility::Status::Partial
-            );
+        if actor.salvage.ordinary_active {
+            return actor.crate_present()
+                && matches!(
+                    self.visibility_status(owner, id),
+                    super::visibility::Status::Clear | super::visibility::Status::Partial
+                );
         }
         let Some(rules) = &self.catalog[actor.type_index].salvage.pickup else {
             return false;
@@ -200,6 +209,8 @@ impl Skirmish {
                 let id = self.spawn(template, neutral, position, true);
                 let angle = startup::random_angle(&mut self.random);
                 self.set_object_orientation(id, angle);
+                self.entities[id].drawable.terrain_decal = super::TerrainDecal::Crate;
+                self.entities[id].drawable.decal_fade_request = Some([1.0, 0.03]);
                 self.observe_ground_partition(id);
             }
         }
@@ -251,7 +262,12 @@ impl Skirmish {
         let actor = &self.entities[collector];
         let weapon =
             unit.kind_of.iter().any(|name| name == "WEAPON_SALVAGER") && actor.salvage.level < 2;
-        let reward = if weapon && chance(&mut self.random, rules.weapon_chance) {
+        let armor = unit.kind_of.iter().any(|name| name == "ARMOR_SALVAGER")
+            && actor.salvage.armor_level < 2;
+        let reward = if armor {
+            self.entities[collector].salvage.armor_level += 1;
+            Reward::Armor
+        } else if weapon && chance(&mut self.random, rules.weapon_chance) {
             self.entities[collector].salvage.level += 1;
             self.reset_salvage_weapon(collector);
             Reward::Weapon

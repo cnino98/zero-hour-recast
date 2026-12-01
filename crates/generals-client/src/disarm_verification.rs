@@ -60,7 +60,7 @@ pub fn prepare(game: &mut Skirmish) -> Result<Setup, Box<dyn Error>> {
         |game| {
             revealed_by_scout |= game.presentation.stealth_events.iter().any(|event| {
                 matches!(event,
-            generals_sim::skirmish::stealth::Event::Detection { detector, target }
+            generals_sim::skirmish::stealth::Event::Detection { detector, target, .. }
                 if *detector == scout && *target == trap)
             });
             revealed_by_scout

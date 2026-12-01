@@ -154,7 +154,7 @@ impl SourceAudio {
             })
         });
         for (id, actor) in game.entities.iter().enumerate() {
-            if actor.masked() || !ambient_enabled(game, id) {
+            if actor.masked() || self.map_ambient.owns(id) || !ambient_enabled(game, id) {
                 continue;
             }
             let category = category(game, id);
@@ -320,6 +320,7 @@ mod tests {
             bodies: vec![Some(body)],
             decay: None,
             previous: 0,
+            randomized: true,
             delay: [0.0; 2],
             pending: Arc::new(Mutex::new(None)),
             random: Arc::new(Mutex::new(super::super::random::Random::new(5))),

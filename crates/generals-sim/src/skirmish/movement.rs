@@ -964,6 +964,14 @@ impl Skirmish {
     }
 
     pub(super) fn rebuild_navigation(&mut self) {
+        self.rebuild_navigation_mode(false);
+    }
+
+    pub(in crate::skirmish) fn rebuild_navigation_after_water(&mut self) {
+        self.rebuild_navigation_mode(true);
+    }
+
+    fn rebuild_navigation_mode(&mut self, full: bool) {
         let blocked = self.registered_obstacle_cells();
         let modifications = self.navigation_obstacles.take_zone_modifications();
         let cleared: Vec<_> = modifications
@@ -973,7 +981,7 @@ impl Skirmish {
                 matches!(change.kind, crate::terrain::CellType::Clear).then_some(change.cell)
             })
             .collect();
-        if !cleared.is_empty() {
+        if !full && !cleared.is_empty() {
             self.grid.clear_ground_barriers(cleared);
         }
         self.cliff_navigation = self
@@ -1000,7 +1008,7 @@ impl Skirmish {
             self.navigation_obstacles.fence_cells(),
         );
         let previous = std::mem::replace(&mut self.navigation, navigation);
-        if self.tick > 0 {
+        if !full && self.tick > 0 {
             if self
                 .navigation
                 .inherit_source_zones(&previous, &modifications)
@@ -1015,6 +1023,9 @@ impl Skirmish {
                 grid.recalculate_source_zones();
             }
             self.navigation.recalculate_source_zones();
+        }
+        if full {
+            self.path_service.zone_recalculate_at = None;
         }
         self.rebuild_rubble();
     }

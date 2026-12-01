@@ -507,7 +507,7 @@ pub(super) fn live_rules(
         module[0]
             .tokens
             .get(1)
-            .is_some_and(|name| name == "PhysicsBehavior")
+            .is_some_and(|name| matches!(name.as_str(), "PhysicsBehavior" | "RailroadBehavior"))
     }) else {
         return Ok(None);
     };

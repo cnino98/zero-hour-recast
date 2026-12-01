@@ -26,6 +26,12 @@ impl SideState {
 
 impl Skirmish {
     pub(in crate::skirmish) fn map_unit_produced(&mut self, factory: Option<usize>, unit: usize) {
+        if let Some(factory) = factory {
+            // Player::onUnitCreated notifies production after allocation has
+            // assigned the default team. Preserve AIPlayer's work-order team.
+            self.map_npc_unit_produced(factory, unit);
+            return;
+        }
         if let Some((name, _)) = self
             .map_side_state
             .owners
@@ -36,9 +42,6 @@ impl Skirmish {
         }
         let team = self.team_membership.default_team(self.entities[unit].owner);
         self.team_membership.set_team(unit, Some(team));
-        if let Some(factory) = factory {
-            self.map_npc_unit_produced(factory, unit);
-        }
     }
 
     pub(in crate::skirmish) const fn map_build_allowed(&self, owner: usize, units: bool) -> bool {

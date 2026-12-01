@@ -86,3 +86,40 @@ fn native_pathfinder_preparation_preserves_combat_earned_science_and_a_live_paid
     .unwrap();
     assert!(game.entities[actor].alive());
 }
+
+#[ignore = "requires original game installation"]
+#[test]
+fn paid_scout_research_charges_only_when_the_ordinary_command_queue_runs() {
+    let (assets, mut battle) = crate::cleanup_verification::tests::installed();
+    battle.simulation = game();
+    let (parent, _) = infiltrator_verification::prepare_scout(&mut battle.simulation).unwrap();
+    battle.select_objects(&[parent], true);
+    let actor = &battle.simulation.entities[parent];
+    let index = battle.simulation.catalog[actor.type_index]
+        .maintenance
+        .research
+        .iter()
+        .position(|upgrade| upgrade.name == "Upgrade_AmericaScoutDrone")
+        .unwrap();
+    let mut mouse = crate::input::load(
+        &assets,
+        &generals_assets::game_root()
+            .unwrap()
+            .join("UserData/Options.ini"),
+        &battle.simulation.catalog,
+    )
+    .unwrap();
+    let cash = battle.simulation.players[0].cash;
+    let before = battle.simulation.tick;
+    crate::playtest_ui::dispatch_command(
+        &mut battle,
+        &mut mouse,
+        crate::control_bar::CommandAction::Research(index),
+    );
+    assert_eq!(battle.simulation.players[0].cash, cash);
+    assert_eq!(battle.simulation.tick, before);
+    assert!(battle.simulation.produced_drone(parent).is_none());
+    crate::input::commands::step(&mut battle, &mut mouse);
+    assert_eq!(battle.simulation.tick, before + 1);
+    assert_eq!(battle.simulation.players[0].cash + 100, cash);
+}

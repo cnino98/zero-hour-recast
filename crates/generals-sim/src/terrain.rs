@@ -6,6 +6,7 @@
 //! off-map bounds follow `Object::reactToTransformChange` and `Region3D::isInRegion`.
 
 mod bridges;
+pub(crate) mod dynamic_water;
 pub(crate) mod walls;
 pub use bridges::{BridgeCell, BridgeGeometry};
 
@@ -31,6 +32,8 @@ pub struct TerrainCell {
 
 /// Original integer polygon points retained for exact physics water queries.
 pub struct WaterPolygon {
+    name: String,
+    initial_points: Vec<[i32; 3]>,
     points: Vec<[i32; 3]>,
 }
 
@@ -59,7 +62,11 @@ impl WaterPolygon {
                 .checked_mul(vertical)
                 .ok_or("Water polygon intersection overflows.")?;
         }
-        Ok(Self { points })
+        Ok(Self {
+            name: String::new(),
+            initial_points: points.clone(),
+            points,
+        })
     }
 }
 
@@ -158,6 +165,10 @@ pub struct TerrainMap {
     cells: Vec<TerrainCell>,
     source_cliffs: Vec<u8>,
     water_polygons: Vec<WaterPolygon>,
+    water_corners: Vec<f32>,
+    water_centers: Vec<f32>,
+    dynamic_water: Vec<dynamic_water::Entry>,
+    water_revision: u64,
     rubble: std::collections::BTreeSet<Cell>,
     path_changes: std::collections::BTreeMap<usize, (CellType, bool)>,
     bridges: Vec<bridges::BridgeLayer>,
@@ -616,6 +627,10 @@ impl TerrainMap {
             height,
             source_cliffs: vec![0; count],
             water_polygons: Vec::new(),
+            water_corners: Vec::new(),
+            water_centers: Vec::new(),
+            dynamic_water: Vec::new(),
+            water_revision: 0,
             cells: (0..count)
                 .map(|_| TerrainCell {
                     kind: CellType::Clear,
@@ -827,9 +842,13 @@ fn coordinate(value: f32, limit: u16) -> Option<u16> {
 }
 
 impl TerrainMap {
-    pub(crate) fn parachute_water_height(&self, position: [f32; 2], ground: f32) -> Option<f32> {
+    pub(crate) fn water_surface_height(&self, position: [f32; 2]) -> Option<f32> {
         water_height(&self.water_polygons, position)
             .expect("validated native water polygons and bounded coordinates")
+    }
+
+    pub(crate) fn parachute_water_height(&self, position: [f32; 2], ground: f32) -> Option<f32> {
+        self.water_surface_height(position)
             .filter(|height| ground < *height)
     }
 }

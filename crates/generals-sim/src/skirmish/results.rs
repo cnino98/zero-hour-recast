@@ -129,6 +129,8 @@ impl Skirmish {
             self.outcome = survivor;
             self.ended_at = Some(self.tick);
         }
+        // Player::killPlayer uses ordinary object death. Projectile components
+        // retire with their objects; WeaponStore keeps pending delayed damage.
         for (owner, defeated) in defeated.into_iter().enumerate() {
             if !defeated || self.defeated[owner] {
                 continue;
@@ -158,8 +160,6 @@ impl Skirmish {
             self.players[owner].cash = 0;
         }
         self.update_visibility();
-        self.projectiles
-            .retain(|projectile| !self.defeated[projectile.owner]);
     }
 }
 

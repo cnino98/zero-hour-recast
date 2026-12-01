@@ -1,5 +1,7 @@
 //! Native paid Hijacker input, original meshes and the live hidden-driver conversion.
 pub mod airborne;
+#[cfg(test)]
+mod tests;
 
 use crate::{
     capture_framing::AircraftFrame,
@@ -19,6 +21,7 @@ use std::error::Error;
 struct Check {
     setup: Setup,
     phase: u8,
+    command_frame: u64,
     began: Option<f64>,
     host_health: u32,
     lost: u32,
@@ -54,6 +57,7 @@ pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> 
     app.insert_resource(Check {
         setup,
         phase: 0,
+        command_frame: 0,
         began: None,
         host_health,
         lost,
@@ -176,11 +180,15 @@ fn inspect(
                     ),
                     "Native Hijacker context input was rejected",
                 )?;
+                check.command_frame = battle.simulation.tick;
+                time.unpause();
+                check.phase = 4;
+            }
+            4 if battle.simulation.tick > check.command_frame => {
                 require(
                     matches!(battle.simulation.entities[check.setup.actor].ai.order, Order::Enter(target) if target == check.setup.host),
                     "Native hijack input did not issue original Enter",
                 )?;
-                time.unpause();
                 check.phase = 2;
             }
             2 if battle.simulation.entities[check.setup.host].hijacked()

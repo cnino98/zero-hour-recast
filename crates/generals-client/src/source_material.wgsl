@@ -16,6 +16,9 @@ struct Parameters {
     primary_gradient:u32,
     shroud_extent:vec4<f32>,
     uv_transform:vec4<f32>,
+    detail_uv_transform:vec4<f32>,
+    detail_color:u32,
+    detail_alpha:u32,
     shroud_mode:u32,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> material:Parameters;
@@ -24,12 +27,16 @@ struct Parameters {
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var shroud_texture:texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var shroud_sampler:sampler;
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var detail_texture:texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var detail_sampler:sampler;
+
 struct SourceVertexOutput {
     @builtin(position) position:vec4<f32>,
     @location(0) world_position:vec4<f32>,
     @location(1) uv:vec2<f32>,
     @location(2) color:vec4<f32>,
     @location(3) @interpolate(flat) clear_drawable:u32,
+    @location(4) detail_uv:vec2<f32>,
 }
 
 @vertex
@@ -40,6 +47,10 @@ fn vertex(vertex:Vertex)->SourceVertexOutput {
     out.position=position_world_to_clip(out.world_position.xyz);
     let world_normal=mesh_functions::mesh_normal_local_to_world(vertex.normal,vertex.instance_index);
     out.uv=vertex.uv*material.uv_transform.xy+material.uv_transform.zw;
+    out.detail_uv=vec2<f32>(0.0);
+#ifdef VERTEX_UVS_B
+    out.detail_uv=vertex.uv_b*material.detail_uv_transform.xy+material.detail_uv_transform.zw;
+#endif
     var diffuse=vec3<f32>(0.0);
     var point_ambient=vec3<f32>(0.0);
     for(var index=0u;index<4u;index+=1u) {
@@ -90,6 +101,10 @@ fn fragment(input:SourceVertexOutput)->@location(0) vec4<f32> {
     }
     if(material.shroud_mode==2u){return vec4<f32>(shroud,1.0);}
     var color=textureSample(color_texture,color_sampler,input.uv)*input.color;
+    if(material.detail_color!=0u || material.detail_alpha!=0u){
+        let detail=textureSample(detail_texture,detail_sampler,input.detail_uv);
+        color=combine_detail(color,detail,material.detail_color,material.detail_alpha);
+    }
     if(color.a<material.alpha_test){discard;}
     // RTS3DScene only installs the projected shroud pass on non-clear drawables.
     if(material.shroud_mode==0u && material.vertex_diffuse!=3u && input.clear_drawable==0u){
@@ -98,4 +113,35 @@ fn fragment(input:SourceVertexOutput)->@location(0) vec4<f32> {
     // World cameras retain D3D8 encoded RGB through modulation and blending.
     // Bevy converts once when compositing that framebuffer into the display.
     return color;
+}
+
+// ShaderClass::Apply usually binds stage-one TEXTURE as arg1 and CURRENT as arg2.
+// MODALPHAADDCOLOR specifically binds CURRENT as arg1.
+// Preserve the implemented argument order, including SUB/BLEND names whose
+// source enum comments describe the opposite operands.
+fn combine_detail(current:vec4<f32>,detail:vec4<f32>,color_op:u32,alpha_op:u32)->vec4<f32>{
+    var rgb=current.rgb;
+    switch color_op {
+        case 1u: {rgb=detail.rgb;}
+        case 2u: {rgb=detail.rgb*current.rgb;}
+        case 3u: {rgb=detail.rgb+current.rgb-detail.rgb*current.rgb;}
+        case 4u: {rgb=detail.rgb+current.rgb;}
+        case 5u: {rgb=detail.rgb-current.rgb;}
+        case 6u: {rgb=current.rgb-detail.rgb;}
+        case 7u: {rgb=detail.rgb*detail.a+current.rgb*(1.0-detail.a);}
+        case 8u: {rgb=detail.rgb*current.a+current.rgb*(1.0-current.a);}
+        case 9u: {rgb=detail.rgb+current.rgb-vec3<f32>(0.5);}
+        case 10u: {rgb=(detail.rgb+current.rgb-vec3<f32>(0.5))*2.0;}
+        case 11u: {rgb=detail.rgb*current.rgb*2.0;}
+        case 12u: {rgb=current.rgb+current.a*detail.rgb;}
+        default: {}
+    }
+    var alpha=current.a;
+    switch alpha_op {
+        case 1u: {alpha=detail.a;}
+        case 2u: {alpha=detail.a*current.a;}
+        case 3u: {alpha=detail.a+current.a-detail.a*current.a;}
+        default: {}
+    }
+    return clamp(vec4<f32>(rgb,alpha),vec4<f32>(0.0),vec4<f32>(1.0));
 }

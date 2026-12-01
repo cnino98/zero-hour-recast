@@ -33,6 +33,7 @@ mod hazards;
 mod looping;
 mod lotus;
 pub use lotus::Inspection as LotusAudioInspection;
+mod map_ambient;
 mod map_scripts;
 mod music;
 mod music_scripts;
@@ -315,6 +316,7 @@ struct UnitAudio {
     capture: [String; 2],
     lotus: Vec<[String; 6]>,
     stealth: [String; 2],
+    detection_eva: [String; 2],
     detectors: Vec<[String; 2]>,
     contain: [String; 5],
     strategy: Option<strategy::Bindings>,
@@ -346,6 +348,7 @@ pub struct SourceAudio {
     settings: data::Settings,
     random: Arc<Mutex<random::Random>>,
     aircraft: aircraft::State,
+    map_ambient: map_ambient::State,
     firing: firing::State,
     wheels: wheels::State,
     hazards: hazards::State,
@@ -366,6 +369,27 @@ pub struct SourceAudio {
     generation: u32,
     serial: u64,
     music: music::Music,
+}
+
+fn load_event_family<'a>(
+    assets: &VirtualAssets,
+    settings: &data::Settings,
+    definitions: &BTreeMap<String, data::Event>,
+    names: impl Iterator<Item = &'a str>,
+    events: &mut BTreeMap<String, data::Event>,
+    samples: &mut BTreeMap<String, Option<SamplesBuffer>>,
+) -> Result<(), Box<dyn Error>> {
+    for name in names {
+        if name.is_empty() || name.eq_ignore_ascii_case("NoSound") || events.contains_key(name) {
+            continue;
+        }
+        let event = definitions
+            .get(name)
+            .ok_or_else(|| format!("Missing original AudioEvent {name}"))?;
+        data::load_event(assets, settings, event, samples)?;
+        events.insert(name.to_owned(), event.clone());
+    }
+    Ok(())
 }
 
 pub fn load(
@@ -407,7 +431,7 @@ pub fn load(
         .chain(music.speech_names())
         .chain(hacker.sounds.iter().map(String::as_str))
         .chain(capture.sounds.iter().map(String::as_str))
-        .chain(radar.sounds.iter().map(String::as_str))
+        .chain(radar.names())
         .chain(sabotage.names())
         .chain(salvage.iter().map(String::as_str))
         .chain(car_bomb.iter().map(String::as_str))
@@ -426,16 +450,14 @@ pub fn load(
         .chain(fires.names(catalog));
     let mut events = BTreeMap::new();
     let mut samples = BTreeMap::new();
-    for name in names {
-        if name.is_empty() || name.eq_ignore_ascii_case("NoSound") || events.contains_key(name) {
-            continue;
-        }
-        let event = all_events
-            .get(name)
-            .ok_or_else(|| format!("Missing original AudioEvent {name}"))?;
-        data::load_event(assets, &settings, event, &mut samples)?;
-        events.insert(name.to_owned(), event.clone());
-    }
+    load_event_family(
+        assets,
+        &settings,
+        &all_events,
+        names,
+        &mut events,
+        &mut samples,
+    )?;
     validate_events(&units, &events, &aircraft, catalog, &fires)?;
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let seed = u32::try_from(seconds & u64::from(u32::MAX))?;
@@ -452,6 +474,7 @@ pub fn load(
         settings,
         random: Arc::new(Mutex::new(random::Random::new(seed))),
         aircraft,
+        map_ambient: map_ambient::State::new(),
         firing: firing::State::new(),
         wheels: wheels::State::new(),
         hazards: hazards::State::new(),
@@ -502,6 +525,7 @@ pub fn load_shell(assets: &VirtualAssets, options: &Path) -> Result<SourceAudio,
         settings,
         random: Arc::new(Mutex::new(random::Random::new(0))),
         aircraft: aircraft::State::new(),
+        map_ambient: map_ambient::State::new(),
         firing: firing::State::new(),
         wheels: wheels::State::new(),
         hazards: hazards::State::new(),
@@ -738,6 +762,14 @@ impl SourceAudio {
         };
     }
 
+    const fn ranges(&self, event: &data::Event) -> [f32; 2] {
+        if event.restrictions & data::ST_GLOBAL != 0 {
+            self.settings.global_range
+        } else {
+            [event.min_range, event.max_range]
+        }
+    }
+
     fn volume(&self, event: &data::Event, base: f32, position: Option<Vec3>) -> f32 {
         if event.speech {
             return base * self.settings.speech_volume;
@@ -746,14 +778,14 @@ impl SourceAudio {
             && let Some(position) = position
         {
             let distance = self.listener.distance(position);
-            if distance >= event.max_range {
+            let [min_range, max_range] = self.ranges(event);
+            if distance >= max_range {
                 return 0.0;
             }
             let mut volume = base * self.settings.world_volume * self.zoom_volume;
-            if self.settings.fade && distance > event.min_range {
-                let attenuation = ((distance - event.min_range)
-                    / (event.max_range - event.min_range))
-                    .powf(self.settings.exponent);
+            if self.settings.fade && distance > min_range {
+                let attenuation =
+                    ((distance - min_range) / (max_range - min_range)).powf(self.settings.exponent);
                 volume *= 1.0 - attenuation;
             }
             volume

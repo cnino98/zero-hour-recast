@@ -23,6 +23,15 @@ pub fn rules(
     let duration = number(lines, 0, "UnlookPersistDuration")?;
     let frames = (duration * 30.0 / 1000.0).ceil();
     Ok(VisibilityRules {
+        enable_player_observer: match field(lines, 0, "EnablePlayerObserver")
+            .map(scalar)
+            .transpose()?
+        {
+            None => false,
+            Some(value) if value.eq_ignore_ascii_case("Yes") => true,
+            Some(value) if value.eq_ignore_ascii_case("No") => false,
+            Some(_) => return Err("invalid EnablePlayerObserver value".into()),
+        },
         cell_size: number(lines, 0, "PartitionCellSize")?,
         unlook_persist_frames: frames.to_string().parse()?,
         use_shroud,
@@ -158,9 +167,19 @@ pub fn sight(lines: &[ContentLine]) -> Result<Sight, Box<dyn Error>> {
             .is_some_and(|line| line.tokens.iter().skip(1).any(|token| token == flag))
     };
     let vision = value("VisionRange", 0.0)?;
-    let clearing_range = match field(lines, 0, "ShroudClearingRange") {
-        Some(line) if scalar(line)? != "-1" => finite_number(scalar(line)?)?,
-        _ => vision,
+    let authored_clearing: f32 = field(lines, 0, "ShroudClearingRange")
+        .map(scalar)
+        .transpose()?
+        .unwrap_or("-1")
+        .parse()?;
+    if !authored_clearing.is_finite() {
+        return Err("invalid ShroudClearingRange".into());
+    }
+    // Object's constructor tests the parsed Real, independent of INI spelling.
+    let clearing_range = if authored_clearing.to_bits() == (-1.0_f32).to_bits() {
+        vision
+    } else {
+        authored_clearing
     };
     let radar_priority = match field(lines, 0, "RadarPriority")
         .map(scalar)
@@ -185,6 +204,34 @@ pub fn sight(lines: &[ContentLine]) -> Result<Sight, Box<dyn Error>> {
 
 #[cfg(test)]
 mod radar_tests {
+    #[test]
+    fn native_negative_one_real_clearing_sentinel_inherits_vision_for_all_numeric_spellings() {
+        use generals_assets::{content, virtual_assets::Asset};
+        for (value, expected) in [
+            ("-1", 250.0_f32),
+            ("-1.0", 250.0),
+            ("-1e0", 250.0),
+            ("0", 0.0),
+            ("-2", -2.0),
+        ] {
+            let file = content::scan(Asset {
+                path: "sight.ini".into(),
+                origin: "native Object constructor sentinel".into(),
+                bytes: format!(
+                    "Object Scenery\nVisionRange=250\nShroudClearingRange={value}\nEnd\n"
+                )
+                .into_bytes(),
+            })
+            .unwrap();
+            assert_eq!(
+                super::sight(&file.declarations[0].lines)
+                    .unwrap()
+                    .clearing_range
+                    .to_bits(),
+                expected.to_bits()
+            );
+        }
+    }
     #[test]
     fn ordered_radar_modules_keep_fractional_real_duration_and_zero_default() {
         use generals_assets::{content, virtual_assets::Asset};

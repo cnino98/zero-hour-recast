@@ -195,6 +195,18 @@ impl Skirmish {
         pursue: bool,
     ) -> Return {
         let mut result = self.update_attack_movement_internal(id, state, pursue);
+        if !pursue
+            && state.follow
+            && let Goal::Object(target) = state.goal
+            && self.entities[target].exists()
+            && !self.attack_kind(id, "IMMOBILE")
+            && !self.attack_kind(target, "IMMOBILE")
+        {
+            if !matches!(result, Return::Continue) {
+                state.movement.initial_approach = false;
+            }
+            result = Return::Continue;
+        }
         let initial = if pursue {
             state.movement.initial_pursuit
         } else {
@@ -211,15 +223,6 @@ impl Skirmish {
                 state.forced,
                 false,
             );
-        }
-        // A failed internal object movement returns through AIM so range and
-        // legality are reevaluated. Position failure exits the outer attack.
-        if matches!(result, Return::Failure)
-            && !pursue
-            && matches!(state.goal, Goal::Object(_))
-            && self.entities[id].ai.path_request.failed
-        {
-            result = Return::Success;
         }
         result
     }

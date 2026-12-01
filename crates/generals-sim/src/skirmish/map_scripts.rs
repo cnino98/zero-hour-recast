@@ -141,6 +141,9 @@ pub enum Condition {
 }
 
 pub enum Action {
+    TrainHeld(String, bool),
+    WaterHeight(String, f32),
+    WaterTransition(String, f32, f32, f32),
     TeamHuntCommand(String, String),
     ToppleDirection(String, [f32; 3]),
     TreeSway([f32; 3], i32, f32),

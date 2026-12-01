@@ -246,6 +246,8 @@ impl RecordedEffects<'_> {
                     .record(battle, event, &mut self.animations, &mut self.particles);
             }
             WeaponFxEvent::DrawableDestroyed(object) => {
+                self.trees
+                    .drawable_destroyed(battle, *object, &mut self.animations);
                 if let Some(emitters) = &mut self.emitters {
                     emitters.destroyed(*object);
                 }

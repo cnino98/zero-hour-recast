@@ -320,6 +320,7 @@ fn mixed_death_list_creates_rangers_before_debris_only_for_live_players() {
             container: String::new(),
             invulnerable_time: 0,
             force_intensity: 4.0,
+            extra_friction: 0.0,
             force_magnitude: [0.0; 2],
             force_pitch: [0.0; 2],
             spin_rate: -1.0,
@@ -677,6 +678,7 @@ fn offset_physical_ocl_does_not_reveal_the_unplaced_source_location() {
     unit.physical.as_mut().unwrap().active_body = true;
     unit.sight.clearing_range = 80.0;
     game.configure_visibility(VisibilityRules {
+        enable_player_observer: false,
         cell_size: 40.0,
         unlook_persist_frames: 150,
         use_shroud: true,
@@ -1087,6 +1089,7 @@ fn ordinary_create_object_keeps_layer_inherits_force_and_uses_native_flying_rng_
                 container: String::new(),
                 invulnerable_time: 0,
                 force_intensity: 0.5,
+                extra_friction: 1.0,
                 force_magnitude: [0.0; 2],
                 force_pitch: [0.0; 2],
                 spin_rate: -1.0,
@@ -1108,6 +1111,7 @@ fn ordinary_create_object_keeps_layer_inherits_force_and_uses_native_flying_rng_
         [2.0 + force[0], 3.0 + force[1], 4.0 + force[2]].map(f32::to_bits)
     );
     assert!(motion.bouncing);
+    assert_eq!(motion.extra_friction.to_bits(), 1.0_f32.to_bits());
     assert_eq!(game.random, expected_random);
 }
 
@@ -1158,6 +1162,7 @@ fn ordinary_send_out_uses_ground_height_and_horizontal_force_without_airborne_se
                     container: String::new(),
                     invulnerable_time: 0,
                     force_intensity: 4.0,
+                    extra_friction: 0.0,
                     force_magnitude: [0.0; 2],
                     force_pitch: [0.0; 2],
                     spin_rate: -1.0,

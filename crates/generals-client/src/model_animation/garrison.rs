@@ -127,7 +127,7 @@ pub fn update(
         // Objectless native drawables copy the host's obscuration at creation;
         // GameClient's later object-shroud update does not visit them.
         let clear = matches!(
-            game.visibility_status(0, carrier),
+            game.visibility_status(battle.observer_player.unwrap_or(0), carrier),
             generals_sim::skirmish::visibility::Status::Clear
                 | generals_sim::skirmish::visibility::Status::Partial
         );

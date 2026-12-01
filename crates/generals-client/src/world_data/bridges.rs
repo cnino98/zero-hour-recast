@@ -170,6 +170,11 @@ fn regular_object(
         geometry.corners[2][1] - geometry.corners[0][1],
     ];
     Ok(NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: None,
         attitude: None,
         recruitable: None,
@@ -379,6 +384,7 @@ pub(super) fn draw(
             let model_index = models.len();
             models.push(model);
             placed.push(crate::playtest_view::WorldObject {
+                native_object: None,
                 terrain_bridge: true,
                 animation: None,
                 model_index,
@@ -617,6 +623,7 @@ mod installed_tests {
             &terrain,
             &data.types,
             &mut data.models,
+            map.lighting.as_ref().map(|lighting| lighting.time_of_day),
         )
         .unwrap();
         layout.regular_bridges = bridges;

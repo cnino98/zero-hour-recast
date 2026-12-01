@@ -272,6 +272,14 @@ impl Skirmish {
     // SpawnBehavior also calls OpenContain::exitObjectViaDoor for a newly
     // created object that was never on the container's passenger list.
     pub(in crate::skirmish) fn exit_spawned_from_container(&mut self, id: usize, carrier: usize) {
+        self.exit_container_via_door(id, carrier, false);
+    }
+
+    pub(in crate::skirmish) fn exit_container_in_a_hurry(&mut self, id: usize, carrier: usize) {
+        self.exit_container_via_door(id, carrier, true);
+    }
+
+    fn exit_container_via_door(&mut self, id: usize, carrier: usize, hurried: bool) {
         let declared = self.catalog[self.entities[carrier].type_index]
             .contain
             .as_ref()
@@ -336,13 +344,17 @@ impl Skirmish {
                 let mut points = vec![end, end];
                 points.extend(self.entities[carrier].rally_point);
                 self.entities[id].set_physics_allow_fall(false);
-                self.native_follow_path_from(
-                    id,
-                    points,
-                    Some(carrier),
-                    crate::skirmish::ai_goals::COMMAND_FROM_AI,
-                    false,
-                );
+                if hurried {
+                    self.quick_exit_path(id, points);
+                } else {
+                    self.native_follow_path_from(
+                        id,
+                        points,
+                        Some(carrier),
+                        crate::skirmish::ai_goals::COMMAND_FROM_AI,
+                        false,
+                    );
+                }
                 let layer = self
                     .movement_terrain
                     .get_layer_for_destination(end, self.ground_height([end[0], end[1]]));

@@ -65,7 +65,7 @@ impl Entity {
         unit: &'a UnitType,
     ) -> Option<&'a [f32; DAMAGE_TYPE_COUNT]> {
         let rules = unit.battle_bus.as_ref()?;
-        let level = usize::from(self.salvage_level().min(2));
+        let level = usize::from(self.armor_salvage_level().min(2));
         if self.battle_bus_second_life() {
             Some(&rules.second_armor[level])
         } else if level > 0 {

@@ -125,6 +125,7 @@ mod tests {
             unit.sight.clearing_range = 0.0;
         }
         game.configure_visibility(VisibilityRules {
+            enable_player_observer: false,
             cell_size: 40.0,
             unlook_persist_frames: 150,
             use_shroud: true,

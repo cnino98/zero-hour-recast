@@ -24,14 +24,33 @@ impl Skirmish {
         if !self.can_sell(owner, id) {
             return Err("This structure cannot be sold");
         }
-        self.deselect_dead_object(id);
+        self.sell_structure(id);
+        Ok(())
+    }
+
+    // BuildAssistant::sellObject is also used by scripted Player sales, which
+    // do not pass through the selected-building UI's readiness restrictions.
+    pub(in crate::skirmish) fn sell_structure(&mut self, id: usize) {
+        let Some(actor) = self.entities.get(id) else {
+            return;
+        };
+        if !actor.exists()
+            || actor.selling()
+            || !self.catalog[actor.type_index]
+                .kind_of
+                .iter()
+                .any(|kind| kind == "STRUCTURE")
+        {
+            return;
+        }
         let actor = &mut self.entities[id];
-        actor.maintenance.selling = Some(self.tick);
-        actor.maintenance.instance_flags |= super::INSTANCE_UNSELECTABLE;
         actor.construction_percent = 99.9;
         actor.build_progress = actor.construction_percent / 100.0;
+        actor.maintenance.selling = Some(self.tick);
         actor.drawable.model_conditions.construction = ConstructionState::Active;
-        actor.maintenance.animation_duration = Some((self.tick, 45, false));
+        self.deselect_dead_object(id);
+        self.entities[id].maintenance.instance_flags |= super::INSTANCE_UNSELECTABLE;
+        self.entities[id].maintenance.animation_duration = Some((self.tick, 45, false));
         self.refund_production_on_death(id);
         self.remove_garrison_contents(id);
         self.sell_tunnel(id);
@@ -56,7 +75,6 @@ impl Skirmish {
                 self.destroy_maintenance_object(mine);
             }
         }
-        Ok(())
     }
 
     pub(in crate::skirmish) fn update_sales(&mut self) {
@@ -109,6 +127,32 @@ impl Skirmish {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scripted_sale_bypasses_ui_restrictions_without_restarting_an_existing_sale() {
+        let mut game = crate::skirmish::tests::game();
+        let building = game.spawn(3, 0, [355.0, 205.0], false);
+        game.set_map_unsellable(building, true);
+        assert!(!game.can_sell(0, building));
+        assert!(game.sell(0, building).is_err());
+
+        game.sell_structure(building);
+        assert!(game.entities[building].selling());
+        assert_eq!(
+            game.entities[building].construction_percent.to_bits(),
+            99.9_f32.to_bits()
+        );
+        let started = game.entities[building].maintenance.selling;
+        game.tick += 1;
+        game.sell_structure(building);
+        assert_eq!(game.entities[building].maintenance.selling, started);
+
+        let tank = game.type_for(0, crate::skirmish::Kind::Tank).unwrap();
+        let unit = game.spawn(tank, 0, [355.0, 300.0], true);
+        game.sell_structure(unit);
+        assert!(!game.entities[unit].selling());
+        game.sell_structure(usize::MAX);
+    }
+
     #[test]
     fn selling_retires_its_own_mines_without_triggering_death() {
         use crate::skirmish::{Faction, Kind, tests};

@@ -9,6 +9,24 @@ pub(super) fn progress(
 ) -> Result<(), Box<dyn Error>> {
     match check.phase {
         0 => purchase(check, view, control)?,
+        7 if control.battle.simulation.tick > check.command_frame => {
+            require(
+                control.battle.simulation.players[0].cash + 100 == check.purchase_cash,
+                "Scout original command did not charge $100 on its logic frame",
+            )?;
+            check.phase = 1;
+        }
+        8 if control.battle.simulation.tick > check.command_frame => {
+            require(
+                matches!(
+                    control.battle.simulation.entities[check.actor].ai.order,
+                    generals_sim::skirmish::Order::Idle
+                ),
+                "Scout detection Stop did not execute on its logic frame",
+            )?;
+            control.clock.pause();
+            check.phase = 3;
+        }
         1 => {
             let game = &control.battle.simulation;
             if let Some(child) = game.produced_drone(check.actor) {
@@ -40,9 +58,9 @@ pub(super) fn progress(
             let game = &control.battle.simulation;
             let target = &game.entities[check.target];
             if target.stealthed() && target.detected() && game.logically_visible(0, check.target) {
+                check.command_frame = game.tick;
                 dispatch_command(&mut control.battle, &mut control.mouse, CommandAction::Stop);
-                control.clock.pause();
-                check.phase = 3;
+                check.phase = 8;
             }
         }
         3..=6 => capture_detection(check, view, control)?,
@@ -114,6 +132,9 @@ fn capture_detection(
                 game.entities[check.target].alive(),
                 "Scout victim died before native detection proof",
             )?;
+            if !view.fit_detection(&control.battle, child, check.target, &mut control.camera)? {
+                return Ok(());
+            }
             if check.sounds[..2].iter().all(|heard| *heard)
                 && view.framed_aircraft(&control.battle, child)?
                 && view.detected(&control.battle, check.target)
@@ -145,13 +166,10 @@ fn purchase(check: &mut Check, view: &View, control: &mut Control) -> Result<(),
         !game.logically_visible(0, check.target) && game.entities[check.target].stealthed(),
         "Scout native check must start with undetected concealed target",
     )?;
-    let cash = game.players[0].cash;
+    check.purchase_cash = game.players[0].cash;
+    check.command_frame = game.tick;
     dispatch_command(&mut control.battle, &mut control.mouse, action);
-    require(
-        control.battle.simulation.players[0].cash + 100 == cash,
-        "Scout original command did not charge $100",
-    )?;
-    check.phase = 1;
+    check.phase = 7;
     control.clock.unpause();
     Ok(())
 }

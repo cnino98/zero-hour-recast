@@ -1,6 +1,9 @@
 use super::{AiArea, OpponentRules, State};
 use crate::skirmish::{Skirmish, ai_goals::COMMAND_FROM_SCRIPT, movement::distance_squared};
 
+#[cfg(test)]
+mod lifecycle_tests;
+
 pub(super) fn area<'a>(rules: &'a OpponentRules, state: &State, name: &str) -> Option<&'a AiArea> {
     // ScriptEngine::getQualifiedTriggerAreaByName uses the multiplayer start index.
     let qualified = match name {
@@ -54,14 +57,23 @@ pub(in crate::skirmish) fn bounds(area: &AiArea) -> ([f32; 2], f32) {
 }
 
 struct TriggerObservation {
-    position: [u32; 2],
-    alive: bool,
-    areas: Vec<usize>,
+    position: [f32; 2],
+    exists: bool,
+    entered_frame: u64,
+    areas: Vec<TriggerInfo>,
+}
+
+struct TriggerInfo {
+    area: usize,
+    inside: bool,
+    entered: bool,
 }
 
 pub(in crate::skirmish) struct TriggerState {
     objects: Vec<Option<TriggerObservation>>,
     pub(in crate::skirmish) changed_at: u64,
+    pub(super) object_count_changed_at: u64,
+    pub(super) entered_teams: std::collections::BTreeSet<usize>,
 }
 
 impl TriggerState {
@@ -69,46 +81,120 @@ impl TriggerState {
         Self {
             objects: Vec::new(),
             changed_at: 0,
+            object_count_changed_at: 0,
+            entered_teams: std::collections::BTreeSet::new(),
         }
+    }
+
+    pub(super) fn inside(&self, id: usize, area: usize) -> bool {
+        self.objects
+            .get(id)
+            .and_then(Option::as_ref)
+            .is_some_and(|object| {
+                object
+                    .areas
+                    .iter()
+                    .any(|info| info.area == area && info.inside)
+            })
+    }
+
+    pub(super) fn entered(&self, id: usize, area: usize, now: u64) -> bool {
+        self.objects
+            .get(id)
+            .and_then(Option::as_ref)
+            .is_some_and(|object| {
+                (object.entered_frame == now || object.entered_frame == now.wrapping_sub(1))
+                    && object
+                        .areas
+                        .iter()
+                        .any(|info| info.area == area && info.entered)
+            })
     }
 }
 
 impl Skirmish {
+    // ScriptEngine::notifyOfObjectCreationOrDestruction stores the frame, so
+    // repeated lifecycle events in one frame deliberately share the same stamp.
+    pub(in crate::skirmish) const fn notify_script_object_count_changed(&mut self) {
+        self.trigger_state.object_count_changed_at = self.tick;
+    }
+
+    // Object.cpp2630: exact integer-coordinate event history, including the
+    // pinned old-position exit test and updateTriggerAreaFlags index behavior.
     pub(in crate::skirmish) fn observe_guard_triggers(&mut self, id: usize) {
         let Some(rules) = &self.opponent_rules else {
             return;
         };
+        if self.attack_kind(id, "PROJECTILE") || self.attack_kind(id, "INERT") {
+            return;
+        }
         let actor = &self.entities[id];
-        let position = [actor.position[0].trunc(), actor.position[1].trunc()];
-        let alive = actor.alive();
+        let position = actor.position.map(|value| {
+            let integer = value.trunc();
+            if integer == 0.0 { 0.0 } else { integer }
+        });
+        let exists = actor.exists();
         self.trigger_state
             .objects
             .resize_with(self.entities.len(), || None);
-        let previous = &self.trigger_state.objects[id];
-        if previous
-            .as_ref()
-            .is_some_and(|old| old.position == position.map(f32::to_bits) && old.alive == alive)
-        {
+        let created = self.trigger_state.objects[id].is_none();
+        let object = self.trigger_state.objects[id].get_or_insert_with(|| TriggerObservation {
+            position: [0.0; 2],
+            exists,
+            entered_frame: 0,
+            areas: Vec::new(),
+        });
+        if created || exists != object.exists {
+            self.trigger_state.changed_at = self.tick;
+            object.exists = exists;
+        }
+        if !exists || object.position.map(f32::to_bits) == position.map(f32::to_bits) {
             return;
         }
-        let areas = rules
-            .map
-            .areas
-            .iter()
-            .enumerate()
-            .filter_map(|(index, area)| (alive && inside(area, position)).then_some(index))
-            .collect::<Vec<_>>();
-        if previous
-            .as_ref()
-            .is_none_or(|old| old.alive != alive || old.areas != areas)
-        {
-            self.trigger_state.changed_at = self.tick;
+        if object.entered_frame != 0 && object.entered_frame != self.tick {
+            let mut destination = 0;
+            for source in 0..object.areas.len() {
+                // Native tests destination, not source, before compacting.
+                if !object.areas[destination].inside {
+                    continue;
+                }
+                object.areas[destination] = TriggerInfo {
+                    area: object.areas[source].area,
+                    inside: object.areas[source].inside,
+                    entered: false,
+                };
+                destination += 1;
+            }
+            object.areas.truncate(destination);
         }
-        self.trigger_state.objects[id] = Some(TriggerObservation {
-            position: position.map(f32::to_bits),
-            alive,
-            areas,
-        });
+        let mut changed = false;
+        for info in &mut object.areas {
+            if !inside(&rules.map.areas[info.area], object.position) {
+                info.inside = false;
+                changed = true;
+            }
+        }
+        object.position = position;
+        for (area, region) in rules.map.areas.iter().enumerate() {
+            if object.areas.len() < 5
+                && !object.areas.iter().any(|info| info.area == area)
+                && inside(region, position)
+            {
+                object.areas.push(TriggerInfo {
+                    area,
+                    inside: true,
+                    entered: true,
+                });
+                changed = true;
+            }
+        }
+        if changed {
+            object.entered_frame = self.tick;
+            self.trigger_state.changed_at = self.tick;
+            if let Some(team) = self.team_membership.team_of(id) {
+                self.trigger_state.entered_teams.insert(team);
+            }
+        }
     }
 }
 pub(super) fn nearest(

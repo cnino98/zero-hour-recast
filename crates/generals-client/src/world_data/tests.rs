@@ -132,7 +132,15 @@ fn prop_direct_model_name_uses_an_original_tree_models_native_unscaled_sphere() 
     .unwrap();
     let object = &file.declarations[0];
     let mut models = Vec::new();
-    let draws = super::map_models(&assets, object, object, false, &mut models).unwrap();
+    let draws = super::map_models(
+        &assets,
+        object,
+        object,
+        false,
+        &mut models,
+        &std::collections::BTreeSet::new(),
+    )
+    .unwrap();
     assert_eq!(draws.len(), 1);
     assert!(!draws[0].tree);
     assert_eq!(
@@ -261,6 +269,7 @@ fn original_eastern_stone_arch_heights_survive_constructor_and_restart() {
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let mut game = data.into_simulation(movement, layout).unwrap();

@@ -49,6 +49,7 @@ fn prepared() -> (Skirmish, Particles, Animations, Model) {
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let movement = terrain

@@ -3,11 +3,16 @@ use crate::{playtest::MAP_NAME, skirmish_data, terrain::Terrain, world_data};
 use generals_assets::{map::MapData, virtual_assets::VirtualAssets};
 use generals_sim::skirmish::{Faction, Kind, OpponentDifficulty, Order, Skirmish};
 use std::{error::Error, path::Path};
+mod activity;
+pub use activity::require_supported;
 mod allied;
 #[cfg(test)]
 mod eight_players;
 mod income;
+#[cfg(test)]
+mod passive_tests;
 mod performance;
+mod recipes;
 
 pub fn benchmark(root: &Path) -> Result<(), Box<dyn Error>> {
     performance::run(root)
@@ -42,7 +47,13 @@ pub fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         ] {
             let (label, level) = difficulty_level(difficulty);
             game.reset_with_difficulty(Faction::Usa, faction, level)?;
-            let [supply, income, firing] = verify(&mut game).map_err(|error| {
+            let initial_boxes = game
+                .supplies
+                .iter()
+                .map(|supply| u64::from(supply.boxes))
+                .sum();
+            prepare_passive_human(&mut game)?;
+            let [supply, income, firing] = verify(&mut game, initial_boxes).map_err(|error| {
                 format!(
                     "Original {name} {label} computer at tick {}: {error}",
                     game.tick
@@ -52,10 +63,7 @@ pub fn run(root: &Path) -> Result<(), Box<dyn Error>> {
                 "{name} {label}: autonomous victory at {}; supply building {supply}, deposited income {income}, first firing {firing} (normal 30 Hz frames)",
                 game.tick
             );
-            println!(
-                "{name} {label} omitted source calls: {}",
-                game.opponent_unsupported().join(", ")
-            );
+            activity::require_supported(&game)?;
         }
     }
     Ok(())
@@ -90,6 +98,7 @@ pub fn load_game(root: &Path, map_name: &str) -> Result<Skirmish, Box<dyn Error>
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )?;
     let mut animations = crate::model_animation::load(&assets, &mut data.models, &data.types)?;
     animations.bind_logical_bones(&mut data.types);
@@ -121,7 +130,7 @@ pub fn multiple(root: &Path) -> Result<(), Box<dyn Error>> {
         false,
     )?;
     allied::run(&mut game)?;
-    income::run(&mut game)
+    recipes::run(&mut game)
 }
 
 fn multiple_case(
@@ -147,8 +156,13 @@ fn multiple_case(
     game.reset_slots(slots)?;
     println!("Fallen Empire verification: {label}");
     let mut fired = [false; 4];
+    let mut activity: [activity::Activity; 4] = std::array::from_fn(|_| activity::Activity::new());
     for _ in 0..18_000 {
         game.step();
+        activity::require_supported(game)?;
+        for (owner, observed) in activity.iter_mut().enumerate().skip(1) {
+            observed.observe(game, owner);
+        }
         for shot in &game.presentation.shots {
             if let Some(fired) = fired.get_mut(shot.owner) {
                 *fired = true;
@@ -163,6 +177,9 @@ fn multiple_case(
         if game.ended_at.is_some() {
             break;
         }
+    }
+    for (owner, observed) in activity.iter().enumerate().skip(1) {
+        observed.report(owner);
     }
     for (owner, &did_fire) in fired.iter().enumerate().skip(1) {
         let stats = &game.players[owner].statistics;
@@ -193,7 +210,7 @@ fn multiple_case(
     if fired.into_iter().skip(1).filter(|&value| value).count() < 2 {
         return Err(format!("Fallen Empire {label}: fewer than two AI players fired").into());
     }
-    let omitted = game.opponent_unsupported().join(", ");
+    activity::require_supported(game)?;
     let starts = game.start_positions.clone();
     game.reset_slots(game.slots.clone())?;
     if game.start_positions != starts
@@ -208,7 +225,7 @@ fn multiple_case(
         return Err("Four-player restart failed".into());
     }
     println!(
-        "Fallen Empire {label}: independent economy/build activity, required combat or elimination evidence, and restart passed. Unsupported remaining calls: {omitted}"
+        "Fallen Empire {label}: independent economy/build activity, required combat or elimination evidence, and restart passed with zero unsupported calls."
     );
     Ok(())
 }
@@ -296,16 +313,91 @@ fn multiple_orders(game: &Skirmish, owner: usize) {
     }
 }
 
-fn verify(game: &mut Skirmish) -> Result<[u64; 3], Box<dyn Error>> {
-    let initial_boxes = game
-        .supplies
-        .iter()
-        .map(|s| u64::from(s.boxes))
-        .sum::<u64>();
+fn prepare_passive_human(game: &mut Skirmish) -> Result<(), Box<dyn Error>> {
+    use crate::skirmish_verification::friendly_entity;
+    let builder = friendly_entity(game, Kind::Builder, 0)?;
+    let base = friendly_entity(game, Kind::CommandCenter, 0)?;
+    let enemy = friendly_entity(game, Kind::CommandCenter, 1)?;
+    let unit = &game.catalog[game.entities[builder].type_index];
+    let rules = unit
+        .maintenance
+        .idle_repair
+        .as_ref()
+        .ok_or("Passive human builder has no original idle repair rules")?;
+    let range = rules.range;
+    let bored_frames = rules.frames;
+    let close = unit
+        .locomotor
+        .ground
+        .as_ref()
+        .ok_or("Passive human builder has no original ground locomotor")?
+        .close_enough;
+    let origin = game.entities[base].position;
+    let opposing = game.entities[enemy].position;
+    let direction = [opposing[0] - origin[0], opposing[1] - origin[1]];
+    let length = direction[0].hypot(direction[1]);
+    if length == 0.0 {
+        return Err("Passive human bases share a position".into());
+    }
+    // Native bored repair also applies to human Dozers. Park this passive
+    // fixture beside its base, outside the parsed center-distance search,
+    // with both source geometry radii providing clearance from the building.
+    let distance = range
+        + unit.geometry_bounds.sphere_radius
+        + game.catalog[game.entities[base].type_index]
+            .geometry_bounds
+            .sphere_radius;
+    let goal = [
+        (direction[1] / length).mul_add(distance, origin[0]),
+        (direction[0] / length).mul_add(-distance, origin[1]),
+    ];
+    game.move_to(builder, goal)?;
+    let mut idle_frames = 0.0;
+    while game.tick < 90_000 && game.ended_at.is_none() {
+        game.step();
+        activity::require_supported(game)?;
+        let actor = &game.entities[builder];
+        if !actor.alive() {
+            return Err("Passive human builder died before parking".into());
+        }
+        // The source route ends at a ten-unit cell node, within the authored
+        // locomotor arrival threshold of that node.
+        let arrived = matches!(actor.ai.order, Order::Idle)
+            && !actor.moving()
+            && (actor.position[0] - goal[0]).hypot(actor.position[1] - goal[1])
+                < 10.0_f32.mul_add(2.0_f32.sqrt(), close);
+        if !arrived {
+            idle_frames = 0.0;
+            continue;
+        }
+        let from_base = (actor.position[0] - origin[0]).hypot(actor.position[1] - origin[1]);
+        if from_base <= range || actor.repair_task_target().is_some() {
+            return Err("Passive human builder retained access to idle repair".into());
+        }
+        idle_frames += 1.0;
+        if idle_frames > bored_frames {
+            println!(
+                "Passive human Dozer parked at {:?}, {from_base:.1} from command center, beyond original repair range {range}, without repair for {idle_frames} frames at {}",
+                actor.position, game.tick
+            );
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "Passive human Dozer did not arrive beyond its repair range: {}",
+        generals_sim::skirmish::diagnostics::movement_details(game, builder)
+    )
+    .into())
+}
+
+fn verify(game: &mut Skirmish, initial_boxes: u64) -> Result<[u64; 3], Box<dyn Error>> {
     let mut milestones = [0; 3];
     let mut static_activity = [false; 4];
-    for _ in 0..90_000 {
+    let mut activity = activity::Activity::new();
+    while game.tick < 90_000 {
         game.step();
+        activity.observe(game, 1);
+        activity::require_supported(game)?;
         for (id, actor) in game.entities.iter().enumerate() {
             if actor.owner == 1 && actor.complete() {
                 let defense = game.catalog[actor.type_index].kind == Kind::Defense;
@@ -364,12 +456,14 @@ fn verify(game: &mut Skirmish) -> Result<[u64; 3], Box<dyn Error>> {
             && has(Kind::Factory)
             && game.outcome == Some(1)
         {
+            activity.report(1);
             return Ok(milestones);
         }
         if game.ended_at.is_some() {
             break;
         }
     }
+    activity.report(1);
     report_live_computer(game);
     eprintln!("Computer milestones {milestones:?}");
     Err(
@@ -395,6 +489,13 @@ fn report_live_computer(game: &Skirmish) {
         })
         .collect();
     eprintln!("Surviving human objects {targets:?}");
+    for &(id, _, _, _) in &targets {
+        eprintln!(
+            "Human entity {id}: repair target {:?}; {}",
+            game.entities[id].repair_task_target(),
+            generals_sim::skirmish::diagnostics::movement_details(game, id)
+        );
+    }
     for (id, entity) in game
         .entities
         .iter()
@@ -457,6 +558,7 @@ pub fn human_victory(game: &mut Skirmish) -> Result<(), Box<dyn Error>> {
         }),
         "victory left an enemy victory-counting building or foundation alive",
     )?;
+    activity::require_supported(game)?;
     Ok(())
 }
 

@@ -122,6 +122,18 @@ impl Skirmish {
         damage: super::DamageType,
         death: super::DeathType,
     ) {
+        let mask = 1_u16 << self.entities[source].owner;
+        self.apply_weapon_hit_from(target, (source, mask), amount, damage, death);
+    }
+
+    pub(in crate::skirmish) fn apply_weapon_hit_from(
+        &mut self,
+        target: usize,
+        source: (usize, u16),
+        amount: f32,
+        damage: super::DamageType,
+        death: super::DeathType,
+    ) {
         let amount = self.body_damage_input(target, damage, amount);
         self.record_slow_death_damage(target, 0.0, 0.0);
         let second_life = self.battle_bus_damage_raw(target, damage, amount);
@@ -134,14 +146,22 @@ impl Skirmish {
     fn apply_active_weapon_hit(
         &mut self,
         target: usize,
-        source: usize,
+        source: (usize, u16),
         amount: f32,
         damage: super::DamageType,
         death: super::DeathType,
     ) {
+        let (source, source_mask) = source;
         let unit = &self.catalog[self.entities[target].type_index];
         if matches!(unit.body_kind, crate::skirmish::BodyKind::Inactive) {
-            self.apply_damage(target, Some(source), amount, damage, death);
+            self.apply_body_damage_from(
+                target,
+                (Some(source), source_mask),
+                amount,
+                damage,
+                death,
+                false,
+            );
             return;
         }
         if self.entities[target].indestructible() || self.entities[target].is_effectively_dead() {
@@ -164,30 +184,65 @@ impl Skirmish {
             }
             let amount = self.entities[target].armor_damage(unit, damage, amount);
             self.apply_subdual_damage(target, amount);
-            self.finish_handled_body_damage(target, source, amount, damage, death, fx_set);
+            self.finish_handled_body_damage(
+                target,
+                (source, source_mask),
+                amount,
+                damage,
+                death,
+                fx_set,
+            );
             return;
         }
         if matches!(damage, super::DamageType::KillGarrisoned) {
             let count = amount.floor().to_u32().unwrap_or(0);
             let amount = self.entities[target].armor_damage(unit, damage, amount);
             self.clear_garrison(source, target, count, &[], &[]);
-            self.finish_handled_body_damage(target, source, amount, damage, death, fx_set);
+            self.finish_handled_body_damage(
+                target,
+                (source, source_mask),
+                amount,
+                damage,
+                death,
+                fx_set,
+            );
             return;
         }
         if matches!(damage, super::DamageType::Status) {
             let amount = self.entities[target].armor_damage(unit, damage, amount);
             self.do_painted_status_damage(target, (amount * 0.03).ceil());
-            self.finish_handled_body_damage(target, source, amount, damage, death, fx_set);
+            self.finish_handled_body_damage(
+                target,
+                (source, source_mask),
+                amount,
+                damage,
+                death,
+                fx_set,
+            );
             return;
         }
         if matches!(damage, super::DamageType::KillPilot) {
             let amount = self.entities[target].armor_damage(unit, damage, amount);
             self.kill_vehicle_pilot(target, source, amount);
-            self.finish_handled_body_damage(target, source, amount, damage, death, fx_set);
+            self.finish_handled_body_damage(
+                target,
+                (source, source_mask),
+                amount,
+                damage,
+                death,
+                fx_set,
+            );
             return;
         }
         let amount = self.entities[target].adjust_damage(unit, damage, amount);
-        self.apply_damage(target, Some(source), amount, damage, death);
+        self.apply_body_damage_from(
+            target,
+            (Some(source), source_mask),
+            amount,
+            damage,
+            death,
+            false,
+        );
     }
 
     /// Raw health damage enters `UndeadBody` before the `ActiveBody` early returns.
@@ -215,12 +270,13 @@ impl Skirmish {
     fn finish_handled_body_damage(
         &mut self,
         target: usize,
-        source: usize,
+        source: (usize, u16),
         amount: f32,
         damage: super::DamageType,
         death: super::DeathType,
         fx_set: Option<usize>,
     ) {
+        let (source, source_mask) = source;
         let actual = if amount > 0.0 {
             let old_state = self.body_damage_state(target);
             self.record_body_damage(target, Some(source), damage);
@@ -246,6 +302,9 @@ impl Skirmish {
         self.do_body_damage_fx(target, fx_set, actual, damage, Some(source));
         self.repulse_after_damage(target);
         self.retaliate_after_damage(target, Some(source));
+        if actual > 0.0 {
+            self.radar_attack_warning(target, source_mask, damage);
+        }
     }
 
     pub(super) fn deal_bound_weapon_damage(
@@ -336,9 +395,9 @@ impl Skirmish {
         let secondary_radius = area.secondary_radius * radius_bonus;
         let radius = primary_radius.max(secondary_radius);
         if radius == 0.0 && area.affects & 32 != 0 {
-            self.apply_weapon_hit(
+            self.apply_weapon_hit_from(
                 damage_source,
-                source,
+                (source, 0),
                 999_999.0,
                 weapon.damage_type,
                 weapon.death_type,

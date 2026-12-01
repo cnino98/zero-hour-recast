@@ -406,7 +406,7 @@ const fn faction_index(faction: Faction) -> usize {
     }
 }
 
-fn control_bar_index(game: &generals_sim::skirmish::Skirmish) -> usize {
+pub fn control_bar_index(game: &generals_sim::skirmish::Skirmish) -> usize {
     if game.player_active(0) {
         faction_index(game.players[0].faction)
     } else {
@@ -1401,14 +1401,14 @@ fn update_layers(
                 battle.started
                     && !screen.scores()
                     && !battle.simulation.player_active(0)
-                    && battle.observer_player.is_none()
+                    && battle.observer_look_at_player.is_none()
                     && *index < battle.observer_players.len()
             }
             Layer::ObserverInfo => {
                 battle.started
                     && !screen.scores()
                     && !battle.simulation.player_active(0)
-                    && battle.observer_player.is_some()
+                    && battle.observer_look_at_player.is_some()
             }
             Layer::Game => battle.started && !screen.scores(),
             Layer::Results => battle.started && screen.scores(),

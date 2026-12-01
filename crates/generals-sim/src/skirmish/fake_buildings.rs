@@ -82,6 +82,8 @@ impl Skirmish {
         self.set_object_transform(next, position, basis);
         self.rebuild_navigation();
         self.native_build_complete(next);
+        // ReplaceObjectUpgrade calls Player::onStructureConstructionComplete here.
+        self.notify_script_object_count_changed();
         self.record_built(next);
         self.players[owner].statistics.money_spent += self.build_cost(owner, replacement);
         self.update_power();

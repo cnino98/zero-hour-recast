@@ -407,6 +407,7 @@ fn native_sabotage_restarts_each_target_module_without_triggering_or_unpausing_i
                 power_type: "SPECIAL_SCUD_STORM".into(),
                 required_science: String::new(),
                 view_range: 0.0,
+                radius_cursor_radius: 0.0,
                 view_frames: 0,
                 view_template: None,
                 initiate_sound: String::new(),

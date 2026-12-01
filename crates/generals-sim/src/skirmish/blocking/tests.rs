@@ -480,6 +480,7 @@ fn primary_panic_bounces_blocked_infantry_without_marking_it_blocked() {
     let actor = game.spawn(infantry, 0, [105.0, 105.0], true);
     let blocker = game.spawn(tank, 0, [110.0, 105.0], true);
     let graph = vec![crate::skirmish::AiWaypoint {
+        name: String::new(),
         id: 1,
         position: [405.0, 105.0],
         links: Vec::new(),

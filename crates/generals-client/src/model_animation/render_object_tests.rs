@@ -1,5 +1,54 @@
 //! Installed W3D state playback with real ECS parts, without a GPU or timing claim.
 use super::*;
+
+#[ignore = "requires original game installation"]
+#[test]
+fn original_valve_station_missing_snow_damage_clip_retains_real_garrison_animation() {
+    let (assets, _) = crate::cleanup_verification::tests::installed();
+    let (files, _) =
+        crate::skirmish_data::source_files::effective(&assets, &["ValveStation"]).unwrap();
+    let object = crate::skirmish_data::definition(&files, "Object", "ValveStation").unwrap();
+    let modules = crate::skirmish_data::blocks(&object.lines, 0, "Draw").unwrap();
+    let mut draw = data::parse(modules[0]).unwrap();
+    let mut models = Vec::new();
+    let mut clips = BTreeMap::new();
+    for state in &mut draw.states {
+        data::load_state(&assets, state, &mut models, &mut clips).unwrap();
+    }
+    render_objects::bind(&assets, &mut draw, &mut models).unwrap();
+    let garrison = draw.select(&BTreeSet::from(["GARRISONED".into()]));
+    let damaged = draw.select(&BTreeSet::from([
+        "GARRISONED".into(),
+        "DAMAGED".into(),
+        "NIGHT".into(),
+        "SNOW".into(),
+    ]));
+    assert_eq!(
+        draw.states[garrison].render_model,
+        draw.states[damaged].render_model
+    );
+    assert!(
+        draw.states[garrison]
+            .motions
+            .iter()
+            .any(|motion| clips.contains_key(&motion.name))
+    );
+    assert!(
+        draw.states[damaged]
+            .motions
+            .iter()
+            .all(|motion| !clips.contains_key(&motion.name))
+    );
+    let mut random = playback::Random::new(123);
+    let mut player = Player::new([0.0; 2], 0);
+    playback::select(&mut player, &draw, &clips, garrison, &mut random);
+    let choice = player.choice;
+    player.frame = 5.0;
+    playback::select(&mut player, &draw, &clips, damaged, &mut random);
+    assert_eq!(player.state, damaged);
+    assert_eq!(player.retained_animation, Some((garrison, choice)));
+    assert_eq!(player.frame.to_bits(), 5.0_f32.to_bits());
+}
 use crate::{
     playtest_view::animation_fixture,
     skirmish_verification::{

@@ -145,6 +145,7 @@ fn bind_power(
             public: false,
         },
         view_range: 0.0,
+        radius_cursor_radius: 0.0,
         view_frames: 0,
         view_template: None,
         initiate_sound: String::new(),

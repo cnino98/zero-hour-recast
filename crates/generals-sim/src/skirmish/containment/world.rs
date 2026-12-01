@@ -118,6 +118,7 @@ mod tests {
         game.catalog[carrier_kind]
             .kind_of
             .push("UNATTACKABLE".into());
+        game.update_ground_contacts();
         game.update_visibility();
         assert_eq!(game.mood_target(enemy, true, true), Some(rider));
         game.add_to_contain(station, carrier);
@@ -150,15 +151,19 @@ mod tests {
             Some(rider)
         );
         assert_eq!(game.entities[rider].contained_by(), Some(station));
+        // Restore partition cells away from the crusher before testing targeting.
+        game.set_object_position(enemy, [position[0] + 30.0, position[1], position[2]]);
         game.remove_passenger(station, carrier);
         assert!(!game.entities[station].drawable_effectively_hidden());
         assert!(!game.entities[rider].drawable_effectively_hidden());
         assert!(!game.entities[rider].containment.nested_removed);
         assert!(!game.entities[rider].masked());
         assert!(game.partition.registered(rider));
+        game.update_ground_contacts();
         game.update_visibility();
         assert_eq!(game.mood_target(enemy, true, true), Some(rider));
         assert_eq!(game.entities[rider].contained_by(), Some(station));
+        game.set_object_position(enemy, [position[0] + 5.0, position[1], position[2]]);
         game.update_ground_contacts();
         assert!(!game.entities[rider].alive());
         assert!(matches!(
@@ -205,6 +210,7 @@ mod tests {
                 container: String::new(),
                 invulnerable_time: 0,
                 force_intensity: 0.0,
+                extra_friction: 0.0,
                 force_magnitude: [0.0; 2],
                 force_pitch: [0.0; 2],
                 spin_rate: -1.0,

@@ -296,6 +296,7 @@ fn stopping_zero_primary_sprayer_can_reacquire_with_the_original_primary_weapon(
     game.entities[actor].weapon_set.lock = crate::skirmish::weapons::Lock::Temporary;
     game.stop(actor).unwrap();
     game.tick = game.entities[actor].ai.mood.next_check;
+    game.update_ground_contacts();
     game.update_visibility();
     assert_eq!(game.mood_target(actor, true, false), Some(target));
     // A human attack immediately after Stop must admit the allocated primary,

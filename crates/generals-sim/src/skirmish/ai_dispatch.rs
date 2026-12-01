@@ -20,6 +20,7 @@ mod rappel;
 mod repulsor;
 pub(in crate::skirmish) mod stored_command;
 pub(in crate::skirmish) mod supply;
+mod tunnel_guard;
 mod waypoint;
 pub(in crate::skirmish) use repulsor::State as RepulsorState;
 pub(in crate::skirmish) use waypoint::State as WaypointState;

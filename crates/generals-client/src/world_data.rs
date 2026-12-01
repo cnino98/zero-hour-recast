@@ -4,6 +4,7 @@ use crate::{
     supply_presentation::SupplyDraw,
     terrain::Terrain,
 };
+use bevy::prelude::Vec2;
 use generals_assets::{
     content::{self, Declaration},
     map::MapObject,
@@ -19,7 +20,9 @@ use std::{
 };
 
 mod admission;
+mod ambient;
 mod bridges;
+mod environment;
 pub use bridges::radar_colors as bridge_radar_colors;
 mod map_content;
 mod map_text;
@@ -112,9 +115,10 @@ pub fn load(
     terrain: &Terrain,
     types: &[generals_sim::skirmish::UnitType],
     models: &mut Vec<Model>,
+    map_time: Option<u32>,
 ) -> Result<(MapLayout, WorldObjects), Box<dyn Error>> {
     let settings = admission::installed(assets, &generals_assets::game_root()?)?;
-    load_with_admission(assets, records, terrain, types, models, &settings)
+    load_with_admission(assets, records, terrain, types, models, &settings, map_time)
 }
 
 fn load_with_admission(
@@ -124,9 +128,11 @@ fn load_with_admission(
     types: &[generals_sim::skirmish::UnitType],
     models: &mut Vec<Model>,
     settings: &admission::Settings,
+    map_time: Option<u32>,
 ) -> Result<(MapLayout, WorldObjects), Box<dyn Error>> {
     let definitions = object_definitions(assets)?;
     let mut layout = map_layout(assets, records)?;
+    layout.model_environment = environment::load(assets, map_time)?;
     layout.height_map = Some(terrain.height_map());
     let mut placed = bridges::draw(assets, records, terrain, models)?;
     let mut model_indices = BTreeMap::new();
@@ -135,7 +141,20 @@ fn load_with_admission(
         if record.waypoint_id().is_some() || record.flags & 0x36 != 0 {
             continue;
         }
+        let neutral_index = layout.neutral_objects.len();
         if register_catalog_object(&mut layout, record, types, settings)? {
+            if layout.neutral_objects.len() > neutral_index {
+                let object = definitions
+                    .get(&record.template)
+                    .ok_or("Placed catalog Object template missing")?;
+                let chain = reskin_chain(object, &definitions)?;
+                ambient::register(
+                    &mut layout,
+                    record,
+                    generals_sim::skirmish::MapWorldPlacement::Neutral(neutral_index),
+                    &chain,
+                )?;
+            }
             continue;
         }
         let Some(object) = definitions.get(&record.template) else {
@@ -151,18 +170,28 @@ fn load_with_admission(
         if !settings.use_trees && kind.iter().any(|kind| kind == "SHRUBBERY") {
             continue;
         }
-        let xy = [record.position[0], record.position[1]];
-        let ground = terrain.sample(bevy::prelude::Vec2::from_array(xy) * 0.1) * 10.0;
+        let ground = terrain.sample(Vec2::new(record.position[0], record.position[1]) * 0.1) * 10.0;
+        let native_index = layout.world_objects.len();
         let supply = place_simulation_object(&mut layout, base, &chain, record, ground, settings)?;
+        let native_object = (layout.world_objects.len() > native_index).then_some(native_index);
         let visual_template = chain
             .iter()
             .copied()
             .find(|object| field(object, "Draw").is_some())
             .unwrap_or(base);
-        if !model_indices.contains_key(&record.template) {
-            match map_models(assets, visual_template, base, supply.is_some(), models) {
+        let conditions = environment::conditions(layout.model_environment, record)?;
+        let key = (record.template.clone(), conditions.clone());
+        if !model_indices.contains_key(&key) {
+            match map_models(
+                assets,
+                visual_template,
+                base,
+                supply.is_some(),
+                models,
+                &conditions,
+            ) {
                 Ok(draws) => {
-                    model_indices.insert(record.template.clone(), draws);
+                    model_indices.insert(key.clone(), draws);
                 }
                 Err(error) => {
                     if supply.is_some()
@@ -182,37 +211,16 @@ fn load_with_admission(
                 }
             }
         }
-        // GameLogic's placed-object loader adds stored Z to the actual terrain height.
-        let z = ground + record.position[2];
-        for draw in &model_indices[&record.template] {
-            placed.push(WorldObject {
-                terrain_bridge: false,
-                animation: draw.animation.as_ref().map(Arc::clone),
-                model_index: draw.index,
-                position: [xy[0], xy[1], z],
-                angle: record.angle,
-                scale: number(base, "Scale", 1.0)?,
-                tree: draw.tree,
-                tree_data: draw.tree_data.as_ref().map(|data| {
-                    let index = layout
-                        .world_object_order
-                        .iter()
-                        .filter(|placement| {
-                            matches!(
-                                placement,
-                                generals_sim::skirmish::MapWorldPlacement::Tree(_)
-                            )
-                        })
-                        .count();
-                    layout
-                        .world_object_order
-                        .push(generals_sim::skirmish::MapWorldPlacement::Tree(index));
-                    (index, Arc::clone(data))
-                }),
-                prop_radius: draw.prop_radius,
+        for draw in &model_indices[&key] {
+            placed.push(placed_draw(
+                &mut layout,
+                base,
+                draw,
+                record,
+                ground,
+                native_object,
                 supply,
-                supply_draw: draw.supply.clone(),
-            });
+            )?);
         }
     }
     if layout.supplies.is_empty() {
@@ -222,6 +230,52 @@ fn load_with_admission(
         eprintln!("Unported map draw: {reason}");
     }
     Ok((layout, WorldObjects(placed)))
+}
+
+fn placed_draw(
+    layout: &mut MapLayout,
+    base: &Declaration,
+    draw: &MapDraw,
+    record: &MapObject,
+    ground: f32,
+    native_object: Option<usize>,
+    supply: Option<usize>,
+) -> Result<WorldObject, Box<dyn Error>> {
+    // GameLogic's placed-object loader adds stored Z to the actual terrain height.
+    let position = [
+        record.position[0],
+        record.position[1],
+        ground + record.position[2],
+    ];
+    Ok(WorldObject {
+        native_object,
+        terrain_bridge: false,
+        animation: draw.animation.as_ref().map(Arc::clone),
+        model_index: draw.index,
+        position,
+        angle: record.angle,
+        scale: number(base, "Scale", 1.0)?,
+        tree: draw.tree,
+        tree_data: draw.tree_data.as_ref().map(|data| {
+            let index = layout
+                .world_object_order
+                .iter()
+                .filter(|placement| {
+                    matches!(
+                        placement,
+                        generals_sim::skirmish::MapWorldPlacement::Tree(_)
+                    )
+                })
+                .count();
+            layout
+                .world_object_order
+                .push(generals_sim::skirmish::MapWorldPlacement::Tree(index));
+            (index, Arc::clone(data))
+        }),
+        prop_radius: draw.prop_radius,
+        supply,
+        supply_draw: draw.supply.clone(),
+    })
 }
 
 fn register_catalog_object(
@@ -289,6 +343,12 @@ fn place_simulation_object(
             layout
                 .world_object_order
                 .push(generals_sim::skirmish::MapWorldPlacement::Object(index));
+            ambient::register(
+                layout,
+                record,
+                generals_sim::skirmish::MapWorldPlacement::Object(index),
+                chain,
+            )?;
             Some(index)
         } else {
             None
@@ -364,6 +424,7 @@ fn map_models(
     base: &Declaration,
     is_supply: bool,
     models: &mut Vec<Model>,
+    conditions: &BTreeSet<String>,
 ) -> Result<Vec<MapDraw>, Box<dyn Error>> {
     let draws = skirmish_data::blocks(&object.lines, 0, "Draw")?;
     let mut result = Vec::new();
@@ -376,7 +437,14 @@ fn map_models(
         {
             continue;
         }
-        let model = skirmish_data::normal_draw_model(assets, draw)?;
+        let model = if matches!(
+            module,
+            Some("W3DModelDraw" | "W3DTankDraw" | "W3DTruckDraw")
+        ) {
+            skirmish_data::conditional_draw_model(assets, draw, conditions)?
+        } else {
+            skirmish_data::normal_draw_model(assets, draw)?
+        };
         let supply = if is_supply {
             let prefix = if module == Some("W3DSupplyDraw") {
                 Some(skirmish_data::text(draw, 1, "SupplyBonePrefix")?)
@@ -413,6 +481,7 @@ fn map_models(
                 Arc::new(crate::model_animation::WorldDraw {
                     template: object.name.clone(),
                     module: draw[0].tokens.get(2).cloned().unwrap_or_default(),
+                    conditions: conditions.clone(),
                 })
             }),
             index,
@@ -619,6 +688,8 @@ fn partition_cell_size(assets: &VirtualAssets) -> Result<f32, Box<dyn Error>> {
 fn map_layout(assets: &VirtualAssets, records: &[MapObject]) -> Result<MapLayout, Box<dyn Error>> {
     let starts = player_starts(records)?;
     Ok(MapLayout {
+        ambient: Vec::new(),
+        model_environment: generals_sim::skirmish::ModelEnvironment::default(),
         partition_cell_size: partition_cell_size(assets)?,
         random_seed: 1,
         starts,

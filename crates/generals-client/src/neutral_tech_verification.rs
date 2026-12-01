@@ -45,6 +45,7 @@ pub fn run(root: &std::path::Path) -> Result<(), Box<dyn Error>> {
             &terrain,
             &data.types,
             &mut data.models,
+            map.lighting.as_ref().map(|lighting| lighting.time_of_day),
         )?;
         let metadata = generals_assets::scripts::map_scripts(&bytes)?;
         crate::map_scripts::load_startup(&metadata, &data.types, &assets)?.apply(&mut layout);

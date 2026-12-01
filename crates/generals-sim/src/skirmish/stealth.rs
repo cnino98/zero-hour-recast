@@ -102,6 +102,11 @@ pub enum Event {
     Detection {
         detector: usize,
         target: usize,
+        frame: u64,
+        detector_owner: usize,
+        target_owner: usize,
+        position: [f32; 3],
+        opposed: bool,
     },
     Scan {
         detector: usize,

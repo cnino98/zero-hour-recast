@@ -241,6 +241,63 @@ impl AircraftFrame<'_, '_> {
         )
     }
 
+    /// Measures original W3D source geometry for camera fitting, including
+    /// transparent detected-enemy bodies. Heat/auxiliary passes are excluded;
+    /// acceptance independently requires the real body or detection pass.
+    pub fn source_body_projection(
+        &self,
+        battle: &Match,
+        id: usize,
+    ) -> Result<Option<Rect>, Box<dyn Error>> {
+        let Some((_, children, _)) = self
+            .roots
+            .iter()
+            .find(|(visual, _, _)| visual.index == id && visual.generation == battle.generation)
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .project_children(
+                children,
+                |child| self.animated.contains(child),
+                false,
+                false,
+            )?
+            .map(|body| body.bounds))
+    }
+
+    /// Projects a named original body even when enemy cloak makes it transparent.
+    /// Authored off-body accessories remain untouched in the actual renderer.
+    pub fn source_mesh_projection(
+        &self,
+        battle: &Match,
+        id: usize,
+        animations: &crate::model_animation::Animations,
+        name: &str,
+    ) -> Result<Option<Rect>, Box<dyn Error>> {
+        let Some((_, children, _)) = self
+            .roots
+            .iter()
+            .find(|(visual, _, _)| visual.index == id && visual.generation == battle.generation)
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .project_children(
+                children,
+                |child| {
+                    self.animated.get(child).is_ok_and(|part| {
+                        animations
+                            .mesh_name(part.model, part.binding.mesh)
+                            .is_some_and(|mesh| mesh.eq_ignore_ascii_case(name))
+                    })
+                },
+                false,
+                false,
+            )?
+            .map(|body| body.bounds))
+    }
+
     pub fn visibility_diagnostic(
         &self,
         battle: &Match,
@@ -340,10 +397,10 @@ impl AircraftFrame<'_, '_> {
         ) else {
             return Ok(None);
         };
-        let Some(carrier) = self.project_children(carrier, |_| true, false)? else {
+        let Some(carrier) = self.project_children(carrier, |_| true, false, true)? else {
             return Ok(None);
         };
-        let Some(actor) = self.project_children(actor, |_| true, true)? else {
+        let Some(actor) = self.project_children(actor, |_| true, true, true)? else {
             return Ok(None);
         };
         Ok(Some(ProjectedPair {
@@ -413,6 +470,7 @@ impl AircraftFrame<'_, '_> {
                         .is_ok_and(|(_, _, _, visible, _)| visible.get())
                 },
                 true,
+                true,
             )? && !separated_bomb(viewport, actor.bounds, bounds)
             {
                 return Ok(None);
@@ -432,7 +490,7 @@ impl AircraftFrame<'_, '_> {
         require_view: bool,
     ) -> Result<Option<Rect>, Box<dyn Error>> {
         Ok(self
-            .project_children(children, matches, require_view)?
+            .project_children(children, matches, require_view, true)?
             .map(|body| body.bounds))
     }
 
@@ -441,6 +499,7 @@ impl AircraftFrame<'_, '_> {
         children: &Children,
         matches: impl Fn(Entity) -> bool,
         require_view: bool,
+        require_opacity: bool,
     ) -> Result<Option<ProjectedBody>, Box<dyn Error>> {
         let mut body: Option<ProjectedBody> = None;
         for child in children {
@@ -460,7 +519,7 @@ impl AircraftFrame<'_, '_> {
             if !material.parameters.opacity.is_finite() {
                 return Err("aircraft body has nonfinite opacity".into());
             }
-            if material.parameters.opacity <= 0.0 {
+            if require_opacity && material.parameters.opacity <= 0.0 {
                 continue;
             }
             let mesh = self.meshes.get(&mesh.0).ok_or("aircraft mesh missing")?;

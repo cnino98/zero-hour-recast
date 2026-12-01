@@ -14,6 +14,7 @@ struct Bridge {
 
 pub(super) struct Paint {
     bridges: Vec<Bridge>,
+    samples: Option<crate::terrain::RadarSamples>,
     pub(super) pixels: Vec<u8>,
     generation: Option<u32>,
 }
@@ -22,8 +23,16 @@ impl Paint {
     pub(super) fn new() -> Self {
         Self {
             bridges: Vec::new(),
+            samples: None,
             pixels: vec![0; 128 * 128 * 4],
             generation: None,
+        }
+    }
+
+    pub(super) fn with_samples(samples: crate::terrain::RadarSamples) -> Self {
+        Self {
+            samples: Some(samples),
+            ..Self::new()
         }
     }
 
@@ -98,6 +107,7 @@ impl Radar {
                 paint.bridges[group].pixels.push((index, color));
             }
         }
+        paint.samples = self.bridges.samples.take();
         paint.paint();
         paint.generation = Some(generation);
         self.bridges = paint;
@@ -108,8 +118,21 @@ impl Radar {
         let due = game.take_radar_terrain_refresh();
         if self.bridges.generation != Some(generation) || due {
             self.bridges.generation = Some(generation);
-            self.bridges.refresh(game);
+            self.refresh_terrain(game);
         }
+    }
+
+    fn refresh_terrain(&mut self, game: &Skirmish) {
+        // Water changes do not queue refreshes. The existing native queue
+        // rebuilds the whole base with current water and the original averageZ.
+        if let Some(samples) = &self.bridges.samples {
+            self.terrain = samples
+                .pixels(|point| {
+                    generals_sim::terrain::water_height(game.water_polygons(), point.to_array())
+                })
+                .expect("admitted radar water coordinates and polygons");
+        }
+        self.bridges.refresh(game);
     }
 }
 

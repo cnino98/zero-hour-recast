@@ -338,6 +338,27 @@ impl Skirmish {
         death_type: super::DeathType,
         kill: bool,
     ) {
+        let mask = source.map_or(0, |source| 1_u16 << self.entities[source].owner);
+        self.apply_body_damage_from(
+            target,
+            (source, mask),
+            damage,
+            damage_type,
+            death_type,
+            kill,
+        );
+    }
+
+    pub(in crate::skirmish) fn apply_body_damage_from(
+        &mut self,
+        target: usize,
+        source: (Option<usize>, u16),
+        damage: f32,
+        damage_type: super::DamageType,
+        death_type: super::DeathType,
+        kill: bool,
+    ) {
+        let (source, source_mask) = source;
         if matches!(
             self.catalog[self.entities[target].type_index].body_kind,
             crate::skirmish::BodyKind::Inactive
@@ -375,7 +396,13 @@ impl Skirmish {
         } else {
             damage
         };
-        self.damage_body(target, source, amount, damage_type, death_type);
+        self.damage_body_from(
+            target,
+            (source, source_mask),
+            amount,
+            damage_type,
+            death_type,
+        );
         if self.entities[target].is_effectively_dead() {
             self.entities[target].damage_state.death_type = death_type;
             self.finish_death(target, source);
@@ -396,6 +423,19 @@ impl Skirmish {
         damage_type: super::DamageType,
         death_type: super::DeathType,
     ) {
+        let mask = source.map_or(0, |source| 1_u16 << self.entities[source].owner);
+        self.damage_body_from(target, (source, mask), damage, damage_type, death_type);
+    }
+
+    pub(super) fn damage_body_from(
+        &mut self,
+        target: usize,
+        source: (Option<usize>, u16),
+        damage: f32,
+        damage_type: super::DamageType,
+        death_type: super::DeathType,
+    ) {
+        let (source, source_mask) = source;
         if self.entities[target].indestructible() {
             return;
         }
@@ -423,6 +463,9 @@ impl Skirmish {
         self.notify_containment_body_state(target, old_state);
         self.structure_damage_transition(target, before);
         self.body_damage_feedback(target, old_state);
+        if damage > 0.0 {
+            self.radar_attack_warning(target, source_mask, damage_type);
+        }
     }
 
     pub(in crate::skirmish) fn body_health_loss_callbacks(

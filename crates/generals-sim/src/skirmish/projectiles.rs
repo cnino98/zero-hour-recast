@@ -144,6 +144,7 @@ pub(super) struct Motion {
     force_wake: bool,
     airborne_last: Option<bool>,
     pub(in crate::skirmish) airborne_friction: bool,
+    pub(in crate::skirmish) extra_friction: f32,
     bouncing: bool,
 }
 
@@ -165,6 +166,7 @@ impl Motion {
             force_wake: false,
             airborne_last: None,
             airborne_friction: false,
+            extra_friction: 0.0,
             bouncing: false,
         }
     }

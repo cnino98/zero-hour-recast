@@ -1,6 +1,6 @@
 //! `AIPlayer` build/ready queues and `Team::updateState`, at their native outer phases.
 use super::{OpponentRules, RequestPhase, State, recruitment, scripts, teams};
-use crate::skirmish::{Kind, Skirmish};
+use crate::skirmish::Skirmish;
 
 // Team::updateState retains callback history independently of queue activation.
 pub(super) struct Callbacks {
@@ -121,7 +121,10 @@ pub(super) fn check_building(game: &mut Skirmish, rules: &OpponentRules, state: 
             {
                 game.team_membership.activate(native);
             }
-            team.sequence = None;
+            if team.deleted {
+                team.sequence = None;
+                team.pending_sequences.clear();
+            }
             state.requests[index].orders.clear();
             state.requests[index].phase = RequestPhase::Finished;
             clear_team_flags(state);
@@ -156,11 +159,16 @@ fn ready(state: &mut State, index: usize) {
 }
 
 pub(super) fn update_states(game: &mut Skirmish, rules: &OpponentRules, state: &mut State) {
-    for index in 0..state.teams.len() {
-        let Some(template) = state.teams[index].template else {
+    for native in game.team_membership.player_teams(state.owner) {
+        game.trigger_state.entered_teams.remove(&native);
+        let Some(index) = state
+            .teams
+            .iter()
+            .position(|team| team.native_instance == Some(native))
+        else {
             continue;
         };
-        let Some(native) = state.teams[index].native_instance else {
+        let Some(template) = state.teams[index].template else {
             continue;
         };
         if !game.team_membership.active(native) || state.teams[index].deleted {
@@ -170,7 +178,7 @@ pub(super) fn update_states(game: &mut Skirmish, rules: &OpponentRules, state: &
         if game.team_membership.take_created(native) {
             callback(game, rules, state, &definition.on_create, index);
             if !definition.on_destroyed.is_empty() {
-                let count = state.teams[index].members.len();
+                let count = game.team_membership.team_objects(native).len();
                 state.teams[index].callbacks.previous_units = count;
                 let count = count_real(count);
                 let lost = count * definition.destroyed_threshold;
@@ -178,10 +186,11 @@ pub(super) fn update_states(game: &mut Skirmish, rules: &OpponentRules, state: &
                     Some((count - lost).trunc().min(count - 1.0).max(0.0));
             }
         }
-        let count = state.teams[index]
-            .members
+        let count = game
+            .team_membership
+            .team_objects(native)
             .iter()
-            .filter(|&&id| game.entities[id].alive())
+            .filter(|&&id| !game.entities[id].is_effectively_dead())
             .count();
         if count != state.teams[index].callbacks.previous_units
             && state.teams[index]
@@ -194,12 +203,6 @@ pub(super) fn update_states(game: &mut Skirmish, rules: &OpponentRules, state: &
         }
         state.teams[index].callbacks.previous_units = count;
         idle_callback(game, rules, state, &definition.on_idle, index);
-    }
-    // ScriptEngine progresses its sequential scripts after Team::updateState.
-    for index in 0..state.teams.len() {
-        if !state.teams[index].deleted {
-            teams::sequence(game, rules, state, index);
-        }
     }
 }
 
@@ -215,10 +218,12 @@ fn idle_callback(
     }
     let mut idle = true;
     let mut any_alive = false;
-    for &id in &state.teams[team].members {
+    let Some(native) = state.teams[team].native_instance else {
+        return;
+    };
+    for &id in game.team_membership.team_objects(native) {
         let actor = &game.entities[id];
-        let unit = &game.catalog[actor.type_index];
-        if !actor.alive() || unit.speed == 0.0 && unit.kind != Kind::Defense {
+        if actor.is_effectively_dead() || actor.ai.registration.is_none() {
             continue;
         }
         any_alive = true;
@@ -238,6 +243,16 @@ fn callback(
     state: &mut State,
     name: &str,
     team: usize,
+) {
+    subroutine(game, rules, state, name, Some(team));
+}
+
+pub(super) fn subroutine(
+    game: &mut Skirmish,
+    rules: &OpponentRules,
+    state: &mut State,
+    name: &str,
+    team: Option<usize>,
 ) {
     let data = &rules.factions[state.faction];
     if let Some(group) = data.groups.iter().position(|group| group.name == name) {

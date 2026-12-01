@@ -55,6 +55,7 @@ fn fixture_with_scan(
             human_only: false,
             science: None,
         },
+        effect_range: 0.0,
         adds_owner_veterancy: true,
         is_pilot: true,
         allow_multi_pickup: false,
@@ -236,6 +237,7 @@ fn configured_pickup_fx_uses_recipient_object_before_direct_deletion() {
             human_only: false,
             science: None,
         },
+        effect_range: 0.0,
         adds_owner_veterancy: false,
         is_pilot: true,
         allow_multi_pickup: false,
@@ -258,4 +260,42 @@ fn configured_pickup_fx_uses_recipient_object_before_direct_deletion() {
     );
     assert_eq!(event.owner, 0);
     assert!(game.update_objects[game.entities[pilot].update_owner].destroy_requested);
+}
+
+#[test]
+fn radius_reward_promotes_same_player_neighbors_and_excludes_the_collider() {
+    let (mut game, pilot, vehicle) = fixture();
+    let kind = game.entities[pilot].type_index;
+    game.catalog[kind].behavior.veterancy_crates[0].effect_range = 100.0;
+    game.catalog[kind].behavior.veterancy_crates[0].is_pilot = false;
+    let nearby = game.spawn(6, 0, [410.0, 200.0], true);
+    let outside = game.spawn(6, 0, [461.0, 200.0], true);
+    let enemy = game.spawn(6, 1, [405.0, 200.0], true);
+    game.update_ground_contacts();
+    game.enter(pilot, vehicle).unwrap();
+    game.object_collide(pilot, Some(vehicle));
+    assert_eq!(game.entities[vehicle].experience, 0);
+    assert_eq!(game.entities[nearby].experience, 100);
+    assert_eq!(game.entities[outside].experience, 0);
+    assert_eq!(game.entities[enemy].experience, 0);
+    assert!(game.update_objects[game.entities[pilot].update_owner].destroy_requested);
+}
+
+#[test]
+fn placed_non_ai_experience_crate_remains_visible_and_cannot_execute_without_a_goal() {
+    let (mut game, pilot, vehicle) = fixture();
+    let kind = game.entities[pilot].type_index;
+    game.catalog[kind].kind = Kind::Crate;
+    game.catalog[kind].body_kind = crate::skirmish::BodyKind::Inactive;
+    game.catalog[kind].initial_health = 0.0;
+    game.catalog[kind].max_health = 0.0;
+    game.catalog[kind].ai.update = crate::skirmish::UnitAiUpdate::Absent;
+    game.catalog[kind].behavior.veterancy_crates[0].is_pilot = false;
+    game.catalog[kind].behavior.veterancy_crates[0].adds_owner_veterancy = false;
+    let item = game.spawn(kind, game.neutral_owner(), [360.0, 200.0], true);
+    assert!(game.entities[item].crate_present());
+    game.object_collide(item, Some(vehicle));
+    assert_eq!(game.entities[vehicle].experience, 0);
+    assert!(!game.update_objects[game.entities[item].update_owner].destroy_requested);
+    assert!(game.entities[item].crate_present());
 }

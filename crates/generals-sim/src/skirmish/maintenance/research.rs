@@ -159,9 +159,83 @@ impl Skirmish {
         if !self.can_research(producer, index) {
             return Err("Upgrade cannot be researched");
         }
+        self.enqueue_upgrade(producer, index);
+        Ok(())
+    }
+
+    /// `ProductionUpdate::queueUpgrade`, called after the caller's own command gates.
+    pub(in crate::skirmish) fn queue_native_upgrade(
+        &mut self,
+        producer: usize,
+        index: usize,
+    ) -> bool {
+        let Some(actor) = self.entities.get(producer).filter(|actor| actor.exists()) else {
+            return false;
+        };
+        let unit = &self.catalog[actor.type_index];
+        let Some(upgrade) = unit.maintenance.research.get(index) else {
+            return false;
+        };
+        if unit.production.is_none() || !self.production_queue_available(producer) {
+            return false;
+        }
+        let set = actor.command_set_override().unwrap_or(&unit.command_set);
+        let can_produce = self.command_buttons.sets.get(set).is_some_and(|buttons| {
+            buttons.iter().flatten().any(|&button| {
+                self.command_buttons.buttons[button].upgrade.as_ref() == Some(&upgrade.name)
+            })
+        });
+        if !can_produce || actor.queue.iter().any(|entry| matches!(entry.item,
+            ProductionItem::Upgrade(queued) if unit.maintenance.research[queued].name == upgrade.name))
+        { return false; }
+        if upgrade.player {
+            let player = &self.players[actor.owner];
+            if player.cash < upgrade.cost
+                || self.has_upgrade(actor.owner, &upgrade.name)
+                || player.upgrades_in_progress.contains(&upgrade.name)
+            {
+                return false;
+            }
+        } else if self.object_has_upgrade(producer, &upgrade.name)
+            || !self.native_affected_by_upgrade(producer, &upgrade.name)
+        {
+            return false;
+        }
+        self.enqueue_upgrade(producer, index);
+        true
+    }
+
+    pub(in crate::skirmish) fn native_affected_by_upgrade(&self, id: usize, name: &str) -> bool {
+        let actor = &self.entities[id];
+        let has = |upgrade: &String| {
+            upgrade == name
+                || self.has_upgrade(actor.owner, upgrade)
+                || self.object_has_upgrade(id, upgrade)
+        };
+        self.catalog[actor.type_index]
+            .behavior_modules
+            .iter()
+            .enumerate()
+            .any(|(index, module)| {
+                let data = &module.upgrade;
+                module.interfaces & 0x80 != 0
+                    && !self.update_objects[actor.update_owner].upgrade_executed[index]
+                    && !data.triggers.is_empty()
+                    && !data.conflicts.iter().any(has)
+                    && if data.requires_all {
+                        data.triggers.iter().all(has)
+                    } else {
+                        data.triggers.iter().any(has)
+                    }
+            })
+    }
+
+    fn enqueue_upgrade(&mut self, producer: usize, index: usize) {
         let actor = &mut self.entities[producer];
         let upgrade = &self.catalog[actor.type_index].maintenance.research[index];
-        self.players[actor.owner].cash -= upgrade.cost;
+        // Money::withdraw permits object-upgrade debt to consume only the available balance.
+        self.players[actor.owner].cash =
+            self.players[actor.owner].cash.saturating_sub(upgrade.cost);
         let seconds = super::super::progression::integer_real(upgrade.frames) / 30.0;
         actor.queue.push_back(Production {
             quantity: 1,
@@ -179,7 +253,6 @@ impl Skirmish {
         if !progress.contains(&upgrade.name) {
             progress.push(upgrade.name.clone());
         }
-        Ok(())
     }
 
     pub(in crate::skirmish) fn finish_research(&mut self, producer: usize, index: usize) {
@@ -198,6 +271,7 @@ impl Skirmish {
         let player_upgrade = upgrade.player;
         let name = upgrade.name.clone();
         let owner = actor.owner;
+        self.players[owner].completed_upgrades.push(name.clone());
         if player_upgrade {
             self.complete_player_upgrade(owner, &name);
         } else {
@@ -299,3 +373,54 @@ impl Skirmish {
 
 #[cfg(test)]
 mod status_tests;
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+    use crate::skirmish::{Faction, Kind, command_button_hunt, tests};
+
+    #[test]
+    fn native_object_research_preserves_source_cash_and_ui_gate_distinction() {
+        let mut game = tests::game();
+        let mut unit = tests::fixture_type(Faction::Usa, Kind::Factory);
+        unit.command_set = "FactoryCommands".into();
+        unit.maintenance.research.push(Research {
+            name: "Upgrade_Test".into(),
+            cost: 500,
+            frames: 60,
+            player: false,
+            sciences: vec!["SCIENCE_NotChosen".into()],
+            ignores_underpowered: false,
+        });
+        tests::register_behavior(&mut unit, "ArmorUpgrade", 0x80);
+        unit.behavior_modules.last_mut().unwrap().upgrade.triggers = vec!["Upgrade_Test".into()];
+        let kind = game.catalog.len();
+        game.catalog.push(unit);
+        let id = game.spawn(kind, 0, [350.0; 2], false);
+        game.command_buttons
+            .buttons
+            .push(command_button_hunt::Button {
+                name: "Command_Test".into(),
+                command: command_button_hunt::Command::Other,
+                weapon_slot: 0,
+                power: None,
+                upgrade: Some("Upgrade_Test".into()),
+                needs_object: false,
+            });
+        let mut buttons = [None; 18];
+        buttons[0] = Some(0);
+        game.command_buttons
+            .sets
+            .insert("FactoryCommands".into(), buttons);
+        game.players[0].cash = 125;
+        assert!(game.queue_upgrade(id, 0).is_err());
+        assert!(game.queue_native_upgrade(id, 0));
+        assert_eq!(game.players[0].cash, 0);
+        assert!(matches!(
+            game.entities[id].queue[0].item,
+            ProductionItem::Upgrade(0)
+        ));
+        assert!(!game.queue_native_upgrade(id, 0));
+        assert_eq!(game.entities[id].queue.len(), 1);
+    }
+}

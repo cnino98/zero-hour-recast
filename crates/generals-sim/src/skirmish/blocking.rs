@@ -27,6 +27,7 @@ pub(super) struct Blocking {
 enum TemporaryState {
     Movement(MoveAside),
     Busy { until: u32 },
+    ExitPath { until: u32 },
 }
 
 struct MoveAside {
@@ -535,7 +536,49 @@ impl Skirmish {
     }
 
     /// A temporary state resumes its unchanged parent in the same AI update.
+    /// `AIUpdate::doQuickExit` preserves the main machine while a production exit
+    /// path runs as its 300-frame temporary state.
+    pub(in crate::skirmish) fn quick_exit_path(&mut self, id: usize, points: Vec<[f32; 3]>) {
+        self.clear_temporary(id);
+        let first = points.first().copied();
+        let order = self.entities[id].ai.order;
+        self.entities[id].ai.order = Order::Exit(first.unwrap_or([0.0; 3]));
+        self.entities[id].ai.waypoints.points = points;
+        self.entities[id].ai.waypoints.exit_quick_pending = true;
+        self.entities[id].ai.blocking.path_through_units = true;
+        self.entities[id].ai.command.move_to.adjusts = false;
+        let result = self.enter_follow_path_state(id, first);
+        self.entities[id].ai.order = order;
+        if matches!(result, super::ground_movement::MoveResult::Continue) {
+            self.entities[id].ai.blocking.temporary = Some(TemporaryState::ExitPath {
+                until: self.update_frame().wrapping_add(300),
+            });
+        } else {
+            self.exit_temporary_path(id);
+        }
+    }
+
+    fn exit_temporary_path(&mut self, id: usize) {
+        let order = self.entities[id].ai.order;
+        self.entities[id].ai.order = Order::Exit([0.0; 3]);
+        self.exit_native_follow_path(id);
+        self.entities[id].ai.order = order;
+    }
+
     pub(super) fn update_move_aside(&mut self, id: usize) -> bool {
+        if let Some(TemporaryState::ExitPath { until }) = self.entities[id].ai.blocking.temporary {
+            let order = self.entities[id].ai.order;
+            self.entities[id].ai.order = Order::Exit([0.0; 3]);
+            let result = self.update_follow_path_state(id);
+            self.entities[id].ai.order = order;
+            if matches!(result, super::ground_movement::MoveResult::Continue)
+                && until >= self.update_frame()
+            {
+                return true;
+            }
+            self.clear_temporary(id);
+            return false;
+        }
         if let Some(TemporaryState::Busy { until }) = self.entities[id].ai.blocking.temporary {
             if until >= self.update_frame() {
                 return true;
@@ -596,6 +639,14 @@ impl Skirmish {
     }
 
     pub(super) fn clear_temporary(&mut self, id: usize) {
+        if matches!(
+            self.entities[id].ai.blocking.temporary,
+            Some(TemporaryState::ExitPath { .. })
+        ) {
+            self.entities[id].ai.blocking.temporary = None;
+            self.exit_temporary_path(id);
+            return;
+        }
         let actor = &mut self.entities[id];
         let Some(TemporaryState::Movement(state)) = actor.ai.blocking.temporary.take() else {
             return;

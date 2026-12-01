@@ -102,9 +102,10 @@ impl Skirmish {
                 Some(target),
                 self.object_position(target),
                 specific_slot,
+                false,
             )
         } else {
-            self.weapon_target_result(id, None, position, specific_slot)
+            self.weapon_target_result(id, None, position, specific_slot, false)
         }
     }
 
@@ -129,7 +130,7 @@ impl Skirmish {
         if target.is_some_and(|target| !self.native_target_legal_from(id, target, forced, source)) {
             return Result::NotPossible;
         }
-        self.weapon_target_result(id, target, position, None)
+        self.weapon_target_result(id, target, position, None, false)
     }
 
     fn native_target_legal(&self, id: usize, target: usize, forced: bool) -> bool {
@@ -210,12 +211,29 @@ impl Skirmish {
         true
     }
 
+    pub(in crate::skirmish) fn tunnel_guard_attack_result(
+        &mut self,
+        id: usize,
+        target: usize,
+    ) -> Result {
+        if !self.native_target_legal_from(
+            id,
+            target,
+            false,
+            crate::skirmish::ai_goals::COMMAND_FROM_AI,
+        ) {
+            return Result::NotPossible;
+        }
+        self.weapon_target_result(id, Some(target), self.object_position(target), None, true)
+    }
+
     fn weapon_target_result(
         &mut self,
         id: usize,
         target: Option<usize>,
         position: [f32; 3],
         specific_slot: Option<usize>,
+        tunnel_guard: bool,
     ) -> Result {
         let mask = target.map_or(0x02, |target| self.victim_anti_mask(target));
         let actor = &self.entities[id];
@@ -234,6 +252,7 @@ impl Skirmish {
         if (immobile || spawn_weapons || actor.contained_by().is_some())
             && current.is_some()
             && !in_range
+            && !tunnel_guard
         {
             return Result::InvalidShot;
         }
@@ -290,7 +309,7 @@ impl Skirmish {
         }
         for rider in self.passengers(id).to_vec() {
             if self.container_fire_allowed(id, None) && self.object_can_attack(rider) {
-                let result = self.weapon_target_result(rider, target, position, None);
+                let result = self.weapon_target_result(rider, target, position, None, tunnel_guard);
                 if matches!(result, Result::Possible | Result::PossibleAfterMoving) {
                     return result;
                 }
@@ -300,7 +319,7 @@ impl Skirmish {
             if !self.entities[child].exists() {
                 continue;
             }
-            match self.weapon_target_result(child, target, position, None) {
+            match self.weapon_target_result(child, target, position, None, tunnel_guard) {
                 Result::Possible => {
                     return if in_range || immobile && spawn_weapons {
                         Result::Possible

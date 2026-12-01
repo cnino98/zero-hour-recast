@@ -7,6 +7,11 @@ use crate::skirmish::{
 
 fn record(name: &str) -> NeutralObject {
     NeutralObject {
+        time: None,
+        weather: None,
+        enabled: None,
+        powered: None,
+        unsellable: None,
         initial_health: Some(50),
         attitude: Some(-2),
         recruitable: Some(false),
@@ -172,4 +177,33 @@ fn initial_percentage_preserves_the_concrete_body_virtual_health_rules() {
         assert!(!game.entities[actor].is_ai_dead());
         assert!(!game.entities[actor].corpse_present());
     }
+}
+
+#[test]
+fn script_disable_and_power_are_distinct_causes_and_preserve_unsellable_startup() {
+    let mut game = game();
+    let mut unit = fixture_type(Faction::Civilian, Kind::CommandCenter);
+    unit.name = "MapCar".into();
+    game.catalog.push(unit);
+    let mut placed = record("MapCar");
+    placed.enabled = Some(false);
+    placed.powered = Some(false);
+    placed.unsellable = Some(true);
+    let index = game.layout.neutral_objects.len();
+    game.layout.neutral_objects.push(placed);
+    let id = game.spawn_neutral_object(index, false).unwrap();
+    assert_eq!(
+        game.object_disabled_mask(id) & ((1 << 11) | (1 << 12)),
+        (1 << 11) | (1 << 12)
+    );
+    assert!(game.entities[id].drawable_disabled_tint());
+    game.set_map_script_powered(id, true);
+    assert_eq!(game.object_disabled_mask(id), 1 << 11);
+    assert!(!game.entities[id].drawable_disabled_tint());
+    game.set_map_script_enabled(id, true);
+    assert!(!game.object_disabled(id));
+    let owner = game.entities[id].owner;
+    assert!(!game.can_sell(owner, id));
+    game.set_map_unsellable(id, false);
+    assert!(game.can_sell(owner, id));
 }

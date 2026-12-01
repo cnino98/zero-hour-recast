@@ -593,12 +593,13 @@ impl Skirmish {
         let unit = &self.catalog[actor.type_index];
         (actor.alive() || self.retained_rubble(id))
             && !actor.containment.nested_removed
-            && admitted(
-                unit,
-                self.object_disabled(id),
-                self.height_above_ground(id),
-                self.body_geometry(id).is_small,
-            )
+            && (actor.railroad_wall()
+                || admitted(
+                    unit,
+                    self.object_disabled(id),
+                    self.height_above_ground(id),
+                    self.body_geometry(id).is_small,
+                ))
     }
 
     pub(in crate::skirmish) fn ignored_navigation(&self, id: usize) -> Option<Grid> {

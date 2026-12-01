@@ -35,6 +35,7 @@ fn original_golden() -> (Match, Mouse, usize) {
         &terrain,
         &data.types,
         &mut data.models,
+        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
     )
     .unwrap();
     let movement = terrain
@@ -53,6 +54,7 @@ fn original_golden() -> (Match, Mouse, usize) {
     let mut battle = Match {
         game_speed: 30,
         observer_player: None,
+        observer_look_at_player: None,
         observer_players: Vec::new(),
         simulation: game,
         selected: Vec::new(),

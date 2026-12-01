@@ -176,18 +176,7 @@ pub(super) fn update(
         reset_generation(audio, battle.generation, &mut commands, &mut playing)
     });
     if let Some(battle) = battle {
-        audio.update_capture(battle);
-        audio.update_radar(battle);
-        let eva_playing = playing.iter().any(|(_, playing, sink)| {
-            use bevy::audio::AudioSinkPlayback;
-            audio.sabotage.eva_name(&playing.event) && sink.is_none_or(|sink| !sink.empty())
-        });
-        audio.update_sabotage(battle, eva_playing);
-        if battle.started {
-            audio.update_aircraft(&battle.simulation, battle.observer_player.unwrap_or(0));
-            audio.update_hazards(&battle.simulation, battle.observer_player.unwrap_or(0));
-            audio.update_fires(&battle.simulation, battle.observer_player.unwrap_or(0));
-        }
+        update_match_sounds(audio, battle, &playing);
     }
     if let Some(mut mouse) = mouse {
         for request in mouse.voices.drain(..) {
@@ -208,18 +197,24 @@ pub(super) fn update(
         if let Some(battle) = battle {
             sound.follow(&battle.simulation);
         }
-        for (name, volume) in &volume_changes {
-            if name == &sound.event {
-                sound.volume = *volume * sound.volume_shift;
+        let Some(volume) = playing_volume(audio, &mut sound, &volume_changes) else {
+            if let Some(sink) = sink {
+                sink.stop();
             }
-        }
-        let event = &audio.events[&sound.event];
-        let volume = Volume::Linear(audio.volume(event, sound.volume, sound.position));
+            if let Some(looping) = &sound.looping {
+                looping
+                    .stop
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+            commands.entity(entity).despawn();
+            continue;
+        };
         if let Ok(mut settings) = settings.get_mut(entity) {
             settings.volume = volume;
         }
         if let Some(mut sink) = sink {
             if sink.empty() {
+                let event = &audio.events[&sound.event];
                 if let Some(request) = sound.continuation(event) {
                     continuations.push(request);
                 }
@@ -248,6 +243,10 @@ pub(super) fn update(
             serial: sound.serial,
         });
     }
+    audio
+        .requests
+        .retain(|request| !audio.map_ambient.stopped(request.handle.as_ref()));
+    audio.map_ambient.finish_stops();
     play_requests(
         &mut commands,
         &mut assets,
@@ -260,6 +259,56 @@ pub(super) fn update(
     // Miles processes requests before the playing list. A completion observed
     // this update cannot spend its first delay quantum until the next update.
     audio.requests.extend(continuations);
+}
+
+fn update_match_sounds(audio: &mut SourceAudio, battle: &Match, playing: &Sounds) {
+    audio.update_capture(battle);
+    audio.update_radar(battle);
+    let eva_playing = playing.iter().any(|(_, playing, sink)| {
+        use bevy::audio::AudioSinkPlayback;
+        audio.sabotage.eva_name(&playing.event) && sink.is_none_or(|sink| !sink.empty())
+    });
+    audio.update_sabotage(battle, eva_playing);
+    if battle.started {
+        audio.update_map_ambient(&battle.simulation, battle.observer_player.unwrap_or(0));
+        audio.update_aircraft(&battle.simulation, battle.observer_player.unwrap_or(0));
+        audio.update_hazards(&battle.simulation, battle.observer_player.unwrap_or(0));
+        audio.update_fires(&battle.simulation, battle.observer_player.unwrap_or(0));
+    }
+}
+
+// Apply native event-volume overrides, then retire this exact Drawable sound
+// on explicit removal or the Miles effective-volume threshold.
+fn playing_volume(
+    audio: &SourceAudio,
+    sound: &mut Playing,
+    changes: &[(String, f32)],
+) -> Option<Volume> {
+    if audio.map_ambient.stopped(sound.handle.as_ref()) {
+        return None;
+    }
+    for (name, volume) in changes {
+        if name == &sound.event {
+            sound.volume = *volume * sound.volume_shift;
+        }
+    }
+    let event = &audio.events[&sound.event];
+    let volume = audio.volume(event, sound.volume, sound.position);
+    let volume_divisor = if audio.settings.world_volume > 0.0 {
+        audio.settings.sound_volume
+    } else {
+        1.0
+    };
+    if audio.map_ambient.owns_handle(sound.handle.as_ref())
+        && event.world
+        && event.priority != 4
+        && event.restrictions & super::data::ST_GLOBAL == 0
+        && volume / volume_divisor < audio.settings.minimum_volume
+    {
+        None
+    } else {
+        Some(Volume::Linear(volume))
+    }
 }
 
 fn stop_deleted_owners(requests: &[Request], game: &generals_sim::skirmish::Skirmish) {
@@ -316,7 +365,9 @@ fn play_requests(
         let volume = audio.volume(event, request.volume, position);
         if event.volume < audio.settings.minimum_volume
             || (event.priority != 4
-                && position.is_some_and(|point| audio.listener.distance(point) >= event.max_range))
+                && event.restrictions & super::data::ST_GLOBAL == 0
+                && position
+                    .is_some_and(|point| audio.listener.distance(point) >= audio.ranges(event)[1]))
         {
             continue;
         }
@@ -528,6 +579,7 @@ fn reset_generation(
             event.volume_override = None;
         }
         audio.aircraft.reset();
+        audio.map_ambient.reset();
         audio.object_sounds.reset();
         audio.firing.reset();
         audio.wheels.reset();

@@ -63,8 +63,8 @@ pub(super) fn parse_list(list: &Declaration) -> Result<List, Box<dyn Error>> {
     })
 }
 
-pub(super) fn parse_object(lines: &[ContentLine]) -> Result<Object, Box<dyn Error>> {
-    let mut object = Object {
+const fn object_defaults() -> Object {
+    Object {
         names: Vec::new(),
         count: 1,
         offset: [0.0; 3],
@@ -75,13 +75,18 @@ pub(super) fn parse_object(lines: &[ContentLine]) -> Result<Object, Box<dyn Erro
         container: String::new(),
         invulnerable_time: 0,
         force_intensity: 0.0,
+        extra_friction: 0.0,
         force_magnitude: [0.0; 2],
         force_pitch: [0.0; 2],
         spin_rate: -1.0,
         formation_distances: [0.0; 3],
         fade_frames: 0,
         fade_sound: String::new(),
-    };
+    }
+}
+
+pub(super) fn parse_object(lines: &[ContentLine]) -> Result<Object, Box<dyn Error>> {
+    let mut object = object_defaults();
     // INI callbacks mutate the same native nugget in authored order.
     for line in lines.iter().filter(|line| line.depth == Some(1)) {
         let key = line.tokens.first().map_or("", String::as_str);
@@ -106,6 +111,13 @@ pub(super) fn parse_object(lines: &[ContentLine]) -> Result<Object, Box<dyn Erro
                 object.invulnerable_time = super::source_numbers::duration_frames(scalar(line)?)?;
             }
             "DispositionIntensity" => object.force_intensity = super::finite_number(scalar(line)?)?,
+            "ExtraFriction" => {
+                object.extra_friction = super::source_real(scalar(line)?)? * (1.0 / 30.0);
+            }
+            "ExtraBounciness" => {
+                // PhysicsBehavior stores this signed value, but handleBounce never reads it.
+                super::source_real(scalar(line)?)?;
+            }
             "MinForceMagnitude" => object.force_magnitude[0] = super::finite_number(scalar(line)?)?,
             "MaxForceMagnitude" => object.force_magnitude[1] = super::finite_number(scalar(line)?)?,
             "MinForcePitch" => {
@@ -226,6 +238,37 @@ pub(super) fn dependencies<'a>(
 mod tests {
     use super::{dependencies, load};
     use generals_assets::{content, virtual_assets::Asset};
+
+    #[test]
+    fn ordinary_tree_debris_accepts_the_native_stored_but_unread_bounciness() {
+        let parse = |value: &str| {
+            let file = content::scan(Asset {
+                path: "tree-debris.ini".into(),
+                origin: "PhysicsBehavior ExtraBounciness regression".into(),
+                bytes: format!("ObjectCreationList TreeDebris\nCreateObject\nObjectNames = TreeDebris\nCount = 1\nExtraBounciness = {value}\nEnd\nEnd\n").into_bytes(),
+            }).unwrap();
+            super::parse_list(&file.declarations[0])
+        };
+        for value in ["0.25", "-1.0"] {
+            let list = parse(value).unwrap();
+            assert_eq!(list.objects[0].names, ["TreeDebris"]);
+            assert_eq!(list.objects[0].count, 1);
+        }
+        assert!(parse("NaN").is_err());
+    }
+
+    #[test]
+    fn ordinary_ember_friction_keeps_signed_per_second_values() {
+        for (authored, expected) in [("30", 1.0_f32), ("-3", -3.0 * (1.0 / 30.0))] {
+            let file = content::scan(Asset {
+                path: "embers.ini".into(),
+                origin: "GenericObjectCreationNugget::parseFrictionPerSec".into(),
+                bytes: format!("ObjectCreationList Embers\nCreateObject\nObjectNames = BurningEmber\nDisposition = RANDOM_FORCE\nExtraFriction = {authored}\nEnd\nEnd\n").into_bytes(),
+            }).unwrap();
+            let list = super::parse_list(&file.declarations[0]).unwrap();
+            assert_eq!(list.objects[0].extra_friction.to_bits(), expected.to_bits());
+        }
+    }
 
     #[ignore = "requires original game installation"]
     #[test]

@@ -183,6 +183,15 @@ impl Membership {
         }
     }
 
+    /// Player prototype order, then each prototype's newest-first instances.
+    pub(super) fn player_teams(&self, owner: usize) -> Vec<usize> {
+        self.prototypes
+            .iter()
+            .filter(|prototype| prototype.owner == owner)
+            .flat_map(|prototype| prototype.instances.iter().copied())
+            .collect()
+    }
+
     pub(super) fn player_objects(&self, owner: usize) -> Vec<usize> {
         self.prototypes
             .iter()

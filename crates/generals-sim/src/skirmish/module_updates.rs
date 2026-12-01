@@ -159,7 +159,7 @@ impl Skirmish {
         let actor = &self.entities[owner];
         self.catalog[actor.type_index].update_modules.iter().enumerate().any(|(index, entry)| {
             index < self.update_objects[actor.update_owner].handles.len()
-                && matches!(entry, ModuleRegistration::Behavior { family, .. } if family == "PhysicsBehavior")
+                && matches!(entry, ModuleRegistration::Behavior { family, .. } if matches!(family.as_str(), "PhysicsBehavior" | "RailroadBehavior"))
         })
     }
 
@@ -242,8 +242,15 @@ impl Skirmish {
     }
 
     pub(super) fn process_update_destruction(&mut self) {
+        self.process_update_destruction_with_navigation(true);
+    }
+
+    pub(super) fn process_update_destruction_with_navigation(&mut self, rebuild_navigation: bool) {
         while let Some(object) = self.update_scheduler.next_destruction() {
-            self.finalize_object_destruction(self.update_objects[object].entity);
+            self.finalize_object_destruction(
+                self.update_objects[object].entity,
+                rebuild_navigation,
+            );
             self.update_objects[object].handles.clear();
         }
     }

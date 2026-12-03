@@ -1,6 +1,7 @@
 //! Actual `BoneFXUpdate` fixed-range `OnlyOnce` parser; variable/repeating/OCL reject.
 use super::{blocks, damage_type, definition, finite_number};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::bone_fx::{AtBone, Rules, Slot};
 use num_traits::ToPrimitive;
 use std::error::Error;
@@ -105,8 +106,8 @@ fn slot(line: &ContentLine, particle: bool) -> Result<AtBone, Box<dyn Error>> {
     if !once.eq_ignore_ascii_case("OnlyOnce:Yes") {
         return Err("repeating BoneFX requires its original random scheduler".into());
     }
-    let minimum = finite_number(minimum)? * (30.0 / 1000.0);
-    let maximum = finite_number(maximum)? * (30.0 / 1000.0);
+    let minimum = finite_number(minimum)? * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0);
+    let maximum = finite_number(maximum)? * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0);
     if minimum.partial_cmp(&maximum) != Some(std::cmp::Ordering::Equal) {
         return Err(
             "variable BoneFX delay requires original client/logic random timer draws".into(),

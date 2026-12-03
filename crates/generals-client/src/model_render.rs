@@ -1,7 +1,14 @@
+use crate::source_material::ALPHA_TEST_THRESHOLD;
+use crate::world_data::SOURCE_TO_RENDER;
 #[cfg(test)]
 mod deformation_tests;
-#[cfg(test)]
-mod original_material_tests;
+#[cfg(all(test, local_validation))]
+mod original_material_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_render/original_material_tests.rs"
+    ));
+}
 use crate::source_material::SourceMaterial;
 use bevy::{
     asset::RenderAssetUsages, mesh::VertexAttributeValues, prelude::*,
@@ -12,6 +19,8 @@ use generals_assets::w3d::{
     material::{Materials, Pass},
 };
 use std::{collections::BTreeMap, error::Error};
+
+use generals_assets::w3d::{GEOMETRY_TYPE_MASK, GEOMETRY_TYPE_SKIN, MESH_FLAG_HIDDEN};
 
 pub struct Part {
     pub submission: Option<crate::sorted_view::submission::ModelSubmission>,
@@ -90,14 +99,16 @@ pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
     let mut result = Vec::new();
     let scene_bounds = convert_bounds(&model.scene_bounds);
     for (mesh_index, mesh) in model.meshes.iter().enumerate() {
-        if mesh.attributes & 0x1000 != 0 {
+        if mesh.attributes & MESH_FLAG_HIDDEN != 0 {
             continue;
         }
         let materials = mesh
             .materials
             .as_ref()
             .ok_or_else(|| format!("{} lacks original material records", mesh.name))?;
-        if mesh.attributes & 0x00ff_0000 == 0x0002_0000 && mesh.positions.len() > 65535 {
+        if mesh.attributes & GEOMETRY_TYPE_MASK == GEOMETRY_TYPE_SKIN
+            && mesh.positions.len() > usize::from(u16::MAX)
+        {
             return Err(format!("{} exceeds the original skin vertex buffer", mesh.name).into());
         }
         let registration = registration(mesh, materials, scene_bounds);
@@ -192,15 +203,15 @@ fn registration(
                 .any(|texture| texture.name.to_ascii_uppercase().starts_with("ZHC")),
         bounds: original_bounds(mesh),
         scene_bounds,
-        sphere_radius: mesh.sphere_radius * 0.1,
+        sphere_radius: mesh.sphere_radius * SOURCE_TO_RENDER,
         sphere_center: Vec3::new(
             mesh.sphere_center[0],
             mesh.sphere_center[2],
             -mesh.sphere_center[1],
-        ) * 0.1,
+        ) * SOURCE_TO_RENDER,
         vertices: mesh.positions.len(),
         indices: mesh.indices.len() * materials.passes.len(),
-        skin: mesh.attributes & 0x00ff_0000 == 0x0002_0000,
+        skin: mesh.attributes & GEOMETRY_TYPE_MASK == GEOMETRY_TYPE_SKIN,
     })
 }
 
@@ -209,8 +220,8 @@ fn original_bounds(mesh: &SourceMesh) -> bevy::camera::primitives::Aabb {
 }
 fn convert_bounds(bounds: &generals_assets::w3d::Bounds) -> bevy::camera::primitives::Aabb {
     bevy::camera::primitives::Aabb::from_min_max(
-        Vec3::new(bounds.min[0], bounds.min[2], -bounds.max[1]) * 0.1,
-        Vec3::new(bounds.max[0], bounds.max[2], -bounds.min[1]) * 0.1,
+        Vec3::new(bounds.min[0], bounds.min[2], -bounds.max[1]) * SOURCE_TO_RENDER,
+        Vec3::new(bounds.max[0], bounds.max[2], -bounds.min[1]) * SOURCE_TO_RENDER,
     )
 }
 
@@ -236,7 +247,11 @@ fn part_mesh(
             vertices.push(vertex);
             let point = source.positions[vertex];
             // A proper rotation: source Z-up becomes Bevy Y-up without reflecting winding.
-            positions.push([point[0] * 0.1, point[2] * 0.1, -point[1] * 0.1]);
+            positions.push([
+                point[0] * SOURCE_TO_RENDER,
+                point[2] * SOURCE_TO_RENDER,
+                -point[1] * SOURCE_TO_RENDER,
+            ]);
             if let Some(source_normals) = &source.normals {
                 let normal = source_normals[vertex];
                 normals.push([normal[0], normal[2], -normal[1]]);
@@ -341,7 +356,11 @@ fn part(
     material.depth_write = shader[1] != 0;
     material.depth_compare =
         (shader[0] == 7).then_some(bevy::render::render_resource::CompareFunction::Always);
-    material.parameters.alpha_test = if shader[12] != 0 { 96.0 / 255.0 } else { -1.0 };
+    material.parameters.alpha_test = if shader[12] != 0 {
+        ALPHA_TEST_THRESHOLD
+    } else {
+        -1.0
+    };
     Ok(Part {
         light_bounds: None,
         submission: None,
@@ -387,7 +406,7 @@ pub fn deform(
         Mesh::ATTRIBUTE_POSITION,
         binding,
         &pose.positions,
-        0.1,
+        SOURCE_TO_RENDER,
     );
     if let Some(normals) = &pose.normals {
         write_attribute(mesh, Mesh::ATTRIBUTE_NORMAL, binding, normals, 1.0);
@@ -432,7 +451,8 @@ pub fn deformation_matches(
         unreachable!("validated positions")
     };
     if points.iter().zip(&binding.vertices).any(|(point, &index)| {
-        point.map(f32::to_bits) != render_point(pose.positions[index], 0.1).map(f32::to_bits)
+        point.map(f32::to_bits)
+            != render_point(pose.positions[index], SOURCE_TO_RENDER).map(f32::to_bits)
     }) {
         return Ok(false);
     }
@@ -528,7 +548,7 @@ fn alpha_mode(shader: [u8; 16], name: &str) -> Result<AlphaMode, Box<dyn Error>>
     }
     match (shader[7], shader[3]) {
         (1, 0) => Ok(if shader[12] != 0 {
-            AlphaMode::Mask(96.0 / 255.0)
+            AlphaMode::Mask(ALPHA_TEST_THRESHOLD)
         } else {
             AlphaMode::Opaque
         }),

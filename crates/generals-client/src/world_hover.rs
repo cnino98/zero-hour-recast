@@ -1,4 +1,6 @@
 //! World cursor names from `InGameUI::createMouseoverHint` and `Mouse::drawTooltip`.
+use crate::fonts::{POINTS_PER_INCH, SOURCE_FONT_DPI};
+use crate::playtest_ui::UI_DESIGN_WIDTH;
 use crate::{
     control_bar::UiData,
     input::Mouse,
@@ -83,9 +85,9 @@ const fn rgba([red, green, blue, alpha]: [u8; 4]) -> Color {
 impl Style {
     fn font_pixels(&self, width: f32) -> f32 {
         // GlobalLanguage::adjustFontSize, then FontCharsClass's MulDiv(points, 96, 72).
-        let increase = (width / 800.0 - 1.0) * self.font_adjustment;
+        let increase = (width / UI_DESIGN_WIDTH - 1.0) * self.font_adjustment;
         let scale = (1.0 + increase).max(1.0);
-        ((self.points * scale).floor() * 96.0 / 72.0).round()
+        ((self.points * scale).floor() * SOURCE_FONT_DPI / POINTS_PER_INCH).round()
     }
 
     fn text_color(&self, owner: Option<u32>) -> Color {

@@ -1,6 +1,16 @@
 //! Default unsubdivided `StreakRenderer`: silhouette planes, folds and merging.
 use bevy::prelude::*;
 
+#[cfg(test)]
+mod tests;
+
+const COINCIDENT_POINT_SEPARATION: f32 = 0.001;
+
+const POINT_ALIGNMENT_EPSILON: f32 = 0.0001;
+const AXIS_ALIGNMENT_LIMIT: f32 = 0.9;
+// StreakRenderer constructor MergeAbortFactor, measured in streak radii.
+const MERGE_ABORT_RADIUS_FACTOR: f32 = 1.5;
+
 struct Segment {
     start: Vec3,
     edge: [Vec3; 2],
@@ -119,7 +129,7 @@ fn geometry_with_texture(
             segments[index + 1].start = oriented;
         }
     }
-    merge(&mut edges, &segments, *widths.last().ok_or("empty streak")?)?;
+    merge(&mut edges, &segments, *widths.last().ok_or("empty streak")?);
     Ok(triangulate(points, &edges))
 }
 
@@ -135,8 +145,8 @@ fn segment_planes(points: &mut [Vec3], widths: &[f32]) -> (Vec<Segment>, Vec<boo
     let mut switched = false;
     for index in 1..count {
         let start = points[index - 1];
-        if (start - points[index]).abs().max_element() < 0.0001 {
-            points[index].x += 0.001;
+        if (start - points[index]).abs().max_element() < POINT_ALIGNMENT_EPSILON {
+            points[index].x += COINCIDENT_POINT_SEPARATION;
         }
         let end = points[index];
         let direction = (end - start).normalize_or_zero();
@@ -166,7 +176,7 @@ fn segment_planes(points: &mut [Vec3], widths: &[f32]) -> (Vec<Segment>, Vec<boo
 
 fn intersect(a: Vec3, b: Vec3, point: Vec3) -> (Vec3, bool) {
     let dot = a.dot(b);
-    if dot.abs() < 0.9 {
+    if dot.abs() < AXIS_ALIGNMENT_LIMIT {
         let direction = a.cross(b).normalize_or_zero();
         (
             if direction.dot(point) < 0.0 {
@@ -182,11 +192,7 @@ fn intersect(a: Vec3, b: Vec3, point: Vec3) -> (Vec3, bool) {
     }
 }
 
-fn merge(
-    edges: &mut [Vec<Intersection>; 2],
-    segments: &[Segment],
-    radius: f32,
-) -> Result<(), &'static str> {
+fn merge(edges: &mut [Vec<Intersection>; 2], segments: &[Segment], radius: f32) {
     loop {
         let mut merged = false;
         for (edge, list) in edges.iter_mut().enumerate() {
@@ -219,20 +225,22 @@ fn merge(
                 let (mut direction, parallel) =
                     intersect(previous.edge[edge], after.edge[edge], point);
                 if parallel {
-                    if current.parallel {
-                        // Native reads an uninitialized new_direction in this
-                        // branch. Do not invent a replacement rendered shape.
-                        return Err("native streak parallel-merge direction is undefined");
-                    }
                     let plane = if dot > 0.0 {
                         previous.edge[edge] + after.edge[edge]
                     } else {
                         previous.edge[edge] - after.edge[edge]
                     }
                     .normalize_or_zero();
-                    direction = here.edge[edge].cross(plane).normalize_or_zero();
+                    direction = if current.parallel {
+                        // streakRender.cpp's comment specifies projecting the current
+                        // direction; its expression reads uninitialized new_direction.
+                        (current.direction - plane * plane.dot(current.direction))
+                            .normalize_or_zero()
+                    } else {
+                        here.edge[edge].cross(plane).normalize_or_zero()
+                    };
                 }
-                let abort = radius * 1.5;
+                let abort = radius * MERGE_ABORT_RADIUS_FACTOR;
                 let abort_squared = abort * abort;
                 if (current.point - direction * current.point.dot(direction)).length_squared()
                     > abort_squared
@@ -258,7 +266,7 @@ fn merge(
             }
         }
         if !merged {
-            return Ok(());
+            return;
         }
     }
 }

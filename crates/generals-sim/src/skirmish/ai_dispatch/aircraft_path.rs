@@ -1,4 +1,11 @@
 //! Core AIPathfind.cpp5923,9333,9561–9671, SH 2bfaea60.
+// AIPathfind airborne destination adjustment reserves one hundred world units from tall buildings.
+const TALL_BUILDING_DESTINATION_CLEARANCE: f32 = 100.0;
+
+// AIPathfind aircraft obstacle avoidance clearance and insertion budget.
+const AIRCRAFT_OBSTACLE_CLEARANCE: f32 = 20.0;
+const AIRCRAFT_PATH_INSERTION_LIMIT: i32 = 20;
+
 use crate::collision_geometry;
 use crate::skirmish::{
     Skirmish,
@@ -80,21 +87,28 @@ impl Skirmish {
     }
 
     fn clip_aircraft_circle(&self, from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
-        let Some(first) = self.closest_tall_building(to, 100.0) else {
+        let Some(first) = self.closest_tall_building(to, TALL_BUILDING_DESTINATION_CLEARANCE)
+        else {
             return to;
         };
         let position = self.navigation_object_position(first);
-        let radius = self.navigation_circle_radius(first) + 20.0;
-        let mut adjusted = radial_offset(from, to, position, 100.0 + radius);
-        if let Some(other) = self.closest_tall_building(adjusted, 100.0)
+        let radius = self.navigation_circle_radius(first) + AIRCRAFT_OBSTACLE_CLEARANCE;
+        let mut adjusted = radial_offset(
+            from,
+            to,
+            position,
+            TALL_BUILDING_DESTINATION_CLEARANCE + radius,
+        );
+        if let Some(other) =
+            self.closest_tall_building(adjusted, TALL_BUILDING_DESTINATION_CLEARANCE)
             && other != first
         {
-            let radius = self.navigation_circle_radius(other) + 20.0;
+            let radius = self.navigation_circle_radius(other) + AIRCRAFT_OBSTACLE_CLEARANCE;
             adjusted = radial_offset(
                 from,
                 adjusted,
                 self.navigation_object_position(other),
-                100.0 + radius,
+                TALL_BUILDING_DESTINATION_CLEARANCE + radius,
             );
         }
         // Native ignoreBuilding is unused by circleClipsTallBuilding.
@@ -163,7 +177,7 @@ impl Skirmish {
         for _ in 0..2 {
             let building = self.segment_tall_building(start, *to, ignored)?;
             let center = self.navigation_object_position(building);
-            let radius = self.navigation_circle_radius(building) + 20.0;
+            let radius = self.navigation_circle_radius(building) + AIRCRAFT_OBSTACLE_CLEARANCE;
             if inside_tall_radius(*to, center, radius) {
                 move_outside_tall_radius(to, center, radius);
                 continue;
@@ -213,7 +227,7 @@ impl Skirmish {
         start[2] = to[2];
         let mut positions = vec![start, destination];
         let mut current = 0;
-        let mut limit = 20;
+        let mut limit = AIRCRAFT_PATH_INSERTION_LIMIT;
         while aircraft && current + 1 < positions.len() {
             let from = positions[current];
             if let Some(inserted) =

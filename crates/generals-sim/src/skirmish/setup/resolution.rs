@@ -1,4 +1,9 @@
 //! Shared source slot resolution before map-world construction.
+// populateRandomSideAndColor reduces this draw modulo the eligible template count.
+const RANDOM_FACTION_DRAW_MAX: u32 = 1000;
+// GameNetwork/NetworkDefs.h MAX_SLOTS bounds lobby identities, not occupied starts.
+const MAX_LOBBY_SLOTS: usize = 8;
+
 use super::{Faction, PlayerSlot};
 use crate::skirmish::{movement::distance_squared, startup};
 
@@ -15,17 +20,41 @@ pub struct ResolvedSlots {
 /// Resolve source side/color/start choices using the admitted player palette.
 /// The input choices are retained independently for restart; no world is loaded.
 /// # Errors
-/// Rejects mismatched slots, invalid playable selections and overlapping starts.
+/// Rejects too many occupied slots, invalid selections and overlapping starts.
 pub fn resolve_player_slots(
     slots: &[PlayerSlot],
     seed: u32,
     color_count: usize,
     starts: &[[f32; 2]],
 ) -> Result<ResolvedSlots, &'static str> {
-    if slots.len() != starts.len() || slots.first().is_none_or(|slot| !slot.occupied) {
+    resolve_player_slots_from_factions(
+        slots,
+        seed,
+        color_count,
+        starts,
+        &[Faction::Usa, Faction::China, Faction::Gla],
+    )
+}
+
+/// Resolve lobby choices with the source-ordered, eligible player templates.
+/// # Errors
+/// Rejects an invalid faction pool or invalid lobby selections.
+pub fn resolve_player_slots_from_factions(
+    slots: &[PlayerSlot],
+    seed: u32,
+    color_count: usize,
+    starts: &[[f32; 2]],
+    faction_choices: &[Faction],
+) -> Result<ResolvedSlots, &'static str> {
+    validate_faction_choices(faction_choices)?;
+    let occupied = slots.iter().filter(|slot| slot.occupied).count();
+    if slots.len() > MAX_LOBBY_SLOTS
+        || slots.first().is_none_or(|slot| !slot.occupied)
+        || occupied > starts.len()
+    {
         return Err("Player slots do not match map capacity");
     }
-    let mut taken = vec![false; slots.len()];
+    let mut taken = vec![false; starts.len()];
     for slot in slots {
         if slot.faction == Some(Faction::Civilian)
             || slot.team.is_some_and(|team| team > 3)
@@ -44,8 +73,20 @@ pub fn resolve_player_slots(
         }
     }
 
+    // GameInfo reserves inactive colors too. Reject an unsatisfiable palette
+    // before entering the source random-color retry loop.
+    let reserved = slots
+        .iter()
+        .filter(|slot| !slot.occupied)
+        .filter_map(|slot| slot.color)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    if occupied + reserved > color_count {
+        return Err("Insufficient colors for occupied players and reserved lobby choices");
+    }
     let mut random = startup::seed_random(seed);
-    let (factions, colors) = resolve_factions_and_colors(slots, seed, color_count, &mut random);
+    let (factions, colors) =
+        resolve_factions_and_colors(slots, seed, color_count, faction_choices, &mut random);
     let start_positions = resolve_start_positions(slots, starts, &mut random, taken);
     Ok(ResolvedSlots {
         factions,
@@ -55,10 +96,18 @@ pub fn resolve_player_slots(
     })
 }
 
+pub(super) fn validate_faction_choices(choices: &[Faction]) -> Result<(), &'static str> {
+    if choices.is_empty() || choices.contains(&Faction::Civilian) {
+        return Err("Invalid playable faction choices");
+    }
+    Ok(())
+}
+
 fn resolve_factions_and_colors(
     slots: &[PlayerSlot],
     seed: u32,
     color_count: usize,
+    faction_choices: &[Faction],
     random: &mut [u32; 6],
 ) -> (Vec<Faction>, Vec<Option<usize>>) {
     let mut colors: Vec<_> = slots.iter().map(|slot| slot.color).collect();
@@ -88,9 +137,9 @@ fn resolve_factions_and_colors(
             for _ in 0..seed % 7 {
                 startup::random_between(random, 1);
             }
-            let index = usize::try_from(startup::random_between(random, 1000) % 3)
-                .expect("three original base factions");
-            [Faction::Usa, Faction::China, Faction::Gla][index]
+            let draw = usize::try_from(startup::random_between(random, RANDOM_FACTION_DRAW_MAX))
+                .expect("source faction draw");
+            faction_choices[draw % faction_choices.len()]
         });
         factions.push(faction);
         if colors[owner].is_some() {

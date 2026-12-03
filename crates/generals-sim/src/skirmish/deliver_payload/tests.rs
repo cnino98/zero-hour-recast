@@ -14,6 +14,7 @@ fn payload_type() -> crate::skirmish::UnitType {
     rider.name = "DeliveryTank".into();
     rider.kind_of = vec!["VEHICLE".into()];
     rider.live_physics = Some(physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: physical_ocl::MotionRules {
             center_of_mass_offset: 0.5,
             mass: 50.0,

@@ -1,7 +1,9 @@
 //! `W3DRoadBuffer::loadFloat4PtSection`, SH 2bfaea60.
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
+use generals_assets::HeightMap;
 use num_traits::ToPrimitive;
 use std::error::Error;
 
@@ -69,7 +71,7 @@ pub(super) fn mesh(section: &Section, terrain: &Terrain) -> Result<Mesh, Box<dyn
                 let lower_height = before.points[side].z * (now.index - before.index);
                 let upper_height = after.points[side].z * (after.index - now.index);
                 let height = (lower_height + upper_height) / (after.index - before.index);
-                let tolerance = 0.625 * 1.1;
+                let tolerance = HeightMap::HEIGHT_SCALE * 1.1;
                 height >= now.points[side].z && height < now.points[side].z + tolerance
             });
             if can_delete {
@@ -89,7 +91,11 @@ pub(super) fn mesh(section: &Section, terrain: &Terrain) -> Result<Mesh, Box<dyn
                     section.offset.x + direction.dot(delta) / (section.scale.x * 4.0),
                     section.offset.y - normal.dot(delta) / (section.scale.y * 4.0),
                 ]);
-                positions.push([point.x * 0.1, (point.z + 0.625 / 8.0) * 0.1, -point.y * 0.1]);
+                positions.push([
+                    point.x * SOURCE_TO_RENDER,
+                    (point.z + HeightMap::HEIGHT_SCALE / 8.0) * SOURCE_TO_RENDER,
+                    -point.y * SOURCE_TO_RENDER,
+                ]);
                 normals.push(terrain.road_vertex_normal(point.truncate()).to_array());
             }
             if let Some(before) = &previous {

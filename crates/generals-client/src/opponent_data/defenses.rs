@@ -7,7 +7,14 @@ use generals_assets::{
 use generals_sim::skirmish::AiBuilding;
 use std::error::Error;
 
-pub(super) fn templates(assets: &VirtualAssets) -> Result<Vec<ContentFile>, Box<dyn Error>> {
+pub(super) fn templates(
+    assets: &VirtualAssets,
+    starting_buildings: &[&str],
+    generals: bool,
+) -> Result<Vec<ContentFile>, Box<dyn Error>> {
+    if generals {
+        return Ok(crate::skirmish_data::source_files::effective(assets, starting_buildings)?.0);
+    }
     let mut files = vec![content::scan(
         assets.read("data/ini/object/factionbuilding.ini")?,
     )?];

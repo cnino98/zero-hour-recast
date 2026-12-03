@@ -2,6 +2,9 @@
 use super::State;
 use crate::skirmish::Skirmish;
 
+// AIPlayer::doTeamBuilding: check production work again in five seconds.
+const TEAM_WORK_RECHECK_FRAMES: i32 = 5 * crate::skirmish::LOGIC_FRAMES_PER_SECOND_SIGNED;
+
 pub(super) struct WorkOrder {
     pub(super) type_index: usize,
     pub(super) producer: Option<usize>,
@@ -72,7 +75,7 @@ pub(super) fn update(game: &mut Skirmish, state: &mut State) {
             state.work[index].producer = None;
         }
     }
-    state.team_delay = 150;
+    state.team_delay = TEAM_WORK_RECHECK_FRAMES;
 }
 
 pub(super) fn start_training(game: &mut Skirmish, state: &mut State, index: usize) {

@@ -128,7 +128,7 @@ pub fn update(
             || !matches!(
                 battle
                     .simulation
-                    .visibility_status(battle.observer_player.unwrap_or(0), visual.index),
+                    .visibility_status(battle.viewed_player(), visual.index),
                 generals_sim::skirmish::visibility::Status::Clear
                     | generals_sim::skirmish::visibility::Status::Partial
             )
@@ -201,87 +201,10 @@ fn apply_poses(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use super::*;
-
-    fn installed() -> (Models, Animations, DebrisDraw) {
-        let (assets, _) = crate::cleanup_verification::tests::installed();
-        let (_, mut unit, _) =
-            crate::skirmish_data::physical_ocl::tests::installed_outpost(&assets);
-        let list = crate::skirmish_data::physical_ocl::tests::technical_list(&assets);
-        let nugget = &list.nuggets[0];
-        let setup = DebrisDraw {
-            model: nugget.names[0].clone(),
-            animations: Some(nugget.draw.animations[0].clone()),
-            final_fx: nugget.draw.final_fx.clone(),
-            color: None,
-        };
-        unit.death_lifecycle.as_mut().unwrap().slow[0].objects[0].push(
-            generals_sim::skirmish::death_lifecycle::Spawn::Physical(list),
-        );
-        let mut models = Vec::new();
-        let units = vec![unit];
-        let prepared = super::super::load(&assets, &units, &mut models).unwrap();
-        let mut animations = Animations::effect_fixture(0);
-        animations.retain_models(models, 0);
-        (prepared, animations, setup)
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_debris_plays_initial_then_flying_and_ground_final_only_once() {
-        let (models, animations, setup) = installed();
-        let mut playback = Playback::new();
-        let (initial, frame, fx) = playback.draw(&setup, &models, true, 100).unwrap();
-        assert!(initial.name.ends_with("DTA1"));
-        assert_eq!(frame.to_bits(), 0.0_f32.to_bits());
-        assert!(!fx);
-        let model = models.0["uitech_man_skn"];
-        let first = animations.debris_pose(model, Some(initial), frame).unwrap();
-        let (_, final_initial_frame, _) = playback.draw(&setup, &models, true, 10_000).unwrap();
-        assert_eq!(
-            final_initial_frame.to_bits(),
-            f32::from(initial.frame_count - 1).to_bits()
-        );
-        let (flying, _, fx) = playback.draw(&setup, &models, true, 10_001).unwrap();
-        assert!(flying.name.ends_with("DTA2"));
-        assert!(!fx);
-        playback.draw(&setup, &models, true, 10_002).unwrap();
-        let (landing, _, fx) = playback.draw(&setup, &models, false, 10_003).unwrap();
-        assert!(landing.name.ends_with("DTA3"));
-        assert!(fx);
-        let last = animations.debris_pose(model, Some(landing), 0.0).unwrap();
-        assert!(first.iter().zip(last).any(|(left, right)| {
-            left.positions
-                .iter()
-                .flatten()
-                .map(|value| value.to_bits())
-                .ne(right
-                    .positions
-                    .iter()
-                    .flatten()
-                    .map(|value| value.to_bits()))
-        }));
-        assert!(!playback.draw(&setup, &models, false, 10_004).unwrap().2);
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn early_ground_waits_four_draws_and_stop_freezes_flying_clip_at_frame_zero() {
-        let (models, _, mut setup) = installed();
-        setup.animations.as_mut().unwrap()[2] = "STOP".into();
-        let mut playback = Playback::new();
-        for now in 0..4 {
-            assert!(!playback.draw(&setup, &models, false, now).unwrap().2);
-            assert_eq!(playback.phase, 0);
-        }
-        let (clip, frame, fx) = playback.draw(&setup, &models, false, 4).unwrap();
-        assert!(clip.name.ends_with("DTA2"));
-        assert_eq!(frame.to_bits(), 0.0_f32.to_bits());
-        assert!(fx);
-        let (_, frame, fx) = playback.draw(&setup, &models, false, 100_000).unwrap();
-        assert_eq!(frame.to_bits(), 0.0_f32.to_bits());
-        assert!(!fx);
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/physical_debris/animation/tests.rs"
+    ));
 }

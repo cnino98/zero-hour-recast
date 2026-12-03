@@ -25,7 +25,7 @@ impl DrawVisibility {
             !matches!(
                 battle
                     .simulation
-                    .visibility_status(battle.observer_player.unwrap_or(0), id),
+                    .visibility_status(battle.viewed_player(), id),
                 Status::Clear | Status::Partial
             ),
         )
@@ -40,7 +40,7 @@ impl DrawVisibility {
             // snapShot invalidates the clear-frame grace for building ghosts.
             return true;
         }
-        let observer = battle.observer_player.unwrap_or(0);
+        let observer = battle.viewed_player();
         let clear = (self.generation == Some(battle.generation) && self.observer == observer)
             .then(|| {
                 self.clear
@@ -73,14 +73,7 @@ pub fn hidden(cache: Option<&DrawVisibility>, battle: &Match, id: usize) -> bool
     actor.drawable_effectively_hidden()
         || actor.masked()
         || cache.map_or_else(
-            || {
-                obscured(
-                    &battle.simulation,
-                    id,
-                    battle.observer_player.unwrap_or(0),
-                    None,
-                )
-            },
+            || obscured(&battle.simulation, id, battle.viewed_player(), None),
             |cache| cache.obscured(battle, id),
         )
 }
@@ -99,7 +92,7 @@ impl DrawableRoots<'_, '_> {
         projectile: impl FnOnce(u64) -> Option<&'a Projectile>,
     ) -> Option<usize> {
         let game = &battle.simulation;
-        let observer = battle.observer_player.unwrap_or(0);
+        let observer = battle.viewed_player();
         if let Ok(visual) = self.actors.get(root)
             && visual.generation == battle.generation
         {
@@ -131,7 +124,7 @@ pub fn record(
     projectiles: Query<&'static ProjectileVisual>,
 ) {
     let Some(battle) = battle else { return };
-    let observer = battle.observer_player.unwrap_or(0);
+    let observer = battle.viewed_player();
     if cache.generation != Some(battle.generation) || cache.observer != observer {
         cache.clear.clear();
         cache.generation = Some(battle.generation);
@@ -202,178 +195,10 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod installed_tests {
-    use super::*;
-    use crate::{
-        china_power_verification::{MISSILE_POWER, prepare_launcher},
-        model_animation::AnimatedPart,
-        model_render::PartBinding,
-        skirmish_verification::{advance_until, friendly_entity},
-    };
-    use generals_sim::skirmish::{Kind, PowerTarget, visibility::VisibilityRules};
-    use std::sync::Arc;
-
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn grace_does_not_cross_drawable_incarnation_map_or_observer() {
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        let (id, actor) = battle
-            .simulation
-            .entities
-            .iter()
-            .enumerate()
-            .find(|(_, actor)| actor.owner == 1 && actor.alive())
-            .unwrap();
-        let birth = actor.drawable_birth();
-        assert!(matches!(
-            battle.simulation.visibility_status(0, id),
-            Status::Shrouded | Status::Fogged
-        ));
-        let mut cache = DrawVisibility::new();
-        cache.generation = Some(battle.generation);
-        cache.clear.insert(id, (birth, battle.simulation.tick));
-        assert!(!cache.obscured(&battle, id));
-        cache.clear.insert(id, (birth + 1, battle.simulation.tick));
-        assert!(cache.obscured(&battle, id));
-        cache.clear.insert(id, (birth, battle.simulation.tick));
-        battle.generation += 1;
-        assert!(cache.obscured(&battle, id));
-        cache.generation = Some(battle.generation);
-        let mut app = App::new();
-        app.insert_resource(cache)
-            .insert_resource(battle)
-            .add_systems(Update, record);
-        app.world_mut().resource_mut::<Match>().observer_player = Some(1);
-        app.update();
-        assert!(app.world().resource::<DrawVisibility>().clear.is_empty());
-    }
-
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn clear_actor_and_projectile_bind_instance_only_shroud_exemption() {
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        let game = &mut battle.simulation;
-        let (launcher, _, _) = prepare_launcher(game).unwrap();
-        let local = friendly_entity(game, Kind::CommandCenter, 0).unwrap();
-        let remote = friendly_entity(game, Kind::CommandCenter, 1).unwrap();
-        let target = game.object_position(local);
-        advance_until(game, 10_801, "nuclear launcher ready", |game| {
-            game.can_use_power_at_location(launcher, MISSILE_POWER, target)
-        })
-        .unwrap();
-        game.cast_power(launcher, MISSILE_POWER, PowerTarget::Position3D(target))
-            .unwrap();
-        let clear_shot = |game: &Skirmish, shot: &Projectile| {
-            shot.source == launcher
-                && shot.render_transform(&game.entities).is_some()
-                && clear_projectile(game, shot, 0).is_some()
-        };
-        advance_until(game, 90, "clear native projectile", |game| {
-            game.projectiles.iter().any(|shot| clear_shot(game, shot))
-        })
-        .unwrap();
-        let projectile = game
-            .projectiles
-            .iter()
-            .find(|shot| clear_shot(game, shot))
-            .unwrap()
-            .id;
-        assert!(matches!(game.visibility_status(0, local), Status::Clear));
-        assert!(matches!(
-            game.visibility_status(0, remote),
-            Status::Shrouded
-        ));
-
-        let generation = battle.generation;
-        let mut app = App::new();
-        app.insert_resource(DrawVisibility::new())
-            .insert_resource(battle)
-            .add_systems(PostUpdate, record);
-        let world = app.world_mut();
-        let local_root = world
-            .spawn(UnitVisual {
-                index: local,
-                generation,
-            })
-            .id();
-        let remote_root = world
-            .spawn(UnitVisual {
-                index: remote,
-                generation,
-            })
-            .id();
-        let projectile_root = world
-            .spawn(ProjectileVisual {
-                id: projectile,
-                generation,
-            })
-            .id();
-        let local_part = model_part(world, local_root);
-        let remote_part = model_part(world, remote_root);
-        let projectile_part = model_part(world, projectile_root);
-        let projected = world.spawn((ChildOf(local_root), Mesh3d::default())).id();
-        app.update();
-        assert_eq!(app.world().get::<MeshTag>(local_part), Some(&MeshTag(1)));
-        assert_eq!(
-            app.world().get::<MeshTag>(projectile_part),
-            Some(&MeshTag(1))
-        );
-        assert_eq!(app.world().get::<MeshTag>(remote_part), None);
-        assert_eq!(app.world().get::<MeshTag>(projected), None);
-
-        set_local_footprint(&mut app, local, &Status::Partial);
-        app.update();
-        assert_eq!(app.world().get::<MeshTag>(local_part), Some(&MeshTag(0)));
-        assert_eq!(app.world().get::<MeshTag>(projected), None);
-        set_local_footprint(&mut app, local, &Status::Clear);
-        app.update();
-        assert_eq!(app.world().get::<MeshTag>(local_part), Some(&MeshTag(1)));
-        assert_eq!(app.world().get::<MeshTag>(remote_part), None);
-    }
-
-    fn model_part(world: &mut World, parent: Entity) -> Entity {
-        world
-            .spawn((
-                ChildOf(parent),
-                Mesh3d::default(),
-                ViewVisibility::VISIBLE,
-                AnimatedPart {
-                    model: 0,
-                    binding: Arc::new(PartBinding {
-                        vertex_material: 0,
-                        linear_mapper: None,
-                        mesh: 0,
-                        pass: 0,
-                        vertices: Vec::new(),
-                    }),
-                },
-            ))
-            .id()
-    }
-
-    fn set_local_footprint(app: &mut App, local: usize, status: &Status) {
-        let game = &mut app.world_mut().resource_mut::<Match>().simulation;
-        for unit in &mut game.catalog {
-            unit.sight.clearing_range = 0.0;
-            unit.sight.reveal_to_all_range = 0.0;
-        }
-        let kind = game.entities[local].type_index;
-        for distance in (20_u16..=240).step_by(20) {
-            game.catalog[kind].sight.clearing_range = f32::from(distance);
-            game.configure_visibility(VisibilityRules {
-                enable_player_observer: false,
-                cell_size: 20.0,
-                unlook_persist_frames: 0,
-                use_shroud: true,
-            })
-            .unwrap();
-            if std::mem::discriminant(game.visibility_status(0, local))
-                == std::mem::discriminant(status)
-            {
-                return;
-            }
-        }
-        panic!("original Command Center never reached the requested footprint status");
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/draw_visibility/installed_tests.rs"
+    ));
 }

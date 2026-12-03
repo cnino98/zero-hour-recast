@@ -1,11 +1,16 @@
 //! Installed weapon-owned `W3DLaserDraw` pulse templates.
 use super::{Binding, Template};
 use crate::skirmish_data::{blocks, definition, duration_frames, field, number, scalar, unsigned};
+use bevy::prelude::Image;
 use generals_assets::{
     content::{self, ContentLine},
     virtual_assets::VirtualAssets,
 };
-use std::{collections::BTreeMap, error::Error};
+use generals_sim::skirmish::UnitType;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+};
 
 pub(super) fn bindings(
     assets: &VirtualAssets,
@@ -40,44 +45,79 @@ pub(super) fn bindings(
     Ok(bindings)
 }
 
-pub(super) fn load(assets: &VirtualAssets) -> Result<Vec<Template>, Box<dyn Error>> {
-    let files = [content::scan(
-        assets.read("data/ini/object/weaponobjects.ini")?,
-    )?];
-    [
-        "PointDefenseLaserBeam",
-        "AvengerPointDefenseLaserBeam",
-        "AvengerLaserBeam",
-        "AvengerTargetingLaserBeam",
-        "MicrowaveDisableStream",
-        "ECMDisableStream",
-    ]
-    .into_iter()
-    .map(|name| {
-        let lines = &definition(&files, "Object", name)?.lines;
-        let draw = module(lines, "Draw", "W3DLaserDraw")?;
-        let update = module(lines, "ClientUpdate", "LaserUpdate")?;
-        let lifetime = module(
-            lines,
-            "Behavior",
-            if name == "MicrowaveDisableStream" {
-                "DeletionUpdate"
-            } else {
-                "LifetimeUpdate"
-            },
-        )?;
-        let image = crate::source_texture::load(
-            assets,
-            scalar(field(draw, 1, "Texture").ok_or("pulse texture missing")?)?,
-        )?;
-        let aspect =
-            f32::from(u16::try_from(image.width())?) / f32::from(u16::try_from(image.height())?);
-        let mut template = parse(name, draw, update, lifetime)?;
-        template.aspect = aspect;
-        template.image = Some(image);
-        Ok(template)
-    })
-    .collect()
+pub(super) fn load(
+    assets: &VirtualAssets,
+    catalog: &[UnitType],
+) -> Result<Vec<Template>, Box<dyn Error>> {
+    let weapons: BTreeSet<_> = catalog
+        .iter()
+        .flat_map(|unit| {
+            (0..unit.weapon_template_count())
+                .filter_map(|index| unit.weapon_template(index))
+                .filter(|weapon| weapon.laser)
+                .map(|weapon| weapon.name.as_str())
+        })
+        .collect();
+    load_weapons(assets, &weapons.into_iter().collect::<Vec<_>>())
+}
+
+fn load_weapons(assets: &VirtualAssets, weapons: &[&str]) -> Result<Vec<Template>, Box<dyn Error>> {
+    let source = [content::scan(assets.read("data/ini/weapon.ini")?)?];
+    let names = weapons
+        .iter()
+        .map(|weapon| {
+            let lines = &definition(&source, "Weapon", weapon)?.lines;
+            scalar(field(lines, 0, "LaserName").ok_or("weapon pulse template missing")?)
+        })
+        .collect::<Result<BTreeSet<_>, Box<dyn Error>>>()?;
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let selected: Vec<_> = names.into_iter().collect();
+    let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
+    selected
+        .into_iter()
+        .map(|name| {
+            let lines = &definition(&files, "Object", name)?.lines;
+            let draw = module(lines, "Draw", "W3DLaserDraw")?;
+            let update = module(lines, "ClientUpdate", "LaserUpdate")?;
+            let lifetimes: Vec<_> = blocks(lines, 0, "Behavior")?
+                .into_iter()
+                .filter(|block| {
+                    block[0].tokens.get(1).is_some_and(|name| {
+                        matches!(name.as_str(), "LifetimeUpdate" | "DeletionUpdate")
+                    })
+                })
+                .collect();
+            let [lifetime] = lifetimes.as_slice() else {
+                return Err(
+                    format!("{name}: weapon pulse requires one original lifetime module").into(),
+                );
+            };
+            let image = crate::source_texture::load(
+                assets,
+                scalar(field(draw, 1, "Texture").ok_or("pulse texture missing")?)?,
+            )?;
+            let aspect = f32::from(u16::try_from(image.width())?)
+                / f32::from(u16::try_from(image.height())?);
+            let mut template = parse(name, draw, update, lifetime)?;
+            template.aspect = aspect;
+            if template.tile && template.tiling <= 0.0 {
+                template.rows = if image.texture_descriptor.format.is_compressed() {
+                    let pixels = crate::source_texture::ui_pixels(
+                        assets,
+                        scalar(field(draw, 1, "Texture").ok_or("pulse texture missing")?)?,
+                        &image,
+                    )?;
+                    row_profile(&pixels)?
+                } else {
+                    row_profile(&image)?
+                };
+            }
+            template.image = Some(image);
+            Ok(template)
+        })
+        .collect()
 }
 
 fn module<'a>(
@@ -107,7 +147,6 @@ fn parse(
         || field(draw, 1, "ArcHeight").is_some()
         || field(draw, 1, "MaxIntensityLifetime").is_some()
         || field(draw, 1, "FadeLifetime").is_some()
-        || scalar(field(draw, 1, "Tile").ok_or("pulse tiling missing")?)? != "Yes"
     {
         return Err(format!("unsupported laser pulse configuration {name}").into());
     }
@@ -136,28 +175,65 @@ fn parse(
             scalar(line)?.clone_into(destination);
         }
     }
+    // W3DLaserDrawModuleData defaults: untiled, no scrolling, unit tiling scalar.
+    let tile = match field(draw, 1, "Tile").map(scalar).transpose()? {
+        None | Some("No") => false,
+        Some("Yes") => true,
+        Some(_) => return Err("invalid weapon pulse Tile boolean".into()),
+    };
     Ok(Template {
         name: name.into(),
+        tile,
         beams: (0..count)
             .rev()
             .map(|index| super::super::beam(index, count, widths, inner, outer))
             .collect(),
         particles,
         lifetime: [min, max],
-        tiling: signed(draw, "TilingScalar")?,
-        scroll: signed(draw, "ScrollRate")?,
+        tiling: signed(draw, "TilingScalar", 1.0)?,
+        scroll: signed(draw, "ScrollRate", 0.0)?,
         aspect: 1.0,
+        rows: Vec::new(),
         image: None,
         material: None,
     })
 }
 
-fn signed(lines: &[ContentLine], key: &str) -> Result<f32, Box<dyn Error>> {
-    let value: f32 = scalar(field(lines, 1, key).ok_or("laser pulse scalar missing")?)?.parse()?;
+fn signed(lines: &[ContentLine], key: &str, default: f32) -> Result<f32, Box<dyn Error>> {
+    let Some(line) = field(lines, 1, key) else {
+        return Ok(default);
+    };
+    let value: f32 = scalar(line)?.parse()?;
     if !value.is_finite() {
         return Err(format!("nonfinite laser pulse {key}").into());
     }
     Ok(value)
+}
+
+// Retain a small row summary for capture inspection; the original compressed
+// image, mip chain and repeat/linear GPU sampler remain unchanged.
+pub(super) fn row_profile(image: &Image) -> Result<Vec<[u8; 3]>, Box<dyn Error>> {
+    let width = usize::try_from(image.width())?;
+    let height = usize::try_from(image.height())?;
+    let data = image
+        .data
+        .as_ref()
+        .ok_or("pulse texture has no source pixels")?;
+    if data.len() < width * height * 4 {
+        return Err("pulse texture probe is not RGBA8".into());
+    }
+    Ok(data[..width * height * 4]
+        .chunks_exact(width * 4)
+        .map(|row| {
+            let mut peak = [0; 3];
+            for pixel in row.chunks_exact(4) {
+                for axis in 0..3 {
+                    peak[axis] = peak[axis].max(pixel[axis]);
+                }
+            }
+            peak
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -165,64 +241,11 @@ mod tests {
     use super::*;
     use generals_assets::virtual_assets::Asset;
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_microwave_beam_uses_original_defaults_and_fixed_deletion_lifetime() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let templates = load(&assets).unwrap();
-        let index = templates
-            .iter()
-            .position(|template| template.name == "MicrowaveDisableStream")
-            .unwrap();
-        let beam = &templates[index];
-        assert_eq!(beam.beams.len(), 1);
-        assert_eq!(beam.beams[0].width.to_bits(), 8.0_f32.to_bits());
-        assert_eq!(beam.lifetime, [4, 4]);
-        assert_eq!(beam.tiling.to_bits(), 0.5_f32.to_bits());
-        assert_eq!(beam.scroll.to_bits(), (-10.0_f32).to_bits());
-        assert_eq!(beam.particles, ["GenericGreenLaserFlare", "HackFlare"]);
-        let bindings = bindings(&assets, &templates).unwrap();
-        for weapon in [
-            "MicrowaveTankBuildingDisabler",
-            "MicrowaveTankBuildingClearer",
-        ] {
-            assert_eq!(bindings[weapon].template, index);
-            assert_eq!(bindings[weapon].bone, "WEAPON02");
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_ecm_beam_preserves_three_layers_overlap_and_random_lifetime() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let templates = load(&assets).unwrap();
-        let index = templates
-            .iter()
-            .position(|template| template.name == "ECMDisableStream")
-            .unwrap();
-        let beam = &templates[index];
-        assert_eq!(beam.beams.len(), 3);
-        assert_eq!(beam.lifetime, [7, 20]);
-        assert_eq!(beam.beams[0].width.to_bits(), 50.0_f32.to_bits());
-        assert_eq!(
-            beam.particles,
-            ["GenericGreenLaserFlare", "GenericGreenLaserFlare"]
-        );
-        assert_eq!(
-            bindings(&assets, &templates).unwrap()["ECMTankVehicleDisabler"].template,
-            index
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/laser_beam/pulses/data/tests/installed_items.rs"
+    ));
 
     #[test]
     fn pulse_preserves_negative_scroll_and_tiling_optional_target_particles_and_native_lifetime() {

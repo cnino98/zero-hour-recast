@@ -103,5 +103,11 @@ pub fn move_particle(
     }
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/wind/installed_tests.rs"
+));
+
 #[cfg(test)]
 mod tests;

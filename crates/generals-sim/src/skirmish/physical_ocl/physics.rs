@@ -1,4 +1,8 @@
 use super::{Motion, MotionRules, Skirmish, transform};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::physical_ocl::{
+    MAX_FRICTION, MAX_STIFFNESS, MIN_NON_AERO_FRICTION, MIN_STIFFNESS,
+};
 
 impl Skirmish {
     pub(in crate::skirmish) fn integrate_physical_object(&mut self, id: usize) {
@@ -151,7 +155,7 @@ impl Motion {
             return 0.0;
         }
         let force = if old_height > ground && self.velocity[2] < 0.0 {
-            mass * (self.velocity[2].abs() * rules.stiffness.clamp(0.01, 0.99))
+            mass * (self.velocity[2].abs() * rules.stiffness.clamp(MIN_STIFFNESS, MAX_STIFFNESS))
         } else {
             0.0
         };
@@ -177,11 +181,12 @@ fn friction(
     motive: bool,
     mass: f32,
 ) {
-    if !friction_airborne && height_above_ground > -9.0 * rules.gravity {
+    if !friction_airborne && height_above_ground > AIRBORNE_HEIGHT_GRAVITY_FACTOR * rules.gravity {
         // Admitted physical objects have no AI locomotor enabling
         // APPLY_FRICTION2D_WHEN_AIRBORNE. Its default false (also explicitly
         // set on special bombs) selects aerodynamic drag, not zero friction.
-        let resistance = -(rules.aerodynamic_friction + state.extra_friction).clamp(0.0, 0.99);
+        let resistance =
+            -(rules.aerodynamic_friction + state.extra_friction).clamp(0.0, MAX_FRICTION);
         for (acceleration, velocity) in state.acceleration.iter_mut().zip(state.velocity) {
             let value = velocity * resistance;
             *acceleration += value;
@@ -199,7 +204,9 @@ fn friction(
     let x = state.velocity[0] * -direction[1];
     let y = state.velocity[1] * direction[0];
     let lateral = x + y;
-    let coefficient = mass * (rules.lateral_friction + state.extra_friction).clamp(0.01, 0.99);
+    let coefficient = mass
+        * (rules.lateral_friction + state.extra_friction)
+            .clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
     let mut force = [
         -(coefficient * (lateral * -direction[1])),
         -(coefficient * (lateral * direction[0])),
@@ -208,7 +215,9 @@ fn friction(
     let x = state.velocity[0] * direction[0];
     let y = state.velocity[1] * direction[1];
     let forward = x + y;
-    let coefficient = mass * (rules.forward_friction + state.extra_friction).clamp(0.01, 0.99);
+    let coefficient = mass
+        * (rules.forward_friction + state.extra_friction)
+            .clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
     if motive {
         // applyForce projects the lateral friction force again while motive.
         let x = force[0] * -direction[1];

@@ -50,6 +50,23 @@ const SOURCE_NAMES: &[&str] = &[
     "particlesystem",
 ];
 
+// The installed General object files use these template namespaces. AFG_ is
+// Air Force's supply Chinook; AirF_ names its separate combat transport.
+// Keep unselected General definitions out of the base-match parse path. The
+// installed namespace regression checks every declaration, including reskins.
+const GENERAL_SOURCES: &[(&str, &[&str])] = &[
+    ("airforcegeneral", &["AirF_", "AFG_"]),
+    ("chemicalgeneral", &["Chem_"]),
+    ("demogeneral", &["Demo_"]),
+    ("gc_chem_glaunits", &["GC_Chem_"]),
+    ("infantrygeneral", &["Infa_"]),
+    ("lasergeneral", &["Lazr_"]),
+    ("nukegeneral", &["Nuke_"]),
+    ("stealthgeneral", &["Slth_"]),
+    ("superweapongeneral", &["SupW_"]),
+    ("tankgeneral", &["Tank_"]),
+];
+
 pub(super) fn lexical(
     assets: &VirtualAssets,
     baseline: bool,
@@ -64,11 +81,173 @@ pub(super) fn lexical(
         };
         files.push(content::scan(asset)?);
     }
+    reconcile_upgrades(&mut files)?;
     Ok(files)
+}
+
+// UpgradeCenter::parseUpgradeDefinition reuses the existing template. Its flat
+// field parsers replace declared values while omitted fields keep their value.
+fn reconcile_upgrades(files: &mut [ContentFile]) -> Result<(), BoxError> {
+    let mut known = BTreeMap::<String, (usize, usize)>::new();
+    for file_index in 0..files.len() {
+        let declarations = std::mem::take(&mut files[file_index].declarations);
+        for mut declaration in declarations {
+            if declaration.kind != "Upgrade" {
+                files[file_index].declarations.push(declaration);
+                continue;
+            }
+            if declaration.parent.is_some()
+                || declaration.lines.iter().any(|line| line.depth != Some(0))
+            {
+                return Err(format!(
+                    "unresolved Upgrade {} in {}",
+                    declaration.name, files[file_index].path
+                )
+                .into());
+            }
+            let location = known.get(&declaration.name).copied();
+            if let Some((prior_file, prior_index)) = location {
+                let prior = &mut files[prior_file].declarations[prior_index];
+                for line in declaration.lines {
+                    let Some(key) = line.tokens.first() else {
+                        continue;
+                    };
+                    if key == "End" {
+                        continue;
+                    }
+                    prior.lines.retain(|old| {
+                        old.tokens
+                            .first()
+                            .is_none_or(|name| !name.eq_ignore_ascii_case(key))
+                    });
+                    let end = prior.lines.len().saturating_sub(1);
+                    prior.lines.insert(end, line);
+                }
+            } else {
+                // Repeated fields inside the first definition use the same
+                // sequential assignment rule as a later definition.
+                let mut lines = Vec::<content::ContentLine>::new();
+                for line in std::mem::take(&mut declaration.lines) {
+                    if let Some(key) = line.tokens.first() {
+                        lines.retain(|old| {
+                            old.tokens
+                                .first()
+                                .is_none_or(|name| !name.eq_ignore_ascii_case(key))
+                        });
+                    }
+                    lines.push(line);
+                }
+                declaration.lines = lines;
+                known.insert(
+                    declaration.name.clone(),
+                    (file_index, files[file_index].declarations.len()),
+                );
+                files[file_index].declarations.push(declaration);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn metadata_baseline(assets: &VirtualAssets) -> Result<Vec<ContentFile>, BoxError> {
     lexical(assets, true)
+}
+
+pub(super) fn for_templates(
+    assets: &VirtualAssets,
+    baseline: bool,
+    selected: &[&str],
+) -> Result<Vec<ContentFile>, BoxError> {
+    let mut files = lexical(assets, baseline)?;
+    let base_count = files.len();
+    let mut requested: Vec<_> = selected.iter().map(|name| (*name).to_owned()).collect();
+    let mut loaded = vec![false; GENERAL_SOURCES.len()];
+    loop {
+        for (index, (name, prefixes)) in GENERAL_SOURCES.iter().enumerate() {
+            if loaded[index]
+                || !requested
+                    .iter()
+                    .any(|template| prefixes.iter().any(|prefix| template.starts_with(prefix)))
+            {
+                continue;
+            }
+            let path = format!("data/ini/object/{name}.ini");
+            let asset = if baseline {
+                assets.read_without_map_ini(&path)?
+            } else {
+                assets.read(&path)?
+            };
+            // Keep the original source-file order when a dependency adds an earlier file.
+            let position = base_count + loaded[..index].iter().filter(|&&value| value).count();
+            files.insert(position, content::scan(asset)?);
+            loaded[index] = true;
+        }
+        let additions = general_reference_sources(&files, &requested)?;
+        if additions.is_empty() {
+            break;
+        }
+        requested.extend(additions);
+    }
+    Ok(files)
+}
+
+// Read typed object references before consumers require their actual definitions.
+// A deployment may name another General's gunship; a weapon can name a GC helper.
+fn general_reference_sources(
+    files: &[ContentFile],
+    selected: &[String],
+) -> Result<Vec<String>, BoxError> {
+    let mut result = Vec::new();
+    for name in selected {
+        let Some(object) = files
+            .iter()
+            .flat_map(|file| &file.declarations)
+            .find(|object| object.kind == "Object" && &object.name == name)
+        else {
+            continue;
+        };
+        let mut references = Vec::new();
+        for module in super::blocks(&object.lines, 0, "Behavior")? {
+            let key = match module[0].tokens.get(1).map(String::as_str) {
+                Some("SpectreGunshipDeploymentUpdate") => "GunshipTemplateName",
+                Some("SpectreGunshipUpdate") => "GattlingTemplateName",
+                _ => continue,
+            };
+            if let Some(line) = super::field(module, 1, key) {
+                references.push(super::scalar(line)?);
+            }
+        }
+        for set in super::blocks(&object.lines, 0, "WeaponSet")? {
+            for line in set.iter().filter(|line| {
+                line.depth == Some(1) && line.tokens.first().is_some_and(|key| key == "Weapon")
+            }) {
+                let Some(name) = line
+                    .tokens
+                    .get(2)
+                    .filter(|name| !name.eq_ignore_ascii_case("NONE"))
+                else {
+                    continue;
+                };
+                let weapon = super::definition(files, "Weapon", name)?;
+                for key in ["ProjectileObject", "LaserName"] {
+                    if let Some(line) = super::field(&weapon.lines, 0, key) {
+                        references.push(super::scalar(line)?);
+                    }
+                }
+            }
+        }
+        for name in references {
+            if GENERAL_SOURCES
+                .iter()
+                .any(|(_, prefixes)| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+                && !selected.iter().any(|selected| selected == name)
+                && !result.iter().any(|selected| selected == name)
+            {
+                result.push(name.to_owned());
+            }
+        }
+    }
+    Ok(result)
 }
 
 pub(super) fn overrides(assets: &VirtualAssets) -> Result<Vec<ContentFile>, BoxError> {
@@ -329,13 +508,14 @@ fn physical_ocl_dependencies<'a>(
             }) {
                 let start = if line.tokens[0] == "OCL" { 2 } else { 1 };
                 for name in &line.tokens[start..] {
-                    let Some(list) = files
+                    if !files
                         .iter()
                         .flat_map(|file| &file.declarations)
-                        .find(|entry| entry.kind == "ObjectCreationList" && &entry.name == name)
-                    else {
+                        .any(|entry| entry.kind == "ObjectCreationList" && &entry.name == name)
+                    {
                         continue;
-                    };
+                    }
+                    let list = super::definition(files, "ObjectCreationList", name)?;
                     for nugget in super::blocks(&list.lines, 0, "CreateObject")? {
                         for line in nugget.iter().filter(|line| {
                             line.tokens
@@ -374,7 +554,7 @@ pub fn effective(
     assets: &VirtualAssets,
     selected: &[&str],
 ) -> Result<(Vec<ContentFile>, BTreeMap<String, TemplateMetadata>), BoxError> {
-    let baseline = metadata_baseline(assets)?;
+    let baseline = for_templates(assets, true, selected)?;
     let overrides = overrides(assets)?;
     if overrides.is_empty() {
         for file in &baseline {
@@ -391,7 +571,7 @@ pub fn effective(
         }
     }
     let metadata = module_metadata::load(&baseline, &overrides, selected)?;
-    let mut files = lexical(assets, false)?;
+    let mut files = for_templates(assets, false, selected)?;
     super::resolve_reskins(&mut files)?;
     module_metadata::reconcile(&mut files, &baseline, &overrides, &metadata)?;
     Ok((files, metadata))

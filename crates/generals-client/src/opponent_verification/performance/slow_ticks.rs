@@ -4,11 +4,16 @@ use std::time::Duration;
 
 pub(super) struct Sample {
     pub tick: u64,
+    #[cfg(local_validation)]
     pub iteration: usize,
     pub elapsed: Duration,
+    #[cfg(local_validation)]
     pub records: usize,
+    #[cfg(local_validation)]
     pub live: usize,
+    #[cfg(local_validation)]
     pub moving: usize,
+    #[cfg(local_validation)]
     pub structure_events: usize,
     pub before: NavigationTickContext,
     pub after: NavigationTickContext,
@@ -48,6 +53,7 @@ impl Samples {
             .sort_by(|a, b| b.elapsed.cmp(&a.elapsed).then(a.tick.cmp(&b.tick)));
     }
 
+    #[cfg(local_validation)]
     pub(super) fn report(&self) {
         println!(
             "SKIRMISH_SLOW_COUNTS scope=step_wall ge_33333us={} ge_50000us={} ge_100000us={} retained={} limit=16 context=outside_timer",
@@ -89,11 +95,16 @@ mod tests {
     fn sample(tick: u64, micros: u64) -> Sample {
         Sample {
             tick,
+            #[cfg(local_validation)]
             iteration: usize::try_from(tick).unwrap(),
             elapsed: Duration::from_micros(micros),
+            #[cfg(local_validation)]
             records: 5000,
+            #[cfg(local_validation)]
             live: 200,
+            #[cfg(local_validation)]
             moving: 70,
+            #[cfg(local_validation)]
             structure_events: 1,
             before: NavigationTickContext {
                 zone_recalculate_at: Some(tick),

@@ -14,6 +14,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// SkirmishGameOptionsMenu native slider endpoints and uncapped pacing.
+pub const MIN_GAME_SPEED: u8 = 15;
+pub const MAX_LIMITED_GAME_SPEED: u8 = 60;
+pub const UNLIMITED_GAME_SPEED: u8 = 61;
+
+// NetworkDefs.h MAX_SLOTS is the highest playable slot index 7 plus one.
+pub const MAX_SKIRMISH_SLOTS: usize = 8;
+
 pub struct Slot {
     pub faction: Option<Faction>,
     pub opponent: OpponentSlot,
@@ -100,7 +108,7 @@ impl Preferences {
                 }
             })
             .unwrap_or_else(|| i32::from(default_game_speed))
-            .clamp(15, 61);
+            .clamp(i32::from(MIN_GAME_SPEED), i32::from(UNLIMITED_GAME_SPEED));
         let game_speed = u8::try_from(game_speed).expect("source FPS slider bounds");
         let name = fields
             .get("UserName")
@@ -121,7 +129,7 @@ impl Preferences {
             .get("Color")
             .and_then(|value| index(value, 8).ok())
             .flatten();
-        let mut slots: Vec<_> = (0..8)
+        let mut slots: Vec<_> = (0..MAX_SKIRMISH_SLOTS)
             .map(|index| {
                 Slot::new(if index == 1 {
                     OpponentSlot::Easy
@@ -140,7 +148,11 @@ impl Preferences {
                 Ok((loaded, loaded_name)) => {
                     slots = loaded;
                     return Self {
-                        name: loaded_name,
+                        name: if loaded_name.is_empty() {
+                            name
+                        } else {
+                            loaded_name
+                        },
                         slots,
                         starting_cash,
                         superweapon_restricted,
@@ -237,12 +249,22 @@ fn index(value: &str, maximum: usize) -> Result<Option<usize>, &'static str> {
     Ok(Some(index))
 }
 
+// PlayerTemplateStore appends source declarations; Civilian/Observer occupy indices0/1.
 fn faction(value: &str) -> Result<Option<Faction>, &'static str> {
     match value {
         "-1" => Ok(None),
         "2" => Ok(Some(Faction::Usa)),
         "3" => Ok(Some(Faction::China)),
         "4" => Ok(Some(Faction::Gla)),
+        "5" => Ok(Some(Faction::UsaSuperweapon)),
+        "6" => Ok(Some(Faction::UsaLaser)),
+        "7" => Ok(Some(Faction::UsaAirForce)),
+        "8" => Ok(Some(Faction::ChinaTank)),
+        "9" => Ok(Some(Faction::ChinaInfantry)),
+        "10" => Ok(Some(Faction::ChinaNuke)),
+        "11" => Ok(Some(Faction::GlaToxin)),
+        "12" => Ok(Some(Faction::GlaDemolition)),
+        "13" => Ok(Some(Faction::GlaStealth)),
         _ => Err("unrepresented player template"),
     }
 }
@@ -253,6 +275,15 @@ fn faction_number(faction: Option<Faction>) -> i32 {
         Some(Faction::Usa) => 2,
         Some(Faction::China) => 3,
         Some(Faction::Gla) => 4,
+        Some(Faction::UsaSuperweapon) => 5,
+        Some(Faction::UsaLaser) => 6,
+        Some(Faction::UsaAirForce) => 7,
+        Some(Faction::ChinaTank) => 8,
+        Some(Faction::ChinaInfantry) => 9,
+        Some(Faction::ChinaNuke) => 10,
+        Some(Faction::GlaToxin) => 11,
+        Some(Faction::GlaDemolition) => 12,
+        Some(Faction::GlaStealth) => 13,
         Some(Faction::Civilian) => unreachable!("neutral is not selectable"),
     }
 }

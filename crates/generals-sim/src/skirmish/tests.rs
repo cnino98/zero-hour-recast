@@ -306,6 +306,7 @@ const fn fixture_healing_kind(kind: Kind) -> u8 {
 
 fn fixture_production_exit(kind: Kind) -> Option<ProductionExit> {
     kind.is_building().then_some(ProductionExit {
+        temporary_stealth_frames: 0,
         use_spawn_rally_point: false,
         create: [0.0, 0.0, 0.0],
         rally: [35.0, 0.0, 0.0],
@@ -499,7 +500,7 @@ pub(super) fn game() -> Skirmish {
     game
 }
 
-fn ground_game() -> Skirmish {
+pub(super) fn ground_game() -> Skirmish {
     let mut game = game();
     for unit in &mut game.catalog {
         let appearance = match unit.kind {
@@ -510,6 +511,43 @@ fn ground_game() -> Skirmish {
         unit.locomotor.ground = Some(ground_movement::tests::ground_rules(appearance));
     }
     game
+}
+
+pub(super) fn install_supply_exit(unit: &mut UnitType) {
+    for module in &mut unit.behavior_modules {
+        if module.family == "DefaultProductionExitUpdate" {
+            module.family = "SupplyCenterProductionExitUpdate".into();
+        }
+    }
+    for module in &mut unit.update_modules {
+        if let module_updates::ModuleRegistration::Behavior { family, .. } = module
+            && family == "DefaultProductionExitUpdate"
+        {
+            *family = "SupplyCenterProductionExitUpdate".into();
+        }
+    }
+    unit.behavior.production_exit.as_mut().unwrap().extend_rally = false;
+}
+
+fn install_supply_collector_spawn(game: &mut Skirmish) {
+    let worker = game.type_for(0, Kind::Builder).unwrap();
+    let depot = game.type_for(0, Kind::SupplyCenter).unwrap();
+    install_supply_exit(&mut game.catalog[depot]);
+    game.catalog[worker].name = "FixtureWorker".into();
+    game.catalog[depot].behavior.spawns.push(spawn::Rules {
+        templates: vec!["FixtureWorker".into()],
+        count: 1,
+        replace_frames: 0,
+        flags: spawn::Rules::ONE_SHOT | spawn::Rules::FREE_WILL,
+        initial_burst: 0,
+        conditions: death_conditions(),
+    });
+    register_update(&mut game.catalog[depot], "SpawnBehavior");
+    game.catalog[depot]
+        .behavior_modules
+        .last_mut()
+        .unwrap()
+        .interfaces |= 6;
 }
 
 // AIInternalMoveToState exits at the locomotor's CloseEnoughDist, before
@@ -589,6 +627,7 @@ pub(in crate::skirmish) fn fixture_warehouse(
 #[test]
 fn construction_pays_once_then_grants_one_collector_and_deposits_supplies() {
     let mut game = ground_game();
+    install_supply_collector_spawn(&mut game);
     game.catalog[0].energy = 1;
     game.update_power();
     game.step();
@@ -1723,6 +1762,7 @@ fn rotated_arms_dealer_exits_from_native_points_instead_of_the_trapped_north_cel
     factory.placement_angle = -3.0 * PI / 4.0;
     factory.factory_bib.exit_width = 25.0;
     factory.behavior.production_exit = Some(ProductionExit {
+        temporary_stealth_frames: 0,
         use_spawn_rally_point: false,
         queue: None,
         create: [-20.0, -15.0, 0.0],
@@ -1866,9 +1906,11 @@ fn stopped_unit_can_leave_its_occupied_factory_start_without_restoring_ignore() 
 #[test]
 fn free_collector_uses_parent_exit_before_earning_supply_income() {
     let mut game = ground_game();
+    install_supply_collector_spawn(&mut game);
     let supply_type = game.type_for(0, Kind::SupplyCenter).unwrap();
     game.catalog[supply_type].placement_angle = PI / 2.0;
     game.catalog[supply_type].behavior.production_exit = Some(ProductionExit {
+        temporary_stealth_frames: 0,
         use_spawn_rally_point: false,
         queue: None,
         create: [0.0, 0.0, 0.0],
@@ -2231,6 +2273,7 @@ fn unarmed_member_accepts_attack_move_without_acquiring_or_firing() {
 fn guard_return_route_failure_retains_guard_and_enters_inner_scan_state() {
     let mut game = ground_game();
     game.clear_match_state();
+    game.rebuild_navigation();
     game.initialize_map_side_players().unwrap();
     game.grid = Grid::new(200, 200, []).unwrap();
     game.navigation = game.grid.clone();

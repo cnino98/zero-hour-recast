@@ -2,6 +2,7 @@
 //! the ordinary content snapshot; no reference-copy data is installed here.
 use super::{blocks, definition, duration_frames, field, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
     WeaponRules, death_lifecycle,
     structure_death::{CollapseRules, Module, Phase, Rules, ToppleRules},
@@ -76,6 +77,7 @@ pub(super) fn load(
 }
 
 pub(super) fn damage_transitions(
+    files: &[ContentFile],
     object: &Declaration,
 ) -> Result<Vec<generals_sim::skirmish::structure_death::TransitionRules>, Box<dyn Error>> {
     if matches!(
@@ -84,7 +86,8 @@ pub(super) fn damage_transitions(
             | "AmericaVehicleHumveeDeadHull"
             | "GLAVehicleCombatBike"
             | "GLAVehicleBombTruck"
-    ) || crate::fake_building_verification::NAMES.contains(&object.name.as_str())
+    ) || super::combat_bike::truck_suspension(files, object)?
+        || super::fake_buildings::FAKE_TEMPLATES.contains(&object.name.as_str())
         || super::REAL_FAKE_REPLACEMENTS.contains(&object.name.as_str())
         || blocks(&object.lines, 0, "Behavior")?.iter().any(|module| {
             matches!(
@@ -138,7 +141,7 @@ fn validate_fields(module: &[ContentLine], collapse: bool) -> Result<(), Box<dyn
             )
         };
         if !valid {
-            return Err(format!("untranslated structure death field {key}; topple client-timed OCL/FXBone callbacks require their P04 adapter").into());
+            return Err(format!("untranslated structure death field {key}; topple client-timed OCL/FXBone callbacks require their adapter").into());
         }
     }
     Ok(())
@@ -171,7 +174,7 @@ fn collapse_rules(
             0,
             "Gravity",
             -1.0,
-            (1.0 / 30.0) * (1.0 / 30.0),
+            (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
         )?,
     })
 }
@@ -274,5 +277,10 @@ pub fn bind_bones(
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-mod installed_callbacks;
+#[cfg(all(test, local_validation))]
+mod installed_callbacks {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/structure_death/installed_callbacks.rs"
+    ));
+}

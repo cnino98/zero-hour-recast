@@ -1,5 +1,9 @@
 //! SH MinefieldBehavior.cpp: scooting, immunity, virtual mines and body callbacks.
+// LandMine checks the initially immune object again after two frames.
+const IMMUNE_OBJECT_GRACE_FRAMES: u32 = 2;
+
 use super::{Skirmish, unsigned_real};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{DamageType, DeathType};
 
 impl Skirmish {
@@ -11,7 +15,8 @@ impl Skirmish {
         for index in 0..3 {
             let (immune, frame) = self.entities[id].mines.mines[ordinal].immunes[index];
             if let Some(immune) = immune
-                && (!self.entities[immune].exists() || now > frame.wrapping_add(2))
+                && (!self.entities[immune].exists()
+                    || now > frame.wrapping_add(IMMUNE_OBJECT_GRACE_FRAMES))
             {
                 self.entities[id].mines.mines[ordinal].immunes[index] = (None, 0);
             }
@@ -36,7 +41,8 @@ impl Skirmish {
             let rules = &self.catalog[self.entities[id].type_index]
                 .behavior
                 .minefields[ordinal];
-            let amount = (self.entities[id].max_health * rules.drain_percent) / 30.0;
+            let amount =
+                (self.entities[id].max_health * rules.drain_percent) / LOGIC_FRAMES_PER_SECOND_REAL;
             self.apply_native_damage(id, Some(id), amount, DeathType::Normal);
         }
         i32::from_ne_bytes(self.mine_sleep(id, ordinal).to_ne_bytes())

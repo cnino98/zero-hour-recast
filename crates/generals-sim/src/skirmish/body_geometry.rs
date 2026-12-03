@@ -2,6 +2,7 @@
 //! `GeometryInfo::setMaxHeightAbovePosition`, SH 2bfaea60.
 use super::{GeometryBounds, Skirmish};
 use crate::collision_geometry::{Geometry, Shape};
+use crate::skirmish::object_state::OBJECT_STATUS_NO_COLLISIONS;
 
 pub(super) struct State {
     geometry: Geometry,
@@ -65,7 +66,7 @@ impl Skirmish {
 
     pub(super) fn body_collision_status(&self, id: usize) -> bool {
         // ActiveBody sets this status with rubble geometry and never clears it on healing.
-        self.entities[id].object_status & (1 << 5) != 0
+        self.entities[id].object_status & OBJECT_STATUS_NO_COLLISIONS != 0
             || self.entities[id]
                 .projectile_flight
                 .as_ref()

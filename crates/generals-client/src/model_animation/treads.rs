@@ -10,7 +10,11 @@ use generals_assets::{
     content::ContentLine,
     w3d::{Model, material::LinearMapper},
 };
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use std::error::Error;
+
+// Existing tread direction alignment gate; do not merge with other numeric tolerances.
+const TREAD_ALIGNMENT_EPSILON: f32 = 0.00001;
 
 pub(super) struct Rules {
     truck: bool,
@@ -35,7 +39,7 @@ impl Rules {
         };
         Ok(Some(Self {
             truck: kind == Some("W3DTankTruckDraw"),
-            rate: real("TreadAnimationRate", 0.0)? / 30.0,
+            rate: real("TreadAnimationRate", 0.0)? / LOGIC_FRAMES_PER_SECOND_REAL,
             pivot: real("TreadPivotSpeedFraction", 0.6)?,
             drive: real("TreadDriveSpeedFraction", 0.3)?,
         }))
@@ -114,7 +118,7 @@ impl State {
                 direction[1] * self.direction[1],
             ];
             let cosine = products[0] + products[1];
-            if (1.0 - cosine).abs() > 0.00001 {
+            if (1.0 - cosine).abs() > TREAD_ALIGNMENT_EPSILON {
                 let delta = if turning < 0 { -rules.rate } else { rules.rate };
                 for tread in &mut self.treads {
                     assert_ne!(
@@ -271,70 +275,11 @@ mod tests {
             .map(|tread| tread.offset.to_bits())
             .collect()
     }
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn installed_borrowable_tread_materials_keep_instance_identity_and_native_scale() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let mut models = Vec::new();
-        let animations =
-            super::super::load(&assets, &mut models, &battle.simulation.catalog).unwrap();
-        let mut found = [false; 2];
-        for draws in &animations.draws {
-            for draw in draws {
-                let Some(rules) = &draw.treads else { continue };
-                for source in &draw.states {
-                    let Some(index) = source.render_model else {
-                        continue;
-                    };
-                    let model = &models[index];
-                    let mut state = State::new();
-                    state.bind(index, model, rules);
-                    if state.treads.is_empty() {
-                        continue;
-                    }
-                    found[usize::from(rules.truck)] = true;
-                    let parts = crate::model_render::parts(model).unwrap();
-                    for tread in &state.treads {
-                        let part = parts
-                            .iter()
-                            .find(|part| {
-                                part.binding.as_ref().is_some_and(|binding| {
-                                    binding.mesh == tread.mesh && binding.linear_mapper.is_some()
-                                })
-                            })
-                            .unwrap();
-                        assert!(
-                            !part.order.sorted(),
-                            "stock tread {} unexpectedly uses sorting renderer",
-                            model.meshes[tread.mesh].name
-                        );
-                    }
-                    state.advance(rules, (1.0, 1.0, true, 0), 0.0);
-                    let before: Vec<_> = state
-                        .treads
-                        .iter()
-                        .map(|tread| tread.offset.to_bits())
-                        .collect();
-                    state.bind(index, model, rules);
-                    assert_eq!(
-                        state
-                            .treads
-                            .iter()
-                            .map(|tread| tread.offset.to_bits())
-                            .collect::<Vec<_>>(),
-                        before
-                    );
-                    state.bind(models.len(), model, rules);
-                    assert!(state.treads.iter().all(|tread| tread.offset == 0.0));
-                }
-            }
-        }
-        assert_eq!(
-            found,
-            [true, true],
-            "both tank and halftrack borrowed draw families require original linear-mapped art"
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/treads/tests/installed_items.rs"
+    ));
 
     #[test]
     fn native_drive_reverse_still_and_pivot_keep_independent_offsets() {

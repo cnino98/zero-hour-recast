@@ -202,7 +202,9 @@ impl Skirmish {
         {
             return;
         }
-        let delay = rules.delay.wrapping_add(self.random_between(30));
+        let delay = rules
+            .delay
+            .wrapping_add(self.random_between(super::LOGIC_FRAMES_PER_SECOND));
         let mood = &mut self.entities[id].ai.mood;
         mood.next_check = deadline(self.tick, delay);
         mood.offset_check = false;
@@ -230,7 +232,8 @@ impl Skirmish {
         let outer = actor.contained_by().unwrap_or(id);
         let actor = &self.entities[outer];
         let unit = &self.catalog[actor.type_index];
-        unit.kind_of.iter().any(|kind| kind == "DISGUISER")
+        owner == self.observer_viewer()
+            || unit.kind_of.iter().any(|kind| kind == "DISGUISER")
             || !actor.stealthed()
             || actor.detected()
             || self.allied(owner, actor.owner)
@@ -515,18 +518,35 @@ impl Skirmish {
         if wake_enemies {
             let position = self.object_position(id);
             let owner = self.entities[id].owner;
-            for other in 0..self.entities.len() {
-                if !self.enemies(owner, self.entities[other].owner) {
+            // Player::iterateObjects traverses current team membership, not
+            // the retained historical object records. Relationships are from
+            // each observing player toward the revealed object's player.
+            for player in 0..self.players.len() {
+                if !self.enemies(player, owner) {
                     continue;
                 }
-                let range = self.entities[other]
-                    .vision_range(&self.catalog[self.entities[other].type_index]);
-                let point = self.object_position(other);
-                let distance = (0..3)
-                    .map(|axis| (point[axis] - position[axis]).powi(2))
-                    .sum::<f32>();
-                if distance <= range * range {
-                    self.entities[other].ai.mood.next_check = self.tick;
+                for other in self.team_membership.player_objects(player) {
+                    let actor = &self.entities[other];
+                    // StealthUpdate::setWakeupIfInRange returns for null getAI.
+                    if !actor.exists() || actor.ai.registration.is_none() {
+                        continue;
+                    }
+                    let range = actor.vision_range(&self.catalog[actor.type_index]);
+                    let point = self.object_position(other);
+                    let delta = [
+                        point[0] - position[0],
+                        point[1] - position[1],
+                        point[2] - position[2],
+                    ];
+                    let squared = delta.map(|component| component * component);
+                    // Coord3D::length uses the three source-ordered squares.
+                    // Equality reaches wakeUpAndAttemptToTarget; it then screens idle.
+                    if (squared[0] + squared[1] + squared[2]).sqrt() > range || !actor.ai_idle() {
+                        continue;
+                    }
+                    let mood = &mut self.entities[other].ai.mood;
+                    mood.next_check = self.tick;
+                    mood.offset_check = true;
                 }
             }
         }

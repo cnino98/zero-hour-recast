@@ -1,8 +1,13 @@
 //! Bounded authored map properties; unsupported overrides remain explicit.
 #[cfg(test)]
 mod property_tests;
-#[cfg(test)]
-mod selectable_tests;
+#[cfg(all(test, local_validation))]
+mod selectable_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/world_data/neutral/selectable_tests.rs"
+    ));
+}
 use generals_assets::map::{MapObject, MapValue};
 use generals_sim::skirmish::{MapLayout, MapObstacle, NeutralObject};
 use std::error::Error;
@@ -150,94 +155,11 @@ pub(super) fn property_bool(record: &MapObject, key: &str) -> Result<bool, Box<d
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_world_map_targetable_and_indestructible_properties_are_typed() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        for (name, expected_targets, expected_indestructible) in
-            [("golden oasis", 14, 0), ("eastern everglades", 0, 1)]
-        {
-            let map = generals_assets::map::MapData::parse(
-                &assets
-                    .read(&format!("maps/{name}/{name}.map"))
-                    .unwrap()
-                    .bytes,
-            )
-            .unwrap();
-            let data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-            let mut targetable = Vec::new();
-            let mut indestructible = Vec::new();
-            let mut unselectable = Vec::new();
-            let mut unsupported = Vec::new();
-            let mut layout = super::super::map_layout(&assets, &map.objects).unwrap();
-            for record in &map.objects {
-                let Some(unit) = data.types.iter().find(|unit| unit.name == record.template) else {
-                    continue;
-                };
-                if let Err(error) = register(&mut layout, record) {
-                    unsupported.push(error.to_string());
-                }
-                if unit.selectable
-                    && matches!(
-                        record.properties.get("objectSelectable"),
-                        Some(MapValue::Bool(false))
-                    )
-                {
-                    unselectable.push(record.template.as_str());
-                }
-                if property_bool(record, "objectTargetable").unwrap() {
-                    targetable.push(record.template.as_str());
-                }
-                if property_bool(record, "objectIndestructible").unwrap() {
-                    indestructible.push(record.template.as_str());
-                }
-            }
-            assert!(
-                unsupported.is_empty(),
-                "Unsupported original map actor controls: {unsupported:?}"
-            );
-            assert_eq!(
-                layout
-                    .neutral_objects
-                    .iter()
-                    .filter(|object| object.script_targetable)
-                    .count(),
-                expected_targets
-            );
-            assert_eq!(
-                layout
-                    .neutral_objects
-                    .iter()
-                    .filter(|object| object.indestructible)
-                    .count(),
-                expected_indestructible
-            );
-            assert_eq!(targetable.len(), expected_targets);
-            assert_eq!(indestructible.len(), expected_indestructible);
-            if name == "golden oasis" {
-                assert_eq!(unselectable, ["MarketVender01", "JunkDealer"]);
-                assert_eq!(
-                    targetable
-                        .iter()
-                        .filter(|&&name| name == "StanWatchTowerTall")
-                        .count(),
-                    4
-                );
-                assert_eq!(
-                    targetable.iter().filter(|&&name| name == "Barrel").count(),
-                    10
-                );
-            } else {
-                assert_eq!(indestructible, ["FirePit"]);
-                assert!(unselectable.is_empty());
-            }
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/world_data/neutral/tests/installed_items.rs"
+    ));
 
     #[test]
     fn map_body_controls_reject_non_boolean_values() {
@@ -257,61 +179,6 @@ mod tests {
             assert!(validate(&record).unwrap_err().to_string().contains(key));
             record.properties.remove(key);
         }
-    }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_golden_oasis_bib_keeps_authored_selectability_separate_from_template() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let map = generals_assets::map::MapData::parse(
-            &assets
-                .read("maps/golden oasis/golden oasis.map")
-                .unwrap()
-                .bytes,
-        )
-        .unwrap();
-        let data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-        let unit = data
-            .types
-            .iter()
-            .find(|unit| unit.name == "StanTallTowerBib")
-            .unwrap();
-        assert!(!unit.selectable);
-        let mut record = map
-            .objects
-            .into_iter()
-            .find(|record| record.template == unit.name)
-            .unwrap();
-        assert!(matches!(
-            record.properties.get("objectSelectable"),
-            Some(MapValue::Bool(false))
-        ));
-        // Object initializes selection from KindOf, then changes it only when
-        // the authored map property differs from isSelectable().
-        assert!(validate(&record).is_ok());
-        record
-            .properties
-            .insert("objectSelectable".into(), MapValue::Bool(true));
-        assert!(validate(&record).is_ok());
-        let mut layout = super::super::map_layout(&assets, std::slice::from_ref(&record)).unwrap();
-        register(&mut layout, &record).unwrap();
-        assert_eq!(
-            layout.neutral_objects.last().unwrap().selectable,
-            Some(true)
-        );
-        assert!(!unit.selectable);
-        record
-            .properties
-            .insert("objectSelectable".into(), MapValue::Bool(false));
-        record
-            .properties
-            .insert("objectEnabled".into(), MapValue::Bool(false));
-        register(&mut layout, &record).unwrap();
-        assert_eq!(layout.neutral_objects.last().unwrap().enabled, Some(false));
     }
     #[test]
     fn map_team_names_are_preserved_while_untranslated_controls_are_rejected() {

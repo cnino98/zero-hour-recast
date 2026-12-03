@@ -17,7 +17,8 @@ use bevy::{
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
 };
-use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_assets::virtual_assets::VirtualAssets;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{TerrainDecal, UnitType, visibility::Status};
 use std::error::Error;
 
@@ -31,13 +32,34 @@ const TEXTURES: [&str; 7] = [
     "EXJunkCrate",
 ];
 
-#[cfg(test)]
-mod chem_tests;
-pub mod chem_verification;
-#[cfg(test)]
-mod crate_tests;
-#[cfg(test)]
-mod fake_tests;
+#[cfg(all(test, local_validation))]
+mod chem_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/horde_decal/chem_tests.rs"
+    ));
+}
+#[cfg(local_validation)]
+pub mod chem_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/horde_decal/chem_verification.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod crate_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/horde_decal/crate_tests.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod fake_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/horde_decal/fake_tests.rs"
+    ));
+}
 
 struct Template {
     size: Vec2,
@@ -81,7 +103,7 @@ impl ObjectDecal {
     }
 
     fn step(&mut self, seconds: f32) {
-        let opacity_increment = self.rate * (seconds * 30.0);
+        let opacity_increment = self.rate * (seconds * LOGIC_FRAMES_PER_SECOND_REAL);
         self.opacity += opacity_increment;
         if (self.rate < 0.0 && self.opacity <= 0.0) || (self.rate > 0.0 && self.opacity >= 1.0) {
             self.opacity = self.opacity.clamp(0.0, 1.0);
@@ -145,12 +167,8 @@ pub struct Decal {
 }
 
 pub fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<HordeDecals, Box<dyn Error>> {
-    let files = [
-        content::scan(assets.read("data/ini/object/chinainfantry.ini")?)?,
-        content::scan(assets.read("data/ini/object/chinavehicle.ini")?)?,
-        content::scan(assets.read("data/ini/object/americainfantry.ini")?)?,
-        content::scan(assets.read("data/ini/object/factionbuilding.ini")?)?,
-    ];
+    let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+    let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut templates = Vec::new();
     for unit in types {
         let chemical_suit = unit
@@ -328,13 +346,13 @@ pub fn update(
                 // Drawable::setStealthLook -> updateHiddenStatus -> setHidden
                 // suppresses the terrain decal together with an unseen actor.
                 && if data.templates[actor.type_index].as_ref().is_some_and(|template| template.crate_marker) {
-                    battle.simulation.crate_visible_to(battle.observer_player.unwrap_or(0), decal.object)
+                    battle.simulation.crate_visible_to(battle.viewed_player(), decal.object)
                 } else {
-                    battle.simulation.logically_visible(battle.observer_player.unwrap_or(0), decal.object)
+                    battle.simulation.logically_visible(battle.viewed_player(), decal.object)
                 }
                 && data.objects[decal.object].opacity > 0.0
                 && !matches!(
-                    battle.simulation.visibility_status(battle.observer_player.unwrap_or(0), decal.object),
+                    battle.simulation.visibility_status(battle.viewed_player(), decal.object),
                     Status::Fogged | Status::Shrouded
                 )
             {
@@ -530,6 +548,7 @@ fn replace_geometry(
 }
 
 #[derive(SystemParam)]
+#[cfg(local_validation)]
 pub struct Inspection<'w, 's> {
     data: Res<'w, HordeDecals>,
     decals: Query<'w, 's, (&'static Decal, &'static ViewVisibility)>,
@@ -537,6 +556,7 @@ pub struct Inspection<'w, 's> {
     meshes: Res<'w, Assets<Mesh>>,
 }
 
+#[cfg(local_validation)]
 impl Inspection<'_, '_> {
     pub fn inspect(&self, battle: &Match, id: usize) -> Result<Option<f32>, Box<dyn Error>> {
         let Some((decal, visible)) = self

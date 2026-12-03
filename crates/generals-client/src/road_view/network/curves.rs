@@ -5,6 +5,9 @@ use super::{Network, Vec2, normalized};
 use num_traits::ToPrimitive;
 use std::error::Error;
 
+const MIN_CURVE_SAMPLE_COUNT: f32 = 0.9;
+const MIN_TANGENT_CONTACT_DOT: f32 = 0.5;
+
 pub(super) fn cross(first: Vec2, second: Vec2) -> f32 {
     let first_product = first.x * second.y;
     let second_product = first.y * second.x;
@@ -137,7 +140,7 @@ impl Network<'_> {
             .to_f32()
             .expect("WWMath acos is float representable");
         let count = angle / (std::f32::consts::PI / 6.0);
-        if count < 0.9 || self.segments[first].points[0].flags & ANGLED != 0 {
+        if count < MIN_CURVE_SAMPLE_COUNT || self.segments[first].points[0].flags & ANGLED != 0 {
             self.miter(first, second);
             return Ok(());
         }
@@ -155,8 +158,8 @@ impl Network<'_> {
             intersection([center, center - offsets[1]], [points[2], points[3]]).unwrap_or(center);
         let contact1 = intersection([center, center - offsets[0]], [points[0], points[1]])
             .ok_or("Degenerate native road curve tangent")?;
-        if tangents[1].dot(contact2 - points[2]) < 0.5
-            || tangents[0].dot(points[1] - contact1) < 0.5
+        if tangents[1].dot(contact2 - points[2]) < MIN_TANGENT_CONTACT_DOT
+            || tangents[0].dot(points[1] - contact1) < MIN_TANGENT_CONTACT_DOT
         {
             for slot in [refs[0], refs[3]] {
                 self.segments[slot.0].points[slot.1].position = original;

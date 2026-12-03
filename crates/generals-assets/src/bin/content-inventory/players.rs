@@ -6,6 +6,9 @@ use generals_assets::{
 };
 use std::{collections::BTreeMap, error::Error, io::Write, path::Path};
 
+// ChallengeGenerals persona slots and PlayerTemplate starting-unit fields.
+const GENERAL_PERSONA_SLOTS: i32 = 12;
+const STARTING_UNIT_SLOTS: i32 = 10;
 type Fields = BTreeMap<String, String>;
 
 fn family<'a>(files: &'a [ContentFile], stem: &str) -> Vec<&'a ContentFile> {
@@ -106,7 +109,7 @@ fn personas(files: &[ContentFile]) -> Result<Vec<GeneralPersona>, Box<dyn Error>
     }
     let mut result = Vec::new();
     // Engine searches its fixed persona array by numeric slot, not lexical order.
-    for index in 0..12 {
+    for index in 0..GENERAL_PERSONA_SLOTS {
         if let Some(fields) = slots.get(&format!("GeneralPersona{index}"))
             && let Some(name) = fields.get("PlayerTemplate")
         {
@@ -183,7 +186,7 @@ pub fn write(directory: &Path, files: &[ContentFile]) -> Result<(), Box<dyn Erro
     for ((player, status), (_, source, fields)) in
         players.iter().zip(&eligibility).zip(&definitions)
     {
-        let units = (0..10)
+        let units = (0..STARTING_UNIT_SLOTS)
             .filter_map(|index| fields.get(&format!("StartingUnit{index}")))
             .cloned()
             .collect::<Vec<_>>()

@@ -4,7 +4,11 @@ use generals_assets::{
     content::ContentLine,
     w3d::{BoneControl, MeshPose, Model},
 };
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use std::error::Error;
+
+// Existing recoil settle-rate gate; do not merge with other numeric tolerances.
+const RECOIL_SETTLE_EPSILON: f32 = 0.01;
 
 pub(super) struct Rules {
     initial: f32,
@@ -29,10 +33,18 @@ impl Rules {
     pub fn parse(lines: &[ContentLine]) -> Result<Self, Box<dyn Error>> {
         let mut rules = Self::new();
         for (name, value, factor) in [
-            ("InitialRecoilSpeed", &mut rules.initial, 1.0 / 30.0),
+            (
+                "InitialRecoilSpeed",
+                &mut rules.initial,
+                1.0 / LOGIC_FRAMES_PER_SECOND_REAL,
+            ),
             ("MaxRecoilDistance", &mut rules.maximum, 1.0),
             ("RecoilDamping", &mut rules.damping, 1.0),
-            ("RecoilSettleSpeed", &mut rules.settle, 1.0 / 30.0),
+            (
+                "RecoilSettleSpeed",
+                &mut rules.settle,
+                1.0 / LOGIC_FRAMES_PER_SECOND_REAL,
+            ),
         ] {
             if let Some(line) = field(lines, 1, name) {
                 *value = finite_number(scalar(line)?)? * factor;
@@ -88,7 +100,7 @@ impl Barrel {
                 if self.shift >= rules.maximum {
                     self.shift = rules.maximum;
                     self.phase = Phase::Settle;
-                } else if self.rate.abs() < 0.01 {
+                } else if self.rate.abs() < RECOIL_SETTLE_EPSILON {
                     self.phase = Phase::Settle;
                 }
             }

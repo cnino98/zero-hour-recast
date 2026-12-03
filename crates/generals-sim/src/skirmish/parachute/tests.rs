@@ -225,6 +225,7 @@ fn airborne_delivery_release_follows_ai_hunt_or_the_live_human_producers_rally()
         let producer = game.spawn(3, 0, [520.0, 390.0], true);
         let producer_type = game.entities[producer].type_index;
         game.catalog[producer_type].behavior.production_exit = Some(ProductionExit {
+            temporary_stealth_frames: 0,
             use_spawn_rally_point: true,
             create: [35.0, 0.0, 0.0],
             rally: [65.0, 0.0, 0.0],
@@ -575,6 +576,7 @@ fn held_rider_physics_forwards_its_landing_to_the_actual_parachute() {
 
 fn install_rider_physics(unit: &mut super::super::UnitType) {
     unit.live_physics = Some(super::super::physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: super::super::physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,

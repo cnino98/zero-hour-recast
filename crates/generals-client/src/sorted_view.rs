@@ -24,6 +24,9 @@ use bevy::{
 };
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
+// Existing sorted transform scale classification; do not merge with other numeric tolerances.
+const NON_UNIT_SCALE_EPSILON: f32 = 0.01;
+
 pub struct SortedPlugin;
 impl Plugin for SortedPlugin {
     fn build(&self, app: &mut App) {
@@ -74,7 +77,7 @@ fn observe_sources(app: &mut App) {
 #[derive(Component)]
 pub struct SourceScale(pub f32);
 pub fn source_scale(scale: f32) -> f32 {
-    if (scale - 1.0).abs() > 0.01 {
+    if (scale - 1.0).abs() > NON_UNIT_SCALE_EPSILON {
         scale
     } else {
         1.0

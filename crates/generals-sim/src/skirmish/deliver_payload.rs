@@ -100,7 +100,6 @@ struct Mission {
     dive: DiveState,
 }
 
-#[derive(PartialEq, Eq)]
 enum DiveState {
     Before,
     Diving,

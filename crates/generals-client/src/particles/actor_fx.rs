@@ -328,7 +328,7 @@ impl Particles {
         if name.is_empty() || name.eq_ignore_ascii_case("NONE") {
             return;
         }
-        let viewer = battle.observer_player.unwrap_or(0);
+        let viewer = battle.viewed_player();
         if !matches!(
             battle
                 .simulation
@@ -386,9 +386,9 @@ impl Particles {
     ) {
         let game = &battle.simulation;
         let event = &game.presentation.object_fx_events[index];
-        let viewer = battle.observer_player.unwrap_or(0);
+        let viewer = battle.viewed_player();
         self.begin(battle.generation, game.tick);
-        if !actor_visible(event, viewer) {
+        if !game.presentation_visible(actor_mask(event), viewer) {
             return;
         }
         let pose = actor_pose(event);
@@ -423,14 +423,19 @@ impl Particles {
         };
         self.fire_actor(
             event,
-            viewer,
+            game.presentation_visible(actor_mask(event), viewer),
             &bones,
             &|point| game.ground_height(point),
             &mut super::effects::Output {
                 random: &mut rng::source(animations, battle.generation),
                 sound: &mut |name, position, object| {
                     if object {
-                        audio.object_fx_sound(event, name, viewer);
+                        audio.object_fx_sound(
+                            event,
+                            name,
+                            viewer,
+                            game.presentation_visible(event.clear_cells, viewer),
+                        );
                     } else {
                         audio.fx(name, position);
                     }
@@ -504,7 +509,7 @@ impl Particles {
         animations: &mut crate::model_animation::Animations,
     ) {
         self.begin(generation, game.tick);
-        if event.clear_cells & (1 << viewer) == 0
+        if !game.presentation_visible(event.clear_cells, viewer)
             || event.effect.is_empty()
             || event.effect.eq_ignore_ascii_case("NONE")
         {
@@ -531,17 +536,20 @@ impl Particles {
     fn fire_actor(
         &mut self,
         event: &generals_sim::skirmish::object_fx::Event,
-        viewer: usize,
+        visible: bool,
         bones: &[(usize, Vec<Pose>)],
         ground: &impl Fn([f32; 2]) -> f32,
         output: &mut super::effects::Output<'_>,
     ) {
-        if !actor_visible(event, viewer) {
+        if !visible {
             return;
         }
         let pose = actor_pose(event);
+        let list = self.actor_fx[&event.effect];
+        #[cfg(local_validation)]
+        let first_system = self.emitters.len();
         self.fire_ordered(
-            self.actor_fx[&event.effect],
+            list,
             &super::effects::Callback {
                 pose: &pose,
                 object: event
@@ -554,16 +562,25 @@ impl Particles {
             event.override_radius,
             output,
         );
+        // The real callback appends direct systems and synchronous slaves only.
+        // Retain provenance without scanning prior effects or changing emission.
+        #[cfg(local_validation)]
+        for emitter in &mut self.emitters[first_system..] {
+            emitter.actor_event = Some(super::ActorEvent {
+                object: event.object,
+                frame: event.frame,
+                list,
+            });
+        }
     }
 }
 
-const fn actor_visible(event: &generals_sim::skirmish::object_fx::Event, viewer: usize) -> bool {
-    (if event.oriented_object {
+const fn actor_mask(event: &generals_sim::skirmish::object_fx::Event) -> u16 {
+    if event.oriented_object {
         event.visible_players
     } else {
         event.clear_cells
-    }) & (1 << viewer)
-        != 0
+    }
 }
 
 fn actor_pose(event: &generals_sim::skirmish::object_fx::Event) -> Pose {
@@ -581,52 +598,6 @@ fn actor_pose(event: &generals_sim::skirmish::object_fx::Event) -> Pose {
 mod tests {
     use super::*;
     use generals_assets::virtual_assets::Asset;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_damage_fx_armor_sets_load_each_native_minor_and_major_callback() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let types = &battle.simulation.catalog;
-        let particles = super::super::load(&assets, types).unwrap();
-        let sounds = sounds(&assets, types).unwrap();
-        for (unit_name, expected) in [
-            ("ChinaVehicleDozer", "FX_DamageTankStruck"),
-            ("GLAInfantryWorker", "FX_DamageInfantryStruck"),
-        ] {
-            let unit = types.iter().find(|unit| unit.name == unit_name).unwrap();
-            assert!(
-                unit.damage_fx
-                    .iter()
-                    .filter_map(|set| set.effects.as_ref())
-                    .any(|rules| rules
-                        .entries
-                        .iter()
-                        .flatten()
-                        .any(|entry| entry.minor == expected || entry.major == expected))
-            );
-            assert!(particles.actor_fx.contains_key(expected));
-            assert!(sounds.contains_key(expected));
-        }
-        for unit in types {
-            for entry in unit
-                .damage_fx
-                .iter()
-                .filter_map(|set| set.effects.as_ref())
-                .flat_map(|rules| rules.entries.iter().flatten())
-            {
-                for effect in [&entry.minor, &entry.major] {
-                    if !effect.is_empty() && !effect.eq_ignore_ascii_case("NONE") {
-                        assert!(
-                            particles.actor_fx.contains_key(effect),
-                            "{}: {effect}",
-                            unit.name
-                        );
-                        assert!(sounds.contains_key(effect), "{}: {effect}", unit.name);
-                    }
-                }
-            }
-        }
-    }
 
     fn ricochet_fixture() -> (Particles, generals_sim::skirmish::object_fx::Event) {
         let files = [content::scan(Asset {
@@ -685,7 +656,7 @@ mod tests {
             let mut draws = Vec::new();
             particles.fire_actor(
                 &event,
-                1,
+                actor_mask(&event) & 2 != 0,
                 &[],
                 &|_| 0.0,
                 &mut super::super::effects::Output {
@@ -749,7 +720,7 @@ mod tests {
         event.secondary_position = Some([5.0, 15.0, 200.0]);
         particles.fire_actor(
             &event,
-            1,
+            actor_mask(&event) & 2 != 0,
             &[],
             &|_| 0.0,
             &mut super::super::effects::Output {
@@ -869,7 +840,7 @@ mod tests {
         let mut sounds = Vec::new();
         particles.fire_actor(
             &event,
-            1,
+            actor_mask(&event) & 2 != 0,
             &bones,
             &|_| 0.0,
             &mut super::super::effects::Output {
@@ -917,7 +888,7 @@ mod tests {
         sounds.clear();
         particles.fire_actor(
             &event,
-            1,
+            actor_mask(&event) & 2 != 0,
             &[],
             &|_| 0.0,
             &mut super::super::effects::Output {
@@ -937,310 +908,6 @@ mod tests {
             particles.emitters.len(),
             2,
             "missing bones emit no child systems"
-        );
-    }
-
-    struct AnimatedDebris {
-        app: bevy::prelude::App,
-        actor: usize,
-        root: bevy::prelude::Entity,
-        position: [f32; 3],
-        basis: [[f32; 3]; 3],
-    }
-
-    fn landing_particles() -> Particles {
-        let mut particles =
-            super::super::tests::system(vec![super::super::tests::template("Dust")]);
-        let files = [content::scan(generals_assets::virtual_assets::Asset { path: "fx.ini".into(), origin: "actual debris final callback transform contract".into(), bytes: b"FXList Landing\nParticleSystem\nName=Dust\nOffset=X:2 Y:0 Z:3\nOrientToObject=Yes\nEnd\nEnd\n".to_vec() }).unwrap()];
-        let fx = parse_list(
-            &files,
-            &files[0].declarations[0].lines,
-            &particles.templates,
-            &mut particles.lists,
-            true,
-        )
-        .unwrap();
-        particles
-            .actor_fx
-            .insert("Landing".into(), particles.lists.len());
-        particles.lists.push(fx);
-        particles
-    }
-
-    fn animated_debris() -> AnimatedDebris {
-        use bevy::prelude::*;
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let audio = crate::source_audio::load(
-            &assets,
-            &battle.simulation.catalog,
-            std::path::Path::new(""),
-        )
-        .unwrap();
-        let (debris, mut unit, _) =
-            crate::skirmish_data::physical_ocl::tests::installed_outpost(&assets);
-        let mut list = crate::skirmish_data::physical_ocl::tests::technical_list(&assets);
-        list.nuggets[0].draw.keep_color = false;
-        // Grounded draw-transform fixture: retain the original model/animations,
-        // but author no launch impulse before the public lifecycle advances.
-        list.nuggets[0].force_magnitude = [0.0; 2];
-        list.nuggets[0].draw.final_fx = "Landing".into();
-        unit.death_lifecycle.as_mut().unwrap().slow[0].objects[0].push(
-            generals_sim::skirmish::death_lifecycle::Spawn::Physical(list.clone()),
-        );
-        if !battle
-            .simulation
-            .catalog
-            .iter()
-            .any(|unit| unit.name == debris.name)
-        {
-            battle.simulation.catalog.push(debris);
-        }
-        battle.simulation.catalog.push(unit);
-        let source = battle
-            .simulation
-            .entities
-            .iter()
-            .position(|actor| actor.owner == 0)
-            .unwrap();
-        let actor = battle
-            .simulation
-            .create_physical_ocl(source, &list)
-            .unwrap()[0];
-        battle.simulation.step();
-        let (position, basis) = battle.simulation.object_transform(actor);
-        let mut models = Vec::new();
-        let prepared =
-            crate::physical_debris::load(&assets, &battle.simulation.catalog, &mut models).unwrap();
-        let mut animations = crate::model_animation::Animations::effect_fixture(19);
-        let mut meshes = Assets::<Mesh>::default();
-        let geometry = crate::playtest_view::animation_fixture::geometry(&models, &mut meshes);
-        animations.retain_models(models, 19);
-        let particles = landing_particles();
-        let generation = battle.generation;
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, TransformPlugin))
-            .insert_resource(meshes)
-            .insert_resource(geometry)
-            .insert_resource(battle)
-            .insert_resource(prepared)
-            .insert_resource(animations)
-            .insert_resource(audio)
-            .insert_resource(particles)
-            .insert_resource(crate::model_animation::Clock::new())
-            .init_resource::<crate::structure_view::Structures>()
-            .add_systems(
-                Update,
-                (
-                    crate::physical_debris::update,
-                    crate::physical_debris::animation::update,
-                )
-                    .chain(),
-            )
-            .add_systems(
-                PostUpdate,
-                crate::physical_debris::transform
-                    .after(bevy::transform::TransformSystems::Propagate),
-            );
-        let root = app
-            .world_mut()
-            .spawn((
-                crate::playtest_view::UnitVisual {
-                    index: actor,
-                    generation,
-                },
-                Transform::default(),
-                GlobalTransform::default(),
-            ))
-            .id();
-        AnimatedDebris {
-            app,
-            actor,
-            root,
-            position,
-            basis,
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn debris_mesh_uses_instance_transform_but_actual_final_callback_keeps_object_pose() {
-        use bevy::prelude::*;
-        let mut fixture = animated_debris();
-        fixture.app.update();
-        let original = *fixture
-            .app
-            .world()
-            .get::<GlobalTransform>(fixture.root)
-            .unwrap();
-        fixture
-            .app
-            .world_mut()
-            .resource_mut::<crate::playtest::Match>()
-            .simulation
-            .entities[fixture.actor]
-            .set_client_instance_matrix([
-                [0.0, -1.0, 0.0, 13.0],
-                [1.0, 0.0, 0.0, 7.0],
-                [0.0, 0.0, 1.0, 5.0],
-            ]);
-        for _ in 0..4 {
-            fixture.app.update();
-        }
-        let mesh = *fixture
-            .app
-            .world()
-            .get::<GlobalTransform>(fixture.root)
-            .unwrap();
-        assert_ne!(
-            original.to_matrix().to_cols_array().map(f32::to_bits),
-            mesh.to_matrix().to_cols_array().map(f32::to_bits)
-        );
-        let particles = fixture.app.world().resource::<Particles>();
-        assert_eq!(particles.emitters.len(), 1);
-        let offset = [2.0, 0.0, 3.0];
-        let expected: [f32; 3] = std::array::from_fn(|axis| {
-            let products: [f32; 3] =
-                std::array::from_fn(|column| fixture.basis[axis][column] * offset[column]);
-            fixture.position[axis] + ((products[0] + products[1]) + products[2])
-        });
-        assert_eq!(
-            particles.emitters[0].transform.position.map(f32::to_bits),
-            expected.map(f32::to_bits)
-        );
-        assert_eq!(
-            particles.emitters[0]
-                .transform
-                .axes
-                .map(|axis| axis.map(f32::to_bits)),
-            std::array::from_fn::<_, 3, _>(|column| std::array::from_fn::<_, 3, _>(|row| fixture
-                .basis[row][column]
-                .to_bits()))
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn debris_final_fx_uses_actual_oriented_position_and_null_source_after_clear_cell_gate() {
-        use crate::model_animation::Animations;
-        let (_, battle) = crate::cleanup_verification::tests::installed();
-        let actor = battle
-            .simulation
-            .entities
-            .iter()
-            .position(|actor| actor.owner == 0)
-            .unwrap();
-        let position = battle.simulation.object_position(actor);
-        let basis =
-            generals_sim::skirmish::physical_ocl::transform::yaw(std::f32::consts::FRAC_PI_2);
-        let mut particles =
-            super::super::tests::system(vec![super::super::tests::template("Dust")]);
-        let files = [content::scan(Asset { path: "fx.ini".into(), origin: "W3DDebrisDraw final doFXPos contract".into(), bytes: b"FXList Landing\nParticleSystem\nName=Dust\nOffset=X:2 Y:0 Z:3\nOrientToObject=Yes\nEnd\nSound\nName=LandingSound\nEnd\nEnd\n".to_vec() }).unwrap()];
-        let list = parse_list(
-            &files,
-            &files[0].declarations[0].lines,
-            &particles.templates,
-            &mut particles.lists,
-            true,
-        )
-        .unwrap();
-        particles
-            .actor_fx
-            .insert("Landing".into(), particles.lists.len());
-        particles.lists.push(list);
-        let mut animations = Animations::effect_fixture(19);
-        let mut unchanged = Animations::effect_fixture(19);
-        particles.debris_final_fx(
-            &battle,
-            "Landing",
-            [-1000.0, -1000.0, 0.0],
-            basis,
-            &mut animations,
-        );
-        assert!(particles.emitters.is_empty() && particles.sounds.is_empty());
-        assert_eq!(
-            animations.effect_random(battle.generation).to_bits(),
-            unchanged.effect_random(battle.generation).to_bits()
-        );
-        particles.debris_final_fx(&battle, "Landing", position, basis, &mut animations);
-        assert_eq!(particles.emitters.len(), 1);
-        let emitter = &particles.emitters[0];
-        assert!(emitter.object_attachment.is_none() && emitter.attachment.is_none());
-        assert_eq!(
-            emitter.transform.position.map(f32::to_bits),
-            [position[0], position[1] + 2.0, position[2] + 3.0].map(f32::to_bits)
-        );
-        assert_eq!(particles.sounds.len(), 1);
-        assert_eq!(particles.sounds[0].0, "LandingSound");
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn tree_position_fx_keeps_sound_and_position_but_shrouded_callbacks_consume_no_rng() {
-        use crate::model_animation::Animations;
-        use generals_sim::skirmish::visibility::Status;
-
-        let (_, battle) = crate::cleanup_verification::tests::installed();
-        let game = &battle.simulation;
-        let actor = game
-            .entities
-            .iter()
-            .position(|actor| actor.owner == 0)
-            .unwrap();
-        let position = game.object_position(actor);
-        assert!(matches!(
-            game.visibility_cell(0, [position[0], position[1]]),
-            Status::Clear
-        ));
-        let mut particles =
-            super::super::tests::system(vec![super::super::tests::template("Dust")]);
-        let files = [content::scan(Asset {
-            path: "fx.ini".into(),
-            origin: "tree position FX regression".into(),
-            bytes: b"FXList Topple\nParticleSystem\nName=Dust\nOffset=X:2 Y:0 Z:3\nEnd\nSound\nName=ToppleSound\nEnd\nEnd\n".to_vec(),
-        }).unwrap()];
-        let list = parse_list(
-            &files,
-            &files[0].declarations[0].lines,
-            &particles.templates,
-            &mut particles.lists,
-            true,
-        )
-        .unwrap();
-        particles
-            .actor_fx
-            .insert("Topple".into(), particles.lists.len());
-        particles.lists.push(list);
-        let mut animations = Animations::effect_fixture(19);
-        let mut unchanged = Animations::effect_fixture(19);
-        let hidden = [-1000.0, -1000.0, 0.0];
-        assert!(matches!(
-            game.visibility_cell(0, [hidden[0], hidden[1]]),
-            Status::Shrouded
-        ));
-        particles.tree_position_event(game, 0, "Topple", hidden, false, &mut animations);
-        particles.tree_position_event(game, 0, "NONE", position, true, &mut animations);
-        assert!(particles.emitters.is_empty());
-        assert!(particles.sounds.is_empty());
-        // Native integer RNG takes signed Int bounds; retain a positive,
-        // representable inclusive range while checking the unchanged stream.
-        for _ in 0..4 {
-            assert_eq!(
-                animations.effect_integer(0, [0, 0x7fff_fffe]),
-                unchanged.effect_integer(0, [0, 0x7fff_fffe])
-            );
-        }
-        particles.tree_position_event(game, 0, "Topple", position, true, &mut animations);
-        assert_eq!(particles.emitters.len(), 1);
-        assert!(particles.emitters[0].object_attachment.is_none());
-        assert_eq!(
-            particles.emitters[0].transform.position.map(f32::to_bits),
-            [position[0] + 2.0, position[1], position[2] + 3.0].map(f32::to_bits)
-        );
-        assert_eq!(particles.sounds.len(), 1);
-        assert_eq!(particles.sounds[0].0, "ToppleSound");
-        assert_eq!(
-            particles.sounds[0].1.map(f32::to_bits),
-            position.map(f32::to_bits)
         );
     }
 
@@ -1285,7 +952,7 @@ mod tests {
         let mut sounds = Vec::new();
         particles.fire_actor(
             &event,
-            0,
+            actor_mask(&event) & 1 != 0,
             &[],
             &|_| 0.0,
             &mut super::super::effects::Output {
@@ -1303,7 +970,7 @@ mod tests {
         assert!(particles.emitters.is_empty());
         particles.fire_actor(
             &event,
-            1,
+            actor_mask(&event) & 2 != 0,
             &[],
             &|_| 0.0,
             &mut super::super::effects::Output {
@@ -1336,46 +1003,9 @@ mod tests {
         assert_eq!(pose.axes[0][1].to_bits(), 1.0_f32.to_bits());
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn structure_transition_particles_keep_native_attachment_and_graceful_retirement() {
-        let (_, battle) = crate::cleanup_verification::tests::installed();
-        let mut particles =
-            super::super::tests::system(vec![super::super::tests::template("Trail")]);
-        let mut animations = crate::model_animation::Animations::effect_fixture(19);
-        let snapshot = generals_sim::skirmish::object_fx::Event {
-            frame: 3,
-            object: 0,
-            type_index: 0,
-            owner: 0,
-            position: [10.0, 20.0, 30.0],
-            basis: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-            oriented_object: true,
-            secondary_position: None,
-            primary_geometry_radius: 0.0,
-            override_radius: 0.0,
-            visible_players: 0,
-            clear_cells: 0,
-            effect: String::new(),
-        };
-        let transition = particles.structure_particle(
-            &battle,
-            &snapshot,
-            "Trail",
-            &[[2.0, 0.0, 3.0]],
-            &mut animations,
-        );
-        assert_eq!(particles.emitters.len(), 1);
-        assert!(!particles.emitters[0].shrouded);
-        assert_eq!(
-            particles.emitters[0].transform.position.map(f32::to_bits),
-            [10.0_f32, 22.0, 33.0].map(f32::to_bits)
-        );
-        assert_eq!(
-            particles.emitters[0].object_attachment.as_ref().unwrap().0,
-            0
-        );
-        particles.stop_structure_systems(&[transition]);
-        assert!(particles.emitters[0].lifecycle.destroyed);
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/actor_fx/tests/installed_tests.rs"
+    ));
 }

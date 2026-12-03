@@ -5,7 +5,13 @@ use bevy::{
     render::{mesh::RenderMeshBufferInfo, render_resource::PrimitiveTopology},
 };
 
-mod gpu;
+#[cfg(local_validation)]
+mod gpu {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_upload/tests/gpu.rs"
+    ));
+}
 
 #[test]
 fn extraction_tracks_sorted_run_lifetime_without_admitting_ordinary_sources() {

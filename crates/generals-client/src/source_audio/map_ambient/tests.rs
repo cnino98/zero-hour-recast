@@ -20,6 +20,12 @@ fn audio(looping: bool, enabled: bool) -> SourceAudio {
     audio
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/source_audio/map_ambient/tests/remaining_installed.rs"
+));
+
 #[test]
 fn placed_one_shot_plays_once_damage_falls_back_and_disabled_reset_is_retained() {
     let mut audio = audio(false, true);
@@ -156,50 +162,5 @@ fn native_inert_min_volume_override_changes_event_identity_without_a_volume_floo
             .volume(&first, first.volume, Some(Vec3::ZERO))
             .to_bits(),
         (0.3_f32 * audio.settings.world_volume).to_bits()
-    );
-}
-
-#[ignore = "requires original game installation"]
-#[test]
-fn original_seaside_trawler_override_resolves_a_unique_real_audio_event() {
-    let root = generals_assets::game_root().unwrap();
-    let game = crate::playtest::map_fixture::Fixture::load(
-        &root,
-        "maps/seaside mutiny/seaside mutiny.map",
-    )
-    .unwrap()
-    .into_simulation()
-    .unwrap();
-    let assets = VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let mut audio = super::super::load(&assets, &game.catalog, std::path::Path::new("")).unwrap();
-    audio.load_map_ambient(&assets, &game).unwrap();
-    let overrides: Vec<_> = game
-        .map_ambient()
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| item.name.as_deref() == Some("Amb_UrbanDocksBouy"))
-        .collect();
-    assert_eq!(overrides.len(), 1);
-    let (ordinal, placement) = overrides[0];
-    let (id, _, _, _) = game.map_ambient_object(&placement.object).unwrap();
-    let id = id.expect("actual source-created trawler Object");
-    assert_eq!(
-        game.catalog[game.entities[id].type_index].name,
-        "BoatFishingTrowler"
-    );
-    let name = audio.map_ambient.bindings[ordinal].custom.as_ref().unwrap();
-    assert_eq!(name, &format!(" CUSTOM {ordinal} Amb_UrbanDocksBouy"));
-    let event = &audio.events[name];
-    assert!(permanent(event));
-    assert!(!event.sounds.is_empty());
-    assert!(
-        event
-            .sounds
-            .iter()
-            .all(|sample| audio.samples[sample].is_some())
     );
 }

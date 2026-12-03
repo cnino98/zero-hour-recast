@@ -1,4 +1,5 @@
 //! `FiringTracker.cpp`: object callback timers, condition edges and audio order.
+use crate::skirmish::firing::UNLIMITED_AMMO;
 use crate::skirmish::{Entity, Skirmish, UnitType, WeaponFxEvent, module_updates::Helper};
 
 #[cfg(test)]
@@ -6,6 +7,8 @@ mod tests;
 
 pub(super) const MEAN: u32 = 1 << 2;
 pub(super) const FAST: u32 = 1 << 3;
+// FiringTracker uses a signed unreachable shot threshold when no bonus is configured.
+const DISABLED_CONTINUOUS_FIRE_THRESHOLD: i32 = 0x7fff_ffff;
 
 pub(in crate::skirmish) struct FiringTracker {
     pub(in crate::skirmish) veterancy_flags: u8,
@@ -105,7 +108,7 @@ impl Entity {
                     continue;
                 }
                 state.clip_remaining = if weapon.clip_size == 0 {
-                    0x7fff_ffff
+                    UNLIMITED_AMMO
                 } else {
                     weapon.clip_size
                 };
@@ -164,7 +167,7 @@ impl Skirmish {
         let thresholds = weapon
             .continuous_fire
             .as_ref()
-            .map_or([0x7fff_ffff; 2], |rules| {
+            .map_or([DISABLED_CONTINUOUS_FIRE_THRESHOLD; 2], |rules| {
                 [rules.mean_shots, rules.fast_shots]
             });
         let loop_frames = weapon.fire_sound_loop_frames;

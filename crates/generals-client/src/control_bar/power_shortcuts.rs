@@ -49,6 +49,7 @@ pub(super) fn load(
     assets: &VirtualAssets,
     catalog: &[UnitType],
     labels: &BTreeMap<String, String>,
+    choices: &[super::FactionChoice],
 ) -> Result<Data, Box<dyn Error>> {
     let read = |name| content::scan(assets.read(name)?).map_err(Into::<Box<dyn Error>>::into);
     let players = read("data/ini/playertemplate.ini")?;
@@ -56,8 +57,13 @@ pub(super) fn load(
     let buttons = read("data/ini/commandbutton.ini")?;
     let upgrades = read("data/ini/upgrade.ini")?;
     let mut factions = Vec::new();
-    for faction in ["FactionAmerica", "FactionChina", "FactionGLA"] {
-        let config = &find(&players, "PlayerTemplate", faction)?.lines;
+    for faction in choices {
+        let config = &find(
+            &players,
+            "PlayerTemplate",
+            faction.faction.player_template(),
+        )?
+        .lines;
         let name = value(config, 0, "SpecialPowerShortcutWinName")?;
         let count: usize = value(config, 0, "SpecialPowerShortcutButtonCount")?.parse()?;
         let set = find(
@@ -90,11 +96,19 @@ pub(super) fn load(
             });
         }
         for (slot, name) in super::garrison::command_slots(Some(set), false)? {
+            // populateSpecialPowerShortcut visits only the PlayerTemplate's
+            // declared button count, even if its command set has later slots.
+            if slot > count {
+                continue;
+            }
             let button = find(&buttons, "CommandButton", name)?;
             let action = match super::optional_value(&button.lines, "SpecialPower")? {
                 Some("SuperweaponCashHack") => Some(CommandAction::CashHack),
                 Some("SuperweaponEmergencyRepair") => Some(CommandAction::EmergencyRepair),
                 Some("SuperweaponSpectreGunship") => Some(CommandAction::SpectreGunship),
+                Some("AirF_SuperweaponSpectreGunship") => {
+                    Some(CommandAction::AirForceSpectreGunship)
+                }
                 _ => native_power_action(button, catalog)?,
             };
             if let Some(action) = action {

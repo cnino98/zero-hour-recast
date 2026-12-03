@@ -1,6 +1,12 @@
 //! Source human ground-group destination assignment. Shared columns and
 //! destination claims follow `AIGroup.cpp` and `AIPathfind.cpp`; source profile
 //! and remaining layer/locomotor limits are recorded in docs/PATHFINDING.md.
+// AIGroup leader search initially permits twice the authored grouping distance.
+const LEADER_SEARCH_DISTANCE_SQUARED_FACTOR: f32 = 4.0;
+
+// AIGroup.cpp getHelicopterOffset and PATH_DIAMETER_IN_CELLS (six ten-unit cells).
+const ASSUMED_HELICOPTER_DIAMETER: f32 = 70.0;
+const FORMATION_ANCHOR_DISTANCE_SQUARED: f32 = 3600.0;
 
 use super::ai_goals::COMMAND_FROM_PLAYER;
 use super::movement::{bounding_radius, distance_squared, native_cell_position};
@@ -595,7 +601,8 @@ impl Skirmish {
     ) -> Option<usize> {
         let mut nearest = None;
         let mut nearest_distance = f32::MAX;
-        let mut distance = 4.0 * self.ai_rules.distance_requires_group.powi(2);
+        let mut distance =
+            LEADER_SEARCH_DISTANCE_SQUARED_FACTOR * self.ai_rules.distance_requires_group.powi(2);
         let mut infantry = 0;
         let mut vehicles = 0;
         for &id in members {
@@ -899,14 +906,16 @@ fn helicopter_offset(point: [f32; 2], index: usize) -> [f32; 2] {
     if index == 0 {
         return point;
     }
-    let mut radius = 70.0;
+    let mut radius = ASSUMED_HELICOPTER_DIAMETER;
     let mut angle = 0.0_f32;
-    let mut spacing = (70.0 / (radius * std::f32::consts::TAU)) * std::f32::consts::TAU;
+    let mut spacing =
+        (ASSUMED_HELICOPTER_DIAMETER / (radius * std::f32::consts::TAU)) * std::f32::consts::TAU;
     for _ in 1..index {
         angle += spacing;
         if angle > std::f32::consts::TAU {
-            radius += 70.0;
-            spacing = (70.0 / (radius * std::f32::consts::TAU)) * std::f32::consts::TAU;
+            radius += ASSUMED_HELICOPTER_DIAMETER;
+            spacing = (ASSUMED_HELICOPTER_DIAMETER / (radius * std::f32::consts::TAU))
+                * std::f32::consts::TAU;
             angle -= std::f32::consts::TAU;
         }
     }

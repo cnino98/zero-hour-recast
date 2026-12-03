@@ -7,6 +7,7 @@ use generals_assets::{
     content::{ContentFile, ContentLine, Declaration},
     w3d::Model,
 };
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
     UnitType,
     containment::{
@@ -310,7 +311,8 @@ fn tunnel_rules(module: &[ContentLine]) -> Result<Option<TunnelRules>, Box<dyn E
     let frames = field(module, 1, "TimeForFullHeal").map_or(
         Ok(1.0),
         |line| -> Result<f32, Box<dyn Error>> {
-            Ok(crate::skirmish_data::source_real(scalar(line)?)? * (30.0 / 1000.0))
+            Ok(crate::skirmish_data::source_real(scalar(line)?)?
+                * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0))
         },
     )?;
     Ok(Some(TunnelRules {
@@ -452,7 +454,8 @@ fn garrison_rules(module: &[ContentLine]) -> Result<Option<GarrisonRules>, Box<d
         let frames = field(module, 1, "TimeForFullHeal").map_or(
             Ok(1.0),
             |line| -> Result<f32, Box<dyn Error>> {
-                Ok(crate::skirmish_data::source_real(scalar(line)?)? * (30.0 / 1000.0))
+                Ok(crate::skirmish_data::source_real(scalar(line)?)?
+                    * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0))
             },
         )?;
         if frames <= 0.0 {
@@ -473,52 +476,16 @@ fn garrison_rules(module: &[ContentLine]) -> Result<Option<GarrisonRules>, Box<d
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        blocks, boolean, capacity, container_module, garrison_rules, heal_rules, initial_payload,
-        tunnel_rules, validate_fields,
-    };
+    use super::{blocks, capacity, garrison_rules, heal_rules, initial_payload, tunnel_rules};
+    #[cfg(local_validation)]
+    use super::{boolean, container_module, validate_fields};
     use generals_assets::{content, virtual_assets::Asset};
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_overlord_turret_passengers_and_false_default_are_preserved() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let file = content::scan(assets.read("Data/INI/Object/ChinaVehicle.ini").unwrap()).unwrap();
-        let object = file
-            .declarations
-            .iter()
-            .find(|object| object.name == "ChinaTankOverlord")
-            .unwrap();
-        let module = container_module(object).unwrap().unwrap();
-        validate_fields(module, &object.name, None).unwrap();
-        assert!(boolean(module, "PassengersInTurret", false).unwrap());
-        for (field, expected) in [
-            ("", false),
-            ("PassengersInTurret=No", false),
-            ("PassengersInTurret=Yes", true),
-        ] {
-            let file = content::scan(Asset {
-                path: "contain.ini".into(),
-                origin: "OpenContain default".into(),
-                bytes: format!(
-                    "Object Carrier\nBehavior=OverlordContain Contain\n{field}\nEnd\nEnd\n"
-                )
-                .into_bytes(),
-            })
-            .unwrap();
-            let module = container_module(&file.declarations[0]).unwrap().unwrap();
-            validate_fields(module, "Carrier", None).unwrap();
-            assert_eq!(
-                boolean(module, "PassengersInTurret", false).unwrap(),
-                expected
-            );
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/container_data/tests/installed_items.rs"
+    ));
 
     #[test]
     fn initial_payload_preserves_default_count_and_native_signed_empty_count() {

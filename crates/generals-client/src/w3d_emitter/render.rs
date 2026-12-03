@@ -1,5 +1,13 @@
 //! Native `PointGroup` quad size, encoded texture color and dynamic buffer bounds.
-pub mod verification;
+use crate::source_material::ALPHA_TEST_THRESHOLD;
+use crate::world_data::SOURCE_TO_RENDER;
+#[cfg(local_validation)]
+pub mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/w3d_emitter/render/verification.rs"
+    ));
+}
 use super::{Emitters, buffer::Buffer, pose::Pose};
 use crate::{
     model_animation::Clock, playtest::Match, playtest_view::WorldCamera,
@@ -126,7 +134,7 @@ fn upload_materials(emitters: &mut Emitters, resources: &mut Resources<'_>) {
             [0.0; 3],
             [0.0; 3],
             1.0,
-            AlphaMode::Mask(96.0 / 255.0),
+            AlphaMode::Mask(ALPHA_TEST_THRESHOLD),
             false,
         );
         // Native emitter shader enables alpha-test/depth-write and disables the
@@ -145,7 +153,7 @@ pub(super) fn geometry(buffer: &Buffer, now: u32, right: Vec3, up: Vec3) -> Mesh
     for particle in &buffer.particles {
         let base = u32::try_from(positions.len()).expect("validated emitter mesh size");
         let center = source(particle.position);
-        let size = buffer.size(particle, now) * 0.1;
+        let size = buffer.size(particle, now) * SOURCE_TO_RENDER;
         for [x, y] in [[-0.5, 0.5], [-0.5, -0.5], [0.5, -0.5], [0.5, 0.5]] {
             let horizontal = right * (x * size);
             let vertical = up * (y * size);
@@ -167,5 +175,5 @@ pub(super) fn geometry(buffer: &Buffer, now: u32, right: Vec3, up: Vec3) -> Mesh
 }
 
 fn source(value: [f32; 3]) -> Vec3 {
-    Vec3::new(value[0], value[2], -value[1]) * 0.1
+    Vec3::new(value[0], value[2], -value[1]) * SOURCE_TO_RENDER
 }

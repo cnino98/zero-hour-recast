@@ -1,4 +1,6 @@
 //! Optimized `W3DTreeBuffer`, SH 2bfaea60. Its instances are not simulator Objects.
+use crate::tree_material::{MAX_SWAY_TYPES, SWAY_SLOTS};
+use crate::world_data::SOURCE_TO_RENDER;
 mod atlas;
 pub mod data;
 mod mesh;
@@ -7,7 +9,13 @@ mod sphere;
 mod state;
 #[cfg(test)]
 mod tests;
-pub mod verification;
+#[cfg(local_validation)]
+pub mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/tree_buffer/verification.rs"
+    ));
+}
 use crate::{
     model_animation::Animations,
     particles::Particles,
@@ -166,13 +174,13 @@ impl Trees {
         scale: f32,
         animations: &mut Animations,
     ) {
-        if self.buffer.trees.len() >= 4000 {
+        if self.buffer.trees.len() >= state::MAX_TREES {
             return;
         }
         let generation = self.generation.expect("tree buffer generation");
         // W3DTreeDraw forces fuzziness0. Equal bounds consume no client RNG.
         animations.effect_real(generation, 1.0, 1.0);
-        let sway = usize::try_from(animations.effect_integer(generation, [1, 10]))
+        let sway = usize::try_from(animations.effect_integer(generation, [1, MAX_SWAY_TYPES]))
             .expect("ten native sway types");
         let turn = 2.0 * std::f32::consts::PI;
         while angle.partial_cmp(&std::f32::consts::PI) == Some(std::cmp::Ordering::Greater) {
@@ -212,7 +220,7 @@ fn flush_effects(
     region: Option<&generals_sim::skirmish::visibility::ClearRegion>,
 ) {
     for effect in buffer.effects.drain(..) {
-        let viewer = battle.observer_player.unwrap_or(0);
+        let viewer = battle.viewed_player();
         let point = [effect.position[0], effect.position[1]];
         let clear = region.map_or_else(
             || {
@@ -296,13 +304,7 @@ pub fn draw(input: Draw) {
         &battle.simulation.breeze(),
         ratio,
         |low, high| animations.effect_real(battle.generation, low, high),
-        |point| {
-            prop_fogged(
-                &battle.simulation,
-                battle.observer_player.unwrap_or(0),
-                point,
-            )
-        },
+        |point| prop_fogged(&battle.simulation, battle.viewed_player(), point),
     );
     flush_effects(
         &mut trees.buffer,
@@ -334,7 +336,7 @@ pub fn draw(input: Draw) {
 fn update_material(
     materials: &mut Assets<TreeMaterial>,
     handle: &Handle<TreeMaterial>,
-    sway: [Vec4; 11],
+    sway: [Vec4; SWAY_SLOTS],
     shroud: Option<Handle<Image>>,
     offset: [f32; 2],
     scale: [f32; 2],
@@ -374,8 +376,9 @@ impl Trees {
             let visible = tree.kind.is_some()
                 && frustum.intersects_sphere(
                     &Sphere {
-                        center: Vec3A::new(tree.center[0], tree.center[2], -tree.center[1]) * 0.1,
-                        radius: tree.radius * 0.1,
+                        center: Vec3A::new(tree.center[0], tree.center[2], -tree.center[1])
+                            * SOURCE_TO_RENDER,
+                        radius: tree.radius * SOURCE_TO_RENDER,
                     },
                     true,
                 );
@@ -420,7 +423,7 @@ impl Trees {
             } else {
                 let material = materials.add(TreeMaterial {
                     parameters: Parameters {
-                        sway: [Vec4::ZERO; 11],
+                        sway: [Vec4::ZERO; SWAY_SLOTS],
                         shroud_offset: Vec4::ZERO,
                         shroud_scale: Vec4::ZERO,
                     },

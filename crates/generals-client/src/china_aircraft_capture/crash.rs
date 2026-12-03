@@ -1,16 +1,20 @@
 //! Paid Patriot combat and independently framed original `MiG` wreck geometry.
-use crate::{
-    capture_framing::{AircraftFrame, focus_on},
-    china_aircraft_verification::{self, crash},
-    particles::ParticleInspection,
-    playtest::{CameraRig, Match},
-    playtest_view::Capture,
-    skirmish_verification::{
-        advance_until, construct_type, friendly_entity, produce_type, require,
-    },
-    strategy_verification::template,
-    terrain::Terrain,
-};
+use crate::capture_framing::AircraftFrame;
+use crate::capture_framing::focus_on;
+#[cfg(local_validation)]
+use crate::china_aircraft_verification;
+use crate::china_aircraft_verification::crash;
+use crate::particles::ParticleInspection;
+use crate::playtest::CameraRig;
+use crate::playtest::Match;
+use crate::playtest_view::Capture;
+use crate::skirmish_verification::advance_until;
+use crate::skirmish_verification::construct_type;
+use crate::skirmish_verification::friendly_entity;
+use crate::skirmish_verification::produce_type;
+use crate::skirmish_verification::require;
+use crate::strategy_verification::template;
+use crate::terrain::Terrain;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use generals_sim::skirmish::{Kind, Order, Skirmish, visibility::Status};
 use std::error::Error;
@@ -34,27 +38,6 @@ enum Phase {
     Falling,
     Impact,
     Done,
-}
-
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let game = &mut battle.simulation;
-    let setup = china_aircraft_verification::prepare(game)?;
-    let defenders = crash::prepare(game, &setup)?;
-    let spotters = stage_spotters(game, defenders)?;
-    let aircraft = setup.migs[0];
-    battle.select_objects(&[aircraft], true);
-    app.insert_resource(Check {
-        aircraft,
-        defenders,
-        spotters,
-        began: None,
-        phase: Phase::Waiting,
-        engaged: false,
-        impact: None,
-        hulk: None,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
 }
 
 fn stage_spotters(
@@ -310,62 +293,17 @@ impl View<'_, '_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/china_aircraft_capture/crash/installed.rs"
+));
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn paid_mig_capture_keeps_original_hulk_clear_at_capture_age() {
-        let (_, mut battle, mut animations) =
-            crate::cleanup_verification::tests::installed_with_animations();
-        let game = &mut battle.simulation;
-        animations.bind_logical_bones(&mut game.catalog);
-        let setup = china_aircraft_verification::prepare(game).unwrap();
-        let defenders = crash::prepare(game, &setup).unwrap();
-        let spotters = stage_spotters(game, defenders).unwrap();
-        assert!(spotters.iter().all(|&id| {
-            game.catalog[game.entities[id].type_index].name == "ChinaVehicleListeningOutpost"
-        }));
-        let aircraft = setup.migs[0];
-        let goal = game.entities[defenders[0]].position;
-        game.move_to(aircraft, goal).unwrap();
-        let mut engaged = false;
-        advance_until(game, 9000, "paid MiG ground impact", |game| {
-            if game.entities[aircraft].alive() {
-                crash::engage_visible(game, aircraft, defenders[0], &mut engaged).unwrap();
-            }
-            game.presentation
-                .object_fx_events
-                .iter()
-                .any(|event| event.object == aircraft && event.effect == "FX_JetDeathHitGround")
-        })
-        .unwrap();
-        assert!(engaged);
-        assert!(
-            game.entities[aircraft]
-                .last_attacker()
-                .is_some_and(|attacker| defenders.contains(&attacker))
-        );
-        for _ in 0..67 {
-            game.step();
-        }
-        let (hulk, wreck) = game
-            .entities
-            .iter()
-            .enumerate()
-            .find(|(_, actor)| {
-                actor.producer() == Some(aircraft)
-                    && game.catalog[actor.type_index].name == "ChinaJetMIGHulk"
-            })
-            .unwrap();
-        assert!(wreck.exists() && wreck.physical_present() && wreck.has_drawable());
-        assert!(spotters.iter().all(|&id| game.entities[id].alive()));
-        assert!(
-            matches!(game.visibility_status(0, hulk), Status::Clear),
-            "original hulk at {:?} is obscured from both paid scouts at {:?}",
-            wreck.position,
-            spotters.map(|id| game.entities[id].position)
-        );
-    }
+#[cfg(test)]
+#[cfg(local_validation)]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/china_aircraft_capture/crash/tests.rs"
+    ));
 }

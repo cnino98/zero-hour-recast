@@ -38,7 +38,7 @@ class ReferencePathTests(unittest.TestCase):
                     support()
 
     def test_fixture_regeneration_stages_external_output_for_review(self):
-        directory = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/tests")) / "tmp"
+        directory = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/test-results")) / "tmp"
         directory.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             with patch.dict(os.environ, {"GENERALS_TEST_OUTPUT": temporary}):

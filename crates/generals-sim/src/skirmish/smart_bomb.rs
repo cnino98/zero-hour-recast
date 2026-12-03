@@ -1,5 +1,6 @@
 //! Native `SmartBombTargetHomingUpdate` adjusts XY directly, in the normal phase.
 use super::Skirmish;
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
 pub struct Rules {
     pub course_scalar: f32,
@@ -31,7 +32,7 @@ impl Skirmish {
             return 1;
         };
         let unit = &self.catalog[actor.type_index];
-        if self.height_above_ground(id) > -9.0 * self.gravity {
+        if self.height_above_ground(id) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity {
             let current = self.object_position(id);
             let status = unit.behavior.smart_bombs[ordinal]
                 .course_scalar

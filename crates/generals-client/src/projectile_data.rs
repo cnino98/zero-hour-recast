@@ -11,6 +11,7 @@ use generals_sim::skirmish::{
     ClearBuilding, FlightRules, LaunchTransform, ShellContact, ShellRules, ShellSpeedScale,
     UnitType, WeaponMotion,
 };
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
 use std::error::Error;
 
 mod missile;
@@ -307,7 +308,7 @@ fn speed_scale(lines: &[ContentLine]) -> Result<Option<ShellSpeedScale>, Box<dyn
     // omitted MinWeaponSpeed default is already in distance per logic frame.
     let minimum_speed = field(lines, 0, "MinWeaponSpeed")
         .map_or(Ok::<_, Box<dyn Error>>(999_999.0), |line| {
-            Ok(finite_number(scalar(line)?)? * (1.0 / 30.0))
+            Ok(finite_number(scalar(line)?)? * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL))
         })?;
     Ok(Some(ShellSpeedScale {
         minimum_speed,
@@ -349,7 +350,9 @@ fn shell_rules(
         .transpose()?
         .unwrap_or("10000")
         .parse::<u32>()?;
-    let lifespan = u32::try_from((u64::from(milliseconds) * 30).div_ceil(1000))?;
+    let lifespan = u32::try_from(
+        (u64::from(milliseconds) * u64::from(LOGIC_FRAMES_PER_SECOND)).div_ceil(1000),
+    )?;
     Ok(ShellRules {
         detonate_calls_kill: shell_boolean(module, "DetonateCallsKill", false)?,
         tumble,
@@ -364,7 +367,8 @@ fn shell_rules(
             percent(module, "FirstPercentIndent")?,
             percent(module, "SecondPercentIndent")?,
         ],
-        adjust_per_frame: number(module, 1, "FlightPathAdjustDistPerSecond", 0.0)? / 30.0,
+        adjust_per_frame: number(module, 1, "FlightPathAdjustDistPerSecond", 0.0)?
+            / LOGIC_FRAMES_PER_SECOND_REAL,
         lifespan,
     })
 }

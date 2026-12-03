@@ -1,3 +1,7 @@
+use crate::world_data::SOURCE_TO_RENDER;
+pub mod preview_border;
+pub mod static_text;
+pub mod window_geometry;
 use crate::{
     control_bar::{Command, CommandAction, PowerAim, PowerCommand, UiData},
     input::{CommandMode, Mouse},
@@ -6,15 +10,28 @@ use crate::{
 use bevy::{prelude::*, window::PrimaryWindow};
 use generals_sim::skirmish::Faction;
 
+// Original WND CREATIONRESOLUTION and ControlBarScheme ScreenCreationRes canvas.
+// Layout projects this design space into the actual runtime window dimensions.
+pub const UI_DESIGN_WIDTH: f32 = 800.0;
+pub const UI_DESIGN_HEIGHT: f32 = 600.0;
+
 mod cancellation;
 mod command_icons;
 mod menu;
 mod ocl_timer;
 pub mod options;
+mod release_input;
 pub mod shell;
 pub use cancellation::update as cancellation_update;
 pub use command_icons::update as update_command_icons;
 pub use ocl_timer::update as ocl_timer_update;
+#[cfg(all(test, local_validation))]
+mod appearance_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/appearance_tests.rs"
+    ));
+}
 #[cfg(test)]
 mod changes_tests;
 pub mod observer;
@@ -22,14 +39,22 @@ mod power_shortcuts;
 mod promotion_icon;
 mod promotions;
 mod results;
-#[cfg(test)]
-mod selected_command_tests;
+#[cfg(all(test, local_validation))]
+mod selected_command_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/selected_command_tests.rs"
+    ));
+}
 mod shortcuts;
 mod superweapon_timers;
 mod transport;
+pub use menu::artwork;
 pub use menu::button as menu_button;
+#[cfg(local_validation)]
+pub use menu::verify as verify_setup;
 use menu::{Confirmation, Page};
-pub use menu::{Dropdown, Menu, OpponentSlot, verify as verify_setup};
+pub use menu::{Dropdown, Menu, OpponentSlot, align_art};
 pub use menu::{
     name_input, name_presentation, option_boxes, option_checkbox, option_labels, option_thumb,
     update_options, update_setup as setup_controls,
@@ -40,16 +65,20 @@ pub use promotions::{
     update as promotion_icons,
 };
 pub use results::{
-    Cell as ResultCell, Label as ResultLabel, ResultAction, ResultsScreen, keys as result_keys,
-    player_name as result_player_name, tick as result_tick, update as result_update,
+    ResultAction, ResultsScreen, keys as result_keys, player_name as result_player_name,
+    tick as result_tick, update as result_update,
 };
 pub use shortcuts::command_keys;
+#[cfg(local_validation)]
 pub use transport::chinook::prepare as prepare_chinook;
+#[cfg(local_validation)]
 pub use transport::heal::{
     frame_camera as frame_barracks_healing, prepare as prepare_barracks_healing,
 };
 
+#[cfg(local_validation)]
 pub use transport::overlord::{frame_camera as frame_overlord_camera, prepare as prepare_overlord};
+#[cfg(local_validation)]
 pub use transport::verification::{
     prepare as prepare_transports, structure_inventory as verify_structure_inventory,
 };
@@ -61,6 +90,8 @@ pub enum Action {
     SinglePlayer,
     Skirmish,
     MainMenu,
+    ExitGame,
+    ConfirmExitGame,
     Options,
     OptionsBack,
     OptionsAccept,
@@ -124,6 +155,7 @@ pub enum Action {
 pub enum Field {
     Money,
     Tooltip,
+    MapCapacityError,
     Faction(usize),
     Opponent(usize),
     Team(usize),
@@ -155,9 +187,9 @@ pub enum Layer {
     SinglePlayer,
     Skirmish,
     SkirmishUnderlying,
-    SkirmishPlayer(usize),
+    SkirmishPlayer,
     MapSelect,
-    SkirmishSlot(usize),
+    SkirmishSlot,
     Dropdown(Dropdown),
     Pause,
     Confirmation(Confirmation),
@@ -171,7 +203,11 @@ pub struct MenuButtonPart {
 }
 
 #[derive(Component)]
-pub struct FontSizeAt600(f32);
+pub struct FontPoints(f32);
+
+#[derive(Component)]
+#[require(Interaction)]
+pub struct NativeList(Dropdown);
 
 #[derive(Component)]
 pub struct ReleaseButton {
@@ -195,7 +231,7 @@ pub fn captures_pointer(
         .area
         .min
         .y;
-    cursor.y >= window.height() * top / 600.0
+    cursor.y >= window.height() * top / UI_DESIGN_HEIGHT
         || power_shortcuts::pointer_over(battle, data, cursor, window)
 }
 
@@ -209,7 +245,11 @@ pub fn over_promotions(
     battle.promotions_open && transition.visible() && {
         let area =
             promotions::panel_area(data, faction_index(battle.simulation.players[0].faction));
-        let source = cursor / Vec2::new(window.width() / 800.0, window.height() / 600.0);
+        let source = cursor
+            / Vec2::new(
+                window.width() / UI_DESIGN_WIDTH,
+                window.height() / UI_DESIGN_HEIGHT,
+            );
         area.contains(source)
     }
 }
@@ -223,7 +263,13 @@ pub fn setup(
     mut icons: ResMut<Assets<PromotionIcon>>,
 ) {
     let battle = battle.into_inner();
-    register_assets(&mut commands, &mut data, &mut images, &mut fonts);
+    register_assets(
+        &mut commands,
+        &mut data,
+        &mut images,
+        &mut fonts,
+        ClearColorConfig::None,
+    );
     let data = data.into_inner();
     let scheme = &data.schemes[0];
     commands.spawn((
@@ -237,6 +283,7 @@ pub fn setup(
         Picture::Logo,
         Layer::Game,
         data.image(&scheme.logo),
+        window_geometry::WindowRect(data.windows["ControlBar.wnd:RightHUD"]),
         at(data.windows["ControlBar.wnd:RightHUD"]),
         ZIndex(3),
     ));
@@ -245,6 +292,7 @@ pub fn setup(
         Picture::Portrait,
         Layer::Game,
         data.image(&data.units[0].portrait),
+        window_geometry::WindowRect(data.windows["ControlBar.wnd:CameoWindow"]),
         at(data.windows["ControlBar.wnd:CameoWindow"]),
         ZIndex(4),
     ));
@@ -304,8 +352,10 @@ fn register_assets(
     data: &mut UiData,
     images: &mut Assets<Image>,
     fonts: &mut Assets<Font>,
+    clear_color: ClearColorConfig,
 ) {
-    register_camera(commands);
+    register_camera(commands, clear_color);
+    data.window_fonts.register(fonts);
     for (name, image) in std::mem::take(&mut data.textures) {
         data.handles.insert(name, images.add(image));
     }
@@ -325,28 +375,8 @@ fn register_assets(
     }
 }
 
-fn register_camera(commands: &mut Commands) {
-    commands.spawn((
-        Camera2d,
-        // The native default is single-sample for the whole frame, including UI.
-        Msaa::Off,
-        Camera {
-            order: 100,
-            // World uses an encoded Rgba8Unorm framebuffer; this linear HUD
-            // owns a different texture and must initialize its transparent area.
-            clear_color: ClearColorConfig::Custom(Color::NONE),
-            output_mode: bevy::camera::CameraOutputMode::Write {
-                // UI's source-alpha draws over transparent black already
-                // premultiply the accumulated RGB; preserve edge coverage once.
-                blend_state: Some(
-                    bevy::render::render_resource::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                ),
-                clear_color: ClearColorConfig::None,
-            },
-            ..default()
-        },
-        IsDefaultUiCamera,
-    ));
+fn register_camera(commands: &mut Commands, clear_color: ClearColorConfig) {
+    commands.spawn(crate::source_ui::camera(clear_color));
 }
 
 fn tooltip(commands: &mut Commands, data: &UiData) {
@@ -358,10 +388,10 @@ fn tooltip(commands: &mut Commands, data: &UiData) {
         text("", 12.0),
         Node {
             position_type: PositionType::Absolute,
-            left: percent(area.min.x / 8.0),
-            bottom: percent((600.0 - area.max.y) / 6.0),
-            width: percent(area.width() / 8.0),
-            min_height: percent(area.height() / 6.0),
+            left: percent(area.min.x / (UI_DESIGN_WIDTH / 100.0)),
+            bottom: percent((UI_DESIGN_HEIGHT - area.max.y) / (UI_DESIGN_HEIGHT / 100.0)),
+            width: percent(area.width() / (UI_DESIGN_WIDTH / 100.0)),
+            min_height: percent(area.height() / (UI_DESIGN_HEIGHT / 100.0)),
             padding: UiRect::all(px(8)),
             border: UiRect::all(px(1)),
             ..default()
@@ -376,10 +406,10 @@ pub fn at(rect: Rect) -> Node {
     // ControlBarScheme scales each axis from its 800×600 creation resolution.
     Node {
         position_type: PositionType::Absolute,
-        left: percent(rect.min.x / 8.0),
-        top: percent(rect.min.y / 6.0),
-        width: percent(rect.width() / 8.0),
-        height: percent(rect.height() / 6.0),
+        left: percent(rect.min.x / (UI_DESIGN_WIDTH / 100.0)),
+        top: percent(rect.min.y / (UI_DESIGN_HEIGHT / 100.0)),
+        width: percent(rect.width() / (UI_DESIGN_WIDTH / 100.0)),
+        height: percent(rect.height() / (UI_DESIGN_HEIGHT / 100.0)),
         ..default()
     }
 }
@@ -393,21 +423,21 @@ pub fn text(value: &str, size: f32) -> impl Bundle {
         },
         TextColor(Color::srgb(0.99, 0.99, 0.99)),
         TextLayout::justify(Justify::Center),
-        FontSizeAt600(size),
+        FontPoints(size),
     )
 }
 
 const fn faction_index(faction: Faction) -> usize {
     match faction {
-        Faction::Usa => 0,
-        Faction::China => 1,
-        Faction::Gla => 2,
+        Faction::Usa | Faction::UsaAirForce | Faction::UsaLaser | Faction::UsaSuperweapon => 0,
+        Faction::China | Faction::ChinaTank | Faction::ChinaInfantry | Faction::ChinaNuke => 1,
+        Faction::Gla | Faction::GlaToxin | Faction::GlaDemolition | Faction::GlaStealth => 2,
         Faction::Civilian => panic!("Neutral has no player control bar"),
     }
 }
 
 pub fn control_bar_index(game: &generals_sim::skirmish::Skirmish) -> usize {
-    if game.player_active(0) {
+    if game.player_active(0) && game.slots[0].difficulty.is_none() {
         faction_index(game.players[0].faction)
     } else {
         3
@@ -415,7 +445,7 @@ pub fn control_bar_index(game: &generals_sim::skirmish::Skirmish) -> usize {
 }
 
 pub fn selected_command<'a>(battle: &Match, data: &'a UiData, slot: usize) -> Option<&'a Command> {
-    if !battle.simulation.player_active(0) {
+    if !battle.local_player_active() {
         return None;
     }
     let mut common: Option<&Command> = None;
@@ -485,11 +515,72 @@ fn power_science_visible(battle: &Match, caster: usize, command: &Command) -> bo
 }
 
 type ButtonState<'a> = (
-    &'a Interaction,
+    Entity,
+    Ref<'a, Interaction>,
     &'a Action,
     Option<&'a mut ImageNode>,
-    Option<&'a mut ReleaseButton>,
+    Option<&'a ReleaseButton>,
 );
+
+fn menu_action_allowed(menu: &Menu, action: &Action) -> bool {
+    // Combo selection hides the native list immediately. A later queued UP
+    // in the same display frame cannot select another row of that closed list.
+    let dropdown = match *action {
+        Action::ChooseFaction { slot, .. } => Some(Dropdown::Faction(slot)),
+        Action::ChooseOpponent { slot, .. } => Some(Dropdown::Player(slot)),
+        Action::ChooseTeam { slot, .. } => Some(Dropdown::Team(slot)),
+        Action::ChooseColor { slot, .. } => Some(Dropdown::Color(slot)),
+        Action::ChooseStartingCash(_) => Some(Dropdown::StartingCash),
+        _ => None,
+    };
+    if dropdown.is_some_and(|dropdown| menu.open != Some(dropdown)) {
+        return false;
+    }
+    if matches!(
+        menu.confirmation,
+        Some(Confirmation::MapUnavailable | Confirmation::TooManyPlayers)
+    ) && !matches!(action, Action::CancelConfirmation | Action::Modal)
+    {
+        return false;
+    }
+    if menu.confirmation == Some(Confirmation::QuitGame)
+        && !matches!(
+            action,
+            Action::ConfirmExitGame | Action::CancelConfirmation | Action::Modal
+        )
+    {
+        return false;
+    }
+    !menu.options_open
+        || matches!(
+            action,
+            Action::OptionsBack
+                | Action::OptionsAccept
+                | Action::OptionsDefaults
+                | Action::OptionsAlternate
+                | Action::OptionsRetaliation
+                | Action::OptionsDoubleClickAttackMove
+        )
+}
+
+fn button_actions(
+    query: &mut Query<ButtonState<'_>>,
+    releases: &mut release_input::Releases,
+) -> Vec<(Entity, bool)> {
+    let mut actions: Vec<_> = query
+        .iter_mut()
+        .filter_map(|(entity, interaction, _, _, _)| {
+            interaction.is_changed().then_some((entity, false))
+        })
+        .collect();
+    actions.extend(
+        releases
+            .take_clicks_for(|entity| query.get(entity).is_ok())
+            .into_iter()
+            .map(|entity| (entity, true)),
+    );
+    actions
+}
 
 type MenuOverlays<'w> = (
     Option<ResMut<'w, crate::map_selection::MapSelection>>,
@@ -498,7 +589,7 @@ type MenuOverlays<'w> = (
 );
 
 pub fn buttons(
-    mut query: Query<ButtonState<'_>, Changed<Interaction>>,
+    mut query: Query<ButtonState<'_>>,
     ui: (
         Res<UiData>,
         ResMut<PromotionTransition>,
@@ -506,33 +597,25 @@ pub fn buttons(
         ResMut<ResultsScreen>,
     ),
     state: (ResMut<Menu>, ResMut<Match>, ResMut<CameraRig>),
-    input: (ResMut<ButtonInput<MouseButton>>, ResMut<Mouse>),
+    input: (
+        ResMut<ButtonInput<MouseButton>>,
+        ResMut<Mouse>,
+        ResMut<release_input::Releases>,
+    ),
     map_state: MenuOverlays<'_>,
 ) {
     let (mut menu, mut battle, mut rig) = state;
-    let (mut mouse, mut pointer) = input;
+    let (mut mouse, mut pointer, mut releases) = input;
     let (mut maps, capture, mut options) = map_state;
     let capture = capture.map(Res::into_inner);
     let (data, mut transition, mut audio, mut results) = ui;
     let data = data.into_inner();
     let pressed = mouse.just_pressed(MouseButton::Left);
-    for (interaction, action, image, release) in &mut query {
-        if menu.confirmation == Some(Confirmation::MapUnavailable)
-            && !matches!(action, Action::CancelConfirmation | Action::Modal)
-        {
+    for (entity, released) in button_actions(&mut query, &mut releases) {
+        let Ok((_, interaction, action, image, release)) = query.get_mut(entity) else {
             continue;
-        }
-        if menu.options_open
-            && !matches!(
-                action,
-                Action::OptionsBack
-                    | Action::OptionsAccept
-                    | Action::OptionsDefaults
-                    | Action::OptionsAlternate
-                    | Action::OptionsRetaliation
-                    | Action::OptionsDoubleClickAttackMove
-            )
-        {
+        };
+        if !menu_action_allowed(&menu, action) {
             continue;
         }
         // SkirmishMapSelectMenu keeps the original Back visible but disabled.
@@ -546,8 +629,12 @@ pub fn buttons(
         if battle.started && battle.simulation.end_game_at.is_some() && !results.scores() {
             continue;
         }
-        if pressed
-            && *interaction == Interaction::Pressed
+        if !released
+            && (if release.is_some() {
+                releases.pressed(entity)
+            } else {
+                pressed && *interaction == Interaction::Pressed
+            })
             && button_enabled(action, &mut battle, &menu, data, &pointer)
         {
             play_press_sound(action, &mut audio);
@@ -562,10 +649,11 @@ pub fn buttons(
                 Color::WHITE
             };
         }
-        let activated = release.map_or_else(
-            || *interaction == Interaction::Pressed,
-            |mut release| released_button(*interaction, &mut release, &mut mouse),
-        );
+        let activated = if release.is_some() {
+            released
+        } else {
+            interaction.is_changed() && *interaction == Interaction::Pressed
+        };
         if !activated {
             continue;
         }
@@ -601,7 +689,7 @@ pub fn buttons(
             .as_deref_mut()
             .is_some_and(|maps| maps.activate(action))
             || observer::activate(action, &mut battle)
-            || menu::activate(action, &mut menu, &mut battle)
+            || menu::activate(action, &mut menu, &mut battle, data)
             || promotions::activate(action, data, &mut battle, &mut transition)
             || cancellation::activate(action, &mut battle)
         {
@@ -664,7 +752,7 @@ fn select_idle_worker(
         battle.paused = false;
         menu.clear_confirmation();
         let worker = &battle.simulation.entities[id];
-        rig.focus = Vec2::from_array(worker.position) * 0.1;
+        rig.focus = Vec2::from_array(worker.position) * SOURCE_TO_RENDER;
         battle.select_objects(&[id], true);
         pointer.selection_voice(battle);
     }
@@ -690,7 +778,7 @@ fn button_enabled(
             .simulation
             .can_purchase_science(0, &data.promotions.buttons[faction][index].science),
         Action::Worker => battle.resource_owner().is_some() && !pointer.idle_workers.is_empty(),
-        Action::Promotions => battle.simulation.player_active(0),
+        Action::Promotions => battle.local_player_active(),
         Action::CancelConstruction => cancellation::foundation(battle).is_some(),
         Action::CancelUpgrade(binding) => binding.is_some_and(|(producer, index)| {
             battle.simulation.entities.get(producer).is_some_and(|actor| actor.alive() && actor.owner == 0
@@ -700,30 +788,6 @@ fn button_enabled(
             cancellation::queued_entry(battle, producer, id).is_some()
         }),
         _ => true,
-    }
-}
-
-fn released_button(
-    interaction: Interaction,
-    button: &mut ReleaseButton,
-    mouse: &mut ButtonInput<MouseButton>,
-) -> bool {
-    // GadgetPushButtonInput dispatches ordinary menu buttons on LEFT_UP. Leaving
-    // the button cancels its selected state; a held pointer cannot re-arm it.
-    match interaction {
-        Interaction::Pressed => {
-            button.armed = mouse.just_pressed(MouseButton::Left);
-            mouse.clear_just_pressed(MouseButton::Left);
-            false
-        }
-        Interaction::Hovered => {
-            let armed = std::mem::take(&mut button.armed);
-            armed && mouse.just_released(MouseButton::Left)
-        }
-        Interaction::None => {
-            button.armed = false;
-            false
-        }
     }
 }
 
@@ -761,6 +825,7 @@ pub fn execute_command(battle: &mut Match, mouse: &mut Mouse, action: CommandAct
         }
         CommandAction::SwitchWeapon(slot) => switch_weapon(battle, mouse, slot),
         CommandAction::HackInternet => hack_internet(battle, mouse),
+        CommandAction::Overcharge => overcharge_selected(battle),
         CommandAction::CarBomb
         | CommandAction::Hijack
         | CommandAction::HelixBomb
@@ -772,11 +837,23 @@ pub fn execute_command(battle: &mut Match, mouse: &mut Mouse, action: CommandAct
         | CommandAction::Guard
         | CommandAction::GuardFlying
         | CommandAction::Rally
-        | CommandAction::Capture => {
+        | CommandAction::Capture
+        | CommandAction::FireWeaponAtObject(_) => {
             battle.placing = None;
             mouse.pending_command = command_target_mode(action);
         }
         CommandAction::FireWeapon(slot) => target_location_weapon(battle, mouse, slot),
+        CommandAction::FireWeaponAtSelf(slot) => {
+            battle.placing = None;
+            mouse.pending_command = CommandMode::Normal;
+            let members = battle.command_message_members();
+            if let Err(error) = battle
+                .simulation
+                .group_fire_weapon_at_self(0, &members, slot)
+            {
+                eprintln!("Self-position weapon rejected: {error}");
+            }
+        }
         CommandAction::ClearMines(slot) => {
             crate::input::contamination::mine_mode(battle, mouse, slot);
         }
@@ -859,6 +936,8 @@ fn queue_command(battle: &mut Match, mouse: &mut Mouse, action: CommandAction) -
             action,
             CommandAction::Produce(_)
                 | CommandAction::DetonateFake
+                | CommandAction::Overcharge
+                | CommandAction::FireWeaponAtSelf(_)
                 | CommandAction::BattlePlan(_)
                 | CommandAction::Evacuate
                 | CommandAction::ExitContainer(_)
@@ -1066,6 +1145,7 @@ fn command_target_mode(action: CommandAction) -> CommandMode {
         CommandAction::GuardFlying => CommandMode::GuardFlying,
         CommandAction::Rally => CommandMode::Rally,
         CommandAction::Capture => CommandMode::Capture,
+        CommandAction::FireWeaponAtObject(slot) => CommandMode::FireWeaponAtObject(slot),
         _ => unreachable!("targeted command mode"),
     }
 }
@@ -1074,8 +1154,15 @@ fn target_location_weapon(battle: &mut Match, mouse: &mut Mouse, slot: usize) {
     let voice = if slot == 2 {
         crate::source_audio::Voice::RocketPodMode
     } else if battle.selected.iter().any(|&id| {
-        battle.simulation.catalog[battle.simulation.entities[id].type_index].name
-            == "ChinaTankDragon"
+        let actor = &battle.simulation.entities[id];
+        battle.simulation.catalog[actor.type_index]
+            .weapon_template(actor.weapon_index(slot))
+            .is_some_and(|weapon| {
+                matches!(
+                    weapon.damage_type,
+                    generals_sim::skirmish::DamageType::Flame
+                )
+            })
     }) {
         crate::source_audio::Voice::FlameMode
     } else {
@@ -1217,28 +1304,33 @@ pub fn update(
     for (field, mut text, mut node, mut color) in &mut fields {
         let value = match field {
             Field::Faction(slot) => {
-                color.set_if_neq(TextColor(if menu.enabled(Dropdown::Faction(*slot)) {
-                    Color::srgb_u8(255, 254, 254)
-                } else {
-                    Color::srgb_u8(122, 48, 1)
-                }));
+                // PopulatePlayerTemplateComboBox uses the source Random color
+                // (MultiplayerColorDefinition defaults to opaque white).
+                color.set_if_neq(TextColor(
+                    menu.selected_combo_color(Dropdown::Faction(*slot), Color::WHITE),
+                ));
                 menu.factions[*slot].map_or_else(
                     || data.label("GUI:Random").to_owned(),
-                    |faction| data.factions[faction_index(faction)].clone(),
+                    |faction| data.faction_label(faction).to_owned(),
                 )
             }
             Field::Opponent(slot) => data.label(menu.opponents[*slot].label()).to_owned(),
-            Field::Team(slot) => data
-                .label(&format!(
+            Field::Team(slot) => {
+                color.set_if_neq(TextColor(
+                    menu.selected_combo_color(Dropdown::Team(*slot), Color::WHITE),
+                ));
+                data.label(&format!(
                     "Team:{}",
                     menu.teams[*slot].map_or(0, |team| team + 1)
                 ))
-                .to_owned(),
+                .to_owned()
+            }
             Field::Color(slot) => {
+                let selected = menu.colors[*slot].map_or(Color::WHITE, |index| {
+                    Color::srgb_from_array(data.results.colors[index])
+                });
                 color.set_if_neq(TextColor(
-                    menu.colors[*slot].map_or(Color::WHITE, |index| {
-                        Color::srgb_from_array(data.results.colors[index])
-                    }),
+                    menu.selected_combo_color(Dropdown::Color(*slot), selected),
                 ));
                 menu.colors[*slot].map_or_else(
                     || data.label("GUI:???").to_owned(),
@@ -1265,6 +1357,9 @@ pub fn update(
                         .map_or(0, |owner| simulation.players[owner].cash)
                 )
             }
+            Field::MapCapacityError => data
+                .label("GUI:TooManyPlayers")
+                .replace("%d", &menu.capacity.to_string()),
             Field::Tooltip => {
                 node.reborrow()
                     .map_unchanged(|node| &mut node.display)
@@ -1307,7 +1402,7 @@ fn update_actions(
         };
         let appearance = match *action {
             Action::Promotions => Some((
-                &scheme.general[if simulation.player_active(0) {
+                &scheme.general[if battle.local_player_active() {
                     state
                 } else {
                     3
@@ -1340,7 +1435,7 @@ fn action_tooltip(action: &Action, battle: &Match, data: &UiData) -> Option<Stri
     match *action {
         Action::Science { faction, index }
             if battle.promotions_open
-                && faction == faction_index(battle.simulation.players[0].faction) =>
+                && faction == data.source_faction_index(battle.simulation.players[0].faction) =>
         {
             let science = &data.promotions.buttons[faction][index];
             let cost = data
@@ -1400,14 +1495,14 @@ fn update_layers(
             Layer::ObserverList(index) => {
                 battle.started
                     && !screen.scores()
-                    && !battle.simulation.player_active(0)
+                    && !battle.local_player_active()
                     && battle.observer_look_at_player.is_none()
                     && *index < battle.observer_players.len()
             }
             Layer::ObserverInfo => {
                 battle.started
                     && !screen.scores()
-                    && !battle.simulation.player_active(0)
+                    && !battle.local_player_active()
                     && battle.observer_look_at_player.is_some()
             }
             Layer::Game => battle.started && !screen.scores(),
@@ -1419,27 +1514,18 @@ fn update_layers(
                 battle.started
                     && !battle.paused
                     && battle.promotions_open
-                    && battle.simulation.player_active(0)
+                    && battle.local_player_active()
                     && battle.simulation.end_game_at.is_none()
             }
             Layer::Shell => !battle.started,
             Layer::Menu => !battle.started && !matches!(menu.page, Page::Skirmish),
             Layer::SinglePlayer => !battle.started && matches!(menu.page, Page::SinglePlayer),
-            Layer::SkirmishUnderlying => !battle.started && matches!(menu.page, Page::Skirmish),
-            Layer::SkirmishPlayer(slot) => {
-                !battle.started
-                    && matches!(menu.page, Page::Skirmish)
-                    && *slot < battle.simulation.slots.len()
+            Layer::SkirmishUnderlying | Layer::SkirmishPlayer => {
+                !battle.started && matches!(menu.page, Page::Skirmish)
             }
-            Layer::Skirmish => {
+            Layer::Skirmish | Layer::SkirmishSlot => {
                 !battle.started
                     && matches!(menu.page, Page::Skirmish)
-                    && maps.is_none_or(|maps| !maps.open)
-            }
-            Layer::SkirmishSlot(slot) => {
-                !battle.started
-                    && matches!(menu.page, Page::Skirmish)
-                    && *slot < battle.simulation.slots.len()
                     && maps.is_none_or(|maps| !maps.open)
             }
             Layer::MapSelect => {
@@ -1457,7 +1543,10 @@ fn update_layers(
             Layer::Pause => battle.started && battle.paused && !screen.scores(),
             Layer::Confirmation(kind) => {
                 menu.confirmation == Some(*kind)
-                    && if *kind == Confirmation::MapUnavailable {
+                    && if matches!(
+                        kind,
+                        Confirmation::MapUnavailable | Confirmation::TooManyPlayers
+                    ) {
                         !battle.started
                     } else {
                         battle.started && battle.paused
@@ -1503,7 +1592,12 @@ fn show_portrait(
             .kind_of
             .iter()
             .any(|kind| kind == "SHOW_PORTRAIT_WHEN_CONTROLLED"))
-        && (unit.queue.is_empty() || !game.player_active(0))
+        && (unit.queue.is_empty()
+            || !game.player_active(0)
+            || game
+                .slots
+                .first()
+                .is_some_and(|slot| slot.difficulty.is_some()))
         && !ui.portrait.is_empty()
 }
 
@@ -1627,43 +1721,63 @@ fn power_range(value: f32, data: &UiData) -> f32 {
     }
 }
 
-pub fn appearance(
-    resources: (Res<UiData>, Res<Menu>),
-    battle: Option<Res<Match>>,
-    maps: Option<Res<crate::map_selection::MapSelection>>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    mut fonts: Query<(
-        &FontSizeAt600,
-        &mut TextFont,
-        Option<&promotions::SerifFont>,
-    )>,
-    interactions: Query<(&Action, &Interaction, Option<&observer::RightPress>)>,
-    mut parts: Query<(&MenuButtonPart, Option<&menu::DisabledPart>, &mut ImageNode)>,
-) {
-    let (data, menu) = resources;
-    let battle = battle.map(Res::into_inner);
-    let maps = maps.map(Res::into_inner);
-    let data = data.into_inner();
-    let menu = menu.into_inner();
-    let window = window.into_inner();
-    for (size, mut font, serif) in &mut fonts {
+type FontLabels<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static FontPoints,
+        &'static mut TextFont,
+        Option<&'static promotions::SerifFont>,
+        Option<&'static crate::control_bar::font_data::WindowFont>,
+    ),
+>;
+
+fn update_fonts(data: &UiData, window: &Window, fonts: &mut FontLabels) {
+    let render = window.physical_size().as_vec2();
+    let output_scale = 1.0 / window.scale_factor();
+    for (size, mut font, serif, source) in fonts {
+        if let Some(source) = source {
+            let (handle, pixels) = data.window_fonts.presentation(source, render, output_scale);
+            set_font(&mut font, handle, pixels);
+            continue;
+        }
         let handle = if serif.is_some() {
             data.serif_handle.clone()
         } else {
             data.font_handle.clone()
         };
-        set_font(&mut font, handle, size.0 * window.height() / 600.0);
+        set_font(
+            &mut font,
+            handle,
+            size.0 * window.height() / UI_DESIGN_HEIGHT,
+        );
     }
-    let list_hovered = interactions.iter().any(|(action, interaction, _)| {
+}
+
+pub fn appearance(
+    resources: (Res<UiData>, Res<Menu>, Option<Res<Match>>),
+    maps: Option<Res<crate::map_selection::MapSelection>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut fonts: FontLabels,
+    interactions: Query<(&Action, &Interaction, Option<&observer::RightPress>)>,
+    lists: Query<(&NativeList, &Interaction)>,
+    mut parts: Query<(&MenuButtonPart, Option<&menu::DisabledPart>, &mut ImageNode)>,
+) {
+    let (data, menu, battle) = resources;
+    let battle = battle.map(Res::into_inner);
+    let maps = maps.map(Res::into_inner);
+    let data = data.into_inner();
+    let menu = menu.into_inner();
+    let window = window.into_inner();
+    update_fonts(data, window, &mut fonts);
+    let row_hovered = interactions.iter().any(|(action, interaction, _)| {
         *interaction != Interaction::None
-            && match *action {
-                Action::ChooseFaction { slot, .. } => menu.open == Some(Dropdown::Faction(slot)),
-                Action::ChooseOpponent { slot, .. } => menu.open == Some(Dropdown::Player(slot)),
-                Action::ChooseTeam { slot, .. } => menu.open == Some(Dropdown::Team(slot)),
-                Action::ChooseColor { slot, .. } => menu.open == Some(Dropdown::Color(slot)),
-                _ => false,
-            }
+            && row_dropdown(action).is_some_and(|list| menu.open == Some(list))
     });
+    let list_hovered = row_hovered
+        || lists.iter().any(|(list, interaction)| {
+            menu.open == Some(list.0) && *interaction != Interaction::None
+        });
     for (part, disabled, mut image) in &mut parts {
         if interactions.get(part.parent).is_ok_and(|(action, _, _)| {
             maps.is_some_and(|maps| {
@@ -1676,28 +1790,28 @@ pub fn appearance(
                     || (maps.open && matches!(action, Action::MainMenu))
             })
         }) {
-            set_image(
-                &mut image,
-                data.image(&part.images[0].replacen("Buttons-", "Buttons-Disabled-", 1)),
-            );
+            let mut next = data.image(&part.images[0].replacen("Buttons-", "Buttons-Disabled-", 1));
+            next.image_mode = image.image_mode.clone();
+            set_image(&mut image, next);
             continue;
         }
         if let Some(disabled) = disabled
             && !menu.enabled(disabled.dropdown)
         {
-            set_image(&mut image, data.image(&disabled.image));
+            let mut next = data.image(&disabled.image);
+            next.image_mode = image.image_mode.clone();
+            set_image(&mut image, next);
             continue;
         }
         let state = match interactions.get(part.parent) {
-            Ok((
-                action @ (Action::ChooseFaction { .. }
-                | Action::ChooseOpponent { .. }
-                | Action::ChooseTeam { .. }
-                | Action::ChooseColor { .. }),
-                _,
-                _,
-            )) => {
-                if menu.selected(action) {
+            Ok((action, interaction, _)) if row_dropdown(action).is_some() => {
+                // Requested pointer-row feedback is visual only; native selection
+                // still commits through the existing release dispatch.
+                if *interaction != Interaction::None {
+                    2
+                } else if row_hovered {
+                    0
+                } else if menu.selected(action) {
                     1 + usize::from(list_hovered)
                 } else {
                     0
@@ -1707,7 +1821,20 @@ pub fn appearance(
             Ok((_, Interaction::Hovered, _)) => 1,
             _ => 0,
         };
-        set_image(&mut image, data.image(&part.images[state]));
+        let mut next = data.image(&part.images[state]);
+        next.image_mode = image.image_mode.clone();
+        set_image(&mut image, next);
+    }
+}
+
+const fn row_dropdown(action: &Action) -> Option<Dropdown> {
+    match *action {
+        Action::ChooseFaction { slot, .. } => Some(Dropdown::Faction(slot)),
+        Action::ChooseOpponent { slot, .. } => Some(Dropdown::Player(slot)),
+        Action::ChooseTeam { slot, .. } => Some(Dropdown::Team(slot)),
+        Action::ChooseColor { slot, .. } => Some(Dropdown::Color(slot)),
+        Action::ChooseStartingCash(_) => Some(Dropdown::StartingCash),
+        _ => None,
     }
 }
 
@@ -1718,7 +1845,7 @@ fn set_font(font: &mut Mut<TextFont>, handle: Handle<Font>, size: f32) {
     font.set_if_neq(next);
 }
 
-fn set_image(image: &mut Mut<ImageNode>, next: ImageNode) {
+pub fn set_image(image: &mut Mut<ImageNode>, next: ImageNode) {
     if image.image != next.image
         || image.color != next.color
         || image.rect != next.rect
@@ -1732,51 +1859,15 @@ fn set_image(image: &mut Mut<ImageNode>, next: ImageNode) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ReleaseButton, released_button};
-    use bevy::prelude::{ButtonInput, Interaction, MouseButton};
-
-    #[test]
-    fn menu_button_releases_once_and_dragging_away_cancels_confirmation() {
-        let mut button = ReleaseButton { armed: false };
-        let mut mouse = ButtonInput::default();
-        mouse.press(MouseButton::Left);
-        assert!(!released_button(
-            Interaction::Pressed,
-            &mut button,
-            &mut mouse
-        ));
-        mouse.release(MouseButton::Left);
-        assert!(released_button(
-            Interaction::Hovered,
-            &mut button,
-            &mut mouse
-        ));
-        assert!(!released_button(
-            Interaction::Hovered,
-            &mut button,
-            &mut mouse
-        ));
-
-        mouse.clear();
-        mouse.press(MouseButton::Left);
-        assert!(!released_button(
-            Interaction::Pressed,
-            &mut button,
-            &mut mouse
-        ));
-        assert!(!released_button(Interaction::None, &mut button, &mut mouse));
-        assert!(!released_button(
-            Interaction::Pressed,
-            &mut button,
-            &mut mouse
-        ));
-        mouse.release(MouseButton::Left);
-        assert!(!released_button(
-            Interaction::Hovered,
-            &mut button,
-            &mut mouse
-        ));
+fn overcharge_selected(battle: &mut Match) {
+    for id in battle.command_message_members() {
+        if crate::input::locally_controlled(battle, id)
+            && let Err(error) = battle.simulation.toggle_overcharge(id)
+        {
+            eprintln!("Overcharge command rejected: {error}");
+        }
     }
 }
+
+#[cfg(local_validation)]
+pub use results::{Cell as ResultCell, Label as ResultLabel};

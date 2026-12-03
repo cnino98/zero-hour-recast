@@ -1,4 +1,5 @@
 //! Source object sight, radar providers and global partition/shroud fields.
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
 use crate::skirmish_data::{blocks, field, finite_number, number, scalar};
 use generals_assets::content::ContentLine;
@@ -21,7 +22,7 @@ pub fn rules(
         return Err("invalid UseShroud value".into());
     };
     let duration = number(lines, 0, "UnlookPersistDuration")?;
-    let frames = (duration * 30.0 / 1000.0).ceil();
+    let frames = (duration * LOGIC_FRAMES_PER_SECOND_REAL / 1000.0).ceil();
     Ok(VisibilityRules {
         enable_player_observer: match field(lines, 0, "EnablePlayerObserver")
             .map(scalar)
@@ -58,7 +59,7 @@ pub fn radar_updates(
                     module[0].line
                 )
             })?;
-        let extend_frames = milliseconds * (30.0 / 1000.0);
+        let extend_frames = milliseconds * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0);
         if !extend_frames.is_finite() {
             return Err("RadarUpdate extension duration exceeds Real frames".into());
         }

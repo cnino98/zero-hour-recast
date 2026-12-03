@@ -2,7 +2,9 @@
 use crate::playtest::Match;
 use bevy::{ecs::system::EntityCommands, prelude::*};
 use generals_assets::w3d::Model;
-use std::{collections::BTreeSet, error::Error};
+#[cfg(local_validation)]
+use std::collections::BTreeSet;
+use std::error::Error;
 
 // Each map instance owns the same immutable model-to-supply mapping.
 #[derive(Clone)]
@@ -109,6 +111,7 @@ pub fn update(battle: Res<Match>, mut parts: Query<(&SupplyPart, &mut Visibility
     }
 }
 
+#[cfg(local_validation)]
 pub fn verify_visibility(
     source: usize,
     current: u32,

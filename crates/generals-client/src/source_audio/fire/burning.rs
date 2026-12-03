@@ -63,10 +63,9 @@ pub fn tick(mut battle: ResMut<crate::playtest::Match>, mut audio: ResMut<Source
     for event in battle.simulation.take_burning_sound_events() {
         let clear = match &event {
             SoundEvent::Start { position, .. } => matches!(
-                battle.simulation.visibility_cell(
-                    battle.observer_player.unwrap_or(0),
-                    [position[0], position[1]],
-                ),
+                battle
+                    .simulation
+                    .visibility_cell(battle.viewed_player(), [position[0], position[1]],),
                 generals_sim::skirmish::visibility::Status::Clear
             ),
             SoundEvent::Stop { .. } => true,

@@ -1,6 +1,7 @@
 //! `InGameUI::draw` public countdown rows and per-provider ready edges.
 use super::{Layer, Match, UiData};
 use bevy::{ecs::system::SystemParam, prelude::*, ui::FocusPolicy, window::PrimaryWindow};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
 use generals_sim::skirmish::Skirmish;
 use std::collections::BTreeSet;
 
@@ -88,7 +89,7 @@ impl View<'_, '_> {
                 .name
                 .clone();
             let ready = simulation.special_power_ready(id, &name);
-            let seconds = simulation.power_cooldown_remaining(id, &name) / 30;
+            let seconds = simulation.power_cooldown_remaining(id, &name) / LOGIC_FRAMES_PER_SECOND;
             if ready {
                 statuses.insert((owner, id, ordinal));
                 if !self.state.ready.contains(&(owner, id, ordinal)) {

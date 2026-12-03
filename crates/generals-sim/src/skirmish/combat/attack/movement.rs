@@ -1,5 +1,6 @@
 //! AIStates.cpp2356–3140: retained Pursue/Approach path requests and exits.
 use super::{Goal, Phase, Return, Skirmish, State};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use crate::skirmish::{CELL_SIZE, STEP_SECONDS, locomotor, path_service};
 
 impl Skirmish {
@@ -402,7 +403,9 @@ impl Skirmish {
             Goal::Position(_) => None,
         };
         !(self.attack_ground_movement(id)
-            && target.is_none_or(|target| self.height_above_ground(target) <= -9.0 * self.gravity)
+            && target.is_none_or(|target| {
+                self.height_above_ground(target) <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
+            })
             && self.attack_view_blocked(
                 id,
                 target,

@@ -3,6 +3,7 @@ use super::{
     scalar, signed_real,
 };
 use generals_assets::content::ContentLine;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::flight::{Appearance, Height, Rules};
 use std::error::Error;
 
@@ -75,7 +76,13 @@ pub(super) fn load(
         extra_friction: per_frame(lines, 0, "Extra2DFriction", 0.0, FRAME_SECONDS)?,
         friction_2d: boolean(lines, "Apply2DFrictionWhenAirborne")?,
         airborne_force: boolean(lines, "AllowAirborneMotiveForce")?,
-        slide_frames: per_frame(lines, 0, "SlideIntoPlaceTime", 0.0, 30.0 / 1000.0)?,
+        slide_frames: per_frame(
+            lines,
+            0,
+            "SlideIntoPlaceTime",
+            0.0,
+            LOGIC_FRAMES_PER_SECOND_REAL / 1000.0,
+        )?,
         circling_radius: signed_real(lines, 0, "CirclingRadius", 0.0)?,
     };
     generals_sim::skirmish::flight::validate(&rules)?;

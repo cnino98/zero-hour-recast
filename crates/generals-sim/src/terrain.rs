@@ -4,6 +4,20 @@
 //! `Core/GameEngine/Source/GameLogic/AI/AIPathfind.cpp`.
 //! Physics retains unexpanded inputs for `PhysicsBehavior::testStunnedUnitForDestruction`;
 //! off-map bounds follow `Object::reactToTransformChange` and `Region3D::isInRegion`.
+// TerrainLogic bridge-end interaction expands the object radius by five world units.
+const BRIDGE_END_RADIUS_PADDING: f32 = 5.0;
+
+use crate::skirmish::CELL_SIZE;
+// Core GameType.h PathfindLayerEnum; bridge layers begin after LAYER_GROUND.
+pub(crate) const WALL_LAYER: u8 = 15;
+pub(crate) const LAST_PATH_LAYER: u8 = 15;
+pub(crate) const PATH_LAYER_COUNT: usize = 16;
+// Core MapObject.h MAP_HEIGHT_SCALE; raw map samples are sixteenths of a cell.
+pub(crate) const MAP_HEIGHT_SCALE: f32 = 0.625;
+pub(crate) const MAP_XY_FACTOR: f32 = 10.0;
+pub(crate) const INVERSE_MAP_XY_FACTOR: f32 = 0.1;
+const FIRST_BRIDGE_LAYER: u8 = 2;
+const BRIDGE_LAYER_CAPACITY: usize = 14;
 
 mod bridges;
 pub(crate) mod dynamic_water;
@@ -180,18 +194,18 @@ pub struct TerrainMap {
 impl TerrainMap {
     #[must_use]
     pub fn bridge_layer_active(&self, layer: u8) -> bool {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return self.walls.bounds.is_some();
         }
         layer
-            .checked_sub(2)
+            .checked_sub(FIRST_BRIDGE_LAYER)
             .and_then(|index| self.bridges.get(usize::from(index)))
             .is_some_and(|bridge| !bridge.destroyed)
     }
 
     #[must_use]
     pub fn bridge_endpoint_cells(&self, layer: u8) -> Option<[Cell; 2]> {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return None;
         }
         self.bridge_geometry(layer)?.endpoint_cells()
@@ -201,7 +215,8 @@ impl TerrainMap {
         for y in 0..self.height {
             for x in 0..self.width {
                 let index = usize::from(y) * usize::from(self.width) + usize::from(x);
-                self.cells[index].height = sample([f32::from(x) * 10.0, f32::from(y) * 10.0]);
+                self.cells[index].height =
+                    sample([f32::from(x) * CELL_SIZE, f32::from(y) * CELL_SIZE]);
             }
         }
     }
@@ -228,7 +243,7 @@ impl TerrainMap {
         geometry: BridgeGeometry,
         ground_height: impl Fn([f32; 2]) -> f32,
     ) -> Result<u8, &'static str> {
-        if self.bridges.len() >= 14 {
+        if self.bridges.len() >= BRIDGE_LAYER_CAPACITY {
             return Err("No free bridge pathfinding layer");
         }
         let layer =
@@ -239,8 +254,8 @@ impl TerrainMap {
             if data.connect_ground {
                 self.bridge_connections[index] = Some(layer);
             } else if !matches!(data.kind, CellType::Impassable) {
-                let x = f32::from(cell.x) * 10.0;
-                let y = f32::from(cell.y) * 10.0;
+                let x = f32::from(cell.x) * CELL_SIZE;
+                let y = f32::from(cell.y) * CELL_SIZE;
                 let center = [x + 5.0, y + 5.0];
                 if ground_height(center) + 10.0 > bridge.geometry.height(center)
                     && !matches!(self.cells[index].kind, CellType::Obstacle)
@@ -254,7 +269,7 @@ impl TerrainMap {
     }
 
     pub fn bridge_layers(&self) -> impl Iterator<Item = u8> + '_ {
-        (2_u8..=15).take(self.bridges.len())
+        (FIRST_BRIDGE_LAYER..=WALL_LAYER).take(self.bridges.len())
     }
 
     pub(crate) fn destroyed_bridge_connections(
@@ -273,17 +288,19 @@ impl TerrainMap {
     }
 
     pub(crate) fn path_layers(&self) -> impl Iterator<Item = u8> + '_ {
-        self.bridge_layers()
-            .chain((self.bridges.len() < 14 && self.walls.bounds.is_some()).then_some(15))
+        self.bridge_layers().chain(
+            (self.bridges.len() < BRIDGE_LAYER_CAPACITY && self.walls.bounds.is_some())
+                .then_some(WALL_LAYER),
+        )
     }
 
     #[must_use]
     pub fn bridge_cell(&self, layer: u8, cell: Cell) -> Option<&BridgeCell> {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return self.walls.cells.get(&cell);
         }
         self.bridges
-            .get(usize::from(layer.checked_sub(2)?))?
+            .get(usize::from(layer.checked_sub(FIRST_BRIDGE_LAYER)?))?
             .cells
             .get(&cell)
     }
@@ -302,11 +319,11 @@ impl TerrainMap {
         if distance > self.walls.height / 2.0 && self.is_point_on_wall([position[0], position[1]]) {
             let delta = (position[2] - self.walls.height).abs();
             if delta < distance {
-                layer = 15;
+                layer = WALL_LAYER;
                 distance = delta;
             }
         }
-        for (candidate, bridge) in (2_u8..=15).zip(&self.bridges).rev() {
+        for (candidate, bridge) in (FIRST_BRIDGE_LAYER..=WALL_LAYER).zip(&self.bridges).rev() {
             let point = [position[0], position[1]];
             if bridge.geometry.contains(point) {
                 let delta = (position[2] - bridge.geometry.height(point)).abs();
@@ -332,11 +349,11 @@ impl TerrainMap {
         if distance > self.walls.height / 2.0 && self.is_point_on_wall([position[0], position[1]]) {
             let delta = position[2] - self.walls.height;
             if delta >= 0.0 && delta.abs() < distance.abs() {
-                layer = 15;
+                layer = WALL_LAYER;
                 distance = delta;
             }
         }
-        for (candidate, bridge) in (2_u8..=15).zip(&self.bridges).rev() {
+        for (candidate, bridge) in (FIRST_BRIDGE_LAYER..=WALL_LAYER).zip(&self.bridges).rev() {
             if only_healthy && bridge.destroyed {
                 continue;
             }
@@ -353,10 +370,12 @@ impl TerrainMap {
     }
 
     pub(crate) fn bridge_minimum_height(&self, layer: u8) -> Option<f32> {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return Some(self.walls.height);
         }
-        let bridge = self.bridges.get(usize::from(layer.checked_sub(2)?))?;
+        let bridge = self
+            .bridges
+            .get(usize::from(layer.checked_sub(FIRST_BRIDGE_LAYER)?))?;
         Some(
             bridge
                 .geometry
@@ -371,11 +390,11 @@ impl TerrainMap {
     /// destroyed, and never lowers an object beneath the ground terrain.
     #[must_use]
     pub fn destination_layer_height(&self, layer: u8, position: [f32; 2], ground: f32) -> f32 {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return self.walls.height;
         }
         layer
-            .checked_sub(2)
+            .checked_sub(FIRST_BRIDGE_LAYER)
             .and_then(|index| self.bridges.get(usize::from(index)))
             .map_or(ground, |bridge| {
                 bridge.geometry.height(position).max(ground)
@@ -391,11 +410,11 @@ impl TerrainMap {
         ground: f32,
         ground_normal: [f32; 3],
     ) -> (f32, [f32; 3]) {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return (self.walls.height, ground_normal);
         }
         layer
-            .checked_sub(2)
+            .checked_sub(FIRST_BRIDGE_LAYER)
             .and_then(|index| self.bridges.get(usize::from(index)))
             .map_or((ground, ground_normal), |bridge| {
                 (
@@ -407,17 +426,19 @@ impl TerrainMap {
 
     #[must_use]
     pub fn bridge_height(&self, layer: u8, position: [f32; 2]) -> Option<f32> {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return self.is_point_on_wall(position).then_some(self.walls.height);
         }
-        let bridge = self.bridges.get(usize::from(layer.checked_sub(2)?))?;
+        let bridge = self
+            .bridges
+            .get(usize::from(layer.checked_sub(FIRST_BRIDGE_LAYER)?))?;
         (!bridge.destroyed).then(|| bridge.geometry.height(position))
     }
 
     #[must_use]
     pub fn bridge_contains(&self, layer: u8, position: [f32; 2]) -> bool {
         layer
-            .checked_sub(2)
+            .checked_sub(FIRST_BRIDGE_LAYER)
             .and_then(|index| self.bridges.get(usize::from(index)))
             .is_some_and(|bridge| bridge.geometry.contains(position))
     }
@@ -431,11 +452,11 @@ impl TerrainMap {
         minor_radius: f32,
         consider_health: bool,
     ) -> bool {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return self.is_point_on_wall([position[0], position[1]]);
         }
         let Some(bridge) = layer
-            .checked_sub(2)
+            .checked_sub(FIRST_BRIDGE_LAYER)
             .and_then(|index| self.bridges.get(usize::from(index)))
         else {
             return false;
@@ -444,7 +465,7 @@ impl TerrainMap {
             return false;
         }
         let point = [position[0], position[1]];
-        let radius = minor_radius + 5.0;
+        let radius = minor_radius + BRIDGE_END_RADIUS_PADDING;
         let bounds = [
             [point[0] - radius, point[1] - radius],
             [point[0] + radius, point[1] + radius],
@@ -460,13 +481,13 @@ impl TerrainMap {
         minor_radius: f32,
     ) -> bool {
         let Some(bridge) = layer
-            .checked_sub(2)
+            .checked_sub(FIRST_BRIDGE_LAYER)
             .and_then(|index| self.bridges.get(usize::from(index)))
         else {
             return false;
         };
         let point = [position[0], position[1]];
-        let radius = minor_radius + 5.0;
+        let radius = minor_radius + BRIDGE_END_RADIUS_PADDING;
         let bounds = [
             [point[0] - radius, point[1] - radius],
             [point[0] + radius, point[1] + radius],
@@ -487,10 +508,12 @@ impl TerrainMap {
     }
 
     pub(crate) fn bridge_bounds(&self, layer: u8) -> Option<[Cell; 2]> {
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return self.walls.bounds;
         }
-        let bridge = self.bridges.get(usize::from(layer.checked_sub(2)?))?;
+        let bridge = self
+            .bridges
+            .get(usize::from(layer.checked_sub(FIRST_BRIDGE_LAYER)?))?;
         let minimum = Cell {
             x: bridge.cells.keys().map(|cell| cell.x).min()?,
             y: bridge.cells.keys().map(|cell| cell.y).min()?,
@@ -507,7 +530,7 @@ impl TerrainMap {
         Some(
             &self
                 .bridges
-                .get(usize::from(layer.checked_sub(2)?))?
+                .get(usize::from(layer.checked_sub(FIRST_BRIDGE_LAYER)?))?
                 .geometry,
         )
     }
@@ -520,7 +543,11 @@ impl TerrainMap {
         layer: u8,
         destroyed: bool,
     ) -> Result<bool, &'static str> {
-        let index = usize::from(layer.checked_sub(2).ok_or("Invalid bridge layer")?);
+        let index = usize::from(
+            layer
+                .checked_sub(FIRST_BRIDGE_LAYER)
+                .ok_or("Invalid bridge layer")?,
+        );
         let bridge = self.bridges.get_mut(index).ok_or("Invalid bridge layer")?;
         if !bridge.set_destroyed(destroyed) {
             return Ok(false);
@@ -542,8 +569,8 @@ impl TerrainMap {
         if position[0] <= 0.0 || position[1] <= 0.0 {
             return None;
         }
-        let x = coordinate(position[0] / 10.0, self.width)?;
-        let y = coordinate(position[1] / 10.0, self.height)?;
+        let x = coordinate(position[0] / CELL_SIZE, self.width)?;
+        let y = coordinate(position[1] / CELL_SIZE, self.height)?;
         let mut surfaces =
             self.source_cliffs[usize::from(y) * usize::from(self.width) + usize::from(x)];
         let water_height = water_height(&self.water_polygons, position)
@@ -560,8 +587,8 @@ impl TerrainMap {
     }
 
     pub(crate) fn locomotor_surfaces(&self, position: [f32; 2]) -> u8 {
-        let cell = coordinate(position[0] / 10.0, self.width)
-            .zip(coordinate(position[1] / 10.0, self.height))
+        let cell = coordinate(position[0] / CELL_SIZE, self.width)
+            .zip(coordinate(position[1] / CELL_SIZE, self.height))
             .map(|(x, y)| Cell { x, y });
         let Some(cell) = cell else {
             return 1 | 8;
@@ -613,7 +640,7 @@ impl TerrainMap {
         water: impl IntoIterator<Item = Cell>,
     ) -> Result<Self, GridError> {
         let count = usize::from(width) * usize::from(height);
-        if width == 0 || height == 0 || count > 1_048_576 {
+        if width == 0 || height == 0 || count > crate::grid::MAX_GRID_CELLS {
             return Err(GridError::InvalidGrid);
         }
         let mut terrain = Self {
@@ -685,10 +712,10 @@ impl TerrainMap {
         position: [f32; 2],
         legal_surfaces: u8,
     ) -> bool {
-        let Some(x) = coordinate(position[0] / 10.0, self.width) else {
+        let Some(x) = coordinate(position[0] / CELL_SIZE, self.width) else {
             return false;
         };
-        let Some(y) = coordinate(position[1] / 10.0, self.height) else {
+        let Some(y) = coordinate(position[1] / CELL_SIZE, self.height) else {
             return false;
         };
         let cell = Cell { x, y };

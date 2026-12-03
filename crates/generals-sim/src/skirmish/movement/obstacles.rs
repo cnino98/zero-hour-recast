@@ -1,5 +1,6 @@
 //! Native footprint registration and `AIUpdate::ignoreObstacle` ownership.
 use super::{Footprint, Skirmish};
+use crate::terrain::PATH_LAYER_COUNT;
 use crate::{Cell, Grid, grid::LayerCell};
 use std::collections::BTreeSet;
 
@@ -49,7 +50,7 @@ impl LayerClaims {
 impl Claims {
     fn prepare(&mut self, grid: &Grid, terrain: &crate::terrain::TerrainMap) {
         if self.layers.is_empty() {
-            self.layers.resize_with(16, || None);
+            self.layers.resize_with(PATH_LAYER_COUNT, || None);
         }
         let bounds = std::iter::once((
             1,
@@ -418,6 +419,7 @@ impl Skirmish {
     }
 
     fn register_fence(&mut self, index: usize, transparent: Option<bool>) {
+        let neutral = self.neutral_owner();
         let obstacles = &mut self.navigation_obstacles;
         if obstacles.fences.len() <= index {
             obstacles.fences.resize_with(index + 1, || None);
@@ -439,7 +441,7 @@ impl Skirmish {
         }
         let owner = Owner {
             id: OwnerId::Fence(index),
-            player: self.layout.starts.len(),
+            player: neutral,
             transparent: transparent.unwrap_or(false),
         };
         let sampled = raster::fence_cells(&self.layout.fences[index], &self.grid);

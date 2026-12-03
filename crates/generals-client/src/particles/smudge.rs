@@ -1,5 +1,6 @@
 //! `ParticleSys` update snapshots and `W3DSmudge` five-vertex scene distortion.
 use super::Particles;
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{playtest::Match, playtest_view::WorldCamera};
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -120,7 +121,9 @@ pub(super) struct Smudge {
 
 #[derive(Component)]
 pub(super) struct SmudgeVisual {
+    #[cfg(any(test, local_validation))]
     pub generation: u32,
+    #[cfg(any(test, local_validation))]
     pub ranges: Vec<(u64, std::ops::Range<usize>)>,
 }
 
@@ -155,15 +158,21 @@ fn update(
     } else {
         None
     };
-    let Some((mesh, ranges)) = geometry else {
+    let Some(geometry) = geometry else {
         for (entity, mesh) in &visuals {
             commands.entity(entity).despawn();
             meshes.remove(&mesh.0);
         }
         return;
     };
+    #[cfg(any(test, local_validation))]
+    let (mesh, ranges) = geometry;
+    #[cfg(not(any(test, local_validation)))]
+    let (mesh, _) = geometry;
     let visual = SmudgeVisual {
+        #[cfg(any(test, local_validation))]
         generation: battle.generation,
+        #[cfg(any(test, local_validation))]
         ranges,
     };
     if let Some((entity, handle)) = visuals.iter().next() {
@@ -201,14 +210,15 @@ fn mesh(smudges: &[Smudge], camera: &Transform, projection: Mat4) -> Option<(Mes
     let mut ranges: SmudgeRanges = Vec::new();
     for smudge in smudges {
         let point = smudge.position;
-        let center = inverse.transform_point3(Vec3::new(point[0], point[2], -point[1]) * 0.1);
+        let center =
+            inverse.transform_point3(Vec3::new(point[0], point[2], -point[1]) * SOURCE_TO_RENDER);
         let corners = [
             Vec3::new(-0.5, 0.5, 0.0),
             Vec3::new(-0.5, -0.5, 0.0),
             Vec3::new(0.5, -0.5, 0.0),
             Vec3::new(0.5, 0.5, 0.0),
         ];
-        let corners = corners.map(|offset| center + offset * (smudge.size * 0.1));
+        let corners = corners.map(|offset| center + offset * (smudge.size * SOURCE_TO_RENDER));
         let clip = corners.map(|point| projection * point.extend(1.0));
         if clip.iter().any(|point| point.w <= 0.0) {
             continue;

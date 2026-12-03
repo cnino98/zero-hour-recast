@@ -1,5 +1,6 @@
 //! `W3DWaypointBuffer`'s selected Listening Outpost branch (242–325).
 use super::{Match, Route, Vec3};
+use crate::world_data::SOURCE_TO_RENDER;
 
 pub(super) fn selected_outpost(battle: &Match, id: usize) -> bool {
     let actor = &battle.simulation.entities[id];
@@ -28,8 +29,13 @@ pub(super) fn points(battle: &Match, outpost: usize, hovered: Option<usize>) -> 
     if distance > detector.vision_range(&game.catalog[detector.type_index]) {
         return None;
     }
-    let render_point =
-        |position: [f32; 3]| Vec3::new(position[0] * 0.1, position[2] * 0.1, -position[1] * 0.1);
+    let render_point = |position: [f32; 3]| {
+        Vec3::new(
+            position[0] * SOURCE_TO_RENDER,
+            position[2] * SOURCE_TO_RENDER,
+            -position[1] * SOURCE_TO_RENDER,
+        )
+    };
     let marker_points = if let Some((path, index)) = target.waypoint_path()
         && index < path.len()
     {
@@ -61,5 +67,10 @@ fn length(position: [f32; 3]) -> f32 {
     (squared[0] + squared[1] + squared[2]).sqrt()
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/waypoint_display/revealed/tests.rs"
+    ));
+}

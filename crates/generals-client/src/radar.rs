@@ -1,4 +1,7 @@
 //! Original `LeftHUD` radar: native terrain samples, shroud, blips and pointer commands.
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
+use crate::world_data::SOURCE_TO_RENDER;
+use generals_assets::HeightMap;
 
 use crate::{
     control_bar::UiData,
@@ -18,15 +21,32 @@ use generals_assets::{map::PolygonTrigger, virtual_assets::VirtualAssets};
 use generals_sim::skirmish::visibility::{RadarPriority, Status};
 use std::error::Error;
 
-pub mod bridge_destruction_capture;
+// W3DRadar terrain, shroud and blip texture raster, independent of screen size.
+pub const RASTER_SIZE: u16 = 128;
+pub const LAST_RASTER_PIXEL: u16 = RASTER_SIZE - 1;
+
+#[cfg(local_validation)]
+pub mod bridge_destruction_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/radar/bridge_destruction_capture.rs"
+    ));
+}
 mod bridges;
 mod events;
 mod heroes;
-pub mod interaction_capture;
+#[cfg(local_validation)]
+pub mod interaction_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/radar/interaction_capture.rs"
+    ));
+}
 pub use heroes::update as hero_update;
 pub mod projection;
 mod shroud;
 mod view_box;
+#[cfg(local_validation)]
 pub use events::Edge as EventEdge;
 pub use events::update as event_update;
 pub use view_box::update as view_box;
@@ -113,10 +133,11 @@ impl Radar {
         Ok(Self {
             terrain: pixels,
             bridges: bridges::Paint::with_samples(samples),
-            overlay: vec![0; 128 * 128 * 4],
-            pixels: vec![0; 128 * 128 * 4],
+            overlay: vec![0; usize::from(RASTER_SIZE).pow(2) * 4],
+            pixels: vec![0; usize::from(RASTER_SIZE).pow(2) * 4],
             colors,
-            world: Vec2::new(f32::from(terrain.width), f32::from(terrain.height)) * 10.0,
+            world: Vec2::new(f32::from(terrain.width), f32::from(terrain.height))
+                * HeightMap::CELL_SIZE,
             average_z,
             image: None,
             generation: None,
@@ -139,13 +160,13 @@ pub fn setup(
     events::setup(&mut commands, &mut images, data);
     let mut image = Image::new(
         Extent3d {
-            width: 128,
-            height: 128,
+            width: u32::from(RASTER_SIZE),
+            height: u32::from(RASTER_SIZE),
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
         radar.terrain.clone(),
-        TextureFormat::Rgba8UnormSrgb,
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::default(),
     );
     image.sampler = ImageSampler::linear();
@@ -172,6 +193,17 @@ fn node(area: Rect) -> Node {
     }
 }
 
+// SH GameUtility::localPlayerHasRadar uses the local observer even while following
+// a combat player; the selected player still controls radar shroud and blips.
+fn has_local_radar(battle: &Match) -> bool {
+    let owner = if battle.observing_from_start() {
+        battle.simulation.observer_viewer()
+    } else {
+        0
+    };
+    battle.simulation.has_radar(owner)
+}
+
 pub fn update(
     mut radar: ResMut<Radar>,
     battle: ResMut<Match>,
@@ -185,10 +217,10 @@ pub fn update(
     let data = data.into_inner();
     let results = results.into_inner();
     let window = window.into_inner();
+    let viewed = battle.viewed_player();
+    let visible = battle.started && !results.scores() && has_local_radar(battle);
     let game = &mut battle.simulation;
     radar.refresh_bridge_terrain(game, battle.generation);
-    let viewed = battle.observer_player.unwrap_or(0);
-    let visible = battle.started && !results.scores() && game.has_radar(0);
     display.1.set_if_neq(if visible {
         Visibility::Visible
     } else {
@@ -222,9 +254,11 @@ pub fn update(
     let Some(handle) = radar.image.as_ref() else {
         return;
     };
-    for y in 0..128_u16 {
-        for x in 0..128_u16 {
-            let index = (usize::from(127 - y) * 128 + usize::from(x)) * 4;
+    for y in 0..RASTER_SIZE {
+        for x in 0..RASTER_SIZE {
+            let index = (usize::from(LAST_RASTER_PIXEL - y) * usize::from(RASTER_SIZE)
+                + usize::from(x))
+                * 4;
             let factor = u16::from(radar.shroud.factor(x, y));
             let color = if radar.overlay[index + 3] != 0 {
                 [
@@ -291,13 +325,16 @@ impl Radar {
                     .and_then(|color| self.colors.get(color))
                     .copied()
                     .unwrap_or([255; 3]);
-                let point = Vec2::from_array(actor.position) / self.world * 128.0;
+                let point = Vec2::from_array(actor.position) / self.world * f32::from(RASTER_SIZE);
                 let Some([x, y]) = pixel(point) else {
                     continue;
                 };
                 for [column, row] in [[x, y], [x, y + 1], [x + 1, y + 1], [x + 1, y]] {
-                    if column < 128 && row < 128 {
-                        let index = (usize::from(127 - row) * 128 + usize::from(column)) * 4;
+                    if column < RASTER_SIZE && row < RASTER_SIZE {
+                        let index = (usize::from(LAST_RASTER_PIXEL - row)
+                            * usize::from(RASTER_SIZE)
+                            + usize::from(column))
+                            * 4;
                         self.overlay[index..index + 4]
                             .copy_from_slice(&[color[0], color[1], color[2], 255]);
                     }
@@ -332,7 +369,7 @@ pub fn input(
     if !battle.started
         || battle.paused
         || battle.simulation.end_game_at.is_some()
-        || !battle.simulation.has_radar(0)
+        || !has_local_radar(&battle)
         || buttons.pressed(MouseButton::Middle)
     {
         return;
@@ -352,10 +389,10 @@ pub fn input(
         || (pointer.alternate_mouse() && left)
         || (!pointer.alternate_mouse() && right);
     if look {
-        rig.focus = point * 0.1;
+        rig.focus = point * SOURCE_TO_RENDER;
         return;
     }
-    if !battle.simulation.player_active(0) {
+    if !battle.local_player_active() {
         return;
     }
     if matches!(
@@ -426,12 +463,15 @@ fn area(data: &UiData, window: &Window, world: Vec2) -> Rect {
 
 fn full_area(data: &UiData, window: &Window) -> Rect {
     let source = data.windows["ControlBar.wnd:LeftHUD"];
-    let scale = Vec2::new(window.width() / 800.0, window.height() / 600.0) * window.scale_factor();
+    let scale = Vec2::new(
+        window.width() / UI_DESIGN_WIDTH,
+        window.height() / UI_DESIGN_HEIGHT,
+    ) * window.scale_factor();
     Rect::from_corners((source.min * scale).trunc(), (source.max * scale).trunc())
 }
 
 fn pixel(point: Vec2) -> Option<[u16; 2]> {
-    if point.min_element() < 0.0 || point.max_element() >= 128.0 {
+    if point.min_element() < 0.0 || point.max_element() >= f32::from(RASTER_SIZE) {
         return None;
     }
     Some([u16::from(byte(point.x)), u16::from(byte(point.y))])
@@ -472,7 +512,7 @@ mod tests {
                 },
                 TextureDimension::D2,
                 original.to_vec(),
-                TextureFormat::Rgba8UnormSrgb,
+                TextureFormat::Rgba8Unorm,
                 RenderAssetUsages::default(),
             ));
         app.update();

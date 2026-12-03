@@ -1,4 +1,6 @@
 //! `SuperHackers` `W3DWater` polygon surfaces, river strips and terrain shoreline mask.
+use crate::world_data::SOURCE_TO_RENDER;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 pub mod data;
 pub mod geometry;
 mod material;
@@ -154,14 +156,14 @@ fn update(
         return;
     };
     prepare_materials(&mut water, &mut resources, &shroud);
-    let step = 0.002 * (time.delta_secs() * 30.0);
+    let step = 0.002 * (time.delta_secs() * LOGIC_FRAMES_PER_SECOND_REAL);
     water.phase += step;
     let game = &battle.simulation;
     water.sync_height(game, &resources.terrain);
     let dimensions = game.visibility_dimensions();
     let extent = Vec4::new(
-        f32::from(dimensions[0]) * game.visibility_cell_size() * 0.1,
-        f32::from(dimensions[1]) * game.visibility_cell_size() * 0.1,
+        f32::from(dimensions[0]) * game.visibility_cell_size() * SOURCE_TO_RENDER,
+        f32::from(dimensions[1]) * game.visibility_cell_size() * SOURCE_TO_RENDER,
         0.0,
         0.0,
     );
@@ -183,7 +185,11 @@ fn update(
                 &water.polygons[visual.index - 2],
                 &water.settings,
                 water.phase,
-                |point| resources.fog.level(&game.visibility_cell(0, point)),
+                |point| {
+                    resources
+                        .fog
+                        .level(&game.visibility_cell(battle.viewed_player(), point))
+                },
             );
             mesh.final_aabb = Some(bevy::math::bounding::Aabb3d::new(Vec3::ZERO, Vec3::ZERO));
             if let Some(mut current) = resources.meshes.get_mut(&handle.0) {
@@ -207,7 +213,11 @@ fn update(
                     &water.polygons[index - 2],
                     &water.settings,
                     water.phase,
-                    |point| resources.fog.level(&game.visibility_cell(0, point)),
+                    |point| {
+                        resources
+                            .fog
+                            .level(&game.visibility_cell(battle.viewed_player(), point))
+                    },
                 ),
             };
             mesh.final_aabb = Some(bevy::math::bounding::Aabb3d::new(Vec3::ZERO, Vec3::ZERO));

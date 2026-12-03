@@ -6,23 +6,13 @@
 @group(1) @binding(3) var icon_texture: texture_2d<f32>;
 @group(1) @binding(4) var icon_sampler: sampler;
 
-fn encode(rgb: vec3<f32>) -> vec3<f32> {
-    return select(1.055 * pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,
-        rgb * 12.92, rgb <= vec3(0.0031308));
-}
-
-fn decode(rgb: vec3<f32>) -> vec3<f32> {
-    return select(pow((rgb + 0.055) / 1.055, vec3(2.4)),
-        rgb / 12.92, rgb <= vec3(0.04045));
-}
-
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     // W3DDisplay::drawImage: clockwise-packed art maps screen TL/BL/TR to TR/TL/BR.
     let local_uv = select(in.uv, vec2(1.0 - in.uv.y, in.uv.x), state.w > 0.5);
     let uv = mix(uv_rect.xy, uv_rect.zw, local_uv);
     let sampled = textureSample(icon_texture, icon_sampler, uv);
-    let rgb = encode(sampled.rgb);
+    let rgb = sampled.rgb;
     var color = rgb * state.y;
     var alpha = sampled.a;
     if state.x > 0.0 {
@@ -37,7 +27,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     if state.z >= 0.0 && state.z < 100.0 && remaining_clock(in.uv * in.size, in.size, state.z) {
         color = mix(color, clock_color.rgb, clock_color.a);
     }
-    return vec4(decode(color), alpha);
+    return vec4(color, alpha);
 }
 
 fn side(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {

@@ -1,4 +1,5 @@
 //! Native point-pulse selection, drawable light environments and terrain lighting.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     model_animation::Animations,
     particles::Particles,
@@ -6,9 +7,16 @@ use crate::{
     source_material::{Parameters, SourceMaterial},
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
+use generals_assets::HeightMap;
 use generals_assets::w3d::{Mesh as SourceMesh, Model};
 use num_traits::ToPrimitive;
 use std::error::Error;
+
+// Native LightEnvironmentClass::MAX_LIGHTS and RGB rejection threshold.
+pub const MAX_LIGHTS: usize = 4;
+const MIN_LIGHT_CONTRIBUTION: f32 = 0.05;
+// BaseHeightMap.h MAX_ENABLED_DYNAMIC_LIGHTS.
+pub const MAX_ENABLED_DYNAMIC_LIGHTS: usize = 20;
 
 #[derive(Component, Clone, Copy)]
 pub struct Bounds {
@@ -147,12 +155,15 @@ impl DrawLights<'_> {
             && matches!(
                 battle
                     .simulation
-                    .visibility_status(battle.observer_player.unwrap_or(0), actor.index),
+                    .visibility_status(battle.viewed_player(), actor.index),
                 generals_sim::skirmish::visibility::Status::Clear
                     | generals_sim::skirmish::visibility::Status::Partial
             )
             && frame.active.iter().any(|light| {
-                light.color.iter().any(|channel| *channel >= 0.05)
+                light
+                    .color
+                    .iter()
+                    .any(|channel| *channel >= MIN_LIGHT_CONTRIBUTION)
                     && intersects(
                         center,
                         bounds.radius,
@@ -192,7 +203,7 @@ impl DrawLights<'_> {
             || !matches!(
                 battle
                     .simulation
-                    .visibility_status(battle.observer_player.unwrap_or(0), actor.index),
+                    .visibility_status(battle.viewed_player(), actor.index),
                 generals_sim::skirmish::visibility::Status::Clear
                     | generals_sim::skirmish::visibility::Status::Partial
             )
@@ -244,7 +255,7 @@ struct Input {
     ambient: Vec4,
 }
 
-fn insert(lights: &mut [Option<Input>; 4], light: Input) {
+fn insert(lights: &mut [Option<Input>; MAX_LIGHTS], light: Input) {
     let Some(index) = lights.iter().position(|other| {
         other
             .as_ref()
@@ -259,10 +270,13 @@ fn insert(lights: &mut [Option<Input>; 4], light: Input) {
 }
 
 fn environment(parameters: &mut Parameters, center: Vec3, radius: f32, pulses: &[Sample]) {
-    let mut lights: [Option<Input>; 4] = [None, None, None, None];
-    for index in 0..4 {
+    let mut lights: [Option<Input>; MAX_LIGHTS] = [None, None, None, None];
+    for index in 0..MAX_LIGHTS {
         let color = parameters.light_color[index];
-        if color.x < 0.05 && color.y < 0.05 && color.z < 0.05 {
+        if color.x < MIN_LIGHT_CONTRIBUTION
+            && color.y < MIN_LIGHT_CONTRIBUTION
+            && color.z < MIN_LIGHT_CONTRIBUTION
+        {
             continue;
         }
         insert(
@@ -279,7 +293,10 @@ fn environment(parameters: &mut Parameters, center: Vec3, radius: f32, pulses: &
     let mut ambient = parameters.scene_ambient.truncate();
     for light in pulses {
         let color = Vec3::from_array(light.color);
-        if color.x < 0.05 && color.y < 0.05 && color.z < 0.05 {
+        if color.x < MIN_LIGHT_CONTRIBUTION
+            && color.y < MIN_LIGHT_CONTRIBUTION
+            && color.z < MIN_LIGHT_CONTRIBUTION
+        {
             continue;
         }
         let position = Vec3::from_array(light.position);
@@ -305,7 +322,7 @@ fn environment(parameters: &mut Parameters, center: Vec3, radius: f32, pulses: &
                         0.1
                     },
                 ),
-                point: (Vec3::new(position.x, position.z, -position.y) * 0.1)
+                point: (Vec3::new(position.x, position.z, -position.y) * SOURCE_TO_RENDER)
                     .extend(light.outer_radius),
                 ambient: color.extend(
                     (8.0_f64 / (f64::from(light.outer_radius) * f64::from(light.outer_radius)))
@@ -323,10 +340,10 @@ fn environment(parameters: &mut Parameters, center: Vec3, radius: f32, pulses: &
         ) / 255.0
     }))
     .extend(0.0);
-    parameters.light_color = [Vec4::ZERO; 4];
-    parameters.light_direction = [Vec4::ZERO; 4];
-    parameters.point_position = [Vec4::ZERO; 4];
-    parameters.point_ambient = [Vec4::ZERO; 4];
+    parameters.light_color = [Vec4::ZERO; MAX_LIGHTS];
+    parameters.light_direction = [Vec4::ZERO; MAX_LIGHTS];
+    parameters.point_position = [Vec4::ZERO; MAX_LIGHTS];
+    parameters.point_ambient = [Vec4::ZERO; MAX_LIGHTS];
     for (index, light) in lights.into_iter().flatten().enumerate() {
         parameters.light_color[index] = light.color;
         parameters.light_direction[index] = light.direction;
@@ -356,10 +373,10 @@ fn update_terrain(
     state: &mut TerrainState,
 ) {
     let region = resources.terrain.draw_region();
-    let mut positions = [Vec4::ZERO; 20];
-    let mut colors = [Vec4::ZERO; 20];
+    let mut positions = [Vec4::ZERO; MAX_ENABLED_DYNAMIC_LIGHTS];
+    let mut colors = [Vec4::ZERO; MAX_ENABLED_DYNAMIC_LIGHTS];
     let mut count = 0;
-    let mut regions = [None; 20];
+    let mut regions = [None; MAX_ENABLED_DYNAMIC_LIGHTS];
     for light in resources.particles.pulses.lights_mut() {
         if light.enabled || light.prior_enabled {
             if light.prior_enabled {
@@ -368,10 +385,10 @@ fn update_terrain(
             let [x, y, _] = light.position;
             let range = light.outer_radius;
             light.current_bounds = [
-                (x - range) / 10.0,
-                (y - range) / 10.0,
-                (x + range) / 10.0 + 1.0,
-                (y + range) / 10.0 + 1.0,
+                (x - range) / HeightMap::CELL_SIZE,
+                (y - range) / HeightMap::CELL_SIZE,
+                (x + range) / HeightMap::CELL_SIZE + 1.0,
+                (y + range) / HeightMap::CELL_SIZE + 1.0,
             ]
             .map(|value| value.to_i32().expect("native terrain light grid"));
             if !light.prior_enabled {
@@ -380,10 +397,10 @@ fn update_terrain(
             let intersects = |bounds: [i32; 4]| {
                 let [min_x, min_y, max_x, max_y] =
                     bounds.map(|value| value.to_f32().expect("native terrain grid"));
-                min_x < region[1][0] / 10.0 + 1.0
-                    && min_y < region[1][1] / 10.0 + 1.0
-                    && max_x > region[0][0] / 10.0
-                    && max_y > region[0][1] / 10.0
+                min_x < region[1][0] / HeightMap::CELL_SIZE + 1.0
+                    && min_y < region[1][1] / HeightMap::CELL_SIZE + 1.0
+                    && max_x > region[0][0] / HeightMap::CELL_SIZE
+                    && max_y > region[0][1] / HeightMap::CELL_SIZE
             };
             if intersects(light.current_bounds) || intersects(light.previous_bounds) {
                 regions[count] = Some(terrain::Region {
@@ -395,7 +412,7 @@ fn update_terrain(
                     colors[count] = Vec3::from_array(light.color).extend(0.0);
                 }
                 count += 1;
-                if count == 20 {
+                if count == MAX_ENABLED_DYNAMIC_LIGHTS {
                     break;
                 }
             }

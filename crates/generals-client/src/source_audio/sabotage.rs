@@ -3,6 +3,7 @@ use super::{
     SourceAudio,
     data::{ST_PLAYER, ST_SHROUDED},
 };
+use crate::world_data::RENDER_TO_SOURCE;
 use crate::{
     playtest::Match,
     playtest_view,
@@ -348,7 +349,7 @@ impl SourceAudio {
             return;
         }
         let game = &battle.simulation;
-        let viewed = battle.observer_player.unwrap_or(0);
+        let viewed = battle.viewed_player();
         self.sabotage.seen.retain(|&(frame, source)| {
             game.presentation
                 .sabotage_events
@@ -380,7 +381,7 @@ impl SourceAudio {
             };
             if let Some(index) = sound {
                 let name = self.sabotage.sounds[index].clone();
-                let point = playtest_view::unit_position(game, event.target) * 10.0;
+                let point = playtest_view::unit_position(game, event.target) * RENDER_TO_SOURCE;
                 self.sabotage_sound(
                     &name,
                     None,
@@ -413,11 +414,23 @@ impl SourceAudio {
             }
         }
         if let Some(kind) = self.sabotage.next_eva(game.tick, playing) {
-            let faction = match game.players[viewed].faction {
-                Faction::Usa => 0,
-                Faction::China => 1,
-                Faction::Gla => 2,
-                Faction::Civilian => return,
+            let faction = match game.players.get(viewed).map(|player| player.faction) {
+                Some(
+                    Faction::Usa
+                    | Faction::UsaAirForce
+                    | Faction::UsaLaser
+                    | Faction::UsaSuperweapon,
+                ) => 0,
+                Some(
+                    Faction::China
+                    | Faction::ChinaTank
+                    | Faction::ChinaInfantry
+                    | Faction::ChinaNuke,
+                ) => 1,
+                Some(
+                    Faction::Gla | Faction::GlaToxin | Faction::GlaDemolition | Faction::GlaStealth,
+                ) => 2,
+                Some(Faction::Civilian) | None => return,
             };
             let sounds = &self.sabotage.eva[kind].as_ref().unwrap().sounds[faction];
             if !sounds.is_empty() {
@@ -473,6 +486,12 @@ fn superweapon_kind(power_type: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/sabotage/remaining_installed.rs"
+    ));
+
     #[test]
     fn radar_structure_eva_distinguishes_local_owner_and_observed_relationship() {
         use generals_sim::skirmish::visibility::AttackKind;
@@ -491,8 +510,6 @@ mod tests {
         assert!(!audio.sabotage.should_play.iter().any(|value| *value));
     }
     use super::*;
-    use crate::skirmish_verification::{construct, friendly_entity, produce_type};
-    use generals_sim::skirmish::Kind;
     #[test]
     fn simultaneous_native_ability_warnings_keep_eva_enum_order() {
         let mut state = State::fixture();
@@ -509,129 +526,6 @@ mod tests {
         assert!(state.checks.iter().all(|check| !check.played));
         state.next_eva(2, true);
         assert_eq!(state.checks.len(), 5);
-    }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_all_control_plays_finite_original_attack_then_body() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let mut audio =
-            super::super::load(&assets, &battle.simulation.catalog, Path::new("")).unwrap();
-        let event = &audio.events["SabotageBuilding"];
-        assert_eq!(event.control, super::super::data::ALL);
-        assert_eq!(event.attack, ["isabotag"]);
-        assert_eq!(event.sounds, ["isabotab"]);
-        assert!(event.decay.is_empty());
-        audio.ui("SabotageBuilding");
-        let request = audio.requests.pop().unwrap();
-        assert_eq!(request.sample_names, ["isabotag", "isabotab"]);
-        assert!(request.looping.is_none());
-        let expected: Vec<_> = request.samples.iter().flat_map(Clone::clone).collect();
-        assert!(!expected.is_empty());
-        let sequence = super::super::Sequence {
-            samples: request.samples,
-            looping: None,
-        };
-        let decoded: Vec<_> = bevy::audio::Decodable::decoder(&sequence).collect();
-        assert_eq!(decoded.len(), expected.len());
-        assert_eq!(
-            decoded
-                .iter()
-                .map(|sample| sample.to_bits())
-                .collect::<Vec<_>>(),
-            expected
-                .iter()
-                .map(|sample| sample.to_bits())
-                .collect::<Vec<_>>()
-        );
-    }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_supply_and_fake_feedback_queue_original_events_once_for_the_victim() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        battle.simulation.reset(Faction::Gla, Faction::Usa).unwrap();
-        let worker = friendly_entity(&battle.simulation, Kind::Builder, 0).unwrap();
-        construct(&mut battle.simulation, worker, Kind::SupplyCenter, 0).unwrap();
-        let barracks = construct(&mut battle.simulation, worker, Kind::Barracks, 0).unwrap();
-        construct(&mut battle.simulation, worker, Kind::Factory, 0).unwrap();
-        let saboteur =
-            crate::strategy_verification::template(&battle.simulation, "GLAInfantrySaboteur")
-                .unwrap();
-        let source = produce_type(&mut battle.simulation, barracks, saboteur, 0).unwrap();
-        let target = friendly_entity(&battle.simulation, Kind::CommandCenter, 1).unwrap();
-        battle.observer_player = Some(1);
-        let module = battle.simulation.catalog[saboteur]
-            .behavior
-            .sabotage
-            .iter()
-            .position(|rules| matches!(rules.effect, Effect::SupplyCenter { .. }))
-            .unwrap();
-        let mut audio =
-            super::super::load(&assets, &battle.simulation.catalog, Path::new("")).unwrap();
-        battle.started = true;
-        let frame = battle.simulation.tick;
-        battle.simulation.presentation.sabotage_events.push(
-            generals_sim::skirmish::sabotage::Event {
-                frame,
-                source,
-                target,
-                module,
-                cash: 700,
-            },
-        );
-        audio.update_sabotage(&battle, false);
-        // The original installed archives omit the three CashStolen recordings.
-        // Native playback consumes the EVA check even when its file cannot open.
-        assert!(audio.samples["euscashs.wav"].is_none());
-        assert!(audio.samples["echcashs.wav"].is_none());
-        assert!(audio.samples["eglcashs.wav"].is_none());
-        assert!(
-            audio
-                .sabotage
-                .checks
-                .iter()
-                .any(|check| check.kind == 0 && check.played)
-        );
-        assert_eq!(audio.requests.len(), 1);
-        assert_eq!(audio.requests[0].event, audio.sabotage.sounds[0]);
-        assert_eq!(audio.requests[0].object, None);
-        assert!(audio.requests[0].position.is_some());
-        assert!(!audio.requests.iter().any(|request| {
-            audio.sabotage.eva[0].as_ref().unwrap().sounds[0].contains(&request.event)
-        }));
-        audio.update_sabotage(&battle, false);
-        assert_eq!(audio.requests.len(), 1);
-        for _ in 0..3 {
-            battle.simulation.step();
-            audio.update_sabotage(&battle, false);
-            assert_eq!(audio.requests.len(), 1);
-        }
-        assert!(battle.simulation.presentation.sabotage_events.is_empty());
-        assert!(audio.sabotage.seen.is_empty());
-        audio.requests.clear();
-        battle.simulation.step();
-        let module = battle.simulation.catalog[saboteur]
-            .behavior
-            .sabotage
-            .iter()
-            .position(|rules| matches!(rules.effect, Effect::FakeBuilding))
-            .unwrap();
-        let frame = battle.simulation.tick;
-        battle.simulation.presentation.sabotage_events.clear();
-        battle.simulation.presentation.sabotage_events.push(
-            generals_sim::skirmish::sabotage::Event {
-                frame,
-                source,
-                target,
-                module,
-                cash: 0,
-            },
-        );
-        audio.update_sabotage(&battle, false);
-        assert_eq!(audio.requests.len(), 1);
-        assert!(
-            audio.sabotage.eva[1].as_ref().unwrap().sounds[0].contains(&audio.requests[0].event)
-        );
-        assert!(audio.requests[0].position.is_none());
     }
 
     #[test]
@@ -676,59 +570,6 @@ mod tests {
         assert_eq!(state.checks.len(), 1);
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn real_hijack_vehicle_stolen_eva_uses_previous_owner_and_delivers_once() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let setup = crate::hijacker_verification::prepare(&mut battle.simulation).unwrap();
-        battle.simulation.hijack(setup.actor, setup.host).unwrap();
-        crate::skirmish_verification::advance_until(
-            &mut battle.simulation,
-            3000,
-            "real hijack audio contact",
-            |game| game.entities[setup.host].hijacked(),
-        )
-        .unwrap_or_else(|error| {
-            let game = &battle.simulation;
-            let actor = &game.entities[setup.actor];
-            let host = &game.entities[setup.host];
-            panic!(
-                "{error}; driver health={} position={:?} enter={} moving={} masked={}; host health={} position={:?} owner={}; attacker position={:?}; eligible={}",
-                actor.health,
-                actor.position,
-                matches!(actor.ai.order, generals_sim::skirmish::Order::Enter(target) if target == setup.host),
-                actor.moving(),
-                actor.masked(),
-                host.health,
-                host.position,
-                host.owner,
-                game.entities[setup.attacker].position,
-                game.can_hijack(setup.actor, setup.host)
-            );
-        });
-        assert_eq!(battle.simulation.entities[setup.host].owner, 0);
-        assert_eq!(battle.simulation.presentation.hijacker_events[0].victim, 1);
-        battle.started = true;
-        let mut audio =
-            super::super::load(&assets, &battle.simulation.catalog, Path::new("")).unwrap();
-        battle.observer_player = Some(0);
-        audio.update_sabotage(&battle, false);
-        assert!(audio.sabotage.checks.is_empty());
-        audio.sabotage.reset();
-        battle.observer_player = Some(1);
-        audio.update_sabotage(&battle, false);
-        assert_eq!(audio.sabotage.checks.len(), 1);
-        assert_eq!(audio.sabotage.checks[0].kind, 2);
-        assert!(audio.sabotage.checks[0].played);
-        let requests = audio.requests.len();
-        for _ in 0..3 {
-            battle.simulation.step();
-            audio.update_sabotage(&battle, false);
-            assert_eq!(audio.requests.len(), requests);
-        }
-        assert!(battle.simulation.presentation.hijacker_events.is_empty());
-        assert!(audio.sabotage.seen.is_empty());
-    }
     #[test]
     fn effect_sound_keeps_native_position_and_applies_player_and_shroud_before_output() {
         let mut audio = super::super::speech_tests::audio();

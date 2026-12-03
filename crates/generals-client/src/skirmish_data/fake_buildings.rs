@@ -1,8 +1,17 @@
 //! Original fake-building replacement and Worker command-set upgrades.
 use super::{blocks, definition, field, finite_number, scalar, selected_pair, text};
 use generals_assets::content::{ContentFile, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{Research, UnitType, fake_buildings::Replacement};
 use std::error::Error;
+
+pub const FAKE_TEMPLATES: [&str; 5] = [
+    "FakeGLACommandCenter",
+    "FakeGLABarracks",
+    "FakeGLASupplyStash",
+    "FakeGLAArmsDealer",
+    "FakeGLABlackMarket",
+];
 
 pub const REAL_TEMPLATES: [&str; 5] = [
     "GLACommandCenter",
@@ -17,7 +26,9 @@ pub(super) fn load(
     object: &Declaration,
     unit: &mut UnitType,
 ) -> Result<(), Box<dyn Error>> {
-    if !unit.fake_building() && object.name != "GLAInfantryWorker" {
+    if !unit.fake_building()
+        && !matches!(unit.ai.update, generals_sim::skirmish::UnitAiUpdate::Worker)
+    {
         return Ok(());
     }
     if unit.fake_building() {
@@ -53,12 +64,21 @@ pub(super) fn load(
                 research(files, &upgrade, unit)?;
             }
             Some("CommandSetUpgrade") => {
+                let upgrade = text(module, 1, "TriggeredBy")?.to_owned();
+                let declaration = definition(files, "Upgrade", &upgrade)?;
+                // Player-scoped command-set upgrades remain owned by the shared UpgradeMux.
+                if field(&declaration.lines, 0, "Type")
+                    .map(scalar)
+                    .transpose()?
+                    != Some("OBJECT")
+                {
+                    continue;
+                }
                 if field(module, 1, "TriggerAlt").is_some()
                     || field(module, 1, "CommandSetAlt").is_some()
                 {
                     return Err("Worker command-set alternate upgrade requires translation".into());
                 }
-                let upgrade = text(module, 1, "TriggeredBy")?.to_owned();
                 research(files, &upgrade, unit)?;
             }
             _ => {}
@@ -80,7 +100,8 @@ fn research(files: &[ContentFile], name: &str, unit: &mut UnitType) -> Result<()
     if text(upgrade, 0, "Type")? != "OBJECT" {
         return Err("Fake-building upgrade must have authored OBJECT scope".into());
     }
-    let frames = (finite_number(text(upgrade, 0, "BuildTime")?)? * 30.0).trunc();
+    let frames =
+        (finite_number(text(upgrade, 0, "BuildTime")?)? * LOGIC_FRAMES_PER_SECOND_REAL).trunc();
     if frames > f32::from(u16::MAX) {
         return Err("Fake-building upgrade duration exceeds source representation".into());
     }
@@ -116,101 +137,19 @@ pub(super) fn replacement_names(object: &Declaration) -> Result<Vec<String>, Box
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use super::*;
-    use crate::skirmish_data::{finish_type, normal_model, source_files, unit_type};
-    use generals_assets::virtual_assets::VirtualAssets;
-    use generals_sim::skirmish::{Faction, Kind, physical_ocl};
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/fake_buildings/tests.rs"
+    ));
+}
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_five_fakes_keep_original_paid_replacements_and_ordered_death_graphs() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let (files, metadata) =
-            source_files::effective(&assets, &crate::fake_building_verification::NAMES).unwrap();
-        for (name, cost, seconds, health, upgrade_cost, upgrade_frames) in [
-            ("FakeGLACommandCenter", 500, 30.0_f32, 1250.0_f32, 1500, 900),
-            ("FakeGLABarracks", 125, 5.0, 125.0, 375, 300),
-            ("FakeGLASupplyStash", 375, 5.0, 250.0, 1125, 300),
-            ("FakeGLAArmsDealer", 625, 10.0, 500.0, 1875, 300),
-            ("FakeGLABlackMarket", 625, 20.0, 125.0, 1875, 600),
-        ] {
-            let object = definition(&files, "Object", name).unwrap();
-            let mut unit = unit_type(&files, object, Faction::Gla, Kind::TechBuilding)
-                .and_then(|unit| finish_type(&files, object, unit))
-                .unwrap();
-            load(&files, object, &mut unit).unwrap();
-            unit.behavior_modules = metadata[name].runtime_behaviors(&files).unwrap();
-            assert_eq!(unit.cost, cost);
-            assert_eq!(unit.build_seconds.to_bits(), seconds.to_bits());
-            assert_eq!(unit.max_health.to_bits(), health.to_bits());
-            assert_eq!(unit.weapon.auto_choose, 0);
-            assert_eq!(
-                unit.maintenance.replacement.as_ref().unwrap().object,
-                name.strip_prefix("Fake").unwrap()
-            );
-            let research = &unit.maintenance.research[0];
-            assert_eq!(research.cost, upgrade_cost);
-            assert_eq!(research.frames, upgrade_frames);
-            assert!(!research.player);
-            assert!(unit.maintenance.expose_hole.is_empty());
-            let death = unit.death_lifecycle.as_ref().unwrap();
-            assert!(death.physics.is_none());
-            assert_eq!(death.slow[0].conditions.exempt_status, 1 << 3);
-            assert_eq!(death.slow[0].destruction_delay, [0, 0]);
-            assert_eq!(death.weapons[0].name, "FakeStructureDetonationWeapon");
-            let order: Vec<_> = unit
-                .behavior_modules
-                .iter()
-                .filter(|module| module.interfaces & 2 != 0)
-                .map(|module| module.family.as_str())
-                .collect();
-            assert_eq!(unit.behavior.death_fx.len(), 1);
-            assert_eq!(unit.behavior.destroy_die.len(), 1);
-            let expected = match name {
-                "FakeGLACommandCenter" => [
-                    "ProductionUpdate",
-                    "CreateObjectDie",
-                    "FXListDie",
-                    "SlowDeathBehavior",
-                    "DestroyDie",
-                ],
-                "FakeGLABlackMarket" => [
-                    "ProductionUpdate",
-                    "SlowDeathBehavior",
-                    "DestroyDie",
-                    "CreateObjectDie",
-                    "FXListDie",
-                ],
-                _ => [
-                    "CreateObjectDie",
-                    "FXListDie",
-                    "ProductionUpdate",
-                    "SlowDeathBehavior",
-                    "DestroyDie",
-                ],
-            };
-            assert_eq!(order, expected);
-            for list in physical_ocl::lists(&unit) {
-                for nugget in &list.nuggets {
-                    for model in &nugget.names {
-                        assert!(
-                            !assets
-                                .read(&format!("art/w3d/{model}.w3d"))
-                                .unwrap()
-                                .bytes
-                                .is_empty()
-                        );
-                    }
-                }
-            }
-            assert!(!normal_model(&assets, object).unwrap().meshes.is_empty());
-        }
-    }
+#[cfg(test)]
+#[cfg(local_validation)]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/fake_buildings/general_tests.rs"
+    ));
 }

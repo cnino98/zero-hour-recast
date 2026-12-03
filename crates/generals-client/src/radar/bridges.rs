@@ -1,5 +1,6 @@
 //! Native bridge-center radar colors and queued terrain refresh.
 use super::Radar;
+use crate::radar::{LAST_RASTER_PIXEL, RASTER_SIZE};
 use crate::terrain::Terrain;
 use generals_assets::virtual_assets::VirtualAssets;
 use generals_sim::skirmish::Skirmish;
@@ -24,7 +25,7 @@ impl Paint {
         Self {
             bridges: Vec::new(),
             samples: None,
-            pixels: vec![0; 128 * 128 * 4],
+            pixels: vec![0; usize::from(RASTER_SIZE).pow(2) * 4],
             generation: None,
         }
     }
@@ -75,11 +76,11 @@ impl Radar {
     ) -> Result<(), Box<dyn Error>> {
         let colors = crate::world_data::bridge_radar_colors(assets)?;
         let mut paint = Paint::new();
-        for y in 0..128_u16 {
-            for x in 0..128_u16 {
+        for y in 0..RASTER_SIZE {
+            for x in 0..RASTER_SIZE {
                 let center = [
-                    f32::from(x) * self.world.x / 128.0,
-                    f32::from(y) * self.world.y / 128.0,
+                    f32::from(x) * self.world.x / f32::from(RASTER_SIZE),
+                    f32::from(y) * self.world.y / f32::from(RASTER_SIZE),
                 ];
                 let Some((layer, name, geometry)) = game.radar_bridge_at(center) else {
                     continue;
@@ -102,7 +103,9 @@ impl Radar {
                     });
                     paint.bridges.len() - 1
                 };
-                let index = (usize::from(127 - y) * 128 + usize::from(x)) * 4;
+                let index = (usize::from(LAST_RASTER_PIXEL - y) * usize::from(RASTER_SIZE)
+                    + usize::from(x))
+                    * 4;
                 let color = pixel_color(paint.bridges[group].color, [x, y]);
                 paint.bridges[group].pixels.push((index, color));
             }
@@ -141,8 +144,8 @@ fn pixel_color(color: [f32; 3], [x, y]: [u16; 2]) -> [u8; 3] {
     // Keep repeated addition and final division: multiplication changes rounding.
     let mut sample = [0.0; 3];
     let mut count = 0_u16;
-    for _row in y.saturating_sub(1)..=(y + 1).min(127) {
-        for _column in x.saturating_sub(1)..=(x + 1).min(127) {
+    for _row in y.saturating_sub(1)..=(y + 1).min(LAST_RASTER_PIXEL) {
+        for _column in x.saturating_sub(1)..=(x + 1).min(LAST_RASTER_PIXEL) {
             for (sum, value) in sample.iter_mut().zip(color) {
                 *sum += value;
             }

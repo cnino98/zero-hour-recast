@@ -1,3 +1,6 @@
+use crate::skirmish::startup::{
+    POSITION_SEARCH_ANGULAR_SECTORS, POSITION_SEARCH_PROBE_RADIUS, POSITION_SEARCH_RING_STEP,
+};
 use std::collections::{BTreeSet, VecDeque};
 use std::f32::consts::TAU;
 
@@ -162,8 +165,8 @@ impl Skirmish {
             let probe = Footprint {
                 position: point,
                 angle,
-                major: 5.0,
-                minor: 5.0,
+                major: POSITION_SEARCH_PROBE_RADIUS,
+                minor: POSITION_SEARCH_PROBE_RADIUS,
                 shape: crate::collision_geometry::Shape::Sphere,
             };
             if game
@@ -205,8 +208,8 @@ impl Skirmish {
         let probe = Footprint {
             position: point,
             angle,
-            major: 5.0,
-            minor: 5.0,
+            major: POSITION_SEARCH_PROBE_RADIUS,
+            minor: POSITION_SEARCH_PROBE_RADIUS,
             shape: crate::collision_geometry::Shape::Sphere,
         };
         if surface.is_some_and(|flags| flags & (2 | 4) == 0)
@@ -244,11 +247,12 @@ impl Skirmish {
         }
         let start_angle = startup::random_angle(&mut self.random);
         for ring in 0..=20_u16 {
-            let distance = f32::from(ring) * 5.0;
+            let distance = f32::from(ring) * POSITION_SEARCH_RING_STEP;
             let spacing = if ring == 0 {
                 TAU
             } else {
-                (5.0 / (distance + 1.0)) * (TAU / 6.0)
+                (POSITION_SEARCH_RING_STEP / (distance + 1.0))
+                    * (TAU / POSITION_SEARCH_ANGULAR_SECTORS)
             };
             let samples = ((TAU / spacing) / 2.0).ceil();
             let mut sample = 0_u16;
@@ -293,8 +297,8 @@ impl Skirmish {
         let probe = Footprint {
             position: point,
             angle,
-            major: 5.0,
-            minor: 5.0,
+            major: POSITION_SEARCH_PROBE_RADIUS,
+            minor: POSITION_SEARCH_PROBE_RADIUS,
             shape: crate::collision_geometry::Shape::Sphere,
         };
         let warehouse_object = ignore_supply.map(|index| self.supplies[index].object);
@@ -984,23 +988,6 @@ impl Skirmish {
         if !full && !cleared.is_empty() {
             self.grid.clear_ground_barriers(cleared);
         }
-        self.cliff_navigation = self
-            .catalog
-            .iter()
-            .any(|unit| {
-                (super::locomotor::set::NORMAL..=super::locomotor::set::SLUGGISH)
-                    .any(|role| unit.locomotor_set_surfaces(role) & 4 != 0)
-            })
-            .then(|| {
-                self.grid
-                    .without_surface_barriers(self.movement_terrain.cliff_cells())
-                    .with_navigation_obstacles(
-                        blocked.iter().copied(),
-                        &self.movement_terrain,
-                        self.navigation_obstacles.layer_cells(),
-                        self.navigation_obstacles.fence_cells(),
-                    )
-            });
         let navigation = self.grid.clone().with_navigation_obstacles(
             blocked,
             &self.movement_terrain,
@@ -1015,15 +1002,22 @@ impl Skirmish {
             {
                 self.path_service.mark_zones_dirty(self.tick);
             }
-            if let Some(grid) = &mut self.cliff_navigation {
-                grid.inherit_source_zones(&previous, &modifications);
-            }
         } else {
-            if let Some(grid) = &mut self.cliff_navigation {
-                grid.recalculate_source_zones();
-            }
             self.navigation.recalculate_source_zones();
         }
+        // Native zones classify terrain once for all locomotor surface masks.
+        // The cliff view changes admission, not cell kinds or zone inputs.
+        self.cliff_navigation = self
+            .catalog
+            .iter()
+            .any(|unit| {
+                (super::locomotor::set::NORMAL..=super::locomotor::set::SLUGGISH)
+                    .any(|role| unit.locomotor_set_surfaces(role) & 4 != 0)
+            })
+            .then(|| {
+                self.navigation
+                    .without_surface_barriers(self.movement_terrain.cliff_cells())
+            });
         if full {
             self.path_service.zone_recalculate_at = None;
         }

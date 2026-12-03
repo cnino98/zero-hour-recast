@@ -1,6 +1,14 @@
 //! Ground-unit collision response and temporary yielding from `AIUpdate`/`AIStates`.
+// AIUpdate gradually increases bump speed after its minimum floor is reached.
+const BUMP_SPEED_GROWTH_FACTOR: f32 = 1.05;
+
+// AIUpdate bump-speed floor and AIMoveAway temporary-state lifetime.
+const MIN_BUMP_SPEED_FACTOR: f32 = 0.2;
+const MOVE_AWAY_LIFETIME_FRAMES: u32 = 300;
+
 use super::{Entity, GroupKind, Kind, Order, Skirmish, startup};
 use crate::grid::{Cell, Route, move_away};
+use crate::skirmish::object_state::OBJECT_STATUS_IS_USING_ABILITY;
 use std::f32::consts::PI;
 
 mod construction_move;
@@ -83,10 +91,10 @@ impl Blocking {
         } else {
             blocked = false;
             if self.bump_speed < FAST_AS_POSSIBLE {
-                if self.bump_speed < speed * 0.2 {
-                    self.bump_speed = speed * 0.2;
+                if self.bump_speed < speed * MIN_BUMP_SPEED_FACTOR {
+                    self.bump_speed = speed * MIN_BUMP_SPEED_FACTOR;
                 }
-                self.bump_speed *= 1.05;
+                self.bump_speed *= BUMP_SPEED_GROWTH_FACTOR;
             }
             if speed > self.bump_speed {
                 speed = self.bump_speed;
@@ -199,7 +207,9 @@ impl Skirmish {
                 actor.position[1] - target.position[1],
             ];
             if !moving(target) && policy::dot(delta, delta) < 25.0 {
-                if self.entities[id].object_status & (1 << 24) != 0 || self.object_busy(id) {
+                if self.entities[id].object_status & OBJECT_STATUS_IS_USING_ABILITY != 0
+                    || self.object_busy(id)
+                {
                     return false;
                 }
                 self.separate_idle(id);
@@ -448,6 +458,13 @@ impl Skirmish {
         };
         let goal = self.path_position(id, last.cell);
         route.optimized.pop_front();
+        // privateMoveAwayFromUnit destroys the old path before assigning this
+        // route. Its queued doPathfind must observe m_waitingForPath = false.
+        // Keep the original queue wake deadline; destroyPath does not clear it.
+        let request = &mut self.entities[id].ai.path_request;
+        request.pending = None;
+        request.failed = false;
+        request.attack_path = false;
         // privateMoveAwayFromUnit assigns newPath before setTemporaryState.
         // An old temporary state's onExit destroys that newly assigned path;
         // the next onEnter then fails. Preserve the pinned source ordering.
@@ -551,7 +568,7 @@ impl Skirmish {
         self.entities[id].ai.order = order;
         if matches!(result, super::ground_movement::MoveResult::Continue) {
             self.entities[id].ai.blocking.temporary = Some(TemporaryState::ExitPath {
-                until: self.update_frame().wrapping_add(300),
+                until: self.update_frame().wrapping_add(MOVE_AWAY_LIFETIME_FRAMES),
             });
         } else {
             self.exit_temporary_path(id);

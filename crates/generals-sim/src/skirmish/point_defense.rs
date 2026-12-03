@@ -1,5 +1,9 @@
 //! Native `PointDefenseLaserUpdate`, `DAMAGE_STATUS` and the targeting-paint flag.
 use super::{DamageType, Entity, Skirmish, UnitType, WeaponRules};
+use crate::skirmish::module_updates::SLEEP_FOREVER;
+
+// PointDefenseLaserUpdate::update staggers lost-target rescans by 0..3 frames.
+const MAX_RESCAN_JITTER_FRAMES: u32 = 3;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -174,7 +178,7 @@ impl Skirmish {
 
     pub(in crate::skirmish) fn update_point_defense(&mut self, id: usize, module: usize) -> i32 {
         if self.entities[id].is_effectively_dead() {
-            return 0x3fff_ffff;
+            return SLEEP_FOREVER;
         }
         let frames = self.catalog[self.entities[id].type_index]
             .behavior
@@ -211,7 +215,7 @@ impl Skirmish {
     }
 
     fn rescan_point_defense(&mut self, id: usize, module: usize) -> bool {
-        let delay = self.random_between(3);
+        let delay = self.random_between(MAX_RESCAN_JITTER_FRAMES);
         let state = &mut self.entities[id].behaviors.point_defense[module];
         state.scan = i32::try_from(delay).expect("native scan delay");
         state.target = None;

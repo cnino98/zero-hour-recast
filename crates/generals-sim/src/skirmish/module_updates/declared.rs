@@ -213,12 +213,7 @@ fn validate_update_data(
                 unit.name
             ));
         }
-        "OCLUpdate"
-            if !matches!(
-                unit.name.as_str(),
-                "TechReinforcementPad" | "AmericaSupplyDropZone"
-            ) || unit.behavior.ocl_update.is_none() =>
-        {
+        "OCLUpdate" if unit.behavior.ocl_update.is_none() => {
             return Err(format!(
                 "{}: OCLUpdate lacks an actual supported timed delivery consumer",
                 unit.name

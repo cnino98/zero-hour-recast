@@ -1,13 +1,21 @@
 //! Original skirmish result and civilian music scripts in native insertion order.
-mod verification;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+#[cfg(local_validation)]
+mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/music_scripts/verification.rs"
+    ));
+}
 use std::{collections::BTreeMap, error::Error};
+#[cfg(local_validation)]
 pub use verification::verify;
 
 use generals_assets::{
     scripts::{Script, ScriptBundle, ScriptCall},
     virtual_assets::VirtualAssets,
 };
-use generals_sim::skirmish::{Faction, Skirmish};
+use generals_sim::skirmish::Skirmish;
 
 pub(super) enum Change {
     Track { name: String, fade: bool },
@@ -197,7 +205,7 @@ fn action(call: &ScriptCall) -> Result<Action, Box<dyn Error>> {
         "SPEECH_PLAY" => Action::Speech(key, value.integer != 0),
         "SET_MILLISECOND_TIMER" => {
             // ScriptEngine::setTimer stores seconds in the editor's REAL slot.
-            let frames = ((value.real * 1000.0) * (30.0 / 1000.0)).ceil();
+            let frames = ((value.real * 1000.0) * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0)).ceil();
             if !frames.is_finite() || !(0.0..=16_777_216.0).contains(&frames) {
                 return Err("music timer outside exact integer range".into());
             }
@@ -239,18 +247,29 @@ impl Program {
     }
 
     pub fn advance(&mut self, game: &Skirmish, completed: Option<(&str, u32)>) -> Vec<Change> {
-        let faction = match game.players[0].faction {
-            Faction::Usa => "America",
-            Faction::China => "China",
-            Faction::Gla => "GLA",
-            Faction::Civilian => unreachable!("Neutral cannot own the local music player"),
+        let observer = game
+            .slots
+            .first()
+            .is_some_and(|slot| slot.difficulty.is_some());
+        let faction = if observer {
+            "Observer"
+        } else {
+            // ScriptConditions::isPlayerOfFaction compares Player::getSide,
+            // including the General's exact side rather than its BaseSide.
+            game.players[0].side.as_deref().unwrap_or("")
         };
         let result = (0..game.slots.len())
             .any(|owner| game.enemies(0, owner))
             .then_some(ResultState {
-                defeated: game.defeated[0],
+                // VictoryConditions gives an observer allied defeat only once
+                // a single alliance remains, never the AI in map slot zero.
+                defeated: if observer {
+                    game.ended_at.is_some()
+                } else {
+                    game.defeated[0]
+                },
                 ended: game.ended_at.is_some(),
-                victorious: game.victorious(0),
+                victorious: !observer && game.victorious(0),
             });
         self.evaluate(
             faction,
@@ -260,7 +279,8 @@ impl Program {
                     game.entities
                         .iter()
                         .filter(|entity| {
-                            entity.owner == 0
+                            !observer
+                                && entity.owner == 0
                                 && entity.complete()
                                 && game.catalog[entity.type_index].name == name
                         })
@@ -412,6 +432,45 @@ mod tests {
             rules,
             counters: BTreeMap::new(),
             object_counts: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn faction_conditions_compare_exact_general_side_without_base_aliases() {
+        for side in [
+            "AmericaAirForceGeneral",
+            "AmericaLaserGeneral",
+            "AmericaSuperWeaponGeneral",
+        ] {
+            let mut scripts = program(vec![
+                Rule {
+                    competitive: false,
+                    one_shot: false,
+                    conditions: vec![vec![Condition::Faction("America".into())]],
+                    actions: vec![Action::Track("BaseOnly".into(), false)],
+                    otherwise: Vec::new(),
+                },
+                Rule {
+                    competitive: false,
+                    one_shot: false,
+                    conditions: vec![vec![Condition::Faction(side.into())]],
+                    actions: vec![Action::Track("ExactGeneral".into(), false)],
+                    otherwise: Vec::new(),
+                },
+            ]);
+            let changes = scripts.evaluate(side, None, |_| 0, None);
+            assert!(
+                matches!(changes.as_slice(), [Change::Track { name, .. }] if name == "ExactGeneral")
+            );
+            let changes = scripts.evaluate("America", None, |_| 0, None);
+            assert!(
+                matches!(changes.as_slice(), [Change::Track { name, .. }] if name == "BaseOnly")
+            );
+            assert!(
+                scripts
+                    .evaluate(&side.to_ascii_lowercase(), None, |_| 0, None)
+                    .is_empty()
+            );
         }
     }
 

@@ -1,4 +1,10 @@
 //! `Pathfinder`'s 512-slot FIFO and whole-request 5000-cell frame budget.
+// AIUpdate path request retry differs between ordinary and specialized AI modules.
+const ORDINARY_RETRY_FRAMES: u32 = 30;
+const OTHER_RETRY_FRAMES: u32 = 60;
+
+// Core AIPathfind.cpp PATHFIND_CELLS_PER_FRAME: per-frame work budget.
+const PATHFIND_CELLS_PER_FRAME: usize = 5000;
 use super::{CELL_SIZE, Order, Skirmish};
 use crate::grid::{Cell, Route, SearchResult};
 
@@ -119,7 +125,11 @@ impl Skirmish {
             self.compute_quick_air_path(id, request.goal);
             return;
         }
-        let delay = if ordinary { 30 } else { 60 };
+        let delay = if ordinary {
+            ORDINARY_RETRY_FRAMES
+        } else {
+            OTHER_RETRY_FRAMES
+        };
         let actor = &mut self.entities[id];
         actor.ai.motion.starting_move();
         actor.ai.path_request.final_goal = final_goal;
@@ -198,14 +208,14 @@ impl Skirmish {
         {
             self.navigation.recalculate_source_zones();
             if let Some(grid) = &mut self.cliff_navigation {
-                grid.recalculate_source_zones();
+                grid.share_source_zones(&self.navigation);
             }
             self.rebuild_rubble();
             self.path_service.zone_recalculate_at = None;
             return;
         }
         self.path_service.cumulative_cells = 0;
-        while self.path_service.cumulative_cells < 5000
+        while self.path_service.cumulative_cells < PATHFIND_CELLS_PER_FRAME
             && self.path_service.head != self.path_service.tail
         {
             let head = self.path_service.head;

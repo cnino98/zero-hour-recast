@@ -230,6 +230,7 @@ fn aligned_attacker_stops_driven_motion_while_firing_and_reloading() {
     let (mut game, tank) = setup_catalog(GroundAppearance::Treads);
     // INITIAL AI must scrub the moving body's velocity before NORMAL Physics.
     game.catalog[tank].live_physics = Some(LiveRules {
+        truck_suspension: false,
         motion: MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,
@@ -585,5 +586,48 @@ fn movement_force_uses_runtime_mass_with_native_binary32_rounding() {
         // Native (mass * acceleration) * (1 / mass), with the actual loaded
         // mass 7, differs by one binary32 unit from authored empty mass 50.
         assert_eq!(actor.ai.motion.acceleration[0].to_bits(), 0x3c88_888b);
+    }
+}
+
+#[test]
+fn blocked_final_turn_reports_native_turn_none_and_resets_blocked_frames() {
+    // Locomotor::rotateObjAroundLocoPivot returns TURN_NONE when the full
+    // residual turn fits this frame, including equality, despite changing yaw.
+    for (position, maximum, expected_frames) in [
+        ([200.0, 101.0], 0.1, 1),
+        ([200.0, 99.0], 0.1, 1),
+        ([100.0, 200.0], std::f32::consts::FRAC_PI_2, 1),
+        ([100.0, 200.0], 0.1, 5),
+    ] {
+        let (mut game, id) = setup(GroundAppearance::Treads);
+        let unit = &mut game.catalog[game.entities[id].type_index];
+        unit.locomotor.turn_rate = maximum;
+        let actor = &mut game.entities[id];
+        actor.ai.blocking.frames = 4;
+        actor.ai.blocking.blocked = true;
+        actor.ai.blocking.max_speed = 0.0;
+        move_ground(
+            actor,
+            unit,
+            &goal(position, 100.0),
+            50.0,
+            1,
+            &crate::skirmish::physical_ocl::transform::TerrainContext {
+                terrain: game.projectile_terrain.as_ref(),
+                layers: &game.movement_terrain,
+                height: 0.0,
+            },
+            |_| true,
+        );
+        assert_eq!(actor.ai.blocking.frames, expected_frames);
+        assert!(actor.facing.abs() > 0.0);
+        assert!(actor.facing.abs() <= maximum);
+        assert_eq!(actor.position.map(f32::to_bits), [100.0_f32.to_bits(); 2]);
+        assert_eq!(actor.ai.motion.velocity.map(f32::to_bits), [0; 2]);
+        assert_eq!(actor.ai.motion.acceleration.map(f32::to_bits), [0; 2]);
+        assert_eq!(
+            actor.ai.blocking.max_speed.to_bits(),
+            999_999.0_f32.to_bits()
+        );
     }
 }

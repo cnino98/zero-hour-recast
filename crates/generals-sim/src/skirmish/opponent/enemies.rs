@@ -1,4 +1,13 @@
 //! `AISkirmishPlayer::getAiEnemy/acquireEnemy` (150-frame source cadence).
+// AISkirmishPlayer avoids piling onto another AI target and de-prioritizes crippled opponents.
+const SHARED_TARGET_DISTANCE_PENALTY: f32 = 250_000.0;
+const CRIPPLED_ENEMY_DISTANCE_FACTOR: f32 = 0.5;
+
+// AISkirmishPlayer enemy acquisition initial range and retaliation preference.
+const INITIAL_ENEMY_DISTANCE: f32 = 1_000_000.0;
+const RETALIATION_DISTANCE_BONUS: f32 = 625.0;
+
+const ENEMY_RECHECK_FRAMES: u64 = 150;
 use super::OpponentRules;
 use crate::skirmish::{Skirmish, movement::distance_squared};
 
@@ -13,14 +22,14 @@ impl Skirmish {
         let rules = std::sync::Arc::clone(&opponent.rules);
         // Player::getCurrentEnemy recursively calls other AI getAiEnemy. Advance
         // the deadline before acquisition, so cycles observe cached candidates.
-        self.opponents[owner].as_mut()?.state.next_enemy_check = self.tick + 150;
+        self.opponents[owner].as_mut()?.state.next_enemy_check = self.tick + ENEMY_RECHECK_FRAMES;
         if current
             .is_some_and(|enemy| self.player_active(enemy) && !in_bad_shape(self, &rules, enemy))
         {
             return current;
         }
         let mut best = None;
-        let mut best_distance = 1_000_000.0_f32.powi(2);
+        let mut best_distance = INITIAL_ENEMY_DISTANCE.powi(2);
         for candidate in 0..self.slots.len() {
             if !self.enemies(owner, candidate)
                 || !self.player_active(candidate)
@@ -32,7 +41,7 @@ impl Skirmish {
                 continue;
             }
             let mut distance = if in_bad_shape(self, &rules, candidate) {
-                1_000_000.0_f32.powi(2) * 0.5
+                INITIAL_ENEMY_DISTANCE.powi(2) * CRIPPLED_ENEMY_DISTANCE_FACTOR
             } else {
                 distance_squared(center, structure_center(self, candidate))
             };
@@ -43,10 +52,10 @@ impl Skirmish {
                 }
                 let enemy = self.ai_enemy(other);
                 if enemy == Some(candidate) {
-                    distance += 250_000.0;
+                    distance += SHARED_TARGET_DISTANCE_PENALTY;
                 }
                 if enemy == Some(owner) {
-                    distance = (distance - 625.0).max(0.0);
+                    distance = (distance - RETALIATION_DISTANCE_BONUS).max(0.0);
                 }
             }
             if distance < best_distance {

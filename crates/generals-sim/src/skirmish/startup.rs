@@ -2,6 +2,10 @@
 //! `PartitionManager::findPositionAround/tryPosition` and `Pathfinder::adjustDestination`.
 //! Source revision is pinned in the parent module. Water, bridges and group goals
 //! are not represented by this map adapter, nor is the rest of engine RNG consumption.
+// AI findPositionAround: ring sampling and collision probe geometry.
+pub(super) const POSITION_SEARCH_RING_STEP: f32 = 5.0;
+pub(super) const POSITION_SEARCH_ANGULAR_SECTORS: f32 = 6.0;
+pub(super) const POSITION_SEARCH_PROBE_RADIUS: f32 = 5.0;
 
 use std::f32::consts::TAU;
 
@@ -45,7 +49,8 @@ impl Skirmish {
             let spacing = if distance <= minimum {
                 TAU
             } else {
-                (5.0 / (distance + 1.0)) * (TAU / 6.0)
+                (POSITION_SEARCH_RING_STEP / (distance + 1.0))
+                    * (TAU / POSITION_SEARCH_ANGULAR_SECTORS)
             };
             let samples = ((TAU / spacing) / 2.0).ceil();
             let mut sample = 0_u16;
@@ -64,8 +69,8 @@ impl Skirmish {
                     let probe = Footprint {
                         position,
                         angle,
-                        major: 5.0,
-                        minor: 5.0,
+                        major: POSITION_SEARCH_PROBE_RADIUS,
+                        minor: POSITION_SEARCH_PROBE_RADIUS,
                         shape: crate::collision_geometry::Shape::Sphere,
                     };
                     if self
@@ -80,7 +85,7 @@ impl Skirmish {
                 }
                 sample += 1;
             }
-            distance += 5.0;
+            distance += POSITION_SEARCH_RING_STEP;
         }
         None
     }

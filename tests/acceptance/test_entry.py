@@ -1,5 +1,8 @@
 """The public entry point rejects empty scaling matches and repository outputs."""
 import importlib.util
+import contextlib
+import io
+import os
 import plistlib
 import tempfile
 from pathlib import Path
@@ -13,6 +16,10 @@ SPEC.loader.exec_module(ENTRY)
 
 
 class EntryTests(unittest.TestCase):
+    def setUp(self):
+        self.scratch = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/test-results")) / "tmp"
+        self.scratch.mkdir(parents=True, exist_ok=True)
+
     def test_successful_cargo_exit_with_zero_matching_tests_is_incomplete(self):
         self.assertFalse(ENTRY.scaling_complete("test result: ok. 0 passed; 0 failed; 0 ignored; 500 filtered out;\n"))
         self.assertFalse(ENTRY.scaling_complete("test result: ok. 0 passed; 0 failed; 1 ignored; 499 filtered out;\n"))
@@ -23,9 +30,18 @@ class EntryTests(unittest.TestCase):
         self.assertTrue(ENTRY.python_discovered("Ran 1 test in 0.001s\n\nOK\n"))
         self.assertTrue(ENTRY.python_discovered("Ran 20 tests in 1.024s\n\nOK\n"))
 
+    @unittest.skipUnless(os.name == "posix", "Installed acceptance requires a POSIX desktop")
+    def test_full_run_requires_local_harness_before_building(self):
+        with patch.dict(os.environ), patch.object(ENTRY.sys, "argv", ["tests/run.py", "--full"]):
+            os.environ.pop("GENERALS_LOCAL_VALIDATION", None)
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as exit:
+                ENTRY.main()
+            self.assertEqual(exit.exception.code, 2)
+            self.assertIn("GENERALS_LOCAL_VALIDATION", error.getvalue())
+
     def test_macos_exports_a_foreground_bundle_with_the_exact_tested_executable(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+            root = Path(directory).resolve()
             original = root / "generals-client"
             original.write_bytes(b"test executable")
             candidate = ENTRY.export_runtime(original, root / "delivery", "darwin")
@@ -42,8 +58,8 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(ENTRY.external(PROJECT.parent / "private"), (PROJECT.parent / "private").resolve())
 
     def test_full_export_registers_ownership_before_copying(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+            root = Path(directory).resolve()
             original = root / "original"
             original.write_bytes(b"release executable")
             destination = root / "run"
@@ -51,8 +67,9 @@ class EntryTests(unittest.TestCase):
             payloads = ENTRY.Payloads(destination)
 
             def interrupted_copy(source, candidate):
-                self.assertEqual(payloads.files[candidate.name], ENTRY.digest(source))
-                candidate.write_bytes(source.read_bytes())
+                self.assertTrue(payloads.files[candidate.name]["pending"])
+                self.assertTrue(candidate.name.startswith(".payload-copy-"))
+                candidate.write_bytes(b"partial")
                 raise RuntimeError("abandoned export")
 
             try:
@@ -61,4 +78,5 @@ class EntryTests(unittest.TestCase):
                         ENTRY.export_runtime(original, destination, "linux", payloads)
             finally:
                 payloads.lock.close()
-            self.assertIn(original.name, payloads.files)
+            self.assertFalse((destination / original.name).exists())
+            self.assertEqual(list(destination.glob(".payload-copy-*")), [])

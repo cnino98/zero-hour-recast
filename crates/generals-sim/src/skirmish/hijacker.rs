@@ -1,5 +1,7 @@
 //! SH `ConvertToHijackedVehicleCrateCollide` and authored `HijackerUpdate` callbacks.
 use super::{Entity, Skirmish};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::object_state::OBJECT_STATUS_NO_COLLISIONS;
 
 #[cfg(test)]
 mod tests;
@@ -41,7 +43,7 @@ impl Entity {
 
 impl Skirmish {
     fn hijacker_host_airborne(&self, target: usize) -> bool {
-        self.height_above_ground(target) > -9.0 * self.gravity
+        self.height_above_ground(target) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
     }
     #[must_use]
     pub fn can_hijack(&self, id: usize, target: usize) -> bool {
@@ -151,7 +153,7 @@ impl Skirmish {
             state.target = Some(target);
             state.in_vehicle = true;
             state.enabled = true;
-            self.entities[id].object_status |= 1 << 5;
+            self.entities[id].object_status |= OBJECT_STATUS_NO_COLLISIONS;
             self.entities[id].maintenance.masked = true;
             self.entities[id].maintenance.instance_flags |=
                 super::maintenance::INSTANCE_UNSELECTABLE;
@@ -217,7 +219,7 @@ impl Skirmish {
         self.partition
             .observe(id, self.object_position(id), self.entities[id].facing);
         self.set_drawable_hidden(id, false);
-        self.entities[id].object_status &= !(1 << 5);
+        self.entities[id].object_status &= !OBJECT_STATUS_NO_COLLISIONS;
         self.entities[id].maintenance.masked = false;
         self.entities[id].maintenance.instance_flags &= !super::maintenance::INSTANCE_UNSELECTABLE;
         if self.entities[id].ai.registration.is_some() {

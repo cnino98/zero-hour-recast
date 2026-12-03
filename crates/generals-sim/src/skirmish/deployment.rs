@@ -1,5 +1,6 @@
 //! `DeployStyleAIUpdate`, SH 2bfaea60, `RETAIL_COMPATIBLE_CRC=0`.
 use super::{Entity, Order, Skirmish, ai::GuardPhase, combat::attack::Goal};
+use crate::skirmish::object_state::OBJECT_STATUS_DEPLOYED;
 
 pub struct Rules {
     pub pack: u32,
@@ -194,10 +195,10 @@ impl Skirmish {
         };
         self.ability_model_flags(id, set, clear);
         if matches!(phase, Phase::Undeploy) {
-            self.entities[id].object_status &= !(1 << 44);
+            self.entities[id].object_status &= !OBJECT_STATUS_DEPLOYED;
         }
         if matches!(phase, Phase::Attack) {
-            self.entities[id].object_status |= 1 << 44;
+            self.entities[id].object_status |= OBJECT_STATUS_DEPLOYED;
         }
         if let Some(frame) = manual_frame {
             self.set_drawable_animation_frame(id, frame);

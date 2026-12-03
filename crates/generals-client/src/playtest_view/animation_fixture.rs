@@ -1,6 +1,8 @@
 //! Headless storage adapter for the actual prepared W3D parts and draw systems.
+#[cfg(local_validation)]
 use super::*;
 
+#[cfg(local_validation)]
 pub fn geometry(models: &[Model], meshes: &mut Assets<Mesh>) -> Geometry {
     // Materials do not participate in ordinary headless mesh assertions.
     geometry_materials(
@@ -10,6 +12,7 @@ pub fn geometry(models: &[Model], meshes: &mut Assets<Mesh>) -> Geometry {
     )
 }
 
+#[cfg(local_validation)]
 pub fn geometry_materials(
     models: &[Model],
     meshes: &mut Assets<Mesh>,

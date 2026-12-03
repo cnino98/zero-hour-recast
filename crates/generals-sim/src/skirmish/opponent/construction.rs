@@ -1,3 +1,10 @@
+// AIPlayer supply-center/resource routing search radius padding.
+const SUPPLY_CENTER_SEARCH_PADDING: f32 = 200.0;
+
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND;
+// AIPlayer construction update retry cadence and accumulated timer ceiling.
+const BUILD_RETRY_FRAMES: i32 = 60;
+const MAX_ACCUMULATED_BUILD_FRAMES: f32 = 90.0;
 use super::{Building, OpponentFaction, OpponentRules, State, adjusted_timer};
 use crate::skirmish::{
     Kind, Order, Skirmish,
@@ -76,12 +83,12 @@ pub(super) fn update(game: &mut Skirmish, rules: &OpponentRules, state: &mut Sta
     if state.enabled & 1 == 0 {
         return;
     }
-    state.structure_timer = (state.structure_timer - 1.0).min(90.0);
+    state.structure_timer = (state.structure_timer - 1.0).min(MAX_ACCUMULATED_BUILD_FRAMES);
     state.build_delay -= 1;
     if state.build_delay > 0 {
         return;
     }
-    state.build_delay = 60;
+    state.build_delay = BUILD_RETRY_FRAMES;
     if state.structure_timer > 0.0 {
         return;
     }
@@ -98,7 +105,8 @@ pub(super) fn update(game: &mut Skirmish, rules: &OpponentRules, state: &mut Sta
         if entry.object.is_some()
             || entry.remaining == 0
             || entry.destroyed_at.is_some_and(|frame| {
-                frame + u64::from(rules.rebuild_delay_seconds) * 30 > game.tick
+                frame + u64::from(rules.rebuild_delay_seconds) * u64::from(LOGIC_FRAMES_PER_SECOND)
+                    > game.tick
             })
         {
             continue;
@@ -391,7 +399,7 @@ fn find_supply(game: &Skirmish, state: &State, mut minimum: i32) -> Option<usize
             }) {
                 continue;
             }
-            let radius = 200.0 + game.object_radius(object);
+            let radius = SUPPLY_CENTER_SEARCH_PADDING + game.object_radius(object);
             if game.entities.iter().enumerate().any(|(id, entity)| {
                 entity.exists()
                     && entity.owner == state.owner

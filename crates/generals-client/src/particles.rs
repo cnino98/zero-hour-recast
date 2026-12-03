@@ -8,30 +8,44 @@ mod dependencies;
 mod detectors;
 mod drones;
 mod effects;
-#[cfg(test)]
-pub use effects::exhaust_tests::detached_ignition_sound;
+
 mod emission;
 mod fire;
 mod gps_scrambler;
 mod height_die;
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/installed_tests.rs"
+));
+
+#[cfg(any(test, local_validation))]
 mod inspection;
 mod laser;
 mod model_states;
 mod object_effects;
 pub mod orientation;
 mod particle;
-mod performance;
+#[cfg(local_validation)]
+mod performance {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/performance.rs"
+    ));
+}
 mod render;
 pub mod smudge;
 pub use smudge::SmudgePlugin;
 mod spectre;
 pub mod streak;
 mod system;
+#[cfg(any(test, local_validation))]
 mod verification;
 pub mod view_shake;
 mod volume;
 mod wind;
-pub use verification::verify;
+
 #[cfg(test)]
 mod terrain_tests;
 #[cfg(test)]
@@ -41,12 +55,16 @@ use crate::model_animation::Animations;
 use bevy::prelude::*;
 
 pub use actor_fx::sounds as object_fx_sounds;
-pub use data::load;
+
 pub use data::load_with_position_effects;
 pub use dependencies::position_sounds;
 pub use dependencies::weapon_sounds as weapon_fx_sounds;
 pub use effects::{advance, step};
-pub use inspection::{AdditiveQuad, ParticleInspection, SmudgeFan};
+
+#[cfg(any(test, local_validation))]
+pub use inspection::ParticleInspection;
+#[cfg(any(test, local_validation))]
+pub use inspection::{AdditiveQuad, SmudgeFan};
 pub use model_states::view::{contains as drawable_in_region, region as drawable_region};
 pub use model_states::{DrawFrame, ModuleDraw};
 pub use render::{ParticleVisual, update};
@@ -203,6 +221,11 @@ struct Emitter {
     drawable_attachment: Option<(usize, usize)>,
     drawable_offset: Option<model_states::Attachment>,
     fire_attachment: Option<fire::Attachment>,
+    // Acceptance provenance only; does not control native emission or lifetime.
+    #[cfg(local_validation)]
+    weapon_event: Option<WeaponEvent>,
+    #[cfg(local_validation)]
+    actor_event: Option<ActorEvent>,
     control_particle: Option<(u64, u32)>,
     slave: Option<u64>,
     master: bool,
@@ -254,6 +277,7 @@ pub struct Particles {
     templates: Vec<Template>,
     textures: Vec<Texture>,
     emitters: Vec<Emitter>,
+    emitter_indices: std::collections::HashMap<u64, usize>,
     next_id: u64,
     generation: u32,
     frame: Option<u64>,

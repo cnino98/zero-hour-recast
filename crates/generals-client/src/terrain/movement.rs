@@ -1,6 +1,7 @@
 //! Original ground-cell classification and polygon-water corner sampling.
 //! `SuperHackers` 2bfaea60: `AIPathfind.cpp::classifyMapCell`,
 //! `TerrainLogic.cpp::getWaterHandle` and `PolygonTrigger.cpp::pointInTrigger`.
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 
 use super::Terrain;
 use generals_assets::{
@@ -114,7 +115,8 @@ impl Terrain {
         }
         let mut terrain = TerrainMap::classify(self.width, self.height, cliffs, water)?;
         terrain.set_ground_heights(|position| {
-            self.sample(bevy::prelude::Vec2::from_array(position) * 0.1) * 10.0
+            self.sample(bevy::prelude::Vec2::from_array(position) * SOURCE_TO_RENDER)
+                * RENDER_TO_SOURCE
         });
         let water_polygons = polygons
             .iter()
@@ -128,7 +130,7 @@ impl Terrain {
                     self.sample(bevy::prelude::Vec2::new(
                         f32::from(x) + 0.5,
                         f32::from(y) + 0.5,
-                    )) * 10.0
+                    )) * RENDER_TO_SOURCE
                 })
             })
             .collect();

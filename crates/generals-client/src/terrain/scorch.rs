@@ -1,9 +1,11 @@
 //! `W3DScorch::writeScorchToBuffer`: raw grid heights, atlas projection and source caps.
 use super::Terrain;
 use crate::scorch::Mark;
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
+use generals_assets::HeightMap;
 use std::collections::VecDeque;
 
 #[cfg(test)]
@@ -114,11 +116,17 @@ impl Geometry {
 
     fn vertex(&mut self, terrain: &Terrain, mark: &Mark, cell: [i32; 2]) {
         let raw = raw_cell(terrain, cell);
-        let position =
-            cell.map(|value| f32::from(i16::try_from(value).expect("bounded terrain cell")) * 10.0);
-        let height = terrain.raw_height(raw[0], raw[1]).mul_add(0.625, 0.0625);
-        self.positions
-            .push([position[0] * 0.1, height * 0.1, -position[1] * 0.1]);
+        let position = cell.map(|value| {
+            f32::from(i16::try_from(value).expect("bounded terrain cell")) * HeightMap::CELL_SIZE
+        });
+        let height = terrain
+            .raw_height(raw[0], raw[1])
+            .mul_add(HeightMap::HEIGHT_SCALE, 0.0625);
+        self.positions.push([
+            position[0] * SOURCE_TO_RENDER,
+            height * SOURCE_TO_RENDER,
+            -position[1] * SOURCE_TO_RENDER,
+        ]);
         if mark.radius == 0.0 {
             self.uv.push([0.0; 2]);
             return;
@@ -135,8 +143,8 @@ impl Geometry {
 
 fn bounds(position: f32, radius: f32, border: u16, extent: u16) -> [i32; 2] {
     let edges = Vec2::new(
-        ((position - radius) / 10.0).floor(),
-        ((position + radius) / 10.0).ceil(),
+        ((position - radius) / HeightMap::CELL_SIZE).floor(),
+        ((position + radius) / HeightMap::CELL_SIZE).ceil(),
     )
     .as_ivec2();
     let minimum = edges.x;

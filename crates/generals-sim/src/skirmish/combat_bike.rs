@@ -1,5 +1,8 @@
 //! `RiderChangeContain` and `AnimationSteeringUpdate`, SH 2bfaea60.
 use super::{DamageType, DeathType, Entity, Skirmish, locomotor::LocomotorVariant, maintenance};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::object_state::OBJECT_STATUS_IMMOBILE;
 
 pub const RIDER_MODELS: [&str; 8] = [
     "RIDER1", "RIDER2", "RIDER3", "RIDER4", "RIDER5", "RIDER6", "RIDER7", "RIDER8",
@@ -112,7 +115,7 @@ impl Skirmish {
         let magnitude = (squared[0] + squared[1] + squared[2]).sqrt();
         Some((
             magnitude,
-            super::locomotor::speed(actor, unit) / 30.0,
+            super::locomotor::speed(actor, unit) / LOGIC_FRAMES_PER_SECOND_REAL,
             actor.ai.motion.motive_until > self.tick,
             actor.physics_control.wheel_turning,
         ))
@@ -122,7 +125,12 @@ impl Skirmish {
     pub fn wheel_draw_motion(&self, id: usize) -> Option<DrawMotion> {
         let actor = &self.entities[id];
         let unit = &self.catalog[actor.type_index];
-        if unit.combat_bike.is_none() && unit.name != "GLAVehicleBombTruck" {
+        if unit.combat_bike.is_none()
+            && !unit
+                .live_physics
+                .as_ref()
+                .is_some_and(|rules| rules.truck_suspension)
+        {
             return None;
         }
         let point = actor.position;
@@ -145,7 +153,7 @@ impl Skirmish {
     /// Drawable callbacks use `Object::isSignificantlyAboveTerrain`.
     #[must_use]
     pub fn track_airborne(&self, id: usize) -> bool {
-        self.height_above_ground(id) > -9.0 * self.gravity
+        self.height_above_ground(id) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
     }
 
     /// `W3DTerrainTracks` uses the same terrain layer as the vehicle's suspension.
@@ -262,7 +270,7 @@ impl Skirmish {
                 .model_conditions
                 .set_flag(super::ModelConditions::TOPPLED, true);
             if !actor.bike_is_moving() {
-                actor.object_status |= 1 << 42;
+                actor.object_status |= OBJECT_STATUS_IMMOBILE;
             }
         }
     }

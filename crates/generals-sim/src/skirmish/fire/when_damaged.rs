@@ -1,4 +1,5 @@
 //! SH `FireWeaponWhenDamagedBehavior`: eight separately allocated PRIMARY weapons.
+use crate::skirmish::firing::NO_MAX_SHOTS_LIMIT;
 use crate::skirmish::{
     DamageType, Skirmish, WeaponRules, ai_dispatch::WeaponStatus, firing::WeaponState,
     module_updates::FOREVER,
@@ -50,7 +51,7 @@ impl Skirmish {
                 if let Some(template) = template {
                     let mut weapon = WeaponState::new(template.clip_size);
                     weapon.clip_remaining = 0;
-                    weapon.max_shots = Some(0x7fff_ffff);
+                    weapon.max_shots = Some(NO_MAX_SHOTS_LIMIT);
                     let rate = actor.weapon_rate_for(template, extra);
                     weapon.reload_owned(template, now, rate, false, shared);
                     if shared {

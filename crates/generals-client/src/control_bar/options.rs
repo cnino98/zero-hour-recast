@@ -10,8 +10,7 @@ use std::{
 pub struct Label {
     pub area: Rect,
     pub text: String,
-    pub font_size: f32,
-    pub serif: bool,
+    pub name: String,
 }
 
 pub struct Data {
@@ -81,25 +80,13 @@ impl Data {
                 .and_then(|(_, value)| value.split_once('"'))
                 .map(|(tag, _)| tag)
                 .ok_or("options label has no text")?;
-            let font = block
-                .split_once("FONT = ")
-                .and_then(|(_, value)| value.split_once(';'))
-                .map(|(font, _)| font)
-                .ok_or("options label has no font")?;
-            let size = font
-                .split_once("SIZE: ")
-                .and_then(|(_, value)| value.split_once(','))
-                .map(|(size, _)| size)
-                .ok_or("options label has no font size")?
-                .parse::<f32>()?;
             text.push(Label {
                 area: windows[name],
                 text: labels
                     .get(&tag.to_ascii_lowercase())
                     .ok_or_else(|| format!("missing options label {tag}"))?
                     .clone(),
-                font_size: size,
-                serif: font.contains("Times New Roman"),
+                name: name.to_owned(),
             });
         }
         Ok(Self {

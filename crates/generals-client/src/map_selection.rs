@@ -1,6 +1,7 @@
 //! SH 2bfaea60 `MapUtil::populateMapListbox` and `SkirmishMapSelectMenu`.
 use crate::control_bar::UiData;
 use bevy::prelude::*;
+use generals_assets::HeightMap;
 use generals_assets::{content, map::MapData, virtual_assets::VirtualAssets};
 use std::error::Error;
 
@@ -10,7 +11,9 @@ pub mod preview;
 pub use pointer::{DoubleClickInterval, input as pointer_input};
 mod ui;
 pub use ui::{setup, update};
+#[cfg(any(test, local_validation))]
 mod verification;
+#[cfg(local_validation)]
 pub use verification::{enable_capacity as verify_capacity, enable_custom as verify_custom};
 
 pub struct MapEntry {
@@ -166,7 +169,8 @@ impl MapSelection {
     pub fn load_previews(&self, assets: &VirtualAssets, data: &mut UiData) {
         for map in &self.maps {
             if let Ok(image) = crate::source_texture::load(assets, &map.preview) {
-                data.textures.insert(map.preview.clone(), image);
+                data.textures
+                    .insert(map.preview.clone(), crate::source_ui::encoded_image(image));
             }
         }
     }
@@ -257,6 +261,7 @@ impl MapSelection {
     }
 }
 
+#[cfg(local_validation)]
 pub fn load(
     assets: &VirtualAssets,
     data: &mut UiData,
@@ -432,7 +437,7 @@ fn metadata(
     let extent = Vec2::new(
         f32::from(u16::try_from(boundary[0])?),
         f32::from(u16::try_from(boundary[1])?),
-    ) * 10.0;
+    ) * HeightMap::CELL_SIZE;
     let preview = path.trim_end_matches(".map").to_owned() + ".tga";
     // positionStartSpots permits absent previews; presentation tries the
     // original UnknownMap mapped image and then leaves the window blank.
@@ -440,7 +445,8 @@ fn metadata(
         && !data.textures.contains_key(&preview)
         && let Ok(image) = crate::source_texture::load(assets, &preview)
     {
-        data.textures.insert(preview.clone(), image);
+        data.textures
+            .insert(preview.clone(), crate::source_ui::encoded_image(image));
     }
     Ok(Some(MapEntry {
         path,
@@ -510,66 +516,11 @@ mod tests {
     use super::*;
     use crate::playtest_ui::Action;
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_standard_cache_keeps_source_capacities_and_official_filter() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let mut ui =
-            crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let maps = load(&assets, &mut ui, crate::playtest::MAP_NAME).unwrap();
-        for (name, capacity) in [
-            ("tournament desert", 2),
-            ("cairo commandos", 3),
-            ("fallen empire", 4),
-            ("mountain guns", 5),
-            ("defcon6", 6),
-            ("twilight flame", 8),
-        ] {
-            let path = format!("maps/{name}/{name}.map");
-            let map = maps.maps.iter().find(|map| map.path == path).unwrap();
-            assert_eq!(map.capacity, capacity);
-            assert_eq!(map.starts.len(), capacity);
-            assert!(map.extent.cmpgt(Vec2::ZERO).all());
-            assert!(ui.textures.contains_key(&map.preview));
-        }
-        assert!(!maps.maps.iter().any(|map| map.path.contains("armored fury") || map.path.contains("scorched earth")));
-        assert_eq!(maps.maps.iter().filter(|map| !map.custom()).count(), 62);
-        assert!(
-            maps.maps
-                .windows(2)
-                .all(|pair| pair[0].capacity < pair[1].capacity
-                    || (pair[0].capacity == pair[1].capacity
-                        && pair[0].title.to_lowercase() <= pair[1].title.to_lowercase()))
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn refreshed_catalog_keeps_selected_current_map_visible_beyond_first_rows() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let mut ui =
-            crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let mut maps = load(&assets, &mut ui, crate::playtest::MAP_NAME).unwrap();
-        maps.current = maps.maps.len() - 1;
-        let path = maps.maps[maps.current].path.clone();
-        maps.activate(&Action::SelectMap);
-        maps.refresh(&assets, &mut ui).unwrap();
-        let row = maps.row(maps.current).unwrap();
-        assert!(row >= ui::ROWS);
-        assert!(maps.top > 0 && maps.top <= row && row < maps.top + ui::ROWS);
-        assert_eq!(maps.maps[maps.current].path, path);
-        assert_eq!(maps.highlighted, Some(maps.current));
-        assert_eq!(
-            maps.display_pos.to_bits(),
-            pointer::row_position(maps.top).to_bits()
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/map_selection/tests/installed_items.rs"
+    ));
 
     #[test]
     fn original_back_keeps_map_and_accept_requests_unknown_but_not_rejected_selection() {

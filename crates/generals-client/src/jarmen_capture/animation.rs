@@ -48,6 +48,7 @@ pub(super) struct Proof {
 }
 
 impl Proof {
+    #[cfg(local_validation)]
     pub(super) const fn new() -> Self {
         Self {
             pose: None,

@@ -3,6 +3,10 @@ use super::{
     Entity, Skirmish, TerrainDecal,
     module_updates::{FOREVER, Helper, ModuleRegistration},
 };
+use crate::skirmish::module_updates::SLEEP_FOREVER;
+use crate::skirmish::object_state::{
+    OBJECT_STATUS_AIRBORNE_TARGET, OBJECT_STATUS_DISGUISED, OBJECT_STATUS_REPULSOR,
+};
 use num_traits::ToPrimitive;
 
 pub(super) struct State {
@@ -131,19 +135,19 @@ impl Entity {
     }
 
     pub(in crate::skirmish) const fn is_airborne_target(&self) -> bool {
-        self.object_status & (1 << 7) != 0
+        self.object_status & OBJECT_STATUS_AIRBORNE_TARGET != 0
     }
 
     pub(in crate::skirmish) const fn set_airborne_target(&mut self, airborne: bool) {
         if airborne {
-            self.object_status |= 1 << 7;
+            self.object_status |= OBJECT_STATUS_AIRBORNE_TARGET;
         } else {
-            self.object_status &= !(1 << 7);
+            self.object_status &= !OBJECT_STATUS_AIRBORNE_TARGET;
         }
     }
 
     pub(in crate::skirmish) const fn has_native_disguise(&self) -> bool {
-        self.object_status & (1 << 43) != 0
+        self.object_status & OBJECT_STATUS_DISGUISED != 0
     }
 
     #[must_use]
@@ -166,9 +170,9 @@ impl Skirmish {
     pub(in crate::skirmish) fn repulse_after_damage(&mut self, id: usize) {
         if self.ai_rules.repulsors_enabled
             && self.attack_kind(id, "CAN_BE_REPULSED")
-            && self.entities[id].object_status & (1 << 9) == 0
+            && self.entities[id].object_status & OBJECT_STATUS_REPULSOR == 0
         {
-            self.entities[id].object_status |= 1 << 9;
+            self.entities[id].object_status |= OBJECT_STATUS_REPULSOR;
             self.wake_helper(id, Helper::Repulsor, 60);
         }
     }
@@ -217,11 +221,11 @@ impl Skirmish {
             Helper::StateMachine => {
                 self.entities[id].helpers.special.cheering = false;
                 self.entities[id].helpers.special.until = 0;
-                0x3fff_ffff
+                SLEEP_FOREVER
             }
             Helper::Repulsor => {
-                self.entities[id].object_status &= !(1 << 9);
-                0x3fff_ffff
+                self.entities[id].object_status &= !OBJECT_STATUS_REPULSOR;
+                SLEEP_FOREVER
             }
             Helper::StatusDamage => {
                 // Native debug assertion; readiness otherwise comes from sleeping UpdateModule.
@@ -232,14 +236,14 @@ impl Skirmish {
                     state.status_damage.to_heal = false;
                     state.status_damage.until = 0;
                 }
-                0x3fff_ffff
+                SLEEP_FOREVER
             }
             Helper::SubdualDamage => self.update_subdual_damage_helper(id),
             Helper::Defection => self.update_defection_helper(id),
             Helper::TemporaryWeaponBonus => {
                 debug_assert!(self.entities[id].helpers.temporary.until <= self.update_frame());
                 self.clear_temporary_weapon_bonus(id);
-                0x3fff_ffff
+                SLEEP_FOREVER
             }
             Helper::WeaponStatus => {
                 self.update_weapon_status(id);
@@ -358,7 +362,7 @@ impl Skirmish {
         let now = self.update_frame();
         let state = &self.entities[id].helpers;
         if !state.defection.undetected {
-            return 0x3fff_ffff;
+            return SLEEP_FOREVER;
         }
         // Native expiry precedes effectively-dead / IS_FIRING_WEAPON exposure.
         if now >= state.defection.end {
@@ -367,11 +371,11 @@ impl Skirmish {
             if fx {
                 self.capture_event(id, id, super::CaptureEffect::Detected);
             }
-            return 0x3fff_ffff;
+            return SLEEP_FOREVER;
         }
         if self.entities[id].is_effectively_dead() || self.entities[id].is_firing_weapon() {
             self.entities[id].helpers.defection.undetected = false;
-            return 0x3fff_ffff;
+            return SLEEP_FOREVER;
         }
         let actor = &mut self.entities[id];
         let state = &mut actor.helpers;

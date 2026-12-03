@@ -1,4 +1,6 @@
 //! `patchPath` rejoin-tail search with typed layer nodes and native 2000 INFO cap.
+// AIPathfind.cpp findClosestPath CELL_LIMIT.
+const CLOSEST_PATH_CELL_LIMIT: u32 = 2000;
 use super::{BTreeMap, Grid, LayerCell, LayerQuery, Reverse, RouteUnits, Search, SearchResult};
 use crate::grid::search::{cell_position, squared_distance};
 
@@ -77,7 +79,7 @@ impl Grid {
         if !search.has_info(query.start) {
             search
                 .nodes
-                .get_mut(&query.start)
+                .get_mut(query.start)
                 .expect("inserted old route start")
                 .coordinate = query.indexed_start;
         }
@@ -102,9 +104,9 @@ impl Grid {
                     cells: search.listed,
                 };
             }
-            if allocations < 2000 {
+            if allocations < CLOSEST_PATH_CELL_LIMIT {
                 if let Some(next) = self.connection(node)
-                    && !search.nodes.contains_key(&next)
+                    && !search.nodes.contains_key(next)
                 {
                     search.insert(
                         next,

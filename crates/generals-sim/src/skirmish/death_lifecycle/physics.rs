@@ -1,5 +1,9 @@
 //! `PhysicsBehavior`'s existing ground body after `SlowDeath` applies its fling.
 use super::{Physics, Skirmish, startup};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::physical_ocl::{
+    MAX_FRICTION, MAX_STIFFNESS, MIN_NON_AERO_FRICTION, MIN_STIFFNESS,
+};
 use std::f32::consts::PI;
 
 #[cfg(test)]
@@ -219,7 +223,7 @@ impl Skirmish {
         }
         body.height += body.velocity[2];
         let mass = rules.mass;
-        let stiffness = rules.stiffness.clamp(0.01, 0.99);
+        let stiffness = rules.stiffness.clamp(MIN_STIFFNESS, MAX_STIFFNESS);
         let stick_to_ground = rules.stick_to_ground;
         let ground = self.ground_height(self.entities[id].position);
         let facing = self.entities[id].facing;
@@ -257,8 +261,10 @@ impl Skirmish {
 }
 
 fn friction(body: &mut Body, facing: f32, rules: &Physics, extra: f32, ground: f32, frame: u64) {
-    if !rules.airborne_friction && body.height - ground > -9.0 * rules.gravity {
-        let resistance = -(rules.aerodynamic + extra).clamp(0.0, 0.99);
+    if !rules.airborne_friction
+        && body.height - ground > AIRBORNE_HEIGHT_GRAVITY_FACTOR * rules.gravity
+    {
+        let resistance = -(rules.aerodynamic + extra).clamp(0.0, MAX_FRICTION);
         for (acceleration, velocity) in body.acceleration.iter_mut().zip(body.velocity) {
             let force = velocity * resistance;
             *acceleration += force;
@@ -269,7 +275,8 @@ fn friction(body: &mut Body, facing: f32, rules: &Physics, extra: f32, ground: f
     let lateral_x = body.velocity[0] * -direction[1];
     let lateral_y = body.velocity[1] * direction[0];
     let lateral = lateral_x + lateral_y;
-    let coefficient = rules.mass * (rules.lateral + extra).clamp(0.01, 0.99);
+    let coefficient =
+        rules.mass * (rules.lateral + extra).clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
     let mut force = [
         -(coefficient * (lateral * -direction[1])),
         -(coefficient * (lateral * direction[0])),
@@ -279,7 +286,8 @@ fn friction(body: &mut Body, facing: f32, rules: &Physics, extra: f32, ground: f
         let forward_x = body.velocity[0] * direction[0];
         let forward_y = body.velocity[1] * direction[1];
         let forward = forward_x + forward_y;
-        let coefficient = rules.mass * (rules.forward + extra).clamp(0.01, 0.99);
+        let coefficient =
+            rules.mass * (rules.forward + extra).clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
         force[0] += -(coefficient * (forward * direction[0]));
         force[1] += -(coefficient * (forward * direction[1]));
     }

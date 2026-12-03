@@ -1,4 +1,7 @@
 //! `ProjectileStreamUpdate`'s original 20-slot ID ring and roof-adjusted draw points.
+// ProjectileStreamUpdate raises points within one-and-a-half vehicle radii to the roof.
+const VEHICLE_ROOF_RADIUS_FACTOR: f32 = 1.5;
+
 use super::{Skirmish, projectiles::ProjectileEvent};
 
 const CAPACITY: usize = 20;
@@ -130,7 +133,7 @@ impl Skirmish {
             let x_squared = delta[0] * delta[0];
             let y_squared = delta[1] * delta[1];
             let distance = (x_squared + y_squared).sqrt();
-            if roof && distance <= unit.geometry.major * 1.5 {
+            if roof && distance <= unit.geometry.major * VEHICLE_ROOF_RADIUS_FACTOR {
                 point[2] = point[2].max(top);
             }
             Some(point)

@@ -24,6 +24,7 @@ pub(super) fn sounds(assets: &VirtualAssets) -> Result<[String; 3], Box<dyn Erro
 impl SourceAudio {
     /// Missing original samples cannot produce a sink; native capture reports
     /// that installed-data limitation separately from playable explosion FX.
+    #[cfg(local_validation)]
     pub(crate) fn car_bomb_fire_sound_missing(&self) -> bool {
         self.events.get("CarBomberDie").is_some_and(|event| {
             !event.sounds.is_empty()
@@ -53,99 +54,18 @@ mod tests {
     use super::*;
     use crate::source_audio::{Binding, UnitAudio, VoiceRequest};
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_car_bomb_keeps_missing_original_fire_sound_and_real_positional_death_fx() {
-        use bevy::prelude::Vec3;
-        use generals_assets::map::MapData;
-        use std::path::Path;
-
-        let (assets, _) = crate::cleanup_verification::tests::installed();
-        let map =
-            MapData::parse(&assets.read("maps/whiteout/whiteout.map").unwrap().bytes).unwrap();
-        let data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-        let truck = data
-            .types
-            .iter()
-            .position(|unit| unit.name == "TruckWork")
-            .unwrap();
-        let unit = &data.types[truck];
-        let weapon = (0..unit.weapon_template_count())
-            .find(|&index| {
-                unit.weapon_template(index)
-                    .is_some_and(|rules| rules.name == "SuicideCarBomb")
-            })
-            .unwrap();
-        let mut audio = super::super::load(&assets, &data.types, Path::new("")).unwrap();
-        assert_eq!(audio.units[truck].weapon[weapon], "CarBomberDie");
-        assert_eq!(
-            audio.events["CarBomberDie"].sounds,
-            ["vcardiea", "vcardieb", "vcardiec"]
-        );
-        assert!(
-            audio.events["CarBomberDie"]
-                .sounds
-                .iter()
-                .all(|name| matches!(audio.samples.get(name), Some(None)))
-        );
-        for name in &audio.events["CarBomberDie"].sounds {
-            for folder in ["Data/Audio/Sounds/English", "Data/Audio/Sounds"] {
-                assert!(matches!(
-                    assets.read(&format!("{folder}/{name}.wav")),
-                    Err(generals_assets::AssetError::Missing(_))
-                ));
-            }
-        }
-        let point = Vec3::new(1275.0, 40.0, -1505.0);
-        assert!(
-            audio
-                .queue("CarBomberDie", Some(21), Some(point), None, false)
-                .is_some()
-        );
-        assert!(
-            audio.requests.is_empty(),
-            "absent original samples must not be substituted"
-        );
-        assert!(audio.car_bomb_fire_sound_missing());
-        assert_eq!(audio.object_fx["FX_GenericCarExplode"], ["CarDie"]);
-        let event = generals_sim::skirmish::object_fx::Event {
-            frame: 10,
-            object: 21,
-            type_index: truck,
-            owner: 0,
-            position: [1275.0, 1505.0, 40.0],
-            basis: generals_sim::skirmish::physical_ocl::transform::yaw(0.0),
-            oriented_object: true,
-            secondary_position: None,
-            primary_geometry_radius: 0.0,
-            override_radius: 0.0,
-            visible_players: 1,
-            clear_cells: 1,
-            effect: "FX_GenericCarExplode".into(),
-        };
-        audio.object_fx(&event, 0);
-        assert_eq!(audio.requests.len(), 1);
-        let request = &audio.requests[0];
-        assert_eq!(request.event, "CarDie");
-        assert_eq!(request.object, None);
-        assert_eq!(request.position, Some(point));
-        assert!(!request.samples.is_empty());
-        assert!(
-            request
-                .sample_names
-                .iter()
-                .all(|name| audio.samples.get(name).is_some_and(Option::is_some))
-        );
-        let available = request.samples[0].clone();
-        audio.samples.insert("vcardiea".into(), Some(available));
-        assert!(!audio.car_bomb_fire_sound_missing());
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/car_bomb/remaining_installed.rs"
+    ));
 
     #[test]
     fn converted_car_keeps_vehicle_then_driver_order_and_object_identity() {
         let mut audio = crate::source_audio::speech_tests::audio();
         audio.car_bomb = std::array::from_fn(|_| "second".into());
         audio.units.push(UnitAudio {
+            #[cfg(local_validation)]
             name: "CarTaxiCab02".into(),
             voices: (0..19)
                 .map(|_| Binding {

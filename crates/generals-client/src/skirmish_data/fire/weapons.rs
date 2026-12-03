@@ -27,22 +27,8 @@ pub(in crate::skirmish_data) fn load(
 }
 
 fn parse(files: &[ContentFile], weapon: &Declaration) -> Result<Option<Weapon>, Box<dyn Error>> {
-    let impact = field(&weapon.lines, 0, "ProjectileDetonationOCL")
-        .or_else(|| field(&weapon.lines, 0, "FireOCL"))
-        .map(scalar)
-        .transpose()?
-        .filter(|name| {
-            name.starts_with("OCL_FireWall")
-                || matches!(
-                    *name,
-                    "OCL_FireFieldSmall"
-                        | "OCL_FireFieldUpgradedSmall"
-                        | "OCL_FirestormSmall"
-                        | "OCL_BlackNapalmFirestormSmall"
-                )
-        })
-        .map(|name| creation(files, name))
-        .transpose()?;
+    let firing = phase_creation(files, weapon, "FireOCL")?;
+    let impact = phase_creation(files, weapon, "ProjectileDetonationOCL")?;
     let death = field(&weapon.lines, 0, "ProjectileObject")
         .map(scalar)
         .transpose()?
@@ -74,12 +60,37 @@ fn parse(files: &[ContentFile], weapon: &Declaration) -> Result<Option<Weapon>, 
         })
         .transpose()?;
     Ok(
-        (impact.is_some() || death.is_some() || historic.is_some()).then_some(Weapon {
-            impact,
-            death,
-            historic,
-        }),
+        (firing.is_some() || impact.is_some() || death.is_some() || historic.is_some()).then_some(
+            Weapon {
+                firing,
+                impact,
+                death,
+                historic,
+            },
+        ),
     )
+}
+
+fn phase_creation(
+    files: &[ContentFile],
+    weapon: &Declaration,
+    key: &str,
+) -> Result<Option<Creation>, Box<dyn Error>> {
+    field(&weapon.lines, 0, key)
+        .map(scalar)
+        .transpose()?
+        .filter(|name| {
+            name.starts_with("OCL_FireWall")
+                || matches!(
+                    *name,
+                    "OCL_FireFieldSmall"
+                        | "OCL_FireFieldUpgradedSmall"
+                        | "OCL_FirestormSmall"
+                        | "OCL_BlackNapalmFirestormSmall"
+                )
+        })
+        .map(|name| creation(files, name))
+        .transpose()
 }
 
 fn shell_death(files: &[ContentFile], name: &str) -> Result<Creation, Box<dyn Error>> {
@@ -142,6 +153,26 @@ fn creation(files: &[ContentFile], name: &str) -> Result<Creation, Box<dyn Error
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_fire_and_detonation_ocls_remain_distinct_when_both_are_present() {
+        let source = "Weapon PhaseWeapon\nFireOCL=OCL_FirestormSmall\nProjectileDetonationOCL=OCL_BlackNapalmFirestormSmall\nEnd\nObjectCreationList OCL_FirestormSmall\nCreateObject\nObjectNames=FirestormSmall\nDisposition=ON_GROUND_ALIGNED\nEnd\nEnd\nObjectCreationList OCL_BlackNapalmFirestormSmall\nCreateObject\nObjectNames=BlackNapalmFirestormSmall\nDisposition=ON_GROUND_ALIGNED\nEnd\nEnd\n";
+        let files = [
+            generals_assets::content::scan(generals_assets::virtual_assets::Asset {
+                path: "phases.ini".into(),
+                origin: "separate source OCL phases".into(),
+                bytes: source.as_bytes().to_vec(),
+            })
+            .unwrap(),
+        ];
+        let weapon = parse(&files, definition(&files, "Weapon", "PhaseWeapon").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(weapon.firing.unwrap().names, ["FirestormSmall"]);
+        assert_eq!(weapon.impact.unwrap().names, ["BlackNapalmFirestormSmall"]);
+        assert!(weapon.death.is_none());
+        assert!(weapon.historic.is_none());
+    }
 
     #[test]
     fn original_creation_weapon_omits_damage_but_keeps_its_real_ocl() {

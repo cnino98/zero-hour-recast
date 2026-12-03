@@ -1,3 +1,4 @@
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use std::{error::Error, f32::consts::PI};
 
 use generals_assets::content::ContentLine;
@@ -8,7 +9,7 @@ use super::{blocks, field, has_flag, optional_number, scalar};
 mod draw;
 mod flight;
 
-const FRAME_SECONDS: f32 = 1.0 / 30.0;
+const FRAME_SECONDS: f32 = 1.0 / LOGIC_FRAMES_PER_SECOND_REAL;
 const ACCELERATION_SCALE: f32 = FRAME_SECONDS * FRAME_SECONDS;
 
 // AIUpdateModuleData::parseLocomotorSet keeps every name in authored order.
@@ -69,7 +70,7 @@ pub(super) fn load(
     object: &[ContentLine],
 ) -> Result<Locomotor, Box<dyn Error>> {
     // GameCommon::ConvertAngularVelocityInDegreesPerSecToRadsPerFrame.
-    const ANGULAR_SCALE: f32 = (1.0 / 30.0) * (PI / 180.0);
+    const ANGULAR_SCALE: f32 = (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (PI / 180.0);
     let speed = optional_number(lines, "Speed", 0.0)?;
     let turn = optional_number(lines, "TurnRate", 0.0)?;
     Ok(Locomotor {
@@ -279,89 +280,6 @@ mod tests {
     use super::load;
     use generals_assets::{content, virtual_assets::Asset};
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_pilot_priority_and_spectre_effect_flight_sets_are_loaded() {
-        use crate::skirmish_data::{definition, finish_type, source_files, unit_type};
-        use generals_assets::virtual_assets::VirtualAssets;
-        use generals_sim::skirmish::{Faction, Kind};
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = source_files(&assets).unwrap();
-        let pilot = definition(&files, "Object", "AmericaInfantryPilot").unwrap();
-        let pilot = finish_type(
-            &files,
-            pilot,
-            unit_type(&files, pilot, Faction::Usa, Kind::Infantry).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(pilot.locomotor.move_priority, 0);
-        let upgrade = pilot.maintenance.movement_upgrade.unwrap();
-        assert_eq!(upgrade.locomotor.move_priority, 2);
-        assert_eq!(upgrade.speed.to_bits(), 25.0_f32.to_bits());
-        let ship = definition(&files, "Object", "AmericaJetSpectreGunship").unwrap();
-        let ship = finish_type(
-            &files,
-            ship,
-            unit_type(&files, ship, Faction::Usa, Kind::Effect).unwrap(),
-        )
-        .unwrap();
-        assert!(ship.locomotor.works_when_dead);
-        assert!(ship.locomotor.flight.is_some());
-        assert_eq!(ship.locomotor.legal_surfaces, 8);
-        assert_eq!(ship.speed.to_bits(), 120.0_f32.to_bits());
-        assert_eq!(ship.locomotor_sets.panic.len(), 1);
-        let transit = &ship.locomotor_sets.panic[0];
-        assert!(transit.locomotor.works_when_dead);
-        assert!(transit.locomotor.flight.is_some());
-        assert_eq!(transit.speed.to_bits(), 290.0_f32.to_bits());
-        assert_eq!(transit.locomotor.legal_surfaces, 8);
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_saboteur_preserves_authored_locomotor_order_and_cliff_rules() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let objects =
-            content::scan(assets.read("Data/INI/Object/GLAInfantry.ini").unwrap()).unwrap();
-        let object = objects
-            .declarations
-            .iter()
-            .find(|object| object.name == "GLAInfantrySaboteur")
-            .unwrap();
-        let names = super::normal_set(&object.lines).unwrap();
-        assert_eq!(names, ["SaboteurGroundLocomotor", "SaboteurCliffLocomotor"]);
-        let source = content::scan(assets.read("Data/INI/Locomotor.ini").unwrap()).unwrap();
-        let files = [source];
-        let ground = super::super::definition(&files, "Locomotor", names[0]).unwrap();
-        let cliff = super::super::definition(&files, "Locomotor", names[1]).unwrap();
-        let ground = load(&ground.lines, &[], &object.lines).unwrap();
-        let cliff = load(&cliff.lines, &[], &object.lines).unwrap();
-        assert_eq!(
-            ground.wander_length.map(f32::to_bits),
-            Some(1.0_f32.to_bits())
-        );
-        assert!(ground.ground.as_ref().unwrap().wander.is_none());
-        assert_eq!(ground.legal_surfaces, 17);
-        assert_eq!(cliff.legal_surfaces, 4);
-        assert_eq!(ground.speed_damaged.to_bits(), 20.0_f32.to_bits());
-        assert_eq!(cliff.speed_damaged.to_bits(), 15.0_f32.to_bits());
-        assert!(matches!(
-            cliff.ground.unwrap().appearance,
-            super::GroundAppearance::Climber
-        ));
-        assert!(super::super::definition(&files, "Locomotor", "MissingSecondaryCliff").is_err());
-    }
-
     #[test]
     fn locomotor_set_rejects_duplicate_declarations_but_keeps_all_names() {
         let file = content::scan(Asset {
@@ -381,43 +299,6 @@ mod tests {
         })
         .unwrap();
         assert!(super::normal_set(&file.declarations[0].lines).is_err());
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_panic_human_preserves_wander_width_length_and_ground_motion() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let file = content::scan(assets.read("Data/INI/Locomotor.ini").unwrap()).unwrap();
-        let source = file
-            .declarations
-            .iter()
-            .find(|declaration| declaration.name == "PanicHumanLocomotor")
-            .unwrap();
-        let objects = content::scan(assets.read("Data/INI/Object/System.ini").unwrap()).unwrap();
-        let actor = objects
-            .declarations
-            .iter()
-            .find(|declaration| declaration.name == "FlamingInfantry")
-            .unwrap();
-        let locomotor = load(&source.lines, &[], &actor.lines).unwrap();
-        assert!(locomotor.flight.is_none());
-        assert_eq!(
-            locomotor.wander_length.map(f32::to_bits),
-            Some(4.0_f32.to_bits())
-        );
-        let ground = locomotor.ground.unwrap();
-        assert!(matches!(ground.appearance, super::GroundAppearance::Legs));
-        assert_eq!(
-            ground.wander.unwrap().map(f32::to_bits),
-            [1.25_f32, 4.0].map(f32::to_bits)
-        );
-        assert_eq!(ground.mass.to_bits(), 5.0_f32.to_bits());
-        assert_eq!(locomotor.speed_damaged.to_bits(), 10.0_f32.to_bits());
     }
 
     #[test]
@@ -566,4 +447,10 @@ mod tests {
         }).unwrap();
         assert!(load(&file.declarations[0].lines, &[], &[]).is_err());
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/locomotor/tests/installed_tests.rs"
+    ));
 }

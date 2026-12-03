@@ -1,7 +1,13 @@
+// Locomotor flying braking triggers when direct distance grows past twice its goal distance.
+const RETREAT_BRAKING_DISTANCE_FACTOR: f32 = 2.0;
+
 use super::{
     Appearance, BRAKING, Entity, Goal, Height, Motion, OBJECT_BRAKING, PRECISE_Z, Rules,
     ULTRA_ACCURATE, UnitType, locomotor,
 };
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::locomotor::LOCOMOTOR_NO_LIMIT;
 use std::f32::consts::PI;
 
 struct Drive<'a> {
@@ -124,7 +130,7 @@ fn move_to_angle(
                 actor.position[1] + offset[1],
                 state.height,
             ],
-            distance: 99_999.0,
+            distance: LOCOMOTOR_NO_LIMIT,
             speed: minimum.min(drive.maximum),
             no_slow_down: false,
         };
@@ -189,7 +195,7 @@ fn move_towards(
     {
         state.set(BRAKING, false);
     }
-    if distance > goal.distance && distance > 2.0 * goal.distance {
+    if distance > goal.distance && distance > RETREAT_BRAKING_DISTANCE_FACTOR * goal.distance {
         state.set(BRAKING, true);
     }
     if matches!(rules.appearance, Appearance::Wings) {
@@ -198,7 +204,9 @@ fn move_towards(
     state.force_applied = true;
     state.motive_until = frame + 10;
     let was_braking = state.flag(OBJECT_BRAKING);
-    if rules.airborne_force || state.height - ground <= -9.0 * rules.gravity {
+    if rules.airborne_force
+        || state.height - ground <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * rules.gravity
+    {
         let adjusted = Goal {
             position: goal.position,
             distance: goal.distance.max(distance),
@@ -211,7 +219,7 @@ fn move_towards(
     if was_braking && distance > 0.001 {
         let speed = forward_speed(state, actor.facing)
             .abs()
-            .max(10.0 / 30.0)
+            .max(10.0 / LOGIC_FRAMES_PER_SECOND_REAL)
             .min(distance);
         let inverse = 1.0 / distance;
         let step_x = (dx * inverse) * speed;
@@ -275,7 +283,7 @@ fn circle(actor: &Entity, state: &Motion, rules: &Rules, origin: [f32; 3], turn:
         radius = if turn > 0.0 {
             rules.min_speed / turn
         } else {
-            99_999.0
+            LOCOMOTOR_NO_LIMIT
         };
     }
     let dx = origin[0] - actor.position[0];

@@ -80,7 +80,7 @@ impl Overrides {
             let mut seen = BTreeSet::new();
             while seen.insert(name) {
                 if let Some(field) = self.changed.get(name) {
-                    return Err(format!("{}: map override of {name}.{field} requires the P04 raw priority-production template consumer", template.name).into());
+                    return Err(format!("{}: map override of {name}.{field} requires the raw priority-production template consumer", template.name).into());
                 }
                 let Some(parent) = self.parents.get(name) else {
                     break;

@@ -2,6 +2,10 @@
 use super::{Error, VirtualAssets, content, value};
 use std::{collections::BTreeMap, path::Path};
 
+// Existing low-memory tree-admission calculation; preserve binary32 arithmetic.
+const TREE_MEMORY_REFERENCE_BYTES: f32 = 268_435_456.0;
+const TREE_MEMORY_THRESHOLD_FACTOR: f32 = 0.94;
+
 pub(super) struct Settings {
     pub(super) use_trees: bool,
     pub(super) force_fluff_to_prop: bool,
@@ -33,9 +37,10 @@ pub(super) fn installed(assets: &VirtualAssets, root: &Path) -> Result<Settings,
         .iter()
         .find(|item| item.kind == "GameData")
         .ok_or("GameData missing")?;
-    let level = options.get("StaticGameLOD").copied().ok_or(
-        "StaticGameLOD is Unknown: native hardware recommendation is an unresolved P07 dependency",
-    )?;
+    let level = options
+        .get("StaticGameLOD")
+        .copied()
+        .ok_or("StaticGameLOD is Unknown: native hardware recommendation is not implemented")?;
     let memory_bytes = if level.eq_ignore_ascii_case("Custom") {
         0
     } else {
@@ -57,10 +62,10 @@ fn from_options(
     default_trees: bool,
     default_shadow_volumes: bool,
 ) -> Result<Settings, Box<dyn Error>> {
-    let ordinal = ["Low", "Medium", "High", "VeryHigh", "Custom"].iter()
-        .position(|name| level.eq_ignore_ascii_case(name)).ok_or(
-            "StaticGameLOD is Unknown: native hardware recommendation is an unresolved P07 dependency",
-        )?;
+    let ordinal = ["Low", "Medium", "High", "VeryHigh", "Custom"]
+        .iter()
+        .position(|name| level.eq_ignore_ascii_case(name))
+        .ok_or("StaticGameLOD is Unknown: native hardware recommendation is not implemented")?;
     let custom = ordinal == 4;
     let shadow_volumes = options
         .get("UseShadowVolumes")
@@ -74,7 +79,7 @@ fn from_options(
     } else {
         let bytes = num_traits::ToPrimitive::to_f32(&memory_bytes)
             .ok_or("Physical memory is not representable")?;
-        bytes / 268_435_456.0 >= 0.94
+        bytes / TREE_MEMORY_REFERENCE_BYTES >= TREE_MEMORY_THRESHOLD_FACTOR
     };
     let force_fluff_to_prop = !(custom && shadow_volumes) && ordinal < 2;
     Ok(Settings {

@@ -1,4 +1,5 @@
 //! SH AIStates.cpp: `AttackStateMachine` and `AIAttackState`/Aim/Fire lifetimes.
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use crate::skirmish::{Order, Skirmish, ai_dispatch::WeaponStatus, locomotor, weapons::Lock};
 
 mod movement;
@@ -790,7 +791,9 @@ impl Skirmish {
             Goal::Position(_) => None,
         };
         on_ground
-            && target.is_none_or(|target| self.height_above_ground(target) <= -9.0 * self.gravity)
+            && target.is_none_or(|target| {
+                self.height_above_ground(target) <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
+            })
             && self.attack_view_blocked(
                 id,
                 target,

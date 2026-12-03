@@ -1,8 +1,6 @@
 use super::*;
-use generals_assets::{
-    content,
-    virtual_assets::{Asset, VirtualAssets},
-};
+use generals_assets::content;
+use generals_assets::virtual_assets::Asset;
 
 fn read(body: &str) -> ContentFile {
     content::scan(Asset { path: "bonefx.ini".into(), origin: "native fixed-Once BoneFX contract".into(), bytes: format!("Object Stream\nBehavior=BoneFXUpdate Update\n{body}\nEnd\nBehavior=BoneFXDamage Damage\nEnd\nEnd\nParticleSystem First\nEnd\nParticleSystem Sixth\nEnd\nFXList Rubble\nEnd\n").into_bytes() }).unwrap()
@@ -55,69 +53,8 @@ fn fixed_slots_keep_numeric_identity_null_token_and_duration_real_truncation() {
     assert!(load(&[file], &missing).is_err());
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn installed_streams_and_tower_bind_original_fixed_once_modules() {
-    let root = &generals_assets::game_root().unwrap();
-    let assets = VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let files = crate::skirmish_data::source_files(&assets).unwrap();
-    for (name, expected) in [
-        ("CleanupStreamProjectile", vec!["CleanupTrail01"]),
-        ("BioHazardCleanupStreamProjectile", vec!["CleanupTrail01"]),
-        ("ToxinTruckStreamProjectile", vec!["ToxinTrail01"]),
-        ("ToxinTruckStreamProjectileUpgraded", vec!["AnthraxTrail01"]),
-        (
-            "DragonTankFlameProjectile",
-            vec![
-                "FlameThrowerTrail01",
-                "FlameThrowerTrail02",
-                "FlameThrowerTrail03",
-                "FlameThrowerTrail04",
-                "FlameThrowerTrail06",
-                "FlameThrowerSmoke01",
-            ],
-        ),
-        (
-            "DragonTankFlameProjectileUpgraded",
-            vec![
-                "FlameThrowerTrail01Upgraded",
-                "FlameThrowerTrail02Upgraded",
-                "FlameThrowerTrail03Upgraded",
-                "FlameThrowerTrail04Upgraded",
-                "FlameThrowerTrail06Upgraded",
-                "FlameThrowerSmoke01",
-            ],
-        ),
-    ] {
-        let rules = load(&files, definition(&files, "Object", name).unwrap()).unwrap();
-        assert_eq!(rules.len(), 1, "{name}");
-        let particles: Vec<_> = rules[0].slots[0]
-            .iter()
-            .filter_map(|slot| slot.particle.as_ref())
-            .collect();
-        assert_eq!(
-            particles
-                .iter()
-                .map(|particle| particle.name.as_str())
-                .collect::<Vec<_>>(),
-            expected,
-            "{name}"
-        );
-        assert!(
-            particles
-                .iter()
-                .all(|particle| particle.delay == 0 && particle.bone == "NULL")
-        );
-    }
-    let tower = load(
-        &files,
-        definition(&files, "Object", "MogadishuTower04").unwrap(),
-    )
-    .unwrap();
-    assert_eq!(tower[0].slots[3][0].fx.as_ref().unwrap().delay, 90);
-    assert_eq!(tower[0].slots[3][0].particle.as_ref().unwrap().delay, 90);
-}
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_data/bone_fx/tests/installed_tests.rs"
+));

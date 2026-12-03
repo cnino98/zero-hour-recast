@@ -1,4 +1,6 @@
 use super::ProjectilePhysics;
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::physical_ocl::{MAX_FRICTION, MIN_NON_AERO_FRICTION};
 use crate::skirmish::projectiles::Motion;
 
 impl Motion {
@@ -7,7 +9,7 @@ impl Motion {
         self.motive_expires = 0;
         self.apply_force(force, rules.mass, frame);
         self.force_wake |= !force.iter().any(|value| value.is_nan());
-        self.motive_expires = frame.wrapping_add(10);
+        self.motive_expires = frame.wrapping_add(crate::skirmish::flight::MOTIVE_FORCE_FRAMES);
     }
 
     pub(in crate::skirmish) fn apply_force(&mut self, mut force: [f32; 3], mass: f32, frame: u32) {
@@ -35,9 +37,10 @@ impl Motion {
     }
 
     fn friction(&mut self, rules: &ProjectilePhysics, frame: u32, surface: f32) {
-        let airborne = self.position[2] - surface > -9.0 * rules.gravity;
+        let airborne = self.position[2] - surface > AIRBORNE_HEIGHT_GRAVITY_FACTOR * rules.gravity;
         if !self.airborne_friction && airborne {
-            let aerodynamic = -(rules.aerodynamic_friction + self.extra_friction).clamp(0.0, 0.99);
+            let aerodynamic =
+                -(rules.aerodynamic_friction + self.extra_friction).clamp(0.0, MAX_FRICTION);
             for (acceleration, velocity) in self.acceleration.iter_mut().zip(self.velocity) {
                 let force = velocity * aerodynamic;
                 *acceleration += force;
@@ -48,15 +51,17 @@ impl Motion {
             let lateral_y = self.velocity[1] * direction[0];
             let lateral_dot = lateral_x + lateral_y;
             let lateral = [lateral_dot * -direction[1], lateral_dot * direction[0]];
-            let friction =
-                rules.mass * (rules.lateral_friction + self.extra_friction).clamp(0.01, 0.99);
+            let friction = rules.mass
+                * (rules.lateral_friction + self.extra_friction)
+                    .clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
             let mut force = [-(friction * lateral[0]), -(friction * lateral[1]), 0.0];
             if self.motive_expires <= frame {
                 let forward_x = self.velocity[0] * direction[0];
                 let forward_y = self.velocity[1] * direction[1];
                 let forward_dot = forward_x + forward_y;
-                let friction =
-                    rules.mass * (rules.forward_friction + self.extra_friction).clamp(0.01, 0.99);
+                let friction = rules.mass
+                    * (rules.forward_friction + self.extra_friction)
+                        .clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
                 for axis in 0..2 {
                     let forward = forward_dot * direction[axis];
                     force[axis] += -(friction * forward);

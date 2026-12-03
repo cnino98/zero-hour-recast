@@ -1,6 +1,9 @@
 //! `FramePacer` and WW3D's render-relative, integer-millisecond animation time.
 use crate::playtest::Match;
 use bevy::prelude::*;
+#[cfg(any(test, local_validation))]
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
 #[derive(Resource)]
@@ -41,7 +44,7 @@ impl Clock {
         // FramePacer::getLogicTimeStepMilliseconds caps each rendered engine
         // iteration at one logic step, including stalls and uncapped game speed.
         if !paused {
-            let step_ms = (1000.0 / 30.0) * ratio.min(1.0);
+            let step_ms = (1000.0 / LOGIC_FRAMES_PER_SECOND_REAL) * ratio.min(1.0);
             self.fractional_ms += step_ms;
         }
         // WW3D::Sync retains the sub-millisecond remainder when logic steps.
@@ -54,11 +57,13 @@ impl Clock {
     }
 
     #[cfg(test)]
+    #[cfg(local_validation)]
     pub(super) const fn add_ms_for_test(&mut self, milliseconds: u32) {
         self.sync_ms = self.sync_ms.wrapping_add(milliseconds);
     }
 
     #[cfg(test)]
+    #[cfg(local_validation)]
     pub(super) fn sync_ms_for_test(&mut self, tick: u64) {
         self.sync_ms = FrameTime::logic_tick(tick).milliseconds;
         self.fractional_ms = 0.0;
@@ -104,11 +109,15 @@ pub(super) struct FrameTime {
 impl FrameTime {
     // Fixed-cadence installed verification and CPU benchmark inputs. Runtime
     // animation uses Clock, never derives render time from an integer tick.
+    #[cfg(any(test, local_validation))]
     pub fn logic_tick(tick: u64) -> Self {
         Self {
             tick,
-            milliseconds: u32::try_from((tick.wrapping_mul(1000) / 30) & u64::from(u32::MAX))
-                .expect("masked native time"),
+            milliseconds: u32::try_from(
+                (tick.wrapping_mul(1000) / u64::from(LOGIC_FRAMES_PER_SECOND))
+                    & u64::from(u32::MAX),
+            )
+            .expect("masked native time"),
         }
     }
 }

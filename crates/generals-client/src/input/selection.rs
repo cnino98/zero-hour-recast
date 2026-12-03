@@ -1,4 +1,5 @@
 use super::{Mouse, matching, picking::View};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     playtest::{CameraRig, Match},
     playtest_ui,
@@ -81,7 +82,11 @@ impl View<'_, '_> {
         rig: &mut CameraRig,
     ) {
         mouse.reset_generation(battle.generation);
-        if !battle.started || battle.paused || battle.simulation.end_game_at.is_some() {
+        if !battle.started
+            || battle.paused
+            || battle.observing_from_start()
+            || battle.simulation.end_game_at.is_some()
+        {
             return;
         }
         let control = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
@@ -105,7 +110,7 @@ impl View<'_, '_> {
                 }
             }
         }
-        for group in 0..10 {
+        for group in 0..super::CONTROL_GROUP_COUNT {
             if !keys.just_pressed(mouse.group_keys[group]) {
                 continue;
             }
@@ -117,30 +122,18 @@ impl View<'_, '_> {
                     .is_some_and(|unit| unit.alive() && unit.owner == 0)
             });
             if control {
-                // SelectionTranslator::onMetaCreateTeam includes locally controlled selection.
-                let selected: Vec<_> = battle
-                    .simulation
-                    .entities
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(id, unit)| {
-                        unit.alive() && unit.owner == 0 && battle.selected.contains(id)
-                    })
-                    .map(|(id, _)| id)
-                    .collect();
-                // MSG_CREATE_TEAM changes the hotkey Squad, not current selection.
-                drop(battle.command_message_members());
-                assign_group(&mut mouse.groups, group, selected);
+                create_group(battle, mouse, group);
             } else if alt {
                 // onMetaViewTeam targets the last live member, including team zero's fix.
                 if let Some(&id) = mouse.groups[group].last() {
-                    rig.focus = Vec2::from_array(battle.simulation.entities[id].position) * 0.1;
+                    rig.focus = Vec2::from_array(battle.simulation.entities[id].position)
+                        * SOURCE_TO_RENDER;
                 }
             } else {
                 let double = mouse.clicks.group_pressed(group, Instant::now());
                 if double && let Some(&id) = mouse.groups[group].last() {
-                    rig.focus = Vec2::from_array(battle.simulation.entities[id].position) * 0.1;
+                    rig.focus = Vec2::from_array(battle.simulation.entities[id].position)
+                        * SOURCE_TO_RENDER;
                 }
                 // onMetaAddTeam clears a selected structure or a recalled structure
                 // group before adding, including the pinned SuperHackers fix.
@@ -188,6 +181,22 @@ impl View<'_, '_> {
             }
         }
     }
+}
+
+fn create_group(battle: &mut Match, mouse: &mut Mouse, group: usize) {
+    // SelectionTranslator::onMetaCreateTeam includes locally controlled selection.
+    let selected: Vec<_> = battle
+        .simulation
+        .entities
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(id, unit)| unit.alive() && unit.owner == 0 && battle.selected.contains(id))
+        .map(|(id, _)| id)
+        .collect();
+    // MSG_CREATE_TEAM changes the hotkey Squad, not current selection.
+    drop(battle.command_message_members());
+    assign_group(&mut mouse.groups, group, selected);
 }
 
 fn recall(
@@ -399,6 +408,9 @@ impl Match {
     /// `MSG_CREATE_SELECTED_GROUP[_NO_SOUND]`. Preserve every ordered argument,
     /// including repeats, independently of the GUI's drawable list.
     pub(crate) fn selection_create(&mut self, added: &[usize], replace: bool) {
+        if self.observing_from_start() {
+            return;
+        }
         if !self.commands.executing {
             super::commands::enqueue(
                 self,
@@ -482,168 +494,11 @@ impl Match {
 mod tests {
     use super::{assign_group, recall, replacement_selection};
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn mob_child_selection_emits_missing_slaves_then_nexus_before_group_move() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let mut mouse = crate::input::load(
-            &assets,
-            &generals_assets::game_root()
-                .unwrap()
-                .join("UserData/Options.ini"),
-            &battle.simulation.catalog,
-        )
-        .unwrap();
-        let setup = crate::angry_mob_verification::prepare(&mut battle.simulation).unwrap();
-        let children = battle.simulation.spawned_children(setup.nexus).to_vec();
-        let picked = children[3];
-        battle.select_objects(&[picked], true);
-        crate::input::commands::step(&mut battle, &mut mouse);
-        let mut expected = vec![picked];
-        expected.extend(children.iter().copied().filter(|&id| id != picked));
-        expected.push(setup.nexus);
-        assert_eq!(battle.logic_selection, expected);
-        assert_eq!(battle.selected.first(), Some(&setup.nexus));
-        assert_eq!(super::command_units(&mut battle), expected);
-        let unchanged = battle.logic_selection.clone();
-        crate::input::commands::step(&mut battle, &mut mouse);
-        assert_eq!(
-            battle.logic_selection, unchanged,
-            "complete selection emits no repeat arguments"
-        );
-        let destination =
-            bevy::prelude::Vec3::from_array(battle.simulation.object_position(setup.nexus))
-                + bevy::prelude::Vec3::new(80.0, 0.0, 0.0);
-        assert!(crate::input::move_group(&mut battle, destination, false));
-        crate::input::commands::step(&mut battle, &mut mouse);
-        assert!(matches!(
-            battle.simulation.entities[setup.nexus].ai.order,
-            generals_sim::skirmish::Order::Move(_)
-        ));
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn paid_replacement_event_moves_the_logic_squad_to_the_new_object() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let setup = crate::fake_building_verification::prepare(&mut battle.simulation).unwrap();
-        let old = setup.fakes[0];
-        let fake = battle.simulation.entities[setup.fakes[1]].type_index;
-        let real = battle
-            .simulation
-            .type_for(0, generals_sim::skirmish::Kind::SupplyCenter)
-            .unwrap();
-        let funds = battle.simulation.catalog[fake]
-            .cost
-            .max(battle.simulation.catalog[real].cost);
-        crate::skirmish_verification::advance_until(
-            &mut battle.simulation,
-            18_000,
-            "ordinary supply income for live-commandset admission checks",
-            |game| game.players[0].cash >= funds,
-        )
-        .unwrap();
-        assert!(
-            battle
-                .simulation
-                .construction_admission(setup.worker, fake)
-                .is_ok()
-        );
-        crate::fake_building_verification::switch(&mut battle.simulation, setup.worker, false)
-            .unwrap();
-        assert!(
-            battle
-                .simulation
-                .construction_admission(setup.worker, fake)
-                .is_err()
-        );
-        assert!(
-            battle
-                .simulation
-                .construction_admission(setup.worker, real)
-                .is_ok()
-        );
-        crate::fake_building_verification::switch(&mut battle.simulation, setup.worker, true)
-            .unwrap();
-        assert!(
-            battle
-                .simulation
-                .construction_admission(setup.worker, fake)
-                .is_ok()
-        );
-        battle.select_objects(&[old], true);
-        let root = &generals_assets::game_root().unwrap();
-        let mut mouse = crate::input::load(
-            &assets,
-            &root.join("UserData/Options.ini"),
-            &battle.simulation.catalog,
-        )
-        .unwrap();
-        mouse.groups[3] = vec![old];
-        crate::input::commands::step(&mut battle, &mut mouse);
-        let next = crate::fake_building_verification::convert(&mut battle.simulation, old).unwrap();
-        assert!(battle.simulation.deselected_objects.contains(&old));
-        mouse.apply_replacements(&mut battle);
-        crate::input::apply_spectre_selections(&mut battle);
-        // ReplaceObjectUpgrade queues the replacement Squad for the next logic frame.
-        crate::input::commands::step(&mut battle, &mut mouse);
-        assert_eq!(battle.selected, [next]);
-        assert_eq!(battle.logic_selection, [next]);
-        assert_eq!(mouse.groups[3], [next]);
-        assert_eq!(battle.command_message_members(), [next]);
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn repeated_selection_arguments_reorder_command_members_without_duplicate_drawables() {
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        battle
-            .simulation
-            .reset(
-                generals_sim::skirmish::Faction::Usa,
-                generals_sim::skirmish::Faction::Gla,
-            )
-            .unwrap();
-        let a = battle
-            .simulation
-            .entities
-            .iter()
-            .position(|actor| {
-                actor.owner == 0
-                    && battle.simulation.catalog[actor.type_index].kind
-                        == generals_sim::skirmish::Kind::Builder
-            })
-            .unwrap();
-        let producer = battle
-            .simulation
-            .entities
-            .iter()
-            .position(|actor| {
-                actor.owner == 0
-                    && battle.simulation.catalog[actor.type_index].kind
-                        == generals_sim::skirmish::Kind::CommandCenter
-            })
-            .unwrap();
-        let b = crate::skirmish_verification::produce(
-            &mut battle.simulation,
-            producer,
-            generals_sim::skirmish::Kind::Builder,
-            0,
-        )
-        .unwrap();
-        battle.select_objects(&[a, b], true);
-        battle.select_objects(&[a], false);
-        assert_eq!(battle.selected, [a, b]);
-        assert_eq!(battle.logic_selection, [a, b, a]);
-        assert_eq!(battle.command_message_members(), [b, a]);
-        battle.selection_remove(&[a]);
-        battle.selected.retain(|&id| id != a);
-        assert_eq!(battle.logic_selection, [b]);
-        assert_eq!(battle.command_message_members(), [b]);
-        battle.clear_drawable_selection();
-        assert!(battle.logic_selection.is_empty());
-        assert!(battle.selected.is_empty());
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/selection/tests/installed_items.rs"
+    ));
 
     #[test]
     fn replacement_preserves_source_first_selection_and_replaces_whole_hotkey_squad() {

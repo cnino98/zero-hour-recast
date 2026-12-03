@@ -1,8 +1,11 @@
 //! Live `PhysicsBehavior` shock, spin and landing, SH 2bfaea60.
 use super::{CollisionRules, Motion, MotionRules, Skirmish, physics, transform};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use crate::skirmish::{DamageType, DeathType, Entity, UnitType, partition::Identity, startup};
 
 pub struct LiveRules {
+    /// Source truck draw admitted to the current zero-bounce wheel-suspension adapter.
+    pub truck_suspension: bool,
     pub motion: MotionRules,
     pub resistance: f32,
     pub kill_when_resting: bool,
@@ -44,7 +47,7 @@ impl LiveState {
         // PhysicsUpdate checks the old object's altitude before committing its new matrix.
         if self.has(STUNNED)
             && (self.motion.velocity.iter().all(|v| v.abs() < 0.5)
-                || height_above_ground <= -9.0 * gravity)
+                || height_above_ground <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * gravity)
         {
             self.flags &= !STUNNED;
         }
@@ -724,7 +727,7 @@ impl Skirmish {
         } else {
             state.synchronize(actor, unit, self.tick)
         };
-        if unit.combat_bike.is_some() || unit.name == "GLAVehicleBombTruck" {
+        if unit.combat_bike.is_some() || rules.truck_suspension {
             actor.physics_control.wheel_acceleration =
                 [state.motion.acceleration[0], state.motion.acceleration[1]];
         }
@@ -958,6 +961,7 @@ mod tests {
         let mut game = game();
         let kind = game.type_for(0, Kind::Builder).unwrap();
         game.catalog[kind].live_physics = Some(LiveRules {
+            truck_suspension: false,
             motion: MotionRules {
                 center_of_mass_offset: 0.0,
                 mass: 2.0,
@@ -1710,6 +1714,90 @@ mod tests {
             crate::skirmish::module_updates::FOREVER
         );
     }
+    #[test]
+    fn finalized_live_physics_never_reenters_legacy_integration() {
+        let (mut game, kind) = fixture_catalog();
+        crate::skirmish::tests::register_update(&mut game.catalog[kind], "PhysicsBehavior");
+        let id = game.spawn(kind, 0, [200.0, 200.0], true);
+        game.set_object_position(id, [200.0, 200.0, 100.0]);
+        game.physical_force(id, [20.0, 0.0, 0.0]);
+        game.tick = 1;
+        game.run_object_updates();
+        assert!(game.registered_physics(id));
+        assert!(
+            game.entities[id]
+                .live_physics
+                .as_ref()
+                .unwrap()
+                .frame
+                .is_some()
+        );
+        game.destroy_maintenance_object(id);
+        game.process_update_destruction();
+        assert!(!game.entities[id].exists());
+        assert!(!game.registered_physics(id));
+        let state = game.entities[id].live_physics.as_ref().unwrap();
+        let expected = (
+            state.motion.position.map(f32::to_bits),
+            state.motion.velocity.map(f32::to_bits),
+            state.frame,
+            state.flags,
+        );
+        let random = game.random;
+        let scores = |game: &Skirmish| {
+            game.players
+                .iter()
+                .map(|player| {
+                    let score = &player.statistics;
+                    [
+                        player.cash,
+                        score.units_built,
+                        score.units_lost,
+                        score.units_destroyed,
+                        score.buildings_built,
+                        score.buildings_lost,
+                        score.buildings_destroyed,
+                        score.money_earned,
+                        score.money_spent,
+                    ]
+                })
+                .collect::<Vec<_>>()
+        };
+        let statistics = scores(&game);
+        let health: Vec<_> = game
+            .entities
+            .iter()
+            .map(|actor| actor.health.to_bits())
+            .collect();
+        let sounds = game.presentation.object_sounds.len();
+        let effects = game.presentation.object_fx_events.len();
+        for _ in 0..3 {
+            game.tick += 1;
+            game.update_physics(game.entities.len());
+            game.update_deaths(0);
+            let state = game.entities[id].live_physics.as_ref().unwrap();
+            assert_eq!(
+                (
+                    state.motion.position.map(f32::to_bits),
+                    state.motion.velocity.map(f32::to_bits),
+                    state.frame,
+                    state.flags
+                ),
+                expected
+            );
+            assert_eq!(game.random, random);
+            assert_eq!(scores(&game), statistics);
+            assert_eq!(
+                game.entities
+                    .iter()
+                    .map(|actor| actor.health.to_bits())
+                    .collect::<Vec<_>>(),
+                health
+            );
+            assert_eq!(game.presentation.object_sounds.len(), sounds);
+            assert_eq!(game.presentation.object_fx_events.len(), effects);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1728,6 +1816,7 @@ mod airborne_friction_tests {
         unit.update_modules.clear();
         unit.behavior_modules.clear();
         unit.live_physics = Some(LiveRules {
+            truck_suspension: false,
             motion: MotionRules {
                 center_of_mass_offset: 0.0,
                 mass: 1.0,

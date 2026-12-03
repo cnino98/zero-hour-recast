@@ -1,6 +1,12 @@
 //! Native rigid/skin FVF containers and per-pass texture category submission.
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{camera::primitives::Aabb, math::Affine3A, prelude::*};
 use std::sync::Arc;
+
+const MIN_SORT_INDEX_CAPACITY: usize = 12000;
+
+// Native sorted vertex upload allocation minimum, not a maximum object count.
+const MIN_SORT_VERTEX_CAPACITY: usize = 4000;
 
 pub struct MeshRegistration {
     pub name: String,
@@ -58,7 +64,7 @@ pub fn bound_transform(raw: [[f32; 3]; 4]) -> Affine3A {
             Vec3::new(raw[2][0], raw[2][2], -raw[2][1]),
             Vec3::new(-raw[1][0], -raw[1][2], raw[1][1]),
         ),
-        Vec3::new(raw[3][0], raw[3][2], -raw[3][1]) * 0.1,
+        Vec3::new(raw[3][0], raw[3][2], -raw[3][1]) * SOURCE_TO_RENDER,
     )
 }
 
@@ -109,8 +115,8 @@ impl Registry {
             .unwrap_or_else(|| {
                 self.containers.push(Container {
                     skin: mesh.skin,
-                    vertices: mesh.vertices.max(4000),
-                    indices: mesh.indices.max(12000),
+                    vertices: mesh.vertices.max(MIN_SORT_VERTEX_CAPACITY),
+                    indices: mesh.indices.max(MIN_SORT_INDEX_CAPACITY),
                     used_vertices: 0,
                     used_indices: 0,
                 });

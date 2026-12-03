@@ -3,8 +3,13 @@ mod data;
 mod geometry;
 mod network;
 mod primitives;
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/road_view/tests.rs"
+    ));
+}
 
 use bevy::prelude::*;
 

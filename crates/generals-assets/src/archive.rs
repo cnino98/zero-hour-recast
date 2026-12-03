@@ -10,6 +10,8 @@ use crate::{
     binary::{Reader, usize_from_u32},
 };
 
+const BIG_HEADER_BYTES: usize = 16;
+const BIG_INDEX_START: u32 = 16;
 const MAX_INDEX_BYTES: u32 = 16 * 1024 * 1024;
 const MAX_ASSET_BYTES: u32 = 128 * 1024 * 1024;
 
@@ -38,7 +40,7 @@ impl Archive {
         let path = path.as_ref().to_path_buf();
         let mut file = File::open(&path)?;
         let file_length = file.metadata()?.len();
-        let mut header = [0; 16];
+        let mut header = [0; BIG_HEADER_BYTES];
         file.read_exact(&mut header)?;
         let mut reader = Reader::new(&header);
         let magic = reader.take(4)?;
@@ -51,10 +53,12 @@ impl Archive {
         if u64::from(declared_length) != file_length {
             return Err(AssetError::Invalid("BIG file length does not match header"));
         }
-        if !(16..=MAX_INDEX_BYTES).contains(&index_end) || u64::from(index_end) > file_length {
+        if !(BIG_INDEX_START..=MAX_INDEX_BYTES).contains(&index_end)
+            || u64::from(index_end) > file_length
+        {
             return Err(AssetError::Invalid("invalid BIG index boundary"));
         }
-        let index_length = index_end - 16;
+        let index_length = index_end - BIG_INDEX_START;
         if count > index_length / 9 {
             return Err(AssetError::Invalid("entry count cannot fit BIG index"));
         }

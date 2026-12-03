@@ -68,12 +68,17 @@ impl Structures {
                 if due {
                     // Delay FX executes before sampling the following deadline.
                     if let Some(effect) = &event.effect {
-                        audio.position_fx(effect, battle.observer_player.unwrap_or(0));
+                        audio.position_fx(
+                            effect,
+                            battle
+                                .simulation
+                                .presentation_visible(effect.clear_cells, battle.viewed_player()),
+                        );
                         particles.structure_position_event(
                             &battle.simulation,
                             battle.generation,
                             effect,
-                            battle.observer_player.unwrap_or(0),
+                            battle.viewed_player(),
                             animations,
                         );
                     }
@@ -85,12 +90,17 @@ impl Structures {
             }
         };
         if fire && let Some(effect) = &event.effect {
-            audio.position_fx(effect, battle.observer_player.unwrap_or(0));
+            audio.position_fx(
+                effect,
+                battle
+                    .simulation
+                    .presentation_visible(effect.clear_cells, battle.viewed_player()),
+            );
             particles.structure_position_event(
                 &battle.simulation,
                 battle.generation,
                 effect,
-                battle.observer_player.unwrap_or(0),
+                battle.viewed_player(),
                 animations,
             );
         }

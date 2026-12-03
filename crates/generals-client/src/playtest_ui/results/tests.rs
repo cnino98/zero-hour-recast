@@ -71,3 +71,9 @@ fn direct_terminal_outcome_uses_original_side_banner() {
         assert!(!screen.banner(victory));
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/playtest_ui/results/tests/installed_items.rs"
+));

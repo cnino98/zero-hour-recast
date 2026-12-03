@@ -208,10 +208,18 @@ pub(super) fn supported(name: &str) -> bool {
         "Upgrade_GLABuggyAmmo",
         "Upgrade_GLAAPRockets",
         "Upgrade_GLAAnthraxBeta",
+        "Tank_Upgrade_ChinaTankAutoLoader",
+        "Upgrade_Fanaticism",
+        "Upgrade_ChinaTacticalNukeMig",
+        "Upgrade_ChinaIsotopeStability",
+        "Chem_Upgrade_GLAAnthraxGamma",
+        "Demo_Upgrade_SuicideBomb",
+        "AirF_Upgrade_StealthComanche",
         "Upgrade_GLABombTruckBioBomb",
         "Upgrade_GLABombTruckHighExplosiveBomb",
         "Upgrade_GLAScorpionRocket",
         "Upgrade_AmericaAdvancedControlRods",
+        "SupW_Upgrade_AmericaAdvancedControlRods",
         "Upgrade_ChinaChainGuns",
         "Upgrade_ChinaBlackNapalm",
         "Upgrade_GLAFortifiedStructure",
@@ -298,80 +306,6 @@ mod tests {
         .unwrap()
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_worker_supply_boost_is_owned_by_worker_ai() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let object = definition(&files, "Object", "GLAInfantryWorker").unwrap();
-        let mut unit = super::super::unit_type(
-            &files,
-            object,
-            generals_sim::skirmish::Faction::Gla,
-            generals_sim::skirmish::Kind::Builder,
-        )
-        .unwrap();
-        let model = super::super::normal_model(&assets, object).unwrap();
-        crate::supply_data::load(object, &model, &mut unit).unwrap();
-        let boost = unit.maintenance.collector_boost.unwrap();
-        assert_eq!(boost.trigger, "Upgrade_GLAWorkerShoes");
-        assert_eq!(boost.amount, 8);
-        assert_eq!(
-            unit.maintenance.movement_upgrade.unwrap().speed.to_bits(),
-            30.0_f32.to_bits()
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_nuclear_tanks_load_full_upgraded_locomotors_without_worker_ai() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        for (name, speed, damaged, acceleration) in [
-            ("ChinaTankBattleMaster", 35.0_f32, 32.0_f32, 1000.0_f32),
-            ("ChinaTankOverlord", 30.0, 30.0, 30.0),
-        ] {
-            let object = definition(&files, "Object", name).unwrap();
-            assert!(
-                !blocks(&object.lines, 0, "Behavior")
-                    .unwrap()
-                    .iter()
-                    .any(|module| {
-                        module[0]
-                            .tokens
-                            .get(1)
-                            .is_some_and(|family| family == "WorkerAIUpdate")
-                    })
-            );
-            let mut rules = MaintenanceRules::none();
-            load(&files, object, &mut rules).unwrap();
-            let upgrade = rules.movement_upgrade.unwrap();
-            assert_eq!(upgrade.trigger, "Upgrade_ChinaNuclearTanks");
-            assert_eq!(upgrade.speed.to_bits(), speed.to_bits());
-            assert_eq!(upgrade.locomotor.speed_damaged.to_bits(), damaged.to_bits());
-            assert_eq!(upgrade.locomotor.legal_surfaces, 1);
-            let ground = upgrade.locomotor.ground.unwrap();
-            assert!(matches!(
-                ground.appearance,
-                generals_sim::skirmish::GroundAppearance::Treads
-            ));
-            assert_eq!(
-                ground.acceleration.to_bits(),
-                (acceleration * ((1.0_f32 / 30.0) * (1.0_f32 / 30.0))).to_bits()
-            );
-        }
-    }
-
     #[test]
     fn armor_upgrade_selects_native_best_set_without_requiring_exact_upgrade_conditions() {
         let file = content::scan(Asset {
@@ -399,49 +333,6 @@ mod tests {
                     .iter()
                     .all(|value| value.to_bits() == expected.to_bits())
             );
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_helix_dependencies_validate_their_enabled_upgrade_consumers() {
-        use crate::skirmish_data::{finish_type, source_files, unit_type};
-        use generals_assets::virtual_assets::VirtualAssets;
-        use generals_sim::skirmish::{Faction, Kind};
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = source_files(&assets).unwrap();
-        for (name, faction, kind) in [
-            ("ChinaVehicleHelix", Faction::China, Kind::Vehicle),
-            ("ChinaHelixGattlingCannon", Faction::China, Kind::Vehicle),
-            ("ChinaHelixPropagandaTower", Faction::China, Kind::Vehicle),
-            ("ChinaHelixBattleBunker", Faction::China, Kind::Vehicle),
-            ("HelixRubbleHull", Faction::China, Kind::Effect),
-            ("NapalmBomb", Faction::China, Kind::Effect),
-            ("AmericaParachute", Faction::Usa, Kind::Effect),
-            ("GLAInfantryHijacker", Faction::Gla, Kind::Infantry),
-        ] {
-            let object = definition(&files, "Object", name).unwrap();
-            let unit = unit_type(&files, object, faction, kind)
-                .and_then(|unit| finish_type(&files, object, unit))
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
-            if name == "NapalmBomb" {
-                assert_eq!(unit.behavior.death_weapons.len(), 2);
-                let normal = &unit.behavior.death_weapons[0];
-                let black = &unit.behavior.death_weapons[1];
-                assert_eq!(normal.weapon.as_ref().unwrap().name, "NapalmBombWeapon");
-                assert!(normal.starts_active);
-                assert!(normal.triggers.is_empty());
-                assert_eq!(normal.conflicts, ["Upgrade_ChinaBlackNapalm"]);
-                assert_eq!(black.weapon.as_ref().unwrap().name, "BlackNapalmBombWeapon");
-                assert!(!black.starts_active);
-                assert_eq!(black.triggers, ["Upgrade_ChinaBlackNapalm"]);
-                assert!(black.conflicts.is_empty());
-            }
         }
     }
 
@@ -517,4 +408,10 @@ mod tests {
             .is_err()
         );
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/upgrades/tests/installed_tests.rs"
+    ));
 }

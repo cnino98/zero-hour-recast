@@ -1,15 +1,18 @@
 //! Original tracer drawable state and `Line3DClass` solid prism topology.
 use super::TracerRules;
 use super::line::axes;
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::prelude::*;
 
 #[derive(Component)]
 pub struct TracerVisual {
+    #[cfg(any(test, local_validation))]
     pub source: usize,
     pub length: f32,
     pub width: f32,
     pub color: [f32; 3],
     pub opacity: f32,
+    #[cfg(any(test, local_validation))]
     pub origin: [f32; 3],
     pub born: u64,
     pub(super) generation: u32,
@@ -25,7 +28,7 @@ impl TracerVisual {
         primary_speed: f32,
         primary: [f32; 3],
         secondary: [f32; 3],
-        source: usize,
+        #[cfg(any(test, local_validation))] source: usize,
         born: u64,
         generation: u32,
     ) -> Result<Self, &'static str> {
@@ -54,11 +57,13 @@ impl TracerVisual {
             delta.map(|value| value * inverse)
         };
         Ok(Self {
+            #[cfg(any(test, local_validation))]
             source,
             length: rules.length,
             width: rules.width,
             color: rules.color,
             opacity: 1.0,
+            #[cfg(any(test, local_validation))]
             origin: primary,
             position: primary,
             axes: axes(direction),
@@ -95,9 +100,9 @@ impl TracerVisual {
 
     pub(super) fn transform(&self) -> Transform {
         Transform::from_xyz(
-            self.position[0] * 0.1,
-            self.position[2] * 0.1,
-            -self.position[1] * 0.1,
+            self.position[0] * SOURCE_TO_RENDER,
+            self.position[2] * SOURCE_TO_RENDER,
+            -self.position[1] * SOURCE_TO_RENDER,
         )
     }
 

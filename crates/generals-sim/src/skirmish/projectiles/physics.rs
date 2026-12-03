@@ -122,7 +122,7 @@ impl Skirmish {
                 *acceleration += change;
             }
         }
-        motion.motive_expires = frame.wrapping_add(10);
+        motion.motive_expires = frame.wrapping_add(crate::skirmish::flight::MOTIVE_FORCE_FRAMES);
         if valid {
             self.wake_family_update(id, "PhysicsBehavior", 0, 1);
         }

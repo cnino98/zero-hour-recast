@@ -1,5 +1,6 @@
 //! `OptionsMenu` resolution modes use the current monitor and actual physical window size.
 use super::{Action, Editor, Layer, Request, UiData, at, text};
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use bevy::{prelude::*, window::Monitor};
 
 #[derive(Component)]
@@ -106,7 +107,13 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
         ))
         .with_children(|parent| {
             parent
-                .spawn((Part::Combo, Visibility::Hidden, text("", 10.0)))
+                .spawn((
+                    Part::Combo,
+                    Visibility::Hidden,
+                    text("", 10.0),
+                    data.window_fonts
+                        .window("OptionsMenu.wnd:ComboBoxResolution"),
+                ))
                 .insert(TextLayout::justify(Justify::Left));
         });
     let area = data.options.area("ComboBoxResolution");
@@ -130,7 +137,13 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
             ))
             .with_children(|parent| {
                 parent
-                    .spawn((Part::Row(row), Visibility::Hidden, text("", 10.0)))
+                    .spawn((
+                        Part::Row(row),
+                        Visibility::Hidden,
+                        text("", 10.0),
+                        data.window_fonts
+                            .window("OptionsMenu.wnd:ComboBoxResolution"),
+                    ))
                     .insert(TextLayout::justify(Justify::Left));
             });
     }
@@ -153,7 +166,7 @@ fn confirmation(commands: &mut Commands, data: &UiData) {
     commands.spawn((
         Part::Confirmation,
         Visibility::Hidden,
-        at(Rect::new(0.0, 0.0, 800.0, 600.0)),
+        at(Rect::new(0.0, 0.0, UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT)),
         bevy::ui::FocusPolicy::Block,
         ZIndex(79),
     ));
@@ -182,6 +195,7 @@ fn confirmation(commands: &mut Commands, data: &UiData) {
             Visibility::Hidden,
             at(area(name)),
             text(label, size),
+            data.window_fonts.window(&format!("MessageBox.wnd:{name}")),
             ZIndex(81),
         ));
     }
@@ -196,7 +210,7 @@ fn confirmation(commands: &mut Commands, data: &UiData) {
             Layer::Options,
             area(name),
             data.label(label),
-            15.0,
+            data.window_fonts.window(&format!("MessageBox.wnd:{name}")),
         );
         commands.entity(entity).remove::<Layer>().insert((
             Part::Confirmation,

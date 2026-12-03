@@ -1,6 +1,110 @@
 use super::*;
 
 #[test]
+fn upgrade_redefinitions_preserve_identity_and_overlay_only_declared_fields() {
+    let file = |source: &str| {
+        content::scan(generals_assets::virtual_assets::Asset {
+            path: "upgrade.ini".into(),
+            origin: "UpgradeCenter sequential field assignment".into(),
+            bytes: source.as_bytes().to_vec(),
+        })
+        .unwrap()
+    };
+    let mut files = [
+        file(concat!(
+            "Upgrade First\nType=OBJECT\nBuildTime=5\nBuildCost=500\nBuildCost=600\nButtonImage=Original\nEnd\n",
+            "Upgrade Second\nBuildCost=100\nEnd\n",
+            "Upgrade First\nBuildCost=700\nEnd\n",
+            "Object Duplicate\nEnd\nObject Duplicate\nEnd\n",
+        )),
+        file("Upgrade First\nBuildTime=7\nResearchSound=LaterSound\nEnd\n"),
+    ];
+    reconcile_upgrades(&mut files).unwrap();
+    let upgrades: Vec<_> = files
+        .iter()
+        .flat_map(|file| &file.declarations)
+        .filter(|item| item.kind == "Upgrade")
+        .map(|item| item.name.as_str())
+        .collect();
+    assert_eq!(upgrades, ["First", "Second"]);
+    let first = super::super::definition(&files, "Upgrade", "First").unwrap();
+    for (key, expected) in [
+        ("Type", "OBJECT"),
+        ("BuildTime", "7"),
+        ("BuildCost", "700"),
+        ("ButtonImage", "Original"),
+        ("ResearchSound", "LaterSound"),
+    ] {
+        assert_eq!(super::super::text(&first.lines, 0, key).unwrap(), expected);
+    }
+    let second = super::super::definition(&files, "Upgrade", "Second").unwrap();
+    assert_eq!(
+        super::super::text(&second.lines, 0, "BuildCost").unwrap(),
+        "100"
+    );
+    assert!(super::super::definition(&files, "Object", "Duplicate").is_err());
+}
+
+#[test]
+fn general_sources_load_only_selected_families_and_preserve_base_reskins() {
+    let directory = std::env::temp_dir()
+        .join("generals-client-tests")
+        .join(format!("general-source-fixture-{}", std::process::id()));
+    for name in SOURCE_NAMES {
+        let path = directory.join(format!("data/ini/{name}.ini"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"").unwrap();
+    }
+    std::fs::write(
+        directory.join("data/ini/default/object.ini"),
+        b"Object DefaultThingTemplate\nEnd\n",
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("data/ini/object/americaair.ini"),
+        b"Object AmericaJetRaptor\nBuildCost=1400\nKindOf=VEHICLE\nEnd\n",
+    )
+    .unwrap();
+    let assets = VirtualAssets::from_layers(vec![generals_assets::virtual_assets::Layer::Loose(
+        directory.clone(),
+    )]);
+    // No General files exist yet: an ordinary match must not read them.
+    effective(&assets, &["AmericaJetRaptor"]).unwrap();
+    std::fs::write(
+        directory.join("data/ini/object/airforcegeneral.ini"),
+        b"ObjectReskin AirF_AmericaJetRaptor AmericaJetRaptor\nGeometryMajorRadius=14\nEnd\nObject AFG_AmericaVehicleChinook\nBuildCost=950\nEnd\n",
+    )
+    .unwrap();
+    let (files, metadata) = effective(
+        &assets,
+        &["AirF_AmericaJetRaptor", "AFG_AmericaVehicleChinook"],
+    )
+    .unwrap();
+    for (name, cost) in [
+        ("AmericaJetRaptor", 1400),
+        ("AirF_AmericaJetRaptor", 1400),
+        ("AFG_AmericaVehicleChinook", 950),
+    ] {
+        let object = super::super::definition(&files, "Object", name).unwrap();
+        assert_eq!(
+            super::super::unsigned(&object.lines, 0, "BuildCost").unwrap(),
+            cost
+        );
+    }
+    assert!(
+        metadata["AirF_AmericaJetRaptor"]
+            .kind_of
+            .contains("VEHICLE")
+    );
+    let reskin = super::super::definition(&files, "Object", "AirF_AmericaJetRaptor").unwrap();
+    assert_eq!(
+        super::super::unsigned(&reskin.lines, 0, "GeometryMajorRadius").unwrap(),
+        14
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn flammable_tree_closure_includes_ember_objects_from_fire_spread() {
     let file = content::scan(generals_assets::virtual_assets::Asset {
         path: "trees.ini".into(),
@@ -10,39 +114,6 @@ fn flammable_tree_closure_includes_ember_objects_from_fire_spread() {
     assert_eq!(
         physical_ocl_dependencies(&[file], &["GenericTree"]).unwrap(),
         ["BurningEmber"]
-    );
-}
-
-#[ignore = "requires original game installation"]
-#[test]
-fn installed_dozer_keeps_fields_after_non_module_blocks() {
-    let root = &generals_assets::game_root().unwrap();
-    let assets = VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let (files, _) = effective(&assets, &["AmericaVehicleDozer"]).unwrap();
-    let object = crate::skirmish_data::definition(&files, "Object", "AmericaVehicleDozer").unwrap();
-    assert_eq!(
-        crate::skirmish_data::locomotor::normal_set(&object.lines).unwrap(),
-        ["AmericaVehicleDozerLocomotor"]
-    );
-    assert_eq!(
-        crate::skirmish_data::text(&object.lines, 0, "VoiceSelect").unwrap(),
-        "DozerUSAVoiceSelect"
-    );
-    let weapons = crate::skirmish_data::blocks(&object.lines, 0, "WeaponSet").unwrap();
-    assert_eq!(weapons.len(), 2);
-    assert_eq!(
-        crate::skirmish_data::text(weapons[1], 1, "Conditions").unwrap(),
-        "MINE_CLEARING_DETAIL"
-    );
-    let sounds = crate::skirmish_data::blocks(&object.lines, 0, "UnitSpecificSounds").unwrap();
-    assert_eq!(sounds.len(), 1);
-    assert_eq!(
-        crate::skirmish_data::text(sounds[0], 1, "VoiceBuildResponse").unwrap(),
-        "DozerUSAVoiceBuild"
     );
 }
 
@@ -190,3 +261,27 @@ fn runtime_feedback_variations_enter_the_actual_roster_dependency_closure() {
     assert!(metadata.contains_key("FeedbackB"));
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn general_namespace_preflight_follows_typed_selected_references_only() {
+    let file = content::scan(generals_assets::virtual_assets::Asset {
+        path: "references.ini".into(), origin: "source reference preflight".into(),
+        bytes: b"Object Selected\nBehavior=SpectreGunshipDeploymentUpdate Deploy\nGunshipTemplateName=AirF_ActualGunship\nEnd\nWeaponSet\nConditions=NONE\nWeapon=PRIMARY ToxinWeapon\nEnd\nEnd\nObject Unselected\nBehavior=SpectreGunshipDeploymentUpdate Deploy\nGunshipTemplateName=Lazr_Unselected\nEnd\nEnd\nWeapon ToxinWeapon\nProjectileObject=GC_Chem_ActualProjectile\nLaserName=BaseLaser\nEnd\n".to_vec(),
+    }).unwrap();
+    let files = [file];
+    assert_eq!(
+        general_reference_sources(&files, &["Selected".into()]).unwrap(),
+        ["AirF_ActualGunship", "GC_Chem_ActualProjectile"]
+    );
+    assert!(
+        general_reference_sources(&files, &["BaseUnarmed".into()])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_data/source_files/tests/installed_tests.rs"
+));

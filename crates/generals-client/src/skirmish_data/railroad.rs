@@ -1,5 +1,6 @@
 //! SH 2bfaea60 `RailroadBehaviorModuleData`; `PhysicsBehavior` fields retain their own parser.
 use super::{blocks, duration_frames, field, locomotor, scalar};
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use generals_assets::content::Declaration;
 use generals_sim::skirmish::railroad::Rules;
 use std::{error::Error, sync::Arc};
@@ -132,7 +133,8 @@ pub fn validate_map(
         let mut nearest = 99_999.9;
         let mut anchor = None;
         let ground = |position: [f32; 2]| {
-            terrain.sample(bevy::prelude::Vec2::from_array(position) * 0.1) * 10.0
+            terrain.sample(bevy::prelude::Vec2::from_array(position) * SOURCE_TO_RENDER)
+                * RENDER_TO_SOURCE
         };
         let source_z = record.position[2] + ground([record.position[0], record.position[1]]);
         for (index, point) in graph.waypoints.iter().enumerate() {
@@ -186,70 +188,6 @@ mod tests {
     use super::*;
     use generals_assets::{content, virtual_assets::Asset};
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_alpine_consist_moves_into_playable_area_during_its_first_route() {
-        use generals_sim::skirmish::OpponentDifficulty;
-
-        let root = generals_assets::game_root().unwrap();
-        let path = "maps/alpine assault/alpine assault.map";
-        let assets = crate::content_overlay::assets(&root, None).unwrap();
-        let map = generals_assets::map::MapData::parse(&assets.read(path).unwrap().bytes).unwrap();
-        let rules = crate::opponent_data::load(&assets, &map).unwrap();
-        let fixture = crate::playtest::map_fixture::Fixture::load(&root, path).unwrap();
-        let extent = [
-            f32::from(fixture.terrain().width) * 10.0,
-            f32::from(fixture.terrain().height) * 10.0,
-        ];
-        let mut game = fixture.into_simulation().unwrap();
-        game.configure_opponent(rules, 1, OpponentDifficulty::Easy)
-            .unwrap();
-        game.step();
-        let train: Vec<_> = game
-            .entities
-            .iter()
-            .enumerate()
-            .filter(|(_, actor)| game.catalog[actor.type_index].railroad.is_some())
-            .map(|(id, _)| (id, game.object_position(id)))
-            .collect();
-        assert_eq!(train.len(), 13);
-        // Original Alpine's first-link XYZ loop is 19,456.514 units. SpeedMax=5
-        // plus the conservative 250-frame acceleration allowance gives 4,143.
-        // The native capture needs the complete consist inside this margin.
-        let mut entered = false;
-        while game.tick < 4_143 {
-            let previous_frame = game.tick;
-            game.step();
-            assert!(
-                game.tick > previous_frame,
-                "match stopped before train entry"
-            );
-            for &(id, _) in &train {
-                let actor = &game.entities[id];
-                assert_eq!(
-                    actor.health.to_bits(),
-                    actor.max_health.to_bits(),
-                    "train actor {id} damaged at frame {}",
-                    game.tick
-                );
-            }
-            entered = train.iter().all(|&(id, _)| {
-                let position = game.object_position(id);
-                (0..2).all(|axis| position[axis] > 100.0 && position[axis] < extent[axis] - 100.0)
-            });
-            if entered {
-                break;
-            }
-        }
-        assert!(entered, "original train never entered playable bounds");
-        for (id, initial) in train {
-            assert_ne!(
-                game.object_position(id).map(f32::to_bits),
-                initial.map(f32::to_bits)
-            );
-        }
-    }
-
     #[test]
     fn native_carriage_append_preserves_repeated_templates_and_station_milliseconds() {
         let file = content::scan(Asset {
@@ -278,93 +216,9 @@ mod tests {
         }
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn alpine_engine_original_dependency_chain_retains_twelve_ungarrisonable_cars() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = crate::skirmish_data::source_files::metadata_baseline(&assets).unwrap();
-        let engine = super::super::definition(&files, "Object", "TrainEngineAlpine").unwrap();
-        let rules = rules(engine).unwrap().unwrap();
-        assert_eq!(rules.carriages.len(), 12);
-        assert_eq!(
-            rules
-                .carriages
-                .iter()
-                .filter(|name| *name == "TrainCoal")
-                .count(),
-            5
-        );
-        assert_eq!(rules.carriages.last().unwrap(), "TrainCabUngarrisonable");
-        let dependencies = dependencies(&files, &["TrainEngineAlpine"]).unwrap();
-        assert_eq!(
-            dependencies,
-            [
-                "TrainCoal",
-                "TrainCarFlat",
-                "TrainTank",
-                "TrainCabUngarrisonable"
-            ]
-        );
-    }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_alpine_track_admits_and_nonanchor_custom_cycles_reject() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let map = generals_assets::map::MapData::parse(
-            &assets
-                .read("maps/alpine assault/alpine assault.map")
-                .unwrap()
-                .bytes,
-        )
-        .unwrap();
-        let data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-        let mut graph = crate::opponent_data::map_data(&map).unwrap();
-        let terrain = crate::terrain::Terrain::new(map.heightmap, map.tiles, true, true).unwrap();
-        validate_map(&graph, &map.objects, &data.types, &terrain).unwrap();
-        let train = map
-            .objects
-            .iter()
-            .find(|record| record.template == "TrainEngineAlpine")
-            .unwrap();
-        graph.waypoints = (0..3)
-            .map(|id| {
-                let offset = f32::from(u16::try_from(id).unwrap()) * 10.0;
-                generals_sim::skirmish::AiWaypoint {
-                    id,
-                    name: format!("Train{id}"),
-                    labels: Vec::new(),
-                    position: [train.position[0] + offset, train.position[1]],
-                    links: vec![if id == 2 { 1 } else { id + 1 }],
-                    bidirectional: false,
-                }
-            })
-            .collect();
-        assert!(
-            validate_map(&graph, &map.objects, &data.types, &terrain)
-                .unwrap_err()
-                .to_string()
-                .contains("first-link cycle")
-        );
-        graph.waypoints[2].links = vec![0];
-        validate_map(&graph, &map.objects, &data.types, &terrain).unwrap();
-        for point in &mut graph.waypoints {
-            point.position = [train.position[0], train.position[1]];
-        }
-        assert!(
-            validate_map(&graph, &map.objects, &data.types, &terrain)
-                .unwrap_err()
-                .to_string()
-                .contains("zero length")
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/railroad/tests/installed_tests.rs"
+    ));
 }

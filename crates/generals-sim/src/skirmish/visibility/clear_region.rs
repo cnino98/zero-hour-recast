@@ -1,5 +1,6 @@
 //! Callback-time `FXList::doFXPos` point-cell visibility, SH 2bfaea60.
 use super::{Skirmish, Visibility, cell_center};
+use crate::skirmish::MAX_PLAYER_COUNT;
 
 /// Owned clear-player masks for a clipped rectangle of partition cells.
 /// Later look/unlook and permanent reveals cannot change a captured FX decision.
@@ -12,7 +13,10 @@ pub struct ClearRegion {
 
 impl ClearRegion {
     fn new(visibility: &Visibility, minimum: [f32; 2], maximum: [f32; 2]) -> Self {
-        assert!(visibility.cells.len() <= 16, "native player mask capacity");
+        assert!(
+            visibility.cells.len() <= MAX_PLAYER_COUNT,
+            "native player mask capacity"
+        );
         let first = visibility.center(minimum);
         let last = visibility.center(maximum);
         let minimum = std::array::from_fn::<_, 2, _>(|axis| {

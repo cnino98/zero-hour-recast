@@ -18,7 +18,18 @@ mod bridge_tests;
 #[cfg(test)]
 mod null_animation_tests;
 #[cfg(test)]
-mod tree_tests;
+mod prototype_tests;
+#[cfg(all(test, local_validation))]
+mod tree_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/data/tree_tests.rs"
+    ));
+}
+
+// The model index also participates in native render-object reuse. Turret names
+// must remain distinct even when the immutable geometry is otherwise equal.
+pub(super) type ModelVariants = BTreeMap<(String, Vec<Vec<String>>, [String; 4]), usize>;
 
 // Cloning is required by the original DefaultConditionState inheritance.
 #[derive(Clone)]
@@ -231,7 +242,11 @@ fn truck_wheels(
     use super::combat_bike::Rules;
     let family = draw[0].tokens[1].as_str();
     if family == "W3DTruckDraw"
-        && (stats.combat_bike.is_some() || stats.name == "GLAVehicleBombTruck")
+        && (stats.combat_bike.is_some()
+            || stats
+                .live_physics
+                .as_ref()
+                .is_some_and(|rules| rules.truck_suspension))
     {
         return Rules::load(files, object, draw).map(Some);
     }
@@ -279,6 +294,7 @@ fn external_draw(name: &str, draws: &[&[ContentLine]]) -> Result<bool, Box<dyn E
 }
 
 #[cfg(test)]
+#[cfg(local_validation)]
 fn source_files(assets: &VirtualAssets) -> Result<Vec<content::ContentFile>, Box<dyn Error>> {
     let mut files = [
         "factionbuilding",
@@ -326,10 +342,11 @@ fn preload_draw(
 ) -> Result<(usize, usize), Box<dyn Error>> {
     // W3DModelDraw validates every authored condition state before playback.
     // A client flag whitelist cannot determine the authoritative public-bone cache.
+    let mut variants = ModelVariants::new();
     let mut checked_pairs = 0;
     let mut changing_pairs = 0;
     for state in &mut draw.states {
-        let (checked, changing) = load_state(assets, state, models, clips)?;
+        let (checked, changing) = load_state(assets, state, models, clips, &mut variants)?;
         checked_pairs += checked;
         changing_pairs += changing;
     }
@@ -412,7 +429,8 @@ impl Animations {
             }
             let selected = draw.select(&source.conditions);
             let mut state = draw.states.remove(selected);
-            load_state(assets, &mut state, models, &mut self.clips)?;
+            let mut variants = ModelVariants::new();
+            load_state(assets, &mut state, models, &mut self.clips, &mut variants)?;
             draw.states = vec![state];
             self.world_draws.insert(object.model_index, draw);
         }
@@ -474,23 +492,66 @@ pub(super) fn load_state(
     state: &mut State,
     models: &mut Vec<Model>,
     clips: &mut BTreeMap<String, Clip>,
+    variants: &mut ModelVariants,
 ) -> Result<(usize, usize), Box<dyn Error>> {
     if state.name.is_empty() || state.name.eq_ignore_ascii_case("NONE") {
         return Ok((0, 0));
     }
-    let lines = state_lines(state);
     let path = format!("art/w3d/{}.w3d", state.name.to_ascii_lowercase());
-    let model = match state_model(assets, &state.name, &lines) {
-        Ok(model) => Some(model),
-        Err(error) if matches!(error.downcast_ref::<AssetError>(), Some(AssetError::Missing(missing)) if missing == &path) =>
-        {
-            // W3DModelDraw::setModelState retains a null render object when
-            // Create_Render_Obj cannot find the authored model prototype.
-            eprintln!("Original draw model unavailable: {}", state.name);
-            None
+    let key = (
+        state.name.to_ascii_lowercase(),
+        state
+            .fields
+            .iter()
+            .filter(|line| {
+                line.first().is_some_and(|field| {
+                    matches!(field.as_str(), "HideSubObject" | "ShowSubObject")
+                })
+            })
+            .cloned()
+            .collect(),
+        super::render_objects::turret_names(state),
+    );
+    let existing = variants.get(&key).copied();
+    let loaded = if existing.is_some() {
+        None
+    } else {
+        match state_model(assets, &state.name, &state_lines(state)) {
+            Ok(model) => Some(model),
+            Err(error) if matches!(error.downcast_ref::<AssetError>(), Some(AssetError::Missing(missing)) if missing == &path) =>
+            {
+                // W3DModelDraw::setModelState retains a null render object when
+                // Create_Render_Obj cannot find the authored model prototype.
+                eprintln!("Original draw model unavailable: {}", state.name);
+                None
+            }
+            Err(error) => return Err(format!("{} model: {error}", state.name).into()),
         }
-        Err(error) => return Err(format!("{} model: {error}", state.name).into()),
     };
+    let model = existing.map(|index| &models[index]).or(loaded.as_ref());
+    let (checked_pairs, changing) = validate_motions(assets, state, model, clips)?;
+    state.hlod = model.as_ref().is_some_and(|model| model.hlod);
+    state.model = existing.map_or_else(
+        || {
+            loaded.map(|model| {
+                let index = models.len();
+                models.push(model);
+                variants.insert(key, index);
+                index
+            })
+        },
+        Some,
+    );
+    state.render_model = state.model;
+    Ok((checked_pairs, changing))
+}
+
+fn validate_motions(
+    assets: &VirtualAssets,
+    state: &State,
+    model: Option<&Model>,
+    clips: &mut BTreeMap<String, Clip>,
+) -> Result<(usize, usize), Box<dyn Error>> {
     let mut checked = BTreeSet::new();
     let mut checked_pairs = 0;
     let mut changing = 0;
@@ -505,7 +566,7 @@ pub(super) fn load_state(
             clips.insert(motion.name.clone(), clip);
         }
         let clip = &clips[&motion.name];
-        let Some(model) = &model else {
+        let Some(model) = model else {
             continue;
         };
         checked_pairs += 1;
@@ -531,13 +592,6 @@ pub(super) fn load_state(
             changing += 1;
         }
     }
-    state.hlod = model.as_ref().is_some_and(|model| model.hlod);
-    state.model = model.as_ref().map(|_| models.len());
-    state.render_model = state.model;
-    let Some(model) = model else {
-        return Ok((0, 0));
-    };
-    models.push(model);
     Ok((checked_pairs, changing))
 }
 
@@ -766,10 +820,21 @@ fn read_motion(state: &mut State, line: &ContentLine) -> Result<(), Box<dyn Erro
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Animations, BTreeMap, VirtualAssets, blocks, definition, flags, parse, preload_draw,
-        source_files,
-    };
+    #[cfg(local_validation)]
+    use super::Animations;
+    #[cfg(local_validation)]
+    use super::BTreeMap;
+    #[cfg(local_validation)]
+    use super::VirtualAssets;
+    use super::blocks;
+    #[cfg(local_validation)]
+    use super::definition;
+    use super::flags;
+    use super::parse;
+    #[cfg(local_validation)]
+    use super::preload_draw;
+    #[cfg(local_validation)]
+    use super::source_files;
     use generals_assets::{content, virtual_assets::Asset};
 
     #[test]
@@ -848,68 +913,9 @@ mod tests {
         assert_eq!(draw.select(&flags(&["UNRELATED".into()])), 0);
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn authored_model_states_load_public_bones_without_a_client_flag_whitelist() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let source = source_files(&assets).unwrap();
-        let object = definition(&source, "Object", "AmericaParachute").unwrap();
-        let mut unit = crate::skirmish_data::parachute::tests::installed_unit(&assets);
-        let modules = blocks(&object.lines, 0, "Draw").unwrap();
-        let original = parse(modules[0]).unwrap();
-        let name = &original.states[original.select(&std::collections::BTreeSet::new())].name;
-        let conditions = [
-            "PRONE",
-            "FREEFALL",
-            "SPECIAL_CHEERING",
-            "MOVING FIRING_A",
-            "POWER_PLANT_UPGRADED",
-            "USER_1",
-            "GARRISONED",
-            "DOOR_1_WAITING_TO_CLOSE",
-        ];
-        let mut text = String::from(
-            "Object AmericaParachute\nDraw = W3DModelDraw Tag\nDefaultConditionState\nModel = NONE\nEnd\n",
-        );
-        for condition in conditions {
-            use std::fmt::Write as _;
-            writeln!(text, "ConditionState = {condition}\nModel = {name}\nEnd").unwrap();
-        }
-        text.push_str("End\nEnd\n");
-        let fixture = content::scan(Asset {
-            path: "pristine.ini".into(),
-            origin: "condition-state public-bone regression".into(),
-            bytes: text.into_bytes(),
-        })
-        .unwrap();
-        let modules = blocks(&fixture.declarations[0].lines, 0, "Draw").unwrap();
-        let mut draw = parse(modules[0]).unwrap();
-        let mut models = Vec::new();
-        let mut clips = BTreeMap::new();
-        preload_draw(&assets, &mut draw, &mut models, &mut clips).unwrap();
-        for condition in conditions {
-            let flags = condition.split_whitespace().map(str::to_owned).collect();
-            let index = draw.select(&flags);
-            assert_ne!(index, 0, "{condition}");
-            assert!(draw.states[index].model.is_some(), "{condition}");
-        }
-        let mut files = Vec::new();
-        for path in ["data/ini/gamedata.ini", "data/ini/default/object.ini"] {
-            files.push(content::scan(assets.read(path).unwrap()).unwrap());
-        }
-        files.push(fixture);
-        let mut animations = Animations::new(vec![vec![draw]], clips, [0.5, 0.25]);
-        animations
-            .prepare_logical_bones(&files, &models, std::slice::from_ref(&unit))
-            .unwrap();
-        animations.bind_logical_bones(std::slice::from_mut(&mut unit));
-        for (state, condition) in unit.pristine_draws[0].states[1..].iter().zip(conditions) {
-            assert!(state.transforms.contains_key("para_attch"), "{condition}");
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/data/tests/installed_items.rs"
+    ));
 }

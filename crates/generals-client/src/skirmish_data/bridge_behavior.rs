@@ -1,6 +1,7 @@
 //! Bounded original `BridgeBehavior` data; custom timed effects remain unadmitted.
 use super::{blocks, definition, field, number};
 use generals_assets::content::{ContentFile, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::bridge_behavior::Rules;
 use std::error::Error;
 
@@ -73,7 +74,9 @@ fn speed(
 ) -> Result<f32, Box<dyn Error>> {
     // The constructor default is already in internal units; authored values use
     // INI::parseVelocityReal's multiplication by LOGICFRAMES_PER_SECOND inverse.
-    field(lines, 1, key).map_or(Ok(1.0), |_| Ok(number(lines, 1, key)? * (1.0 / 30.0)))
+    field(lines, 1, key).map_or(Ok(1.0), |_| {
+        Ok(number(lines, 1, key)? * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL))
+    })
 }
 
 #[cfg(test)]

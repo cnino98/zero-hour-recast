@@ -1,11 +1,16 @@
 use super::{Action, Field, Layer, MenuButtonPart, ReleaseButton, UiData, at, text};
 use crate::playtest::Match;
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use bevy::prelude::*;
 use generals_sim::skirmish::Faction;
 
+pub mod artwork;
 mod skirmish;
+pub use artwork::align as align_art;
 pub(super) use skirmish::DisabledPart;
-pub use skirmish::{Dropdown, OpponentSlot, verify};
+#[cfg(local_validation)]
+pub use skirmish::verify;
+pub use skirmish::{Dropdown, OpponentSlot};
 pub use skirmish::{
     name_input, name_presentation, option_boxes, option_checkbox, option_labels, option_thumb,
     update_options, update_setup,
@@ -20,8 +25,10 @@ pub(super) enum Page {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Confirmation {
     Exit,
+    QuitGame,
     Restart,
     MapUnavailable,
+    TooManyPlayers,
 }
 
 #[derive(Resource)]
@@ -42,6 +49,29 @@ pub struct Menu {
 }
 
 impl Menu {
+    pub(super) fn selected_combo_color(&self, dropdown: Dropdown, selected: Color) -> Color {
+        const DISABLED_PERCENT: u16 = 25;
+        if self.enabled(dropdown) {
+            return selected;
+        }
+        // GadgetTextEntrySetTextColor replaces the WND disabled color with
+        // GameDarkenColor(selected row color, 25), retaining its alpha.
+        let [red, green, blue, alpha] = selected.to_srgba().to_u8_array();
+        let [red, green, blue] = [red, green, blue].map(|channel| {
+            let reduction = u16::from(channel) * DISABLED_PERCENT / 100;
+            channel - u8::try_from(reduction).expect("darkening cannot exceed the original channel")
+        });
+        Color::srgba_u8(red, green, blue, alpha)
+    }
+
+    fn occupied_count(&self) -> usize {
+        self.opponents
+            .iter()
+            .enumerate()
+            .filter(|(slot, opponent)| *slot == 0 || opponent.difficulty().is_some())
+            .count()
+    }
+
     pub(crate) const fn map_unavailable(&mut self) {
         self.confirmation = Some(Confirmation::MapUnavailable);
         self.open = None;
@@ -81,9 +111,14 @@ impl Menu {
         }
     }
 
-    pub(crate) fn configuration(&self, seed: u32) -> crate::playtest::startup::Configuration {
+    pub(crate) fn configuration(
+        &self,
+        seed: u32,
+        faction_choices: Vec<Faction>,
+    ) -> crate::playtest::startup::Configuration {
         crate::playtest::startup::Configuration {
             seed,
+            faction_choices,
             starting_cash: self.starting_cash,
             superweapon_restriction: u32::from(self.superweapon_restricted),
             game_speed: self.game_speed,
@@ -91,15 +126,10 @@ impl Menu {
                 .factions
                 .iter()
                 .enumerate()
-                .take(self.capacity)
                 .map(|(owner, &faction)| generals_sim::skirmish::PlayerSlot {
                     faction,
                     occupied: owner == 0 || self.opponents[owner].difficulty().is_some(),
-                    difficulty: if owner == 0 {
-                        None
-                    } else {
-                        self.opponents[owner].difficulty()
-                    },
+                    difficulty: self.opponents[owner].difficulty(),
                     team: self.teams[owner],
                     start: self.starts[owner],
                     color: self.colors[owner],
@@ -108,9 +138,12 @@ impl Menu {
         }
     }
 
-    pub(crate) fn start(&self, battle: &mut Match) {
+    pub(crate) fn start(&self, battle: &mut Match, data: &UiData) {
         if let Err(error) = self
-            .configuration(battle.simulation.random_seed())
+            .configuration(
+                battle.simulation.random_seed(),
+                data.random_factions.clone(),
+            )
             .start(battle)
         {
             eprintln!("Unable to start match: {error}");
@@ -141,6 +174,10 @@ pub(super) fn activate_setup(action: &Action, menu: &mut Menu) -> bool {
         return true;
     }
     match *action {
+        Action::Start if menu.occupied_count() > menu.capacity => {
+            menu.open = None;
+            menu.confirmation = Some(Confirmation::TooManyPlayers);
+        }
         Action::SinglePlayer => {
             menu.page = if matches!(menu.page, Page::SinglePlayer) {
                 Page::Main
@@ -170,8 +207,11 @@ pub(super) fn activate_setup(action: &Action, menu: &mut Menu) -> bool {
             menu.open = None;
         }
         Action::ChooseOpponent { slot, opponent } => {
+            if slot >= menu.opponents.len() || (slot == 0 && opponent == OpponentSlot::Closed) {
+                return true;
+            }
             menu.opponents[slot] = opponent;
-            if opponent.difficulty().is_none() {
+            if slot != 0 && opponent.difficulty().is_none() {
                 menu.starts[slot] = None;
                 menu.colors[slot] = None;
             }
@@ -195,7 +235,12 @@ pub(super) fn activate_setup(action: &Action, menu: &mut Menu) -> bool {
     true
 }
 
-pub(super) fn activate(action: &Action, menu: &mut Menu, battle: &mut Match) -> bool {
+pub(super) fn activate(
+    action: &Action,
+    menu: &mut Menu,
+    battle: &mut Match,
+    data: &UiData,
+) -> bool {
     if activate_setup(action, menu) {
         return true;
     }
@@ -216,7 +261,7 @@ pub(super) fn activate(action: &Action, menu: &mut Menu, battle: &mut Match) -> 
         Action::Start => {
             menu.clear_confirmation();
             menu.open = None;
-            menu.start(battle);
+            menu.start(battle, data);
         }
         Action::Pause => {
             battle.promotions_open = false;
@@ -298,8 +343,10 @@ fn initialize(commands: &mut Commands, data: &UiData, capacity: usize) {
 pub(super) fn initialize_shell(commands: &mut Commands, data: &UiData) {
     initialize(commands, data, data.preferences.slots.len());
     setup_shell(commands, data);
+    confirmation(commands, data, Confirmation::QuitGame);
     super::options::setup(commands, data);
     confirmation(commands, data, Confirmation::MapUnavailable);
+    confirmation(commands, data, Confirmation::TooManyPlayers);
 }
 
 pub(super) fn setup(commands: &mut Commands, data: &UiData, battle: &Match) {
@@ -312,6 +359,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, battle: &Match) {
     confirmation(commands, data, Confirmation::Exit);
     confirmation(commands, data, Confirmation::Restart);
     confirmation(commands, data, Confirmation::MapUnavailable);
+    confirmation(commands, data, Confirmation::TooManyPlayers);
 }
 
 pub(super) fn setup_skirmish(commands: &mut Commands, data: &UiData, capacity: usize) {
@@ -338,6 +386,7 @@ fn setup_shell(commands: &mut Commands, data: &UiData) {
         commands.spawn((
             layer,
             data.image(image),
+            super::window_geometry::WindowRect(data.windows[window]),
             at(data.windows[window]),
             ZIndex(order),
         ));
@@ -349,10 +398,21 @@ fn setup_shell(commands: &mut Commands, data: &UiData) {
         Layer::Menu,
         data.windows["MainMenu.wnd:ButtonSinglePlayer"],
         data.label("GUI:SinglePlayer"),
+        data.window_fonts.window("MainMenu.wnd:ButtonSinglePlayer"),
+    );
+    button(
+        commands,
+        data,
+        Action::ExitGame,
+        Layer::Menu,
+        data.windows["MainMenu.wnd:ButtonExit"],
+        data.label("GUI:Exit"),
+        data.window_fonts.window("MainMenu.wnd:ButtonExit"),
     );
     // MainMenu::MainMenuSystem opens MapBorder, then pushes SkirmishGameOptionsMenu.
     commands.spawn((
         Layer::SinglePlayer,
+        super::window_geometry::WindowRect(data.windows["MainMenu.wnd:MapBorder"]),
         at(data.windows["MainMenu.wnd:MapBorder"]),
         BackgroundColor(Color::srgba_u8(0, 0, 0, 126)),
         ZIndex(33),
@@ -364,6 +424,7 @@ fn setup_shell(commands: &mut Commands, data: &UiData) {
         Layer::SinglePlayer,
         data.windows["MainMenu.wnd:ButtonSkirmish"],
         data.label("GUI:Skirmish"),
+        data.window_fonts.window("MainMenu.wnd:ButtonSkirmish"),
     );
     button(
         commands,
@@ -372,12 +433,14 @@ fn setup_shell(commands: &mut Commands, data: &UiData) {
         Layer::Menu,
         data.windows["MainMenu.wnd:ButtonOptions"],
         data.label("GUI:Options"),
+        data.window_fonts.window("MainMenu.wnd:ButtonOptions"),
     );
 }
 
 fn pause(commands: &mut Commands, data: &UiData) {
     commands.spawn((
         Layer::Pause,
+        super::window_geometry::WindowRect(data.windows["QuitMenu.wnd:QuitMenuParent"]),
         Node {
             border: UiRect::all(px(1)),
             ..at(data.windows["QuitMenu.wnd:QuitMenuParent"])
@@ -389,6 +452,7 @@ fn pause(commands: &mut Commands, data: &UiData) {
     commands.spawn((
         Layer::Pause,
         data.image("GeneralsLogo"),
+        super::window_geometry::WindowRect(data.windows["QuitMenu.wnd:WinLoad"]),
         at(data.windows["QuitMenu.wnd:WinLoad"]),
         ZIndex(41),
     ));
@@ -405,6 +469,7 @@ fn pause(commands: &mut Commands, data: &UiData) {
             Layer::Pause,
             data.windows[&format!("QuitMenu.wnd:{window}")],
             data.label(label),
+            data.window_fonts.window(&format!("QuitMenu.wnd:{window}")),
         );
     }
 }
@@ -418,11 +483,23 @@ fn confirmation(commands: &mut Commands, data: &UiData, kind: Confirmation) {
             "GUI:QuitPopupMessage",
             Action::ConfirmMenu,
         ),
+        Confirmation::QuitGame => (
+            "QuitMessageBox.wnd",
+            "GUI:QuitPopupTitle",
+            "GUI:QuitPopupMessage",
+            Action::ConfirmExitGame,
+        ),
         Confirmation::Restart => (
             "MessageBox.wnd",
             "GUI:RestartConfirmationTitle",
             "GUI:RestartConfirmation",
             Action::ConfirmRestart,
+        ),
+        Confirmation::TooManyPlayers => (
+            "MessageBox.wnd",
+            "GUI:ErrorStartingGame",
+            "GUI:TooManyPlayers",
+            Action::CancelConfirmation,
         ),
         Confirmation::MapUnavailable => (
             "MessageBox.wnd",
@@ -435,12 +512,13 @@ fn confirmation(commands: &mut Commands, data: &UiData, kind: Confirmation) {
         Button,
         Action::Modal,
         Layer::Confirmation(kind),
-        at(Rect::new(0.0, 0.0, 800.0, 600.0)),
+        at(Rect::new(0.0, 0.0, UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT)),
         BackgroundColor(Color::srgba_u8(2, 2, 2, 115)),
         ZIndex(50),
     ));
     commands.spawn((
         Layer::Confirmation(kind),
+        super::window_geometry::WindowRect(data.windows[&format!("{window}:MessageBoxParent")]),
         Node {
             border: UiRect::all(px(1)),
             ..at(data.windows[&format!("{window}:MessageBoxParent")])
@@ -453,22 +531,41 @@ fn confirmation(commands: &mut Commands, data: &UiData, kind: Confirmation) {
         ("StaticTextTitle", title, 20.0),
         ("StaticTextMessage", message, 10.0),
     ] {
-        commands.spawn((
+        let mut entity = commands.spawn((
             Layer::Confirmation(kind),
             text(data.label(label), size),
+            data.window_fonts.window(&format!("{window}:{name}")),
+            super::window_geometry::WindowRect(data.windows[&format!("{window}:{name}")]),
             at(data.windows[&format!("{window}:{name}")]),
             ZIndex(52),
         ));
+        if kind == Confirmation::TooManyPlayers && name == "StaticTextMessage" {
+            entity.insert(Field::MapCapacityError);
+        }
     }
-    if kind == Confirmation::Exit {
+    if matches!(kind, Confirmation::Exit | Confirmation::QuitGame) {
         commands.spawn((
             Layer::Confirmation(kind),
             data.image("GeneralsLogo"),
+            super::window_geometry::WindowRect(data.windows[&format!("{window}:Logo")]),
             at(data.windows[&format!("{window}:Logo")]),
             ZIndex(52),
         ));
     }
-    if kind == Confirmation::MapUnavailable {
+    confirmation_buttons(commands, data, kind, window, action);
+}
+
+fn confirmation_buttons(
+    commands: &mut Commands,
+    data: &UiData,
+    kind: Confirmation,
+    window: &str,
+    action: Action,
+) {
+    if matches!(
+        kind,
+        Confirmation::MapUnavailable | Confirmation::TooManyPlayers
+    ) {
         button(
             commands,
             data,
@@ -476,6 +573,7 @@ fn confirmation(commands: &mut Commands, data: &UiData, kind: Confirmation) {
             Layer::Confirmation(kind),
             data.windows["MessageBox.wnd:ButtonOk"],
             data.label("GUI:Ok"),
+            data.window_fonts.window("MessageBox.wnd:ButtonOk"),
         );
         return;
     }
@@ -498,6 +596,7 @@ fn confirmation(commands: &mut Commands, data: &UiData, kind: Confirmation) {
             Layer::Confirmation(kind),
             Rect::from_corners(start, start + area.size()),
             data.label(label),
+            data.window_fonts.window(&format!("{window}:{name}")),
         );
     }
 }
@@ -509,8 +608,9 @@ pub fn button(
     layer: Layer,
     area: Rect,
     label: &str,
+    font: crate::control_bar::font_data::WindowFont,
 ) {
-    button_at_size(commands, data, action, layer, area, label, 15.0);
+    button_at_size(commands, data, action, layer, area, label, font);
 }
 
 pub(super) fn button_at_size(
@@ -520,7 +620,7 @@ pub(super) fn button_at_size(
     layer: Layer,
     area: Rect,
     label: &str,
-    font_size: f32,
+    font: crate::control_bar::font_data::WindowFont,
 ) -> Entity {
     let order = match layer {
         Layer::Results => 63,
@@ -533,6 +633,7 @@ pub(super) fn button_at_size(
             ReleaseButton { armed: false },
             action,
             layer,
+            super::window_geometry::WindowRect(area),
             Node {
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
@@ -543,27 +644,30 @@ pub(super) fn button_at_size(
         .id();
     let left = data.image_size("Buttons-Left").x;
     let right = data.image_size("Buttons-Right").x;
-    for (part, start, width) in [
-        ("Left", 0.0, left),
-        ("Middle", left, area.width() - left - right),
-        ("Right", area.width() - right, right),
+    for (part, section) in [
+        ("Left", artwork::Section::Left),
+        ("Middle", artwork::Section::Center),
+        ("Right", artwork::Section::Right),
     ] {
-        art(
+        artwork::piece(
             commands,
             data,
             parent,
             ["", "-HiLite", "-Pushed"].map(|state| format!("Buttons{state}-{part}")),
-            Rect::new(
-                start / area.width() * 100.0,
+            artwork::Strip::new(
+                parent,
+                section,
+                Vec2::new(left, right),
                 0.0,
-                (start + width) / area.width() * 100.0,
-                100.0,
+                data.image_size("Buttons-Middle").x,
+                artwork::Family::PushButton,
             ),
         );
     }
     let child = commands
         .spawn((
-            text(label, font_size),
+            text(label, font.points),
+            font,
             Node {
                 width: percent(100),
                 ..default()
@@ -600,75 +704,10 @@ fn art(
     child
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod map_failure_tests {
-    use super::*;
-    use bevy::ecs::system::RunSystemOnce;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_map_failure_messagebox_has_one_acknowledgment_and_retains_setup() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        battle.started = false;
-        let root = &generals_assets::game_root().unwrap();
-        let mut data = crate::control_bar::load(
-            &assets,
-            &battle.simulation.catalog,
-            &root.join("UserData/Options.ini"),
-        )
-        .unwrap();
-        let mut images = Assets::<Image>::default();
-        for (name, image) in std::mem::take(&mut data.textures) {
-            data.handles.insert(name, images.add(image));
-        }
-        assert_ne!(data.label("GUI:ErrorStartingGame"), "GUI:ErrorStartingGame");
-        let original_button = data.windows["MessageBox.wnd:ButtonOk"];
-        let mut world = World::new();
-        world.insert_resource(data);
-        world.insert_resource(images);
-        world.insert_resource(battle);
-        world
-            .run_system_once(
-                |mut commands: Commands, data: Res<UiData>, battle: Res<Match>| {
-                    setup(&mut commands, &data, &battle);
-                },
-            )
-            .unwrap();
-        let mut menu = world.remove_resource::<Menu>().unwrap();
-        menu.page = Page::Skirmish;
-        let capacity = menu.capacity;
-        let starts = menu.starts.clone();
-        let factions = menu.factions.clone();
-        menu.map_unavailable();
-        assert!(menu.confirmation == Some(Confirmation::MapUnavailable));
-        let mut buttons = world.query::<(&Action, &Layer, &Node)>();
-        let acknowledgments: Vec<_> = buttons
-            .iter(&world)
-            .filter_map(|(action, layer, node)| {
-                matches!(
-                    (action, layer),
-                    (
-                        Action::CancelConfirmation,
-                        Layer::Confirmation(Confirmation::MapUnavailable)
-                    )
-                )
-                .then_some(node)
-            })
-            .collect();
-        assert_eq!(acknowledgments.len(), 1);
-        let expected = at(original_button);
-        assert_eq!(acknowledgments[0].left, expected.left);
-        assert_eq!(acknowledgments[0].top, expected.top);
-        assert!(activate(
-            &Action::CancelConfirmation,
-            &mut menu,
-            &mut world.resource_mut::<Match>()
-        ));
-        assert!(menu.confirmation.is_none());
-        assert!(matches!(menu.page, Page::Skirmish));
-        assert_eq!(menu.capacity, capacity);
-        assert_eq!(menu.starts, starts);
-        assert!(menu.factions == factions);
-        assert!(!world.resource::<Match>().started);
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/menu/map_failure_tests.rs"
+    ));
 }

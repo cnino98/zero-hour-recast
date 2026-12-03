@@ -1,11 +1,16 @@
 //! `CreateCrateDie::createCrate`'s two native ground-position searches.
+const INITIAL_CRATE_SEARCH_RADIUS: f32 = 5.0;
+const FALLBACK_CRATE_SEARCH_RADIUS: f32 = 125.0;
 use super::super::{Footprint, Skirmish, movement::footprints_overlap, startup};
 use crate::collision_geometry::{Body, Geometry, Shape, intersects};
+use crate::skirmish::startup::{
+    POSITION_SEARCH_ANGULAR_SECTORS, POSITION_SEARCH_PROBE_RADIUS, POSITION_SEARCH_RING_STEP,
+};
 use std::f32::consts::TAU;
 impl Skirmish {
     pub(super) fn crate_position(&mut self, victim: usize) -> Option<[f32; 2]> {
-        self.find_crate_position(victim, 5.0, true)
-            .or_else(|| self.find_crate_position(victim, 125.0, false))
+        self.find_crate_position(victim, INITIAL_CRATE_SEARCH_RADIUS, true)
+            .or_else(|| self.find_crate_position(victim, FALLBACK_CRATE_SEARCH_RADIUS, false))
     }
     fn find_crate_position(
         &mut self,
@@ -26,7 +31,8 @@ impl Skirmish {
             let spacing = if distance == 0.0 {
                 TAU
             } else {
-                (5.0 / (distance + 1.0)) * (TAU / 6.0)
+                (POSITION_SEARCH_RING_STEP / (distance + 1.0))
+                    * (TAU / POSITION_SEARCH_ANGULAR_SECTORS)
             };
             let samples = ((TAU / spacing) / 2.0).ceil();
             let mut sample = 0_u16;
@@ -48,7 +54,7 @@ impl Skirmish {
                 }
                 sample += 1;
             }
-            distance += 5.0;
+            distance += POSITION_SEARCH_RING_STEP;
         }
         None
     }
@@ -68,8 +74,8 @@ impl Skirmish {
         let footprint = Footprint {
             position: point,
             angle,
-            major: 5.0,
-            minor: 5.0,
+            major: POSITION_SEARCH_PROBE_RADIUS,
+            minor: POSITION_SEARCH_PROBE_RADIUS,
             shape: crate::collision_geometry::Shape::Sphere,
         };
         if self
@@ -83,9 +89,9 @@ impl Skirmish {
         let geometry = Geometry {
             is_small: true,
             shape: Shape::Sphere,
-            major: 5.0,
-            minor: 5.0,
-            height: 5.0,
+            major: POSITION_SEARCH_PROBE_RADIUS,
+            minor: POSITION_SEARCH_PROBE_RADIUS,
+            height: POSITION_SEARCH_PROBE_RADIUS,
         };
         let probe = Body {
             geometry: &geometry,

@@ -10,7 +10,7 @@ use crate::{
     source_audio::data,
 };
 
-type Loaded = (BTreeMap<String, Track>, [String; 3], u16, f32);
+type Loaded = (BTreeMap<String, Track>, [String; 4], u16, f32);
 
 pub(super) fn load(
     assets: &VirtualAssets,
@@ -18,32 +18,43 @@ pub(super) fn load(
     scripts: &Program,
 ) -> Result<Loaded, Box<dyn Error>> {
     let templates = [content::scan(assets.read("data/ini/playertemplate.ini")?)?];
-    let mut scores = Vec::new();
-    for template in ["FactionAmerica", "FactionChina", "FactionGLA"] {
-        let lines = &definition(&templates, "PlayerTemplate", template)?.lines;
-        scores.push(
-            data::value(lines, "ScoreScreenMusic")?
-                .ok_or("ScoreScreenMusic missing")?
-                .to_owned(),
-        );
-    }
+    let scores = score_tracks(&templates)?;
     let names: Vec<_> = scripts
         .tracks()
-        .chain(scores.iter().map(String::as_str))
+        .chain(
+            scores
+                .iter()
+                .map(String::as_str)
+                .filter(|name| !name.is_empty()),
+        )
         .collect();
     let (tracks, fade_frames, volume) = load_tracks(assets, options, &names)?;
     eprintln!(
         "Original music: {} script-selected/score recordings",
         tracks.len()
     );
-    Ok((
-        tracks,
-        scores
-            .try_into()
-            .map_err(|_| "expected three score tracks")?,
-        fade_frames,
-        volume,
-    ))
+    Ok((tracks, scores, fade_frames, volume))
+}
+
+fn score_tracks(templates: &[content::ContentFile]) -> Result<[String; 4], Box<dyn Error>> {
+    let mut scores = Vec::new();
+    for template in [
+        "FactionAmerica",
+        "FactionChina",
+        "FactionGLA",
+        "FactionObserver",
+    ] {
+        let lines = &definition(templates, "PlayerTemplate", template)?.lines;
+        let music = data::value(lines, "ScoreScreenMusic")?;
+        scores.push(if template == "FactionObserver" {
+            music.unwrap_or("").to_owned()
+        } else {
+            music.ok_or("ScoreScreenMusic missing")?.to_owned()
+        });
+    }
+    scores
+        .try_into()
+        .map_err(|_| "expected faction and observer score tracks".into())
 }
 
 type LoadedTracks = (BTreeMap<String, Track>, u16, f32);
@@ -152,4 +163,12 @@ fn definitions(assets: &VirtualAssets) -> Result<BTreeMap<String, (String, f32)>
         }
     }
     Ok(definitions)
+}
+
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/music/data/tests.rs"
+    ));
 }

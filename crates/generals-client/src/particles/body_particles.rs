@@ -213,7 +213,12 @@ impl Particles {
     }
 }
 
-#[cfg(test)]
-mod installed;
+#[cfg(all(test, local_validation))]
+mod installed {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/body_particles/installed.rs"
+    ));
+}
 #[cfg(test)]
 mod tests;

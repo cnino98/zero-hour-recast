@@ -1,6 +1,9 @@
 //! `AIPathfind.cpp` `findGroundPath`/`groundCellsCallback`,
 //! `clearCellForDiameter` and `optimizeGroundPath`, fixed CRC/path profile.
 //! The shared ground/bridge graph retains native width penalties and connectors.
+// AIPathfind.cpp MAX_CELL_COUNT bounds group destination examination.
+const MAX_CELL_COUNT: u32 = 500;
+use crate::skirmish::CELL_SIZE;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
@@ -99,7 +102,7 @@ pub(super) fn cost_layers(
                 search: search.result(None, true),
             };
         }
-        if examined > 500 {
+        if examined > MAX_CELL_COUNT {
             continue;
         }
         search.connect(parent, total);
@@ -146,7 +149,7 @@ pub(super) fn cost_layers(
                     coordinate.cell,
                     to.cell,
                 )
-                + if to.layer == 1 && grid.pinched.contains(&node.cell) {
+                + if to.layer == 1 && grid.pinched.contains(node.cell) {
                     14
                 } else {
                     0
@@ -474,7 +477,7 @@ impl<'a> Search<'a> {
                     self.coordinate(cell).cell,
                 )
                 + penalty
-                + if cell.layer == 1 && self.grid.pinched.contains(&cell.cell) {
+                + if cell.layer == 1 && self.grid.pinched.contains(cell.cell) {
                     14
                 } else {
                     0
@@ -514,8 +517,8 @@ impl Grid {
         path.optimize_ground(|layer, from, to| {
             let cell = |point: [f32; 3]| -> Option<super::Cell> {
                 let cell = super::Cell {
-                    x: (point[0] / 10.0).to_u16()?,
-                    y: (point[1] / 10.0).to_u16()?,
+                    x: (point[0] / CELL_SIZE).to_u16()?,
+                    y: (point[1] / CELL_SIZE).to_u16()?,
                 };
                 self.contains(cell).then_some(cell)
             };

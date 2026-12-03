@@ -1,5 +1,6 @@
 //! Original Chinook inventory actions and its authoritative landing transform.
 use super::{passenger, visible};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     capture_framing::AircraftFrame,
     control_bar::{CommandAction, UiData},
@@ -170,7 +171,7 @@ fn inspect(
         .riders
         .iter()
         .all(|&id| present(id).is_some_and(|(_, visibility, _)| *visibility == Visibility::Hidden));
-    let height = battle.simulation.object_position(check.host)[2] * 0.1;
+    let height = battle.simulation.object_position(check.host)[2] * SOURCE_TO_RENDER;
     if *visibility != Visibility::Visible
         || !hidden
         || count != check.riders.len()

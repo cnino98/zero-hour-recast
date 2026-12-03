@@ -4,11 +4,21 @@ use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::aircraft::{LocomotorSet, Rules};
 use std::error::Error;
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/aircraft/tests.rs"
+    ));
+}
 
-#[cfg(test)]
-mod research_tests;
+#[cfg(all(test, local_validation))]
+mod research_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/aircraft/research_tests.rs"
+    ));
+}
 
 pub(super) fn load(
     files: &[ContentFile],

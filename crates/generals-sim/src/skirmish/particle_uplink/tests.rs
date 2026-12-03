@@ -4,7 +4,7 @@ use crate::skirmish::{
     tests::{fixture_type, game, register_behavior, register_update},
 };
 
-fn fixture() -> (Skirmish, usize, usize, usize) {
+fn uplink_game() -> (Skirmish, usize) {
     let mut game = game();
     let mut producer = fixture_type(Faction::Usa, Kind::TechBuilding);
     producer.name = "Particle Uplink".into();
@@ -78,6 +78,11 @@ fn fixture() -> (Skirmish, usize, usize, usize) {
     let kind = game.catalog.len();
     game.catalog.push(producer);
     let source = game.spawn(kind, 0, [175.0, 125.0], true);
+    (game, source)
+}
+
+fn fixture() -> (Skirmish, usize, usize, usize) {
+    let (mut game, source) = uplink_game();
     let kind = game.type_for(1, Kind::Tank).unwrap();
     let enemy = game.spawn(kind, 1, [225.0, 140.0], true);
     let allied = game.spawn(kind, 0, [225.0, 146.0], true);
@@ -177,4 +182,83 @@ fn emp_aborts_source_immediately_but_orbital_beam_preserves_travel_and_decay() {
             .is_none()
     );
     assert!(!game.particle_uplink_destination_active(source, "Particle"));
+}
+
+#[test]
+fn orbital_beam_building_damage_drains_destruction_and_retires_navigation() {
+    use crate::{Cell, skirmish::movement::obstacles::OwnerId};
+    // Native Pathfind::markZonesDirty schedules a frame +300 recalculation.
+    const ZONE_RECALCULATION_DELAY: u32 = 300;
+    let (mut game, source) = uplink_game();
+    // A normal DestroyDie callback queues retirement; no health or damage is rewritten.
+    let mut building = fixture_type(Faction::Usa, Kind::Barracks);
+    building
+        .behavior
+        .destroy_die
+        .push(crate::skirmish::tests::death_conditions());
+    register_behavior(&mut building, "DestroyDie", 2);
+    let kind = game.catalog.len();
+    game.catalog.push(building);
+    let targets =
+        [[245.0, 140.0], [305.0, 140.0]].map(|position| game.spawn(kind, 1, position, true));
+    let cells = [Cell { x: 24, y: 14 }, Cell { x: 30, y: 14 }];
+    // Low-level spawn only places objects; paid build registers their footprints.
+    // Initialize the same navigation layer before exercising beam damage.
+    game.rebuild_navigation();
+    game.update_ground_contacts();
+    game.step();
+    for (id, cell) in targets.into_iter().zip(cells) {
+        assert!(game.navigation.is_blocked(cell));
+        assert!(game.navigation_obstacles.at(cell).unwrap().id == OwnerId::Actor(id));
+    }
+    let original = targets.map(|id| game.entities[id].health);
+    let kind = game.entities[source].type_index;
+    let rules = &game.catalog[kind].behavior.particle_uplinks[0];
+    let budget = rules.travel_frames
+        + rules.firing_frames
+        + rules.charge_frames
+        + rules.antenna_frames
+        + rules.ready_delay
+        + rules.growth_frames
+        + ZONE_RECALCULATION_DELAY;
+    let point = [275.0, 140.0, game.ground_height([275.0, 140.0])];
+    game.cast_power(source, "Particle", PowerTarget::Position3D(point))
+        .unwrap();
+    let mut steered = false;
+    let mut damaged = [false; 2];
+    let mut retired = None;
+    for _ in 0..budget {
+        game.step();
+        for (ordinal, id) in targets.into_iter().enumerate() {
+            damaged[ordinal] |= game.entities[id].health < original[ordinal];
+        }
+        if !steered
+            && game
+                .particle_uplink_visuals(source)
+                .next()
+                .is_some_and(|visual| visual.target.is_some())
+        {
+            assert!(game.override_special_power_destination(source, point, 0));
+            steered = true;
+        }
+        if targets.iter().all(|&id| !game.entities[id].exists())
+            && game.tick >= *retired.get_or_insert(game.tick) + u64::from(ZONE_RECALCULATION_DELAY)
+            && game
+                .particle_uplink_visuals(source)
+                .next()
+                .is_some_and(|visual| visual.stage == Stage::Idle)
+        {
+            break;
+        }
+    }
+    assert!(retired.is_some());
+    assert!(game.path_service.zone_recalculate_at.is_none());
+    assert!(steered && damaged.into_iter().all(|value| value));
+    assert!(game.particle_uplink_visuals(source).next().unwrap().stage == Stage::Idle);
+    for (id, cell) in targets.into_iter().zip(cells) {
+        assert!(!game.entities[id].alive());
+        assert!(!game.entities[id].exists());
+        assert!(!game.navigation.is_blocked(cell));
+        assert!(game.navigation_obstacles.at(cell).is_none());
+    }
 }

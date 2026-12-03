@@ -66,7 +66,7 @@ with patch.object(runner.subprocess, "run", return_value=subprocess.CompletedPro
 @unittest.skipUnless(os.name == "posix", "POSIX child signals, locks and log retention")
 class LaunchLoggingTests(unittest.TestCase):
     def setUp(self):
-        temporary = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/tests")) / "tmp"
+        temporary = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/test-results")) / "tmp"
         temporary.mkdir(parents=True, exist_ok=True)
         self.temporary = tempfile.TemporaryDirectory(prefix="launch-logging-", dir=temporary)
         self.addCleanup(self.temporary.cleanup)

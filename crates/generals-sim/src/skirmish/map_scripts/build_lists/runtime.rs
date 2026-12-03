@@ -1,5 +1,9 @@
 //! Native NPC construction cadence and authored completion callbacks.
+// AIPlayer NPC construction recheck cadence.
+const BUILD_RECHECK_FRAMES: i32 = 60;
+
 use super::{BuildEntry, Record, State};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND;
 use crate::skirmish::{Skirmish, opponent::OpponentRules};
 
 pub(super) mod placement;
@@ -29,7 +33,7 @@ impl Skirmish {
                     update(self, state, &rules);
                 }
                 if state.build_delay < 1 {
-                    state.build_delay = 60;
+                    state.build_delay = BUILD_RECHECK_FRAMES;
                 }
             }
             super::work::update(self, state);
@@ -105,7 +109,10 @@ fn update(game: &mut Skirmish, state: &mut State, rules: &OpponentRules) {
             continue;
         }
         if record.timestamp > 0 {
-            if record.timestamp + u64::from(rules.rebuild_delay_seconds) * 30 > game.tick {
+            if record.timestamp
+                + u64::from(rules.rebuild_delay_seconds) * u64::from(LOGIC_FRAMES_PER_SECOND)
+                > game.tick
+            {
                 continue;
             }
             record.timestamp = 0;

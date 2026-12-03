@@ -1,5 +1,6 @@
 //! `ScriptEngine` primitive operation callbacks in authored action order.
 use super::{Action, AudioAction, Counter, Fade, Script, State, native_real, teams, wander};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{DeathType, Skirmish, startup};
 use num_traits::ToPrimitive;
 
@@ -196,7 +197,7 @@ fn execute_counter(action: &Action, state: &mut State, random: &mut [u32; 6]) {
         }
         Action::RandomSecondsTimer(name, minimum, maximum) => {
             let seconds = startup::random_real(random, *minimum, *maximum);
-            let frames = ((seconds * 1000.0) * (30.0 / 1000.0)).ceil();
+            let frames = ((seconds * 1000.0) * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0)).ceil();
             state.counters.insert(
                 name.clone(),
                 Counter {

@@ -5,6 +5,7 @@ use crate::skirmish::{GroundAppearance, GroundRules, Kind as UnitKind};
 fn game() -> Skirmish {
     let mut game = crate::skirmish::tests::game();
     game.clear_match_state();
+    game.rebuild_navigation();
     game.initialize_map_side_players().unwrap();
     let tank = game.type_for(0, UnitKind::Tank).unwrap();
     game.catalog[tank].locomotor.ground = Some(GroundRules {

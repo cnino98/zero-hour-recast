@@ -14,6 +14,9 @@ use bevy::{
 pub mod mappers;
 pub mod terrain;
 
+// ShaderClass::Apply uses native alpha reference 0x60.
+pub const ALPHA_TEST_THRESHOLD: f32 = 96.0 / 255.0;
+
 pub struct SourceMaterialPlugin;
 
 impl Plugin for SourceMaterialPlugin {
@@ -37,10 +40,10 @@ pub struct Parameters {
     pub diffuse: Vec4,
     pub emissive: Vec4,
     pub scene_ambient: Vec4,
-    pub light_color: [Vec4; 4],
-    pub light_direction: [Vec4; 4],
-    pub point_position: [Vec4; 4],
-    pub point_ambient: [Vec4; 4],
+    pub light_color: [Vec4; crate::light_environment::MAX_LIGHTS],
+    pub light_direction: [Vec4; crate::light_environment::MAX_LIGHTS],
+    pub point_position: [Vec4; crate::light_environment::MAX_LIGHTS],
+    pub point_ambient: [Vec4; crate::light_environment::MAX_LIGHTS],
     pub terrain_lights: u32,
     pub alpha_test: f32,
     pub vertex_diffuse: u32,
@@ -188,7 +191,7 @@ impl SourceMaterial {
                 detail_alpha: 0,
                 shroud_mode: 0,
                 alpha_test: if matches!(alpha_mode, AlphaMode::Mask(_)) {
-                    96.0 / 255.0
+                    ALPHA_TEST_THRESHOLD
                 } else {
                     -1.0
                 },

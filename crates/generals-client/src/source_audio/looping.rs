@@ -1,5 +1,6 @@
 //! Miles completion callbacks: attack, reselected body/delay, requested-stop decay.
 use super::random::{Random, choice};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use rodio::{
     ChannelCount, SampleRate, Source, buffer::SamplesBuffer, source::UniformSourceIterator,
 };
@@ -11,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) const FRAME_MS: f32 = 1000.0 / 30.0;
+pub(super) const FRAME_MS: f32 = 1000.0 / LOGIC_FRAMES_PER_SECOND_REAL;
 
 // The callback publishes a selected body to the game thread before retiring its
 // sink. The event keeps its RNG, stop handle and sampled play information.

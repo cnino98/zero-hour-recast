@@ -37,73 +37,6 @@ fn malformed_earlier_duplicate_fxlist_is_rejected_before_the_final_definition() 
 }
 
 #[test]
-#[ignore = "requires original game installation"]
-fn duplicate_original_gattling_explosion_uses_last_authored_fx_nuggets() {
-    let root = generals_assets::game_root().unwrap();
-    let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let file = content::scan(assets.read("data/ini/fxlist.ini").unwrap()).unwrap();
-    let files = [file];
-    let selected = crate::skirmish_data::fx_definition(&files, "FX_GattlingExplosionOneFinal")
-        .unwrap()
-        .unwrap();
-    assert!(super::definition(&files, "FXList", "FX_GattlingExplosionOneFinal").is_err());
-    let templates = [
-        "BattleMasterTankExplosionSmoke",
-        "BattleMasterTankExplosionDebris",
-        "BattleMasterTankExplosionShockwave",
-        "BattleMasterTankExplosionLenzflare",
-        "BattleMasterTankSubExplosionSmoke",
-    ]
-    .into_iter()
-    .map(template)
-    .collect::<Vec<_>>();
-    let mut particles = system(templates);
-    let nuggets = parse_list(
-        &files,
-        &selected.lines,
-        &particles.templates,
-        &mut particles.lists,
-        true,
-    )
-    .unwrap();
-    let particle_names = nuggets
-        .iter()
-        .filter_map(|nugget| match nugget {
-            Nugget::Particle { template, .. } => Some(particles.templates[*template].name.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        particle_names,
-        [
-            "BattleMasterTankExplosionSmoke",
-            "BattleMasterTankExplosionDebris",
-            "BattleMasterTankExplosionShockwave",
-            "BattleMasterTankExplosionLenzflare",
-        ]
-    );
-    assert!(
-        nuggets
-            .iter()
-            .any(|nugget| matches!(nugget, Nugget::Sound(sound) if sound == "TankDie"))
-    );
-    assert!(
-        nuggets
-            .iter()
-            .any(|nugget| matches!(nugget, Nugget::ViewShake(_)))
-    );
-    assert!(
-        nuggets
-            .iter()
-            .any(|nugget| matches!(nugget, Nugget::Scorch { .. }))
-    );
-}
-
-#[test]
 fn absent_particle_fx_keeps_following_sound_and_draws_no_constructor_randomness() {
     let mut particles = system(Vec::new());
     load(
@@ -539,101 +472,6 @@ fn repeated_death_fx_samples_constructor_radius_angle_height_delay_in_source_ord
     }
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn installed_aurora_and_neutral_artillery_keep_original_weapon_effects() {
-    let (assets, battle) = crate::cleanup_verification::tests::installed();
-    let catalog = &battle.simulation.catalog;
-    let particles = crate::particles::load(&assets, catalog).unwrap();
-    for name in ["AmericaJetAurora", "TechArtilleryPlatform"] {
-        let index = catalog.iter().position(|unit| unit.name == name).unwrap();
-        let effects = particles.bindings[index][0].as_ref().unwrap();
-        assert!(effects.fire[0].is_some(), "{name} launch FX");
-        assert!(effects.detonation.is_some(), "{name} impact FX");
-        if name == "AmericaJetAurora" {
-            let launch = &particles.lists[effects.fire[0].unwrap()];
-            assert!(launch.iter().any(
-                |nugget| matches!(nugget, Nugget::Sound(sound) if sound == "DaisyCutterWeapon")
-            ));
-            let impact = &particles.lists[effects.detonation.unwrap()];
-            assert!(impact.iter().any(
-                |nugget| matches!(nugget, Nugget::Sound(sound) if sound == "ExplosionCarpetBomb")
-            ));
-            for name in [
-                "CarpetBombExplosion",
-                "CarpetBombWave",
-                "CarpetBombExplosionPuff",
-            ] {
-                assert!(impact.iter().any(|nugget| matches!(nugget, Nugget::Particle { template, .. } if particles.templates[*template].name == name)), "{name}");
-            }
-        }
-    }
-}
-
-#[ignore = "requires original game installation"]
-#[test]
-fn installed_microwave_smudge_uses_scene_distortion_without_loading_a_sentinel_texture() {
-    let (assets, battle) = crate::cleanup_verification::tests::installed();
-    let catalog = &battle.simulation.catalog;
-    let kind = catalog
-        .iter()
-        .position(|unit| unit.name == "AmericaTankMicrowave")
-        .unwrap();
-    let unit = &catalog[kind];
-    let weapon_index = unit.fire_weapon_index(0).unwrap();
-    let weapon = unit.weapon_template(weapon_index).unwrap();
-    assert_eq!(weapon.name, "MicrowaveTankEmitterWeapon");
-    assert_eq!(
-        weapon.area.as_ref().unwrap().primary_radius.to_bits(),
-        100.0_f32.to_bits()
-    );
-    let files = super::source_files(&assets).unwrap();
-    let weapon = super::definition(&files, "Weapon", &weapon.name).unwrap();
-    let fire = super::scalar(super::field(&weapon.lines, 0, "FireFX").unwrap()).unwrap();
-    assert_eq!(fire, "FX_MicrowaveTankEmitter");
-    let fx = crate::skirmish_data::fx_definition(&files, fire)
-        .unwrap()
-        .unwrap();
-    let blocks = super::blocks(&fx.lines, 0, "ParticleSystem").unwrap();
-    assert_eq!(blocks.len(), 1);
-    assert_eq!(
-        super::scalar(super::field(blocks[0], 1, "Name").unwrap()).unwrap(),
-        "MicrowaveEmitter"
-    );
-    assert_eq!(
-        super::scalar(super::field(blocks[0], 1, "UseCallersRadius").unwrap()).unwrap(),
-        "Yes"
-    );
-    let definitions = content::scan(assets.read("data/ini/particlesystem.ini").unwrap()).unwrap();
-    let emitter = super::definition(
-        std::slice::from_ref(&definitions),
-        "ParticleSystem",
-        "MicrowaveEmitter",
-    )
-    .unwrap();
-    assert_eq!(
-        super::scalar(super::field(&emitter.lines, 0, "Type").unwrap()).unwrap(),
-        "PARTICLE"
-    );
-    assert_eq!(
-        super::scalar(super::field(&emitter.lines, 0, "ParticleName").unwrap()).unwrap(),
-        "SMUDGE.tga"
-    );
-    let particles = crate::particles::load(&assets, catalog).unwrap();
-    assert!(particles.bindings[kind][weapon_index].is_some());
-    let template = particles
-        .templates
-        .iter()
-        .find(|template| template.name == "MicrowaveEmitter")
-        .unwrap();
-    assert!(matches!(
-        template.drawing.style,
-        crate::particles::Style::Smudge
-    ));
-    let texture = &particles.textures[template.texture];
-    assert!(texture.image.is_none() && texture.handle.is_none());
-}
-
 #[test]
 fn native_light_threshold_and_object_radius_use_real_pulse_pool_without_rng() {
     let mut particles = system(Vec::new());
@@ -712,3 +550,9 @@ fn native_none_fxlist_is_null_even_when_a_declaration_uses_the_reserved_name() {
         "Present"
     );
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/effects/tests/installed_tests.rs"
+));

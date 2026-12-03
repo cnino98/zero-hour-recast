@@ -1,4 +1,7 @@
 //! SH AIUpdate.cpp1002–1150 and AIStates.cpp1313–1540, ordinary primary clock.
+// AIStates.cpp IDLE_COUNTDOWN_DELAY also drives nested AttackThenIdle states.
+pub(in crate::skirmish) const IDLE_COUNTDOWN_DELAY: u32 = 60;
+
 use crate::skirmish::{Order, Skirmish, ai_goals::MainState, module_updates::FOREVER};
 
 pub(in crate::skirmish) struct State {
@@ -23,7 +26,7 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn enter_primary_idle(&mut self, id: usize) {
-        let offset = self.random_between(60);
+        let offset = self.random_between(IDLE_COUNTDOWN_DELAY);
         let now = self.update_frame();
         let ai = &mut self.entities[id].ai;
         ai.idle.needs_init = true;
@@ -58,7 +61,7 @@ impl Skirmish {
         }
         let offset = self.entities[id].ai.idle.sleep_offset;
         self.entities[id].ai.idle.sleep_offset = 0;
-        let mut sleep = 60 + offset;
+        let mut sleep = IDLE_COUNTDOWN_DELAY + offset;
         if self.attack_kind(id, "CAN_BE_REPULSED")
             && self.entities[id].ai_idle()
             && self.closest_repulsor(id).is_some()

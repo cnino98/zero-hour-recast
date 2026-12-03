@@ -1,14 +1,18 @@
 #import bevy_pbr::{mesh_functions, forward_io::Vertex,view_transformations::position_world_to_clip}
+// Native world units and renderer units retain their established ratio.
+const RENDER_TO_SOURCE: f32 = 10.0;
+// Native LightEnvironmentClass::MAX_LIGHTS, matching the Rust uniform payload.
+const MAX_LIGHTS: u32 = 4u;
 
 struct Parameters {
     ambient:vec4<f32>,
     diffuse:vec4<f32>,
     emissive:vec4<f32>,
     scene_ambient:vec4<f32>,
-    light_color:array<vec4<f32>,4>,
-    light_direction:array<vec4<f32>,4>,
-    point_position:array<vec4<f32>,4>,
-    point_ambient:array<vec4<f32>,4>,
+    light_color:array<vec4<f32>,MAX_LIGHTS>,
+    light_direction:array<vec4<f32>,MAX_LIGHTS>,
+    point_position:array<vec4<f32>,MAX_LIGHTS>,
+    point_ambient:array<vec4<f32>,MAX_LIGHTS>,
     terrain_lights:u32,
     alpha_test:f32,
     vertex_diffuse:u32,
@@ -53,13 +57,13 @@ fn vertex(vertex:Vertex)->SourceVertexOutput {
 #endif
     var diffuse=vec3<f32>(0.0);
     var point_ambient=vec3<f32>(0.0);
-    for(var index=0u;index<4u;index+=1u) {
+    for(var index=0u;index<MAX_LIGHTS;index+=1u) {
         var direction=-material.light_direction[index].xyz;
         var attenuation=1.0;
         let point=material.point_position[index];
         if(point.w>0.0){
             let delta=point.xyz-out.world_position.xyz;
-            let distance=length(delta)*10.0;
+            let distance=length(delta)*RENDER_TO_SOURCE;
             direction=vec3<f32>(0.0);
             if(distance>0.0){direction=normalize(delta);}
             attenuation=0.0;

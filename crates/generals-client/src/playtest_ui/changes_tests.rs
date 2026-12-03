@@ -163,11 +163,13 @@ fn unchanged_command_material_is_not_uploaded_but_all_render_fields_propagate() 
 }
 
 #[test]
-fn separate_hud_target_clears_transparently_and_loads_the_world_output() {
+fn hud_camera_shares_encoded_world_and_replaces_complete_output() {
     use bevy::{camera::CameraOutputMode, render::render_resource::BlendState};
     let mut app = App::new();
     app.world_mut()
-        .run_system_once(|mut commands: Commands| super::register_camera(&mut commands))
+        .run_system_once(|mut commands: Commands| {
+            super::register_camera(&mut commands, ClearColorConfig::None);
+        })
         .unwrap();
     let (camera, msaa) = app
         .world_mut()
@@ -175,13 +177,7 @@ fn separate_hud_target_clears_transparently_and_loads_the_world_output() {
         .single(app.world())
         .unwrap();
     assert_eq!(msaa, Some(&Msaa::Off));
-    // The world camera stores encoded RGB while Camera2d's HUD remains linear.
-    // Bevy's main texture cache separates these formats: a Load clear operation
-    // on the HUD cannot preserve world pixels and would read undefined storage.
-    let ClearColorConfig::Custom(clear) = camera.clear_color else {
-        panic!("separate HUD texture must be initialized");
-    };
-    assert_eq!(clear.to_linear().to_f32_array().map(f32::to_bits), [0; 4]);
+    assert!(matches!(camera.clear_color, ClearColorConfig::None));
     assert!(camera.order > 0);
     let CameraOutputMode::Write {
         blend_state,
@@ -190,6 +186,6 @@ fn separate_hud_target_clears_transparently_and_loads_the_world_output() {
     else {
         panic!("HUD must composite into the world output");
     };
-    assert_eq!(blend_state, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+    assert_eq!(blend_state, Some(BlendState::REPLACE));
     assert!(matches!(clear_color, ClearColorConfig::None));
 }

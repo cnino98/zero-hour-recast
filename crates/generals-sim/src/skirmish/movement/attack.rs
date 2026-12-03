@@ -1,4 +1,5 @@
 //! Live ground-target queries from `Pathfinder::findAttackPath`.
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
 use crate::grid::{Attack, SearchResult};
 use crate::skirmish::{CELL_SIZE, Cell, GroupKind, Skirmish, startup};
@@ -34,8 +35,9 @@ impl Skirmish {
             },
             |target| self.within_attack_range(id, target),
         );
-        let skip_view =
-            victim.is_some_and(|target| self.height_above_ground(target) > -9.0 * self.gravity);
+        let skip_view = victim.is_some_and(|target| {
+            self.height_above_ground(target) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
+        });
         in_range
             && (!self.attack_ground_movement(id)
                 || skip_view
@@ -434,7 +436,9 @@ impl Skirmish {
         point: &crate::grid::AttackPoint,
     ) -> bool {
         if point.on_grid
-            && victim.is_some_and(|target| self.height_above_ground(target) > -9.0 * self.gravity)
+            && victim.is_some_and(|target| {
+                self.height_above_ground(target) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
+            })
         {
             return true;
         }

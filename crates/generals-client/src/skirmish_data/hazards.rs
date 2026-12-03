@@ -1,6 +1,7 @@
 //! Original SCUD detonation OCLs and poison-field module values.
 use super::{blocks, definition, duration_frames, field, number, scalar, text};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
     UnitType,
     hazards::{PoisonRules, Rules},
@@ -38,16 +39,22 @@ pub(super) fn load(files: &[ContentFile], unit: &mut UnitType) -> Result<(), Box
         let declaration = definition(files, "Weapon", &weapon.name)?;
         let detonation = field(&declaration.lines, 0, "ProjectileDetonationOCL");
         let firing = field(&declaration.lines, 0, "FireOCL");
-        if firing.is_some() && detonation.is_some() {
-            return Err("simultaneous firing and detonation OCLs not translated".into());
-        }
-        if let Some(line) = detonation.or(firing)
+        if let Some(line) = detonation
+            && weapon.detonation_objects.is_none()
             && weapon
                 .incendiary
                 .as_ref()
                 .is_none_or(|rules| rules.impact.is_none())
         {
             weapon.hazard = Some(hazard(files, scalar(line)?)?);
+        }
+        if let Some(line) = firing
+            && weapon
+                .incendiary
+                .as_ref()
+                .is_none_or(|rules| rules.firing.is_none())
+        {
+            weapon.firing_hazard = Some(hazard(files, scalar(line)?)?);
         }
         if let Some(line) = field(&declaration.lines, 0, "ProjectileObject") {
             let name = scalar(line)?;
@@ -153,7 +160,10 @@ pub(super) fn hazard(files: &[ContentFile], name: &str) -> Result<Rules, Box<dyn
         interval: duration_frames(
             field(weapon, 0, "DelayBetweenShots").ok_or("hazard lacks interval")?,
         )?,
-        airborne_height: -9.0 * (gravity * (1.0 / 30.0) * (1.0 / 30.0)),
+        airborne_height: -9.0
+            * (gravity
+                * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL)
+                * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL)),
         lifetime,
         health: number(body, 1, "InitialHealth")?,
         geometry_radius: super::support::geometry_bounds(&object.lines)?.sphere_radius,
@@ -170,40 +180,6 @@ pub(super) fn hazard(files: &[ContentFile], name: &str) -> Result<Rules, Box<dyn
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_reactor_radiation_uses_its_authored_damage_and_cleanup_modules() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = crate::skirmish_data::source_files(&assets).unwrap();
-        let rules = hazard(&files, "OCL_RadiationFieldMedium").unwrap();
-        assert_eq!(rules.name, "RadiationFieldMedium");
-        assert_eq!(rules.lifetime, 900);
-        assert_eq!(rules.interval, 23);
-        assert_eq!(rules.fire_fx, "WeaponFX_MediumRadiationFieldWeapon");
-        assert_eq!(rules.death_fx, "FX_RadiationPoolDie");
-        let object = definition(&files, "Object", &rules.name).unwrap();
-        let modules = crate::skirmish_data::fire::weapon_update::load(&files, object).unwrap();
-        assert_eq!(modules.len(), 2);
-        let damage = modules[0].weapon.as_ref().unwrap();
-        assert_eq!(damage.name, "MediumRadiationFieldWeapon");
-        assert!(matches!(
-            damage.damage_type,
-            generals_sim::skirmish::DamageType::Radiation
-        ));
-        assert_eq!(damage.damage.to_bits(), 15.0_f32.to_bits());
-        let cleanup = modules[1].weapon.as_ref().unwrap();
-        assert_eq!(cleanup.name, "HazardFieldCoreWeapon");
-        assert!(matches!(
-            cleanup.damage_type,
-            generals_sim::skirmish::DamageType::HazardCleanup
-        ));
-    }
 
     #[test]
     fn existing_uranium_and_new_ap_rocket_projectiles_share_native_bonus_consumer() {
@@ -224,4 +200,10 @@ mod tests {
             assert_eq!(weapon.bonuses.template[5][0].to_bits(), 1.25_f32.to_bits());
         }
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/hazards/tests/installed_tests.rs"
+    ));
 }

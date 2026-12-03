@@ -32,7 +32,7 @@ struct Track {
 
 pub(super) struct Music {
     tracks: BTreeMap<String, Track>,
-    score_tracks: [String; 3],
+    score_tracks: [String; 4],
     scripts: Option<Program>,
     generation: Option<u32>,
     frame: Option<u64>,
@@ -54,6 +54,33 @@ impl Music {
         self.scripts.iter().flat_map(Program::speeches)
     }
 
+    fn queue_score(&mut self, local: Option<Faction>) {
+        // ScoreScreenUpdate uses FactionObserver when no local game slot exists.
+        let index = match local {
+            Some(
+                Faction::Usa | Faction::UsaAirForce | Faction::UsaLaser | Faction::UsaSuperweapon,
+            ) => 0,
+            Some(
+                Faction::China | Faction::ChinaTank | Faction::ChinaInfantry | Faction::ChinaNuke,
+            ) => 1,
+            Some(
+                Faction::Gla | Faction::GlaToxin | Faction::GlaDemolition | Faction::GlaStealth,
+            ) => 2,
+            None => 3,
+            Some(Faction::Civilian) => unreachable!("Neutral cannot own the local music player"),
+        };
+        self.pending.clear();
+        let name = &self.score_tracks[index];
+        if !name.is_empty() {
+            self.pending.push(TrackChange {
+                name: name.clone(),
+                fade: false,
+            });
+        }
+        self.score_started = true;
+    }
+
+    #[cfg(local_validation)]
     pub(super) fn diagnostic(&self) -> String {
         let playing = self
             .playing
@@ -70,6 +97,7 @@ impl Music {
         )
     }
 
+    #[cfg(local_validation)]
     pub(super) fn playing_track(&self, generation: u32) -> Option<(Entity, &str)> {
         if self.generation != Some(generation) || self.reset_requested || self.score_started {
             return None;
@@ -362,18 +390,8 @@ pub(super) fn update(
         stop_active(music, &mut commands, &sinks, true);
         music.pending.clear();
     } else if screen.scores() && !music.score_started {
-        let index = match battle.simulation.players[0].faction {
-            Faction::Usa => 0,
-            Faction::China => 1,
-            Faction::Gla => 2,
-            Faction::Civilian => unreachable!("Neutral cannot own the local music player"),
-        };
-        music.pending.clear();
-        music.pending.push(TrackChange {
-            name: music.score_tracks[index].clone(),
-            fade: false,
-        });
-        music.score_started = true;
+        let local = (!battle.observing_from_start()).then(|| battle.simulation.players[0].faction);
+        music.queue_score(local);
     }
     for request in std::mem::take(&mut music.pending) {
         stop_active(music, &mut commands, &sinks, request.fade);
@@ -516,6 +534,33 @@ impl Music {
 #[cfg(test)]
 mod tests {
     use super::fade_volume;
+
+    #[test]
+    fn observer_score_music_uses_its_declared_binding_without_a_local_army() {
+        use super::Music;
+        use generals_sim::skirmish::Faction;
+        let mut music = Music::test_fixture();
+        music.score_tracks =
+            ["Score_USA", "Score_China", "Score_GLA", "ObserverDeclared"].map(str::to_owned);
+        for (local, expected) in [
+            (Some(Faction::Usa), "Score_USA"),
+            (Some(Faction::China), "Score_China"),
+            (Some(Faction::Gla), "Score_GLA"),
+            (None, "ObserverDeclared"),
+        ] {
+            music.queue_score(local);
+            assert_eq!(music.pending.len(), 1);
+            assert_eq!(music.pending[0].name, expected);
+            assert!(music.score_started);
+        }
+        music.score_tracks[3].clear();
+        music.queue_score(None);
+        assert!(
+            music.pending.is_empty(),
+            "empty original observer music does not invent a fallback"
+        );
+        assert!(music.score_started);
+    }
 
     #[test]
     fn music_mute_and_restore_preserve_track_gain_fade_and_queued_stream_volume() {

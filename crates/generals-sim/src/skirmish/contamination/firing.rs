@@ -2,6 +2,73 @@
 use crate::skirmish::{Order, Skirmish, damage::WeaponTarget, weapons::Lock};
 
 impl Skirmish {
+    /// Native player `FIRE_WEAPON` button admission, including zero clip reloads.
+    pub fn player_weapon_ready(&mut self, owner: usize, id: usize, slot: usize) -> bool {
+        if slot >= 3 || self.end_game_at.is_some() {
+            return false;
+        }
+        let Some(actor) = self.entities.get(id) else {
+            return false;
+        };
+        if actor.owner != owner
+            || !actor.complete()
+            || actor.masked()
+            || actor.hacked()
+            || actor.paralyzed()
+            || self.object_disabled(id)
+            || actor.unmanned()
+            || actor.contained_by().is_some()
+            || actor.ai.registration.is_none()
+        {
+            return false;
+        }
+        self.weapon_button_ready(id, slot)
+    }
+
+    /// `ActionManager::canFireWeaponAtObject`, including its sniper-only slot query.
+    pub fn can_fire_object_weapon(
+        &mut self,
+        owner: usize,
+        id: usize,
+        target: usize,
+        slot: usize,
+    ) -> bool {
+        if !self.player_weapon_ready(owner, id, slot)
+            || self
+                .entities
+                .get(target)
+                .is_none_or(|victim| !victim.exists())
+        {
+            return false;
+        }
+        let sniper = self.allocated_weapon(id, slot).is_some_and(|weapon| {
+            matches!(weapon.damage_type, crate::skirmish::DamageType::KillPilot)
+        });
+        if sniper && !self.can_snipe_vehicle(id, target) {
+            return false;
+        }
+        matches!(
+            self.player_object_weapon_attack_result(id, target, sniper.then_some(slot)),
+            crate::skirmish::CanAttackResult::Possible
+                | crate::skirmish::CanAttackResult::PossibleAfterMoving
+        ) && self.estimate_native_weapon_damage(id, slot, target) != 0.0
+    }
+
+    /// Locks the allocated weapon and attacks the actor's own position.
+    /// # Errors
+    /// Rejects unavailable actors, foreign ownership and absent weapon slots.
+    pub fn fire_weapon_at_self(
+        &mut self,
+        owner: usize,
+        id: usize,
+        slot: usize,
+    ) -> Result<(), &'static str> {
+        if !self.player_weapon_ready(owner, id, slot) {
+            return Err("Self-position weapon is unavailable");
+        }
+        self.group_fire_weapon_at_self(owner, &[id], slot)
+    }
+
     #[must_use]
     pub fn location_weapon_ready(&self, id: usize, slot: usize) -> bool {
         self.entities.get(id).is_some_and(|actor| {

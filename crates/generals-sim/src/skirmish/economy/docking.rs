@@ -1,5 +1,8 @@
 //! SH AIDock.cpp: primary `AI_DOCK` and its eight-state nested machine.
+// AIDock waits thirty seconds before abandoning an unavailable dock.
+const DOCK_WAIT_TIMEOUT_FRAMES: u32 = 900;
 use super::dock::{Notification, Position};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{Order, Skirmish, ground_movement::MoveResult};
 
 // Commands retain this identity; warehouses map to their actual Object instance.
@@ -305,7 +308,7 @@ impl Skirmish {
         if self.native_dock_clear_to_enter(object, id) {
             return MoveResult::Success;
         }
-        if state.waiting_since.wrapping_add(900) < self.update_frame() {
+        if state.waiting_since.wrapping_add(DOCK_WAIT_TIMEOUT_FRAMES) < self.update_frame() {
             MoveResult::Failure
         } else {
             MoveResult::Continue
@@ -365,7 +368,8 @@ impl Skirmish {
             0.0
         };
         let delay =
-            num_traits::ToPrimitive::to_u32(&(seconds * 30.0).ceil()).expect("Dock action delay");
+            num_traits::ToPrimitive::to_u32(&(seconds * LOGIC_FRAMES_PER_SECOND_REAL).ceil())
+                .expect("Dock action delay");
         let next = self.update_frame().wrapping_add(delay);
         self.entities[id]
             .ai

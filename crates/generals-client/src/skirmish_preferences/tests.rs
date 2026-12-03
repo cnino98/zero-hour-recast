@@ -138,3 +138,93 @@ fn missing_speed_uses_installed_default_while_explicit_speed_is_retained() {
     assert_eq!(absent.game_speed, 45);
     assert_eq!(explicit.game_speed, 30);
 }
+
+#[test]
+fn all_ai_preferences_keep_slot_zero_difficulty_and_human_name() {
+    for difficulty in [OpponentSlot::Easy, OpponentSlot::Medium, OpponentSlot::Hard] {
+        let mut preferences = Preferences::parse(PathBuf::new(), "", "Café", 30);
+        preferences.slots[0].opponent = difficulty;
+        let encoded = slots::encode(
+            &preferences.slots,
+            &preferences.name,
+            "maps/test/test.map",
+            7,
+            10_000,
+            false,
+        );
+        let source = format!(
+            "UserName = {}\nSlotList = {encoded}",
+            name::encode(&preferences.name)
+        );
+        let restored = Preferences::parse(PathBuf::new(), &source, "Other", 30);
+        assert_eq!(restored.name, "Café");
+        assert!(restored.slots[0].opponent == difficulty);
+        assert!(restored.slots[1].opponent == OpponentSlot::Easy);
+        let mut slots = restored.slots;
+        slots[0].opponent = OpponentSlot::Open;
+        let encoded = slots::encode(
+            &slots,
+            &restored.name,
+            "maps/test/test.map",
+            7,
+            10_000,
+            false,
+        );
+        let (human, name) = super::slots::parse(&encoded).unwrap();
+        assert_eq!(name, "Café");
+        assert!(human[0].opponent == OpponentSlot::Open);
+    }
+}
+
+fn native_army_indices() -> [(Option<Faction>, i32); 13] {
+    [
+        (None, -1),
+        (Some(Faction::Usa), 2),
+        (Some(Faction::China), 3),
+        (Some(Faction::Gla), 4),
+        (Some(Faction::UsaSuperweapon), 5),
+        (Some(Faction::UsaLaser), 6),
+        (Some(Faction::UsaAirForce), 7),
+        (Some(Faction::ChinaTank), 8),
+        (Some(Faction::ChinaInfantry), 9),
+        (Some(Faction::ChinaNuke), 10),
+        (Some(Faction::GlaToxin), 11),
+        (Some(Faction::GlaDemolition), 12),
+        (Some(Faction::GlaStealth), 13),
+    ]
+}
+
+#[test]
+fn original_army_indices_round_trip_generals_and_random_in_native_slot_records() {
+    for (army, index) in native_army_indices() {
+        assert!(faction(&index.to_string()).unwrap() == army);
+        assert_eq!(faction_number(army), index);
+        let mut selected = vec![Slot::new(OpponentSlot::Open), Slot::new(OpponentSlot::Hard)];
+        selected[0].faction = army;
+        selected[1].faction = army;
+        let encoded = slots::encode(
+            &selected,
+            "General",
+            "maps\\tournament desert\\tournament desert.map",
+            42,
+            10000,
+            false,
+        );
+        let (decoded, name) = slots::parse(&encoded).unwrap();
+        assert_eq!(name, "General");
+        assert!(decoded[0].faction == army);
+        assert!(decoded[1].faction == army);
+    }
+    for value in ["-2", "0", "1", "14", "99", "not an index"] {
+        assert!(
+            faction(value).is_err(),
+            "unexpected playable army index {value}"
+        );
+    }
+}
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_preferences/tests/installed_items.rs"
+));

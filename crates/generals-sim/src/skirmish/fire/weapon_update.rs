@@ -1,4 +1,5 @@
 //! SH FireWeaponUpdate.cpp: each authored module allocates its own PRIMARY Weapon.
+use crate::skirmish::firing::NO_MAX_SHOTS_LIMIT;
 use crate::skirmish::{
     Skirmish, WeaponRules,
     ai_dispatch::{WeaponStatus, native_frame},
@@ -31,7 +32,7 @@ impl Skirmish {
         if let Some(weapon) = &rules.weapon {
             let mut instance = WeaponState::new(weapon.clip_size);
             instance.clip_remaining = 0;
-            instance.max_shots = Some(0x7fff_ffff);
+            instance.max_shots = Some(NO_MAX_SHOTS_LIMIT);
             let rate = self.entities[id].weapon_rate_for(weapon, self.passenger_bonus_flags(id));
             let shared = self.catalog[type_index].weapon_set_rules.share_reload;
             instance.reload_owned(weapon, now, rate, true, shared);

@@ -156,7 +156,9 @@ def rust_source(cases):
     start = source.index("fn direction_axes(")
     axes = source[start:source.index("\n}\n", start) + 3]
     wrappers = r'''
-mod skirmish { pub mod projectiles {
+mod skirmish {
+CONSTANTS
+pub mod projectiles {
 AXES
 pub struct Motion { position:[f32;3],velocity:[f32;3],axes:[[f32;3];3] }
 impl Motion { fn motive_force(&mut self,_force:[f32;3],_rules:&missile::Physics,_frame:u32) {} }
@@ -187,7 +189,11 @@ pub mod missile {
 }}
 fn main() {
 '''
-    parts = [wrappers.replace("AXES", axes).replace("RUST_PATH", json.dumps(str(RUST)))]
+    rules = (PROJECT / "crates/generals-sim/src/skirmish.rs").read_text()
+    constants = "\n".join(reference_support.rust_constant(rules, name) for name in
+                          ["AIRBORNE_HEIGHT_GRAVITY_FACTOR", "LOGIC_FRAMES_PER_SECOND_REAL"])
+    parts = [wrappers.replace("AXES", axes).replace("CONSTANTS", constants)
+             .replace("RUST_PATH", json.dumps(str(RUST)))]
     for name, kind, value, first, second, gravity in cases:
         a = reference.vector(first, "[", "]")
         b = reference.vector(second, "[", "]")

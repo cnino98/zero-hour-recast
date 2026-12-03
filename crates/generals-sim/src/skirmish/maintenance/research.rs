@@ -1,4 +1,5 @@
 use super::super::{Production, ProductionItem, Skirmish};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
 pub struct Research {
     pub name: String,
@@ -236,7 +237,8 @@ impl Skirmish {
         // Money::withdraw permits object-upgrade debt to consume only the available balance.
         self.players[actor.owner].cash =
             self.players[actor.owner].cash.saturating_sub(upgrade.cost);
-        let seconds = super::super::progression::integer_real(upgrade.frames) / 30.0;
+        let seconds =
+            super::super::progression::integer_real(upgrade.frames) / LOGIC_FRAMES_PER_SECOND_REAL;
         actor.queue.push_back(Production {
             quantity: 1,
             produced: 0,

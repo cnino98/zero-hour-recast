@@ -1,5 +1,6 @@
 //! `VeterancyCrateCollide` and its inherited `CrateCollide`, SH 2bfaea60.
 use super::Skirmish;
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
 pub struct Restrictions {
     pub required: Vec<String>,
@@ -97,7 +98,7 @@ impl Skirmish {
                 .science
                 .as_ref()
                 .is_none_or(|science| self.players[other.owner].has_science(science))
-            && self.height_above_ground(target) <= -9.0 * self.gravity
+            && self.height_above_ground(target) <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
             && levels > 0
             && unit.veterancy.trainable
             && other.veterancy < 3

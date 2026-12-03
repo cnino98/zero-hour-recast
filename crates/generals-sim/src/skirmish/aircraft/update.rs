@@ -1,4 +1,9 @@
+// JetAIUpdate delayed takeoff transfer after an earlier wait.
+const REPEATED_TAKEOFF_TRANSFER_DELAY_FRAMES: u32 = 2;
+
 use super::{ALLOW_AIR, Phase, RESUME_RELOAD, SPECIAL_RETURN};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::locomotor::LOCOMOTOR_NO_LIMIT;
 use crate::skirmish::{Order, Skirmish, locomotor};
 
 impl Skirmish {
@@ -220,7 +225,7 @@ impl Skirmish {
                 state.pause.waited_for = Some(id);
                 frame.wrapping_add(1)
             } else {
-                frame.wrapping_add(2)
+                frame.wrapping_add(REPEATED_TAKEOFF_TRANSFER_DELAY_FRAMES)
             };
             state.pause.takeoff = state.pause.transfer.max(frame.wrapping_add(duration));
             self.set_aircraft_afterburner(id, true);
@@ -287,7 +292,7 @@ impl Skirmish {
             return self.update_helicopter_landing(id, landing);
         }
         if landing {
-            self.set_flight_lift_limit(id, 99_999.0);
+            self.set_flight_lift_limit(id, LOCOMOTOR_NO_LIMIT);
             self.aircraft_landing_sound(id);
         } else {
             let Some(producer) = self.aircraft_producer(id) else {
@@ -354,7 +359,7 @@ impl Skirmish {
             .as_ref()
             .expect("aircraft rules")
             .out_of_ammo_damage;
-        let amount = (percent * (1.0 / 30.0)) * actor.max_health;
+        let amount = (percent * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL)) * actor.max_health;
         if amount > 0.0 {
             self.apply_native_damage(id, None, amount, crate::skirmish::DeathType::Normal);
         }

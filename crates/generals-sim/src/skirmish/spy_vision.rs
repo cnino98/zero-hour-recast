@@ -1,5 +1,7 @@
 //! Native self-powered `SpyVisionUpdate` and per-object vision-spy reference counts.
 use super::{Entity, Skirmish};
+use crate::skirmish::MAX_PLAYER_COUNT;
+use crate::skirmish::module_updates::SLEEP_FOREVER;
 
 #[cfg(test)]
 mod tests;
@@ -33,14 +35,14 @@ impl Module {
 
 pub struct State {
     modules: Vec<Module>,
-    by: [i32; 16],
+    by: [i32; MAX_PLAYER_COUNT],
 }
 
 impl State {
     pub(in crate::skirmish) const fn new() -> Self {
         Self {
             modules: Vec::new(),
-            by: [0; 16],
+            by: [0; MAX_PLAYER_COUNT],
         }
     }
 }
@@ -239,7 +241,7 @@ impl Skirmish {
             if self_powered {
                 if interval == 0 {
                     self.spy_activation(id, index, self.entities[id].owner, true);
-                    return 0x3fff_ffff;
+                    return SLEEP_FOREVER;
                 }
                 return i32::from_ne_bytes(interval.to_ne_bytes());
             }
@@ -262,7 +264,7 @@ impl Skirmish {
             };
         }
         if !self_powered {
-            return 0x3fff_ffff;
+            return SLEEP_FOREVER;
         }
         let sleep = if self.entities[id].spy_vision.modules[index].active {
             duration

@@ -3,13 +3,21 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
-use super::search::{NEIGHBORS, heuristic, line_cells, line_cells_iter, step_cost};
+use super::search::{NEIGHBORS, heuristic, line_cells_iter, step_cost};
 use super::{Cell, Grid, LayerCell, Route, RouteUnits, SearchResult};
 
+// AIPathfind::findPath: bounded closest-screen fallback pruning.
+const CLOSEST_SCREEN_DISTANCE_FACTOR: f32 = 4.0;
+const CLOSEST_SCREEN_NEIGHBOR_LIMIT: u32 = 2000;
+const CLOSEST_SCREEN_DISTANCE_SQUARED: f32 = 1000.0;
+
 mod attack;
+mod nodes;
 mod occupancy;
 pub(super) mod patch;
 mod safe;
+#[cfg(test)]
+mod storage_tests;
 
 #[derive(Clone)]
 pub(super) struct Layer {
@@ -53,13 +61,13 @@ impl Grid {
     }
 
     fn set_bridge_layers(&mut self, terrain: &crate::terrain::TerrainMap) {
-        self.pinched = Arc::new(BTreeSet::new());
+        self.pinched = Arc::new(super::CellSet::new(self.width, self.height));
         self.bridge_ends = Arc::new(BTreeMap::new());
         for y in 0..self.height {
             for x in 0..self.width {
                 let cell = Cell { x, y };
                 if let Some(data) = terrain.cell(cell) {
-                    let kind = if self.obstacles.contains(&cell) {
+                    let kind = if self.obstacles.contains(cell) {
                         crate::terrain::CellType::Obstacle
                     } else {
                         terrain.path_kind(cell).unwrap_or(data.kind)
@@ -255,7 +263,7 @@ impl Grid {
         if self.fences.contains(&node) {
             true
         } else if node.layer == 1 {
-            self.obstacles.contains(&node.cell)
+            self.obstacles.contains(node.cell)
         } else {
             self.layers
                 .get(&node.layer)
@@ -292,30 +300,26 @@ impl Grid {
         mut fixed: impl FnMut(LayerCell) -> bool,
     ) -> bool {
         from.layer == to.layer
-            && line_cells(self, from.cell, to.cell)
-                .into_iter()
-                .all(|cell| {
-                    let node = self.resolve_layer(LayerCell {
-                        cell,
-                        layer: from.layer,
-                    });
-                    if self.layer_blocked(node)
-                        || !self.layer_movement_bounds(node, radius, centered)
-                    {
-                        return false;
-                    }
-                    let above = radius + i32::from(centered);
-                    (i32::from(cell.x) - radius..i32::from(cell.x) + above).all(|x| {
-                        (i32::from(cell.y) - radius..i32::from(cell.y) + above).all(|y| {
-                            self.signed_cell(x, y).is_some_and(|cell| {
-                                !fixed(self.resolve_layer(LayerCell {
-                                    cell,
-                                    layer: from.layer,
-                                }))
-                            })
+            && line_cells_iter(self, from.cell, to.cell).all(|cell| {
+                let node = self.resolve_layer(LayerCell {
+                    cell,
+                    layer: from.layer,
+                });
+                if self.layer_blocked(node) || !self.layer_movement_bounds(node, radius, centered) {
+                    return false;
+                }
+                let above = radius + i32::from(centered);
+                (i32::from(cell.x) - radius..i32::from(cell.x) + above).all(|x| {
+                    (i32::from(cell.y) - radius..i32::from(cell.y) + above).all(|y| {
+                        self.signed_cell(x, y).is_some_and(|cell| {
+                            !fixed(self.resolve_layer(LayerCell {
+                                cell,
+                                layer: from.layer,
+                            }))
                         })
                     })
                 })
+            })
     }
 
     fn layer_movement_bounds(&self, node: LayerCell, radius: i32, centered: bool) -> bool {
@@ -364,9 +368,7 @@ impl Grid {
             &LayerQuery {
                 start,
                 goal,
-                radius,
-                centered,
-                closest_cost,
+                ..*query
             },
             units,
             true,
@@ -431,8 +433,10 @@ impl Grid {
                         closest_score = score;
                     }
                 }
-                if distance > closest_screen * 4.0
-                    && (corridor.is_none() || neighbor_count > 2000 || closest_screen < 1000.0)
+                if distance > closest_screen * CLOSEST_SCREEN_DISTANCE_FACTOR
+                    && (corridor.is_none()
+                        || neighbor_count > CLOSEST_SCREEN_NEIGHBOR_LIMIT
+                        || closest_screen < CLOSEST_SCREEN_DISTANCE_SQUARED)
                 {
                     continue;
                 }
@@ -465,7 +469,7 @@ struct Search<'a> {
     centered: bool,
     units: &'a BTreeMap<u8, RouteUnits>,
     occupancy: Vec<Option<Vec<u8>>>,
-    nodes: BTreeMap<LayerCell, Node>,
+    nodes: nodes::Pages,
     open: BinaryHeap<Reverse<(u32, u64, LayerCell)>>,
     sequence: u64,
     available: usize,
@@ -498,7 +502,7 @@ impl<'a> Search<'a> {
             centered: query.centered,
             units,
             occupancy: occupancy::build(grid, units),
-            nodes: BTreeMap::new(),
+            nodes: nodes::Pages::new(grid.width, grid.height),
             open: BinaryHeap::new(),
             sequence: 0,
             available,
@@ -523,7 +527,7 @@ impl<'a> Search<'a> {
     fn connect(&mut self, node: LayerCell, total: u32) {
         // Source inserts an equal-cost connector before examining XY neighbors.
         if let Some(next) = self.grid.connection(node)
-            && !self.nodes.contains_key(&next)
+            && !self.nodes.contains_key(next)
         {
             self.insert(
                 next,
@@ -535,7 +539,7 @@ impl<'a> Search<'a> {
     }
 
     fn coordinate(&self, node: LayerCell) -> LayerCell {
-        self.nodes.get(&node).map_or_else(
+        self.nodes.get(node).map_or_else(
             || LayerCell {
                 cell: self
                     .units
@@ -550,7 +554,7 @@ impl<'a> Search<'a> {
 
     fn stored_cost(&self, node: LayerCell) -> u32 {
         self.nodes
-            .get(&node)
+            .get(node)
             .map(|record| record.cost)
             .or_else(|| {
                 self.units
@@ -568,7 +572,7 @@ impl<'a> Search<'a> {
     }
 
     fn reserve_info(&mut self, node: LayerCell) -> bool {
-        if !self.nodes.contains_key(&node) && !self.has_info(node) {
+        if !self.nodes.contains_key(node) && !self.has_info(node) {
             if self.allocated == self.available {
                 return false;
             }
@@ -602,7 +606,18 @@ impl<'a> Search<'a> {
         cost: u32,
         remaining: u32,
     ) -> bool {
-        if !self.nodes.contains_key(&node) {
+        self.insert_coordinate(node, parent, cost, remaining, None)
+    }
+
+    fn insert_coordinate(
+        &mut self,
+        node: LayerCell,
+        parent: Option<LayerCell>,
+        cost: u32,
+        remaining: u32,
+        coordinate: Option<LayerCell>,
+    ) -> bool {
+        if !self.nodes.contains_key(node) {
             if Some(node) != self.reserved && !self.has_info(node) {
                 if self.allocated == self.available {
                     return false;
@@ -615,7 +630,7 @@ impl<'a> Search<'a> {
         self.nodes.insert(
             node,
             Node {
-                coordinate: self.coordinate(node),
+                coordinate: coordinate.unwrap_or_else(|| self.coordinate(node)),
                 parent,
                 cost,
                 total: cost + remaining,
@@ -655,11 +670,9 @@ impl<'a> Search<'a> {
     }
 
     fn expand_line(&mut self, start: LayerCell) {
-        let mut cells = line_cells_iter(
-            self.grid,
-            self.coordinate(start).cell,
-            self.coordinate(self.goal).cell,
-        );
+        let start_coordinate = self.coordinate(start).cell;
+        let goal_coordinate = self.coordinate(self.goal).cell;
+        let mut cells = line_cells_iter(self.grid, start_coordinate, goal_coordinate);
         let Some(mut previous) = cells.next() else {
             return;
         };
@@ -684,22 +697,23 @@ impl<'a> Search<'a> {
                     .grid
                     .layer_movement_bounds(to, self.radius, self.centered)
                 || (to.layer == 1
-                    && (self.grid.cliffs.contains(&to.cell)
-                        || self.grid.pinched.contains(&to.cell)))
+                    && (self.grid.cliffs.contains(to.cell) || self.grid.pinched.contains(to.cell)))
                 || self.occupied(to).0
                 || self.occupied(to).2
             {
                 break;
             }
             let cost = self.stored_cost(from) + 5;
-            if self.nodes.get(&to).is_some_and(|node| node.cost <= cost) {
+            if self.nodes.get(to).is_some_and(|node| node.cost <= cost) {
                 continue;
             }
-            if !self.insert(
+            let coordinate = self.coordinate(to);
+            if !self.insert_coordinate(
                 to,
                 Some(from),
                 cost,
-                heuristic(self.coordinate(to).cell, self.coordinate(self.goal).cell),
+                heuristic(coordinate.cell, goal_coordinate),
+                Some(coordinate),
             ) {
                 break;
             }
@@ -709,6 +723,9 @@ impl<'a> Search<'a> {
     fn expand_neighbors(&mut self, parent: LayerCell) -> u32 {
         let mut created = 0;
         let mut admitted = [false; 8];
+        // Native goalCell is stable within this expansion. Resolve it only when
+        // a neighbor first needs its heuristic, preserving no-goal branches.
+        let mut goal_coordinate = None;
         let coordinate = self.nodes[&parent].coordinate;
         let previous = self.nodes[&parent]
             .parent
@@ -724,7 +741,7 @@ impl<'a> Search<'a> {
                 cell,
                 layer: coordinate.layer,
             });
-            if self.nodes.contains_key(&next)
+            if self.nodes.contains_key(next)
                 || (index >= 4 && !admitted[index - 4] && !admitted[(index - 3) % 4])
             {
                 continue;
@@ -753,11 +770,14 @@ impl<'a> Search<'a> {
             if !valid && !self.tunneling {
                 continue;
             }
-            if valid && !(next.layer == 1 && self.grid.pinched.contains(&cell)) {
+            if valid && !(next.layer == 1 && self.grid.pinched.contains(cell)) {
                 self.tunneling = false;
             }
+            // Native newCell retains the same INFO coordinate through cost,
+            // heuristic and list insertion; no mutation occurs between them.
+            let next_coordinate = self.coordinate(next);
             let mut cost = self.nodes[&parent].cost
-                + step_cost(previous, coordinate.cell, self.coordinate(next).cell)
+                + step_cost(previous, coordinate.cell, next_coordinate.cell)
                 + self.grid.ground_step_penalty(coordinate.cell, next);
             if occupied.0 {
                 cost += 42;
@@ -790,18 +810,13 @@ impl<'a> Search<'a> {
             let remaining = if self.tunneling || !self.use_heuristic {
                 0
             } else {
+                let goal = *goal_coordinate.get_or_insert_with(|| self.coordinate(self.goal).cell);
                 self.attack_cost.map_or_else(
-                    || heuristic(self.coordinate(next).cell, self.coordinate(self.goal).cell),
-                    |(distance, _)| {
-                        super::search::attack::remaining(
-                            cell,
-                            self.coordinate(self.goal).cell,
-                            distance,
-                        )
-                    },
+                    || heuristic(next_coordinate.cell, goal),
+                    |(distance, _)| super::search::attack::remaining(cell, goal, distance),
                 )
             };
-            if !self.insert(next, Some(parent), cost, remaining) {
+            if !self.insert_coordinate(next, Some(parent), cost, remaining, Some(next_coordinate)) {
                 return created;
             }
             created += u32::from(Some(next) != self.reserved && !self.has_info(next));
@@ -822,7 +837,7 @@ impl<'a> Search<'a> {
         let mut cleanup: Vec<_> = self
             .nodes
             .iter()
-            .map(|(&node, record)| {
+            .map(|(node, record)| {
                 (
                     node,
                     super::CellInfo {
@@ -833,8 +848,11 @@ impl<'a> Search<'a> {
                 )
             })
             .collect();
+        // Keep the former LayerCell (x, y, layer) cleanup order; physical page
+        // order and retained INFO coordinates are separate from lookup keys.
+        cleanup.sort_unstable_by_key(|(node, _)| *node);
         if let Some(node) = self.reserved
-            && !self.nodes.contains_key(&node)
+            && !self.nodes.contains_key(node)
         {
             let info = self
                 .units

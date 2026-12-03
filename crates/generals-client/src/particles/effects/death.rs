@@ -1,6 +1,7 @@
 //! Projectile ignition visibility uses the actual projectile template footprint.
 pub(super) fn visible(
     game: &generals_sim::skirmish::Skirmish,
+    viewer: usize,
     event: &generals_sim::skirmish::ProjectileFxEvent,
     projectile_type: usize,
 ) -> bool {
@@ -11,7 +12,7 @@ pub(super) fn visible(
         geometry: &game.catalog[projectile_type].geometry,
     };
     matches!(
-        game.visibility_footprint(0, &body),
+        game.visibility_footprint(viewer, &body),
         Status::Clear | Status::Partial
     )
 }

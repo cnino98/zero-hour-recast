@@ -1,13 +1,18 @@
 //! The old unconditional paint/copy is the byte oracle; actual apply owns event gating.
-use super::{MeshState, Parameters, Region, Resources, SourceMaterial, TerrainState, illuminate};
-use bevy::{
-    asset::{AssetPlugin, RenderAssetUsages},
-    ecs::system::SystemState,
-    mesh::{Indices, VertexAttributeValues},
-    prelude::*,
-    render::render_resource::PrimitiveTopology,
-};
+use super::{MeshState, Parameters, Region, SourceMaterial, illuminate};
+#[cfg(local_validation)]
+use super::{Resources, TerrainState};
+#[cfg(local_validation)]
+use bevy::asset::AssetPlugin;
+use bevy::asset::RenderAssetUsages;
+#[cfg(local_validation)]
+use bevy::ecs::system::SystemState;
+use bevy::mesh::Indices;
+use bevy::mesh::VertexAttributeValues;
+use bevy::prelude::*;
+use bevy::render::render_resource::PrimitiveTopology;
 use num_traits::ToPrimitive;
+#[cfg(local_validation)]
 use std::collections::BTreeSet;
 
 fn mesh(x: f32) -> Mesh {
@@ -61,151 +66,11 @@ fn copy_output(mesh: &mut Mesh, state: &MeshState) {
     output.copy_from_slice(&state.output);
 }
 
-fn modified(app: &mut App) -> BTreeSet<AssetId<Mesh>> {
-    app.update();
-    app.world_mut()
-        .resource_mut::<Messages<AssetEvent<Mesh>>>()
-        .drain()
-        .filter_map(|event| match event {
-            AssetEvent::Modified { id } => Some(id),
-            _ => None,
-        })
-        .collect()
-}
-
-fn apply(
-    app: &mut App,
-    state: &mut TerrainState,
-    positions: &[Vec4; 20],
-    colors: &[Vec4; 20],
-    regions: &[Option<Region>; 20],
-) {
-    let mut system = SystemState::<(
-        Resources,
-        Query<(&Mesh3d, &MeshMaterial3d<SourceMaterial>), With<crate::terrain::changes::Surface>>,
-    )>::new(app.world_mut());
-    let (mut resources, surfaces) = system.get_mut(app.world_mut()).unwrap();
-    super::apply(&mut resources, &surfaces, state, positions, colors, regions);
-}
-
-fn assert_packed_meshes(app: &App, handles: &[Handle<Mesh>; 2], expected: &[Mesh; 2]) {
-    let meshes = app.world().resource::<Assets<Mesh>>();
-    for (handle, expected) in handles.iter().zip(expected) {
-        let actual = meshes.get(handle).unwrap();
-        assert_eq!(
-            actual.create_packed_vertex_buffer_data(),
-            expected.create_packed_vertex_buffer_data()
-        );
-        assert_eq!(actual.indices(), expected.indices());
-    }
-}
-
-fn fixture() -> App {
-    let (assets, battle) = crate::cleanup_verification::tests::installed();
-    let map = generals_assets::map::MapData::parse(
-        &assets.read(crate::playtest::MAP_NAME).unwrap().bytes,
-    )
-    .unwrap();
-    let terrain = crate::terrain::Terrain::new(map.heightmap, map.tiles, false, false).unwrap();
-    let particles = crate::particles::load(&assets, &battle.simulation.catalog).unwrap();
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-        .init_asset::<Mesh>()
-        .init_resource::<Assets<SourceMaterial>>()
-        .init_resource::<crate::light_environment::Frame>()
-        .insert_resource(terrain)
-        .insert_resource(particles)
-        .insert_resource(battle);
-    app
-}
-
-#[ignore = "requires original game installation"]
-#[test]
-fn actual_apply_emits_only_changed_assets_and_matches_old_packed_vertices() {
-    let mut app = fixture();
-    let material = SourceMaterial::new([1.0; 3], [1.0; 3], [0.0; 3], 1.0, AlphaMode::Opaque, false);
-    let parameters = material.parameters.clone();
-    let material = app
-        .world_mut()
-        .resource_mut::<Assets<SourceMaterial>>()
-        .add(material);
-    let mut expected = [mesh(0.0), mesh(100.0)];
-    let mut oracle = expected.each_ref().map(|mesh| cached(mesh, &parameters));
-    let handles = expected.each_ref().map(|mesh| {
-        app.world_mut()
-            .resource_mut::<Assets<Mesh>>()
-            .add(mesh.clone())
-    });
-    for (index, handle) in handles.iter().enumerate() {
-        app.world_mut().spawn((
-            crate::terrain::changes::Surface(index),
-            Mesh3d(handle.clone()),
-            MeshMaterial3d(material.clone()),
-        ));
-    }
-    let _ = modified(&mut app);
-    let mut state = TerrainState::default();
-    let mut positions = [Vec4::ZERO; 20];
-    let mut colors = [Vec4::ZERO; 20];
-    let mut regions = [None; 20];
-    regions[0] = Some(Region {
-        current: [-2, -2, 3, 3],
-        previous: [-2, -2, 3, 3],
-    });
-    positions[0] = Vec4::new(0.0, 0.0, 5.0, 21.0);
-    // Initial baseline, pulse, fade, movement (old area clears), disable, and a
-    // moving light outside both batches. Unchanged batches must not upload.
-    for (step, intensity) in [0.0, 0.25, 0.125, 0.125, 0.0, 0.5].into_iter().enumerate() {
-        colors[0] = Vec4::splat(intensity);
-        if step == 3 {
-            positions[0].x = 1000.0;
-            regions[0].as_mut().unwrap().current = [98, -2, 103, 3];
-        }
-        if step == 4 {
-            positions[0].w = 0.0;
-            regions[0].as_mut().unwrap().previous = [98, -2, 103, 3];
-        }
-        if step == 5 {
-            positions[0] = Vec4::new(2000.0, 0.0, 5.0, 21.0);
-            regions[0] = Some(Region {
-                current: [198, -2, 203, 3],
-                previous: [198, -2, 203, 3],
-            });
-        }
-        let revision = (
-            0,
-            app.world()
-                .resource::<crate::playtest::Match>()
-                .simulation
-                .terrain_height_revision(),
-        );
-        let mut expected_modified = BTreeSet::new();
-        for (index, (mesh, cached)) in expected.iter_mut().zip(&mut oracle).enumerate() {
-            let before = mesh.create_packed_vertex_buffer_data();
-            cached.prepare(mesh, revision, parameters.clone());
-            old_paint(cached, mesh, &positions, &colors, &regions);
-            copy_output(mesh, cached);
-            if before != mesh.create_packed_vertex_buffer_data() {
-                expected_modified.insert(handles[index].id());
-            }
-        }
-        apply(&mut app, &mut state, &positions, &colors, &regions);
-        assert_eq!(modified(&mut app), expected_modified, "step {step}");
-        assert_packed_meshes(&app, &handles, &expected);
-        if step == 1 || step == 2 {
-            assert_eq!(expected_modified, BTreeSet::from([handles[0].id()]));
-        }
-        if step == 3 {
-            assert_eq!(expected_modified.len(), 2);
-        }
-        if step == 5 {
-            assert!(expected_modified.is_empty());
-        }
-    }
-    // No input change remains event-free through the actual apply system.
-    apply(&mut app, &mut state, &positions, &colors, &regions);
-    assert!(modified(&mut app).is_empty());
-}
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/light_environment/terrain/dirty_tests/installed_items.rs"
+));
 
 #[test]
 fn actual_mesh_bits_and_rebuilt_height_baseline_are_not_hidden_by_cache() {

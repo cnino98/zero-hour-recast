@@ -1,4 +1,5 @@
 //! `W3DView::getAxisAlignedViewRegion` using this frame's camera, not visibility lag.
+use crate::world_data::RENDER_TO_SOURCE;
 use bevy::prelude::*;
 
 pub fn region(
@@ -29,7 +30,7 @@ pub fn region(
             return overscan(terrain);
         }
         let point = transform.translation + ray * distance;
-        let point = [point.x * 10.0, -point.z * 10.0];
+        let point = [point.x * RENDER_TO_SOURCE, -point.z * RENDER_TO_SOURCE];
         for (axis, coordinate) in point.into_iter().enumerate() {
             bounds[0][axis] = bounds[0][axis].min(coordinate);
             bounds[1][axis] = bounds[1][axis].max(coordinate);

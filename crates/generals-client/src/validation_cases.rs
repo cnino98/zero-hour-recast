@@ -1,0 +1,392 @@
+// Shared validation case registry. Private dispatch consumes these exact cases.
+macro_rules! validation_capture_cases {
+    ($emit:ident) => {
+        $emit! {
+        ("--smoke-infantry-capture", ScreenCapture::InfantryCapture),
+        ("--microwave-capture", ScreenCapture::Microwave),
+        ("--ecm-capture", ScreenCapture::Ecm),
+        ("--lightpulse-capture", ScreenCapture::LightPulse),
+        (
+            "--world-train-capture",
+            ScreenCapture::WorldInteraction(world_interaction_capture::Mode::Train),
+        ),
+        (
+            "--world-float-capture",
+            ScreenCapture::WorldInteraction(world_interaction_capture::Mode::Float),
+        ),
+        (
+            "--world-fountain-capture",
+            ScreenCapture::WorldInteraction(world_interaction_capture::Mode::Fountain),
+        ),
+        (
+            "--world-crates-capture",
+            ScreenCapture::WorldInteraction(world_interaction_capture::Mode::Crates),
+        ),
+        (
+            "--world-water-capture",
+            ScreenCapture::WorldInteraction(world_interaction_capture::Mode::Water),
+        ),
+        (
+            "--world-fire-capture",
+            ScreenCapture::WorldInteraction(world_interaction_capture::Mode::Fire),
+        ),
+        ("--smoke-observer-memory", ScreenCapture::ObserverMemory),
+        (
+            "--world-radar-interaction-capture",
+            ScreenCapture::RadarInteraction,
+        ),
+        ("--world-rain-capture", ScreenCapture::World(false)),
+        ("--world-bridge-capture", ScreenCapture::World(true)),
+        (
+            "--bridge-destruction-capture",
+            ScreenCapture::BridgeDestruction,
+        ),
+        (
+            "--reinforcement-pad-usa-capture",
+            ScreenCapture::ReinforcementPad(Faction::Usa),
+        ),
+        (
+            "--reinforcement-pad-china-capture",
+            ScreenCapture::ReinforcementPad(Faction::China),
+        ),
+        (
+            "--reinforcement-pad-gla-capture",
+            ScreenCapture::ReinforcementPad(Faction::Gla),
+        ),
+        (
+            "--structure-collapse-capture",
+            ScreenCapture::Structure(false),
+        ),
+        ("--structure-topple-capture", ScreenCapture::Structure(true)),
+        ("--smoke-animation-clock", ScreenCapture::AnimationClock),
+        ("--smoke-usa-research", ScreenCapture::UsaResearch),
+        ("--smoke-hospital", ScreenCapture::NeutralTech(false)),
+        ("--smoke-refinery", ScreenCapture::NeutralTech(true)),
+        ("--smoke-tunnel", ScreenCapture::Tunnel),
+        ("--smoke-crawler", ScreenCapture::Crawler),
+        ("--smoke-strategy", ScreenCapture::Strategy),
+        ("--smoke-point-defense", ScreenCapture::PointDefense(false)),
+        ("--smoke-avenger", ScreenCapture::PointDefense(true)),
+        ("--smoke-paladin", ScreenCapture::Paladin),
+        ("--smoke-speaker", ScreenCapture::Speaker),
+        ("--smoke-firebase", ScreenCapture::FireBase),
+        ("--smoke-stinger", ScreenCapture::Stinger),
+        ("--smoke-infiltrators", ScreenCapture::Infiltrators),
+        ("--smoke-jarmen", ScreenCapture::Jarmen),
+        ("--smoke-outpost", ScreenCapture::Outpost),
+        ("--smoke-sentry", ScreenCapture::Sentry),
+        ("--smoke-disarm", ScreenCapture::Disarm),
+        ("--smoke-demo-trap", ScreenCapture::DemoTrap(false)),
+        ("--smoke-demo-trap-proximity", ScreenCapture::DemoTrap(true)),
+        ("--smoke-scout", ScreenCapture::Scout),
+        ("--smoke-pathfinder", ScreenCapture::Pathfinder),
+        ("--smoke-aircraft", ScreenCapture::Aircraft),
+        ("--smoke-aircraft-crash", ScreenCapture::AircraftCrash),
+        ("--pilot-ejection-capture", ScreenCapture::PilotEjection),
+        (
+            "--parachute-terrain-capture",
+            ScreenCapture::ParachuteTerrain,
+        ),
+        ("--mig-crash-capture", ScreenCapture::MigCrash),
+        (
+            "--comanche-countermeasures-capture",
+            ScreenCapture::ComancheCountermeasures,
+        ),
+        (
+            "--hijacker-airborne-capture",
+            ScreenCapture::HijackerAirborne,
+        ),
+        ("--smoke-terrorist", ScreenCapture::Terrorist),
+        ("--world-car-bomb-capture", ScreenCapture::CarBomb),
+        ("--sabotage-capture", ScreenCapture::Sabotage),
+        ("--hijacker-capture", ScreenCapture::Hijacker),
+        ("--helix-capture", ScreenCapture::Helix),
+        (
+            "--burton-capture",
+            ScreenCapture::Ground(ground_ability_capture::Kind::Burton),
+        ),
+        (
+            "--bomb-truck-capture",
+            ScreenCapture::Ground(ground_ability_capture::Kind::BombTruck),
+        ),
+        (
+            "--combat-bike-capture",
+            ScreenCapture::Ground(ground_ability_capture::Kind::CombatBike),
+        ),
+        ("--aurora-capture", ScreenCapture::Aurora),
+        ("--angry-mob-capture", ScreenCapture::AngryMob),
+        ("--battle-bus-capture", ScreenCapture::BattleBus),
+        ("--stealth-fighter-capture", ScreenCapture::StealthFighter),
+        ("--neutral-expanded-capture", ScreenCapture::NeutralExpanded),
+        ("--neutral-damage-capture", ScreenCapture::NeutralDamage),
+        ("--repair-bay-capture", ScreenCapture::RepairBay),
+        ("--repair-pad-capture", ScreenCapture::RepairPad),
+        ("--supply-drop-zone-capture", ScreenCapture::SupplyDropZone),
+        ("--capture-fake-buildings", ScreenCapture::FakeBuildings),
+        ("--options-capture", ScreenCapture::Options),
+        ("--china-aircraft-capture", ScreenCapture::ChinaAircraft),
+        ("--custom-map-capture", ScreenCapture::CustomMap),
+        (
+            "--map-selection-two-capture",
+            ScreenCapture::MapSelection(2),
+        ),
+        (
+            "--map-selection-four-capture",
+            ScreenCapture::MapSelection(4),
+        ),
+        (
+            "--map-selection-six-capture",
+            ScreenCapture::MapSelection(6),
+        ),
+        (
+            "--map-selection-eight-capture",
+            ScreenCapture::MapSelection(8),
+        ),
+        ("--smoke-tractor", ScreenCapture::Tractor),
+        ("--smoke-fire-wall", ScreenCapture::Fire(false)),
+        ("--smoke-firestorm", ScreenCapture::Fire(true)),
+        ("--smoke-drones", ScreenCapture::Drones),
+        ("--smoke-artillery", ScreenCapture::Artillery(0)),
+        ("--smoke-buggy", ScreenCapture::Artillery(1)),
+        ("--smoke-scud", ScreenCapture::Artillery(2)),
+        ("--smoke-cleanup", ScreenCapture::Cleanup),
+        ("--smoke-horde", ScreenCapture::Horde),
+        ("--technical-capture", ScreenCapture::Technical),
+        ("--research-capture", ScreenCapture::Research),
+        ("--smoke-flashbang", ScreenCapture::Flashbang),
+        ("--smoke-placement", ScreenCapture::Placement),
+        ("--smoke-missiles", ScreenCapture::Missiles(Faction::Usa)),
+        (
+            "--smoke-missiles-china",
+            ScreenCapture::Missiles(Faction::China),
+        ),
+        (
+            "--smoke-missiles-gla",
+            ScreenCapture::Missiles(Faction::Gla),
+        ),
+        ("--smoke-targeting", ScreenCapture::Targeting),
+        ("--smoke-guard", ScreenCapture::Guard),
+        ("--smoke-hacker-disable", ScreenCapture::HackerDisable),
+        (
+            "--smoke-infantry-moving",
+            ScreenCapture::InfantryMoving(Faction::Usa),
+        ),
+        (
+            "--smoke-infantry-moving-china",
+            ScreenCapture::InfantryMoving(Faction::China),
+        ),
+        (
+            "--smoke-infantry-moving-gla",
+            ScreenCapture::InfantryMoving(Faction::Gla),
+        ),
+        ("--smoke-infantry", ScreenCapture::Infantry(Faction::Usa)),
+        (
+            "--smoke-infantry-china",
+            ScreenCapture::Infantry(Faction::China),
+        ),
+        (
+            "--smoke-infantry-gla",
+            ScreenCapture::Infantry(Faction::Gla),
+        ),
+        ("--smoke-local-defeat", ScreenCapture::LocalDefeat),
+        ("--smoke-observer-info", ScreenCapture::ObserverInfo),
+        ("--smoke-observer-quit", ScreenCapture::ObserverQuit),
+        ("--smoke-results-four", ScreenCapture::ResultsFour),
+        ("--smoke-results-victory", ScreenCapture::Results(true)),
+        ("--smoke-results-defeat", ScreenCapture::Results(false)),
+        ("--smoke-projectiles", ScreenCapture::Projectiles),
+        ("--smoke-supply-lift", ScreenCapture::SupplyLift),
+        ("--verify-audio", ScreenCapture::Audio),
+        ("--smoke-supplies", ScreenCapture::Supplies(Faction::Usa)),
+        (
+            "--smoke-supplies-china",
+            ScreenCapture::Supplies(Faction::China),
+        ),
+        (
+            "--smoke-supplies-gla",
+            ScreenCapture::Supplies(Faction::Gla),
+        ),
+        ("--smoke-movement", ScreenCapture::Movement),
+        ("--smoke-waypoints", ScreenCapture::Waypoints),
+        ("--smoke-promotions", ScreenCapture::Promotions),
+        ("--smoke-upgrades", ScreenCapture::Upgrades),
+        ("--smoke-defenses", ScreenCapture::Defenses),
+        ("--smoke-weapons", ScreenCapture::Weapons),
+        ("--smoke-internet-center", ScreenCapture::InternetCenter),
+        ("--smoke-hacker", ScreenCapture::Hacker),
+        ("--smoke-neutral-garrison", ScreenCapture::NeutralGarrison),
+        ("--smoke-garrisons", ScreenCapture::Garrisons),
+        ("--smoke-overlord", ScreenCapture::Overlord),
+        ("--smoke-chinook", ScreenCapture::Chinook),
+        ("--smoke-transports", ScreenCapture::Transports),
+        ("--smoke-barracks-healing", ScreenCapture::BarracksHealing),
+        ("--smoke-controls", ScreenCapture::Controls),
+        ("--smoke", ScreenCapture::Match),
+        ("--smoke-skirmish", ScreenCapture::Skirmish),
+        ("--smoke-menu", ScreenCapture::Menu),
+        ("--smoke-shell-flow", ScreenCapture::ShellFlow),
+        ("--smoke-ai-only", ScreenCapture::AiOnly),
+        (
+            "--smoke-general-airforce",
+            ScreenCapture::General(Faction::UsaAirForce),
+        ),
+        (
+            "--smoke-general-laser",
+            ScreenCapture::General(Faction::UsaLaser),
+        ),
+        (
+            "--smoke-general-superweapon",
+            ScreenCapture::General(Faction::UsaSuperweapon),
+        ),
+        (
+            "--smoke-general-tank",
+            ScreenCapture::General(Faction::ChinaTank),
+        ),
+        (
+            "--smoke-general-infantry",
+            ScreenCapture::General(Faction::ChinaInfantry),
+        ),
+        (
+            "--smoke-general-nuke",
+            ScreenCapture::General(Faction::ChinaNuke),
+        ),
+        (
+            "--smoke-general-toxin",
+            ScreenCapture::General(Faction::GlaToxin),
+        ),
+        (
+            "--smoke-general-demolition",
+            ScreenCapture::General(Faction::GlaDemolition),
+        ),
+        (
+            "--smoke-general-stealth",
+            ScreenCapture::General(Faction::GlaStealth),
+        ),
+        (
+            "--power-a10-capture",
+            ScreenCapture::AirPower(crate::air_support_capture::Kind::A10),
+        ),
+        (
+            "--power-paradrop-capture",
+            ScreenCapture::AirPower(crate::air_support_capture::Kind::Paradrop),
+        ),
+        (
+            "--power-daisy-capture",
+            ScreenCapture::AirPower(crate::air_support_capture::Kind::Daisy),
+        ),
+        (
+            "--power-moab-capture",
+            ScreenCapture::AirPower(crate::air_support_capture::Kind::Moab),
+        ),
+        (
+            "--power-leaflet-capture",
+            ScreenCapture::AirPower(crate::air_support_capture::Kind::Leaflet),
+        ),
+        (
+            "--power-spectre-capture",
+            ScreenCapture::AirPower(crate::air_support_capture::Kind::Spectre),
+        ),
+        (
+            "--power-china-artillery-capture",
+            ScreenCapture::ChinaPower(crate::china_power_capture::Kind::Artillery),
+        ),
+        (
+            "--power-china-cluster-capture",
+            ScreenCapture::ChinaPower(crate::china_power_capture::Kind::Cluster),
+        ),
+        (
+            "--power-china-carpet-capture",
+            ScreenCapture::ChinaPower(crate::china_power_capture::Kind::Carpet),
+        ),
+        (
+            "--power-china-emp-capture",
+            ScreenCapture::ChinaPower(crate::china_power_capture::Kind::Emp),
+        ),
+        (
+            "--power-china-frenzy-capture",
+            ScreenCapture::ChinaPower(crate::china_power_capture::Kind::Frenzy),
+        ),
+        (
+            "--power-china-cannon-capture",
+            ScreenCapture::ChinaPower(crate::china_power_capture::Kind::Cannon),
+        ),
+        (
+            "--power-gla-ambush-capture",
+            ScreenCapture::GlaPower(crate::gla_power_capture::Kind::Ambush),
+        ),
+        (
+            "--power-gla-gps-capture",
+            ScreenCapture::GlaPower(crate::gla_power_capture::Kind::Gps),
+        ),
+        (
+            "--power-gla-sneak-capture",
+            ScreenCapture::GlaPower(crate::gla_power_capture::Kind::Sneak),
+        ),
+        (
+            "--power-gla-anthrax-capture",
+            ScreenCapture::GlaPower(crate::gla_power_capture::Kind::Anthrax),
+        ),
+        (
+            "--power-gla-radar-capture",
+            ScreenCapture::GlaPower(crate::gla_power_capture::Kind::Radar),
+        ),
+        (
+            "--power-gla-booby-capture",
+            ScreenCapture::GlaPower(crate::gla_power_capture::Kind::Booby),
+        ),
+        ("--power-usa-capture", ScreenCapture::Powers(Faction::Usa)),
+        ("--power-china-capture", ScreenCapture::Powers(Faction::China)),
+        ("--power-gla-capture", ScreenCapture::Powers(Faction::Gla)),
+        ("--power-recon-capture", ScreenCapture::Recon),
+        }
+    };
+}
+macro_rules! validation_capture_flags {
+    ($(($flag:literal, $case:expr $(,)?)),* $(,)?) => {
+        const CAPTURE_FLAGS: &[&str] = &[$($flag),*];
+    };
+}
+validation_capture_cases!(validation_capture_flags);
+
+const INSTALLED_CHECKS: &[&str] = &[
+    "--verify-skirmish",
+    "--verify-neutral-tech",
+    "--verify-neutral-expanded",
+    "--verify-ground-integration",
+    "--verify-strategy",
+    "--verify-point-defense",
+    "--verify-speaker",
+    "--verify-outpost",
+    "--verify-aircraft",
+    "--verify-china-aircraft",
+    "--verify-helix",
+    "--verify-aurora",
+    "--verify-angry-mob",
+    "--verify-battle-bus",
+    "--verify-microwave",
+    "--verify-ecm",
+    "--verify-stealth-fighter",
+    "--verify-fake-buildings",
+    "--verify-hijacker",
+    "--verify-maps",
+    "--verify-terrorist",
+    "--verify-sabotage",
+    "--verify-firebase",
+    "--verify-stinger",
+    "--verify-infiltrators",
+    "--verify-drones",
+    "--verify-fire",
+    "--verify-artillery",
+    "--verify-tractor",
+    "--verify-multi-ai",
+    "--verify-opponent",
+];
+
+const PERFORMANCE_CHECKS: &[&str] = &[
+    "--benchmark-defenses",
+    "--profile-defenses",
+    "--benchmark-render",
+    "--benchmark-skirmish",
+    "--profile-performance",
+    "--profile-skirmish",
+];

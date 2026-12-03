@@ -2,6 +2,7 @@
 use super::{MapEntry, start_positions};
 use crate::{control_bar::UiData, skirmish_data, world_data};
 use bevy::prelude::Vec2;
+use generals_assets::HeightMap;
 use generals_assets::{
     content::Declaration,
     map::{MapData, MapValue},
@@ -130,7 +131,7 @@ fn metadata(
     let extent = Vec2::new(
         f32::from(u16::try_from(boundary[0])?),
         f32::from(u16::try_from(boundary[1])?),
-    ) * 10.0;
+    ) * HeightMap::CELL_SIZE;
     if !extent.cmpgt(Vec2::ZERO).all() || !starts.iter().all(|point| point.is_finite()) {
         return Err("map preview coordinates must be finite with positive extent".into());
     }
@@ -162,7 +163,8 @@ fn metadata(
         && !data.textures.contains_key(&preview)
         && let Ok(image) = crate::source_texture::load(assets, &preview)
     {
-        data.textures.insert(preview.clone(), image);
+        data.textures
+            .insert(preview.clone(), crate::source_ui::encoded_image(image));
     }
     Ok(Some(MapEntry {
         path: path.to_owned(),

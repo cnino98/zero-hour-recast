@@ -1,9 +1,13 @@
 //! Authored `LaserBeam`: `LaserUpdate` endpoints and single-segment `W3DLaserDraw`.
+use crate::world_data::RENDER_TO_SOURCE;
 mod native;
 mod pulses;
 mod streams;
-pub use pulses::{PulseInspection, PulseVisual};
+#[cfg(any(test, local_validation))]
+pub use pulses::PulseInspection;
+pub use pulses::PulseVisual;
 pub use streams::StreamVisual;
+#[cfg(any(test, local_validation))]
 pub mod verification;
 
 use crate::{
@@ -17,6 +21,9 @@ use bevy::{
 };
 use generals_assets::virtual_assets::VirtualAssets;
 use std::error::Error;
+
+// Existing native beam TileFactor bound shared by the line renderers.
+pub const MAX_TILE_FACTOR: f32 = 50.0;
 
 pub struct Beam {
     pub width: f32,
@@ -35,7 +42,7 @@ pub fn load(
 ) -> Result<Lasers, Box<dyn Error>> {
     Ok(Lasers {
         native: native::Lasers::new(),
-        pulses: pulses::load(assets)?,
+        pulses: pulses::load(assets, catalog)?,
         streams: streams::load_feedback(assets, catalog)?,
     })
 }
@@ -69,7 +76,7 @@ impl Lasers {
         animations: &mut Animations,
         particles: &mut crate::particles::Particles,
         models: &Query<(&UnitVisual, &Players, &Transform)>,
-        now: std::time::Duration,
+        now: u32,
     ) {
         self.pulses.record(
             battle,
@@ -142,6 +149,7 @@ pub fn record(
 pub struct RenderResources<'w> {
     terrain: Res<'w, crate::terrain::Terrain>,
     time: Res<'w, Time>,
+    clock: Res<'w, crate::model_animation::Clock>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<SourceMaterial>>,
     scene_materials: ResMut<'w, Assets<crate::particles::smudge::SceneMaterial>>,
@@ -191,7 +199,7 @@ pub fn update(
         stream.record_native(battle, native);
     }
     let delta = resources.time.delta_secs();
-    let now = resources.time.elapsed();
+    let now = resources.clock.milliseconds();
     let camera = camera.into_inner();
     lasers
         .pulses
@@ -215,7 +223,8 @@ pub fn geometry(
 ) -> Result<Mesh, &'static str> {
     let world = camera.compute_affine();
     let inverse = world.inverse();
-    let points = points.map(|p| inverse.transform_point3(Vec3::new(p[0], p[2], -p[1]) / 10.0));
+    let points =
+        points.map(|p| inverse.transform_point3(Vec3::new(p[0], p[2], -p[1]) / RENDER_TO_SOURCE));
     let mut positions = Vec::new();
     let mut colors = Vec::new();
     let mut uv = Vec::new();

@@ -1,57 +1,35 @@
 //! A normally produced rifle infantry unit, paused at its first actual firing frame.
-use crate::{
-    model_animation::{Animations, Players},
-    particles::ParticleInspection,
-    playtest::Match,
-    playtest_view::{Capture, UnitVisual},
-    skirmish_verification::{advance_until, construct, friendly_entity, produce_type},
-    source_material::SourceMaterial,
-    weapon_fx::TracerVisual,
-};
+use crate::model_animation::Animations;
+use crate::model_animation::Players;
+use crate::particles::ParticleInspection;
+use crate::playtest::Match;
+use crate::playtest_view::Capture;
+use crate::playtest_view::UnitVisual;
+#[cfg(local_validation)]
+use crate::skirmish_verification::advance_until;
+#[cfg(local_validation)]
+use crate::skirmish_verification::construct;
+#[cfg(local_validation)]
+use crate::skirmish_verification::friendly_entity;
+#[cfg(local_validation)]
+use crate::skirmish_verification::produce_type;
+use crate::source_material::SourceMaterial;
+use crate::weapon_fx::TracerVisual;
 use bevy::{ecs::system::SystemParam, mesh::VertexAttributeValues, prelude::*};
-use generals_sim::skirmish::{Faction, Kind};
+#[cfg(local_validation)]
+use generals_sim::skirmish::Faction;
+use generals_sim::skirmish::Kind;
 use std::error::Error;
 
+#[cfg(local_validation)]
 mod moving;
 mod recording;
-pub use moving::{prepare_moving, update_moving};
+#[cfg(local_validation)]
+pub use moving::prepare_moving;
+#[cfg(local_validation)]
+#[cfg(local_validation)]
+pub use moving::update_moving;
 pub use recording::{FiringShots, record};
-
-pub fn prepare(battle: &mut Match, faction: Faction) -> Result<(), Box<dyn Error>> {
-    battle.start(faction);
-    let game = &mut battle.simulation;
-    let builder = friendly_entity(game, Kind::Builder, 0)?;
-    if faction != Faction::Gla {
-        construct(game, builder, Kind::PowerPlant, 0)?;
-    }
-    let barracks = construct(game, builder, Kind::Barracks, 0)?;
-    let name = match faction {
-        Faction::Usa => "AmericaInfantryRanger",
-        Faction::China => "ChinaInfantryRedguard",
-        Faction::Gla => "GLAInfantryRebel",
-        Faction::Civilian => return Err("Neutral has no rifle infantry diagnostic".into()),
-    };
-    let index = game
-        .catalog
-        .iter()
-        .position(|unit| unit.name == name)
-        .ok_or("Rifle infantry diagnostic type missing")?;
-    let infantry = produce_type(game, barracks, index, 0)?;
-    let target = friendly_entity(game, Kind::CommandCenter, 1)?;
-    game.attack(infantry, target)?;
-    advance_until(game, 30 * 180, "rifle infantry firing", |game| {
-        game.presentation
-            .shots
-            .iter()
-            .any(|shot| shot.source == infantry)
-    })?;
-    println!(
-        "Infantry capture: {} produced normally and fired at frame {}",
-        game.catalog[game.entities[infantry].type_index].name, game.tick
-    );
-    battle.select_objects(&[infantry], true);
-    Ok(())
-}
 
 type TracerMesh = (
     Entity,
@@ -263,28 +241,32 @@ fn check_tracer(
     Ok(())
 }
 
+pub fn register(app: &mut bevy::prelude::App) {
+    app.insert_resource(crate::infantry_verification::FiringShots::new())
+        .add_systems(
+            FixedUpdate,
+            crate::infantry_verification::record
+                .after(crate::laser_beam::record)
+                .before(crate::particles::step),
+        )
+        .add_systems(
+            PostUpdate,
+            crate::infantry_verification::update
+                .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        );
+}
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/infantry_verification/installed.rs"
+));
+
 #[cfg(test)]
+#[cfg(local_validation)]
 mod tests {
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn gla_rifle_capture_earns_a_rebel_shot_without_advanced_infantry_prerequisites() {
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        super::prepare(&mut battle, generals_sim::skirmish::Faction::Gla).unwrap();
-        let actor = battle.selected[0];
-        let game = &battle.simulation;
-        assert_eq!(
-            game.catalog[game.entities[actor].type_index].name,
-            "GLAInfantryRebel"
-        );
-        assert!(
-            game.presentation
-                .shots
-                .iter()
-                .any(|shot| shot.source == actor)
-        );
-        assert!(game.entities.iter().all(|entity| {
-            entity.owner != 0 || game.catalog[entity.type_index].name != "GLAPalace"
-        }));
-        assert!(game.players[0].statistics.units_built > 1);
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/infantry_verification/tests.rs"
+    ));
 }

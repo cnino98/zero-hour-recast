@@ -1,5 +1,6 @@
 //! SH `RebuildHoleBehavior` / `RebuildHoleExposeDie` and `Object::onDie`'s reconstruction tail.
 use super::super::{BodyKind, Skirmish};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
 pub(super) struct Hole {
@@ -168,7 +169,7 @@ impl Skirmish {
         if actor.health < actor.max_health {
             let regeneration =
                 self.catalog[actor.type_index].maintenance.rebuild[ordinal].regeneration;
-            let amount = (regeneration / 30.0) * actor.max_health;
+            let amount = (regeneration / LOGIC_FRAMES_PER_SECOND_REAL) * actor.max_health;
             self.apply_healing(id, Some(id), amount);
         }
         if let Some(foundation) = foundation.filter(|&id| !self.entities[id].under_construction()) {

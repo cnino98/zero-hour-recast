@@ -1,5 +1,6 @@
 //! Integer-pixel transforms from `Radar::findDrawPositions` and `localPixelToRadar`.
 
+use crate::radar::{LAST_RASTER_PIXEL, RASTER_SIZE};
 use bevy::prelude::*;
 
 pub fn fit(bounds: Rect, world: Vec2) -> Rect {
@@ -30,22 +31,29 @@ pub(super) fn mouse_world(cursor: Vec2, bounds: Rect, world: Vec2) -> Option<Vec
     }
     let scaled = fitted.size();
     let radar = if scaled.x >= scaled.y {
-        let x = ((point.x - fitted.min.x) * 128.0 / scaled.x).trunc();
+        let x = ((point.x - fitted.min.x) * f32::from(RASTER_SIZE) / scaled.x).trunc();
         let relative_y = ((point.y - fitted.min.y) / scaled.y * size.y).trunc();
-        Vec2::new(x, ((size.y - relative_y) * 128.0 / size.y).trunc())
+        Vec2::new(
+            x,
+            ((size.y - relative_y) * f32::from(RASTER_SIZE) / size.y).trunc(),
+        )
     } else {
         let relative_x = ((point.x - fitted.min.x) / scaled.x * size.x).trunc();
         Vec2::new(
-            (relative_x * 128.0 / size.x).trunc(),
-            ((size.y - point.y) * 128.0 / size.y).trunc(),
+            (relative_x * f32::from(RASTER_SIZE) / size.x).trunc(),
+            ((size.y - point.y) * f32::from(RASTER_SIZE) / size.y).trunc(),
         )
     };
-    Some(radar.clamp(Vec2::ZERO, Vec2::splat(127.0)) * world / 128.0)
+    Some(
+        radar.clamp(Vec2::ZERO, Vec2::splat(f32::from(LAST_RASTER_PIXEL))) * world
+            / f32::from(RASTER_SIZE),
+    )
 }
 
 pub(super) fn world_pixel(point: Vec2, bounds: Rect, world: Vec2) -> Vec2 {
-    let radar = (point / (world / 128.0)).trunc();
-    let relative = Vec2::new(radar.x, 127.0 - radar.y) * bounds.size() / 128.0;
+    let radar = (point / (world / f32::from(RASTER_SIZE))).trunc();
+    let relative = Vec2::new(radar.x, f32::from(LAST_RASTER_PIXEL) - radar.y) * bounds.size()
+        / f32::from(RASTER_SIZE);
     bounds.min + relative.trunc()
 }
 

@@ -1,4 +1,6 @@
+#[cfg(local_validation)]
 use super::{Streams, render::Visual};
+#[cfg(local_validation)]
 use crate::{
     control_bar::UiData,
     playtest::Match,
@@ -6,10 +8,14 @@ use crate::{
     playtest_view::WorldCamera,
     source_material::SourceMaterial,
 };
-use bevy::{mesh::VertexAttributeValues, prelude::*, window::PrimaryWindow};
+#[cfg(local_validation)]
+use bevy::window::PrimaryWindow;
+use bevy::{mesh::VertexAttributeValues, prelude::*};
+#[cfg(local_validation)]
 use std::error::Error;
 
 #[derive(bevy::ecs::system::SystemParam)]
+#[cfg(local_validation)]
 pub struct ProjectileStreamInspection<'w, 's> {
     battle: Res<'w, Match>,
     streams: Res<'w, Streams>,
@@ -31,6 +37,7 @@ pub struct ProjectileStreamInspection<'w, 's> {
     >,
 }
 
+#[cfg(local_validation)]
 impl ProjectileStreamInspection<'_, '_> {
     pub fn visible(self, source: usize, weapon_index: usize) -> Result<bool, Box<dyn Error>> {
         let Self {
@@ -94,6 +101,7 @@ impl ProjectileStreamInspection<'_, '_> {
     }
 }
 
+#[cfg(any(test, local_validation))]
 pub(super) fn mesh_positions(mesh: &Mesh) -> Result<&[[f32; 3]], &'static str> {
     let (
         Some(VertexAttributeValues::Float32x3(positions)),

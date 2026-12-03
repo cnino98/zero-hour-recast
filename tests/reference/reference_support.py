@@ -1,5 +1,6 @@
 """External source and scratch paths shared by the bounded reference checks."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,11 +9,21 @@ PROJECT = Path(__file__).resolve().parents[2]
 UPSTREAM = Path(os.environ.get("GENERALS_REFERENCE_SOURCE",
                               PROJECT.parent / "private/references/GeneralsGameCode")).resolve()
 CACHE = Path(os.environ.get("GENERALS_TEST_OUTPUT",
-                           PROJECT.parent / "private/tests")).resolve() / "reference"
+                           PROJECT.parent / "private/test-results")).resolve() / "reference"
 for name, path in (("reference checkout", UPSTREAM), ("test output", CACHE)):
     if path == PROJECT or PROJECT in path.parents:
         raise ValueError(f"The {name} must be outside the repository: {path}")
 COMMIT = "2bfaea60b3b9d5a798a0d0a1aff7ea61b6cee3ed"
+
+
+def rust_constant(source, name):
+    """Keep standalone Rust extraction tied to its production typed declaration."""
+    declaration = re.search(
+        r"^(?:pub(?:\([^)]*\))?\s+)?const " + re.escape(name) + r"\s*:[^;]+;",
+        source, re.MULTILINE)
+    if declaration is None:
+        raise ValueError(f"Missing production Rust constant: {name}")
+    return re.sub(r"^pub(?:\([^)]*\))?\s+", "", declaration.group())
 
 
 def validate_checkout():

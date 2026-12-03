@@ -1,5 +1,6 @@
 //! Native `FireWeaponUpdate`, `ActiveBody` subdual and `SubdualDamageHelper`.
 use super::{Entity, Order, Skirmish};
+use crate::skirmish::module_updates::SLEEP_FOREVER;
 
 pub struct SubdualRules {
     pub cap: f32,
@@ -110,7 +111,7 @@ impl Skirmish {
         if self.entities[id].maintenance.microwave.amount > 0.0 {
             1
         } else {
-            0x3fff_ffff
+            SLEEP_FOREVER
         }
     }
 }

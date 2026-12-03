@@ -1,4 +1,6 @@
 use super::MapSelection;
+use crate::playtest_ui::window_geometry::WindowRect;
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::{
     control_bar::UiData,
     playtest_ui::{Action, Layer, ReleaseButton, at, menu_button, text},
@@ -11,6 +13,7 @@ pub(super) const ROW_HEIGHT: f32 = 16.0;
 #[derive(Component)]
 pub enum Part {
     Row(usize),
+    RowArt(usize, &'static str),
     Preview,
     Start(usize),
     Supply(usize),
@@ -25,6 +28,7 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
     let window = |name: &str| data.windows[&format!("SkirmishMapSelectMenu.wnd:{name}")];
     commands.spawn((
         Layer::MapSelect,
+        WindowRect(window("WinGadgetBorder")),
         BorderColor::all(Color::srgb_u8(47, 55, 168)),
         Node {
             border: UiRect::all(px(1)),
@@ -35,6 +39,8 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
     commands.spawn((
         Layer::MapSelect,
         text(data.label("GUI:SelectAMapLowerCase"), 14.0),
+        data.window_fonts.window("SkirmishMapSelectMenu.wnd:"),
+        WindowRect(window("")),
         at(window("")),
         ZIndex(47),
     ));
@@ -49,6 +55,8 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
             Layer::MapSelect,
             window(name),
             data.label(label),
+            data.window_fonts
+                .window(&format!("SkirmishMapSelectMenu.wnd:{name}")),
         );
     }
     radios(commands, data);
@@ -56,6 +64,7 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
     let preview = window("WinMapPreview");
     commands.spawn((
         Layer::MapSelect,
+        WindowRect(preview),
         at(preview),
         BackgroundColor(Color::BLACK),
         ZIndex(47),
@@ -67,6 +76,7 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
         Node::default(),
         ZIndex(48),
     ));
+    crate::playtest_ui::preview_border::spawn(commands, Layer::MapSelect, preview, 49);
     for start in 0..8 {
         commands.spawn((
             Part::Start(start),
@@ -91,36 +101,42 @@ fn radios(commands: &mut Commands, data: &UiData) {
                 Button,
                 Action::MapCategory(user),
                 ReleaseButton { armed: false },
+                WindowRect(area),
                 at(area),
                 ZIndex(48),
             ))
             .id();
         let left = data.image_size("RadioButtonEnabledLeft").x;
         let right = data.image_size("RadioButtonEnabledRight").x;
-        for (part, start, width) in [
-            ("Left", 0.0, left),
-            ("Middle", left, area.width() - left - right),
-            ("Right", area.width() - right, right),
+        for (part, section) in [
+            ("Left", crate::playtest_ui::artwork::Section::Left),
+            ("Middle", crate::playtest_ui::artwork::Section::Center),
+            ("Right", crate::playtest_ui::artwork::Section::Right),
         ] {
-            let child = commands
-                .spawn((
-                    Part::Radio(user, part),
-                    data.image(&format!("RadioButtonEnabled{part}")),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: percent(start / area.width() * 100.0),
-                        width: percent(width / area.width() * 100.0),
-                        height: percent(100),
-                        ..default()
-                    },
-                    ZIndex(1),
-                ))
-                .id();
-            commands.entity(parent).add_child(child);
+            let child = crate::playtest_ui::artwork::piece(
+                commands,
+                data,
+                parent,
+                std::array::from_fn(|_| format!("RadioButtonEnabled{part}")),
+                crate::playtest_ui::artwork::Strip::new(
+                    parent,
+                    section,
+                    Vec2::new(left, right),
+                    0.0,
+                    data.image_size("RadioButtonEnabledMiddle").x,
+                    crate::playtest_ui::artwork::Family::RadioButton,
+                ),
+            );
+            commands
+                .entity(child)
+                .remove::<crate::playtest_ui::MenuButtonPart>()
+                .insert((Part::Radio(user, part), ZIndex(1)));
         }
         let label = commands
             .spawn((
                 text(data.label(label), 13.0),
+                data.window_fonts
+                    .window(&format!("SkirmishMapSelectMenu.wnd:{name}")),
                 Node {
                     width: percent(100),
                     height: percent(100),
@@ -138,6 +154,7 @@ fn list(commands: &mut Commands, data: &UiData) {
     let list = window("ListboxMap");
     commands.spawn((
         Layer::MapSelect,
+        WindowRect(list),
         Node {
             border: UiRect::all(px(1)),
             ..at(list)
@@ -192,6 +209,8 @@ fn rows(commands: &mut Commands, data: &UiData, list: Rect, content: Entity) {
         let label = commands
             .spawn((
                 text("", 13.0),
+                data.window_fonts
+                    .window("SkirmishMapSelectMenu.wnd:ListboxMap"),
                 Node {
                     position_type: PositionType::Absolute,
                     left: percent(5),
@@ -205,6 +224,41 @@ fn rows(commands: &mut Commands, data: &UiData, list: Rect, content: Entity) {
             .insert(TextLayout::justify(Justify::Left).with_no_wrap())
             .id();
         commands.entity(parent).add_child(label);
+        row_art(commands, data, parent, row);
+    }
+}
+
+fn row_art(commands: &mut Commands, data: &UiData, parent: Entity, row: usize) {
+    use crate::playtest_ui::artwork::{Section, Strip, piece};
+    let caps = Vec2::new(
+        data.image_size("ListBoxHiliteItemLeftEnd").x,
+        data.image_size("ListBoxHiliteItemRightEnd").x,
+    );
+    for (part, section) in [
+        ("LeftEnd", Section::Left),
+        ("RepeatingCenter", Section::Center),
+        ("SmallRepeatingCenter", Section::Remainder),
+        ("RightEnd", Section::Right),
+    ] {
+        let image = format!("ListBoxHiliteItem{part}");
+        let child = piece(
+            commands,
+            data,
+            parent,
+            std::array::from_fn(|_| image.clone()),
+            Strip::new(
+                parent,
+                section,
+                caps,
+                0.0,
+                data.image_size("ListBoxHiliteItemRepeatingCenter").x,
+                crate::playtest_ui::artwork::Family::ListBox,
+            ),
+        );
+        commands
+            .entity(child)
+            .remove::<crate::playtest_ui::MenuButtonPart>()
+            .insert((Part::RowArt(row, part), Layer::MapSelect));
     }
 }
 
@@ -264,6 +318,12 @@ type PartView = (
     Option<&'static mut BorderColor>,
 );
 
+type Presentation<'w, 's> = (
+    Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    Res<'w, ButtonInput<MouseButton>>,
+    Query<'w, 's, (&'static Action, &'static Interaction), Without<Part>>,
+);
+
 pub fn update(
     mut commands: Commands,
     selection: Option<ResMut<MapSelection>>,
@@ -271,10 +331,7 @@ pub fn update(
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     mut parts: Query<PartView>,
     mut labels: Query<(&mut Text, &mut TextColor)>,
-    presentation: (
-        Single<&Window, With<bevy::window::PrimaryWindow>>,
-        Res<ButtonInput<MouseButton>>,
-    ),
+    presentation: Presentation,
 ) {
     let data = data.into_inner();
     let Some(mut selection) = selection else {
@@ -296,12 +353,17 @@ pub fn update(
             data.windows["SkirmishMapSelectMenu.wnd:ButtonMapStartPosition0"].size(),
         )
     });
-    let (view, held) = presentation;
+    let (view, held, interactions) = presentation;
     let view = view.into_inner();
     let held = held.into_inner();
-    let cursor = view
-        .cursor_position()
-        .map(|point| point * Vec2::new(800.0 / view.width(), 600.0 / view.height()));
+    let cursor = view.cursor_position().map(|point| {
+        point
+            * Vec2::new(
+                UI_DESIGN_WIDTH / view.width(),
+                UI_DESIGN_HEIGHT / view.height(),
+            )
+    });
+    let hovered_row = hovered_row(&parts, &selection);
     for (_, part, mut node, mut visibility, mut image, action, children, interaction, border) in
         &mut parts
     {
@@ -320,6 +382,11 @@ pub fn update(
                     &mut labels,
                 ) {
                     *visibility = Visibility::Visible;
+                }
+            }
+            Part::RowArt(row, suffix) => {
+                if row_image(row, suffix, &selection, data, hovered_row, &mut image) {
+                    *visibility = Visibility::Inherited;
                 }
             }
             Part::Preview | Part::Start(_) | Part::Supply(_) | Part::Tech(_) => {
@@ -356,16 +423,74 @@ pub fn update(
                 *visibility = Visibility::Visible;
             }
             Part::Radio(user, part) => {
-                let state = if selection.user_maps == user {
-                    "Hilighted"
-                } else {
-                    "Enabled"
-                };
-                *image = data.image(&format!("RadioButton{state}{part}"));
+                radio_image(user, part, &selection, data, &interactions, &mut image);
                 *visibility = Visibility::Visible;
             }
         }
     }
+}
+
+fn hovered_row(parts: &Query<PartView>, selection: &MapSelection) -> Option<usize> {
+    if !selection.open {
+        return None;
+    }
+    parts
+        .iter()
+        .find_map(|(_, part, _, visibility, _, _, _, interaction, _)| {
+            if let Part::Row(row) = part {
+                (!matches!(visibility, Visibility::Hidden)
+                    && interaction.is_some_and(|value| *value != Interaction::None))
+                .then(|| selection.index(selection.top + row))
+                .flatten()
+            } else {
+                None
+            }
+        })
+}
+
+fn row_image(
+    row: usize,
+    suffix: &str,
+    selection: &MapSelection,
+    data: &UiData,
+    hovered: Option<usize>,
+    image: &mut Mut<ImageNode>,
+) -> bool {
+    let current = selection.index(selection.top + row);
+    if current.is_none() || current != hovered.or(selection.highlighted) {
+        return false;
+    }
+    let state = if hovered.is_some() {
+        "HiliteSelectedItem"
+    } else {
+        "HiliteItem"
+    };
+    let mut next = data.image(&format!("ListBox{state}{suffix}"));
+    next.image_mode = image.image_mode.clone();
+    crate::playtest_ui::set_image(image, next);
+    true
+}
+
+fn radio_image(
+    user: bool,
+    part: &str,
+    selection: &MapSelection,
+    data: &UiData,
+    interactions: &Query<(&Action, &Interaction), Without<Part>>,
+    image: &mut Mut<ImageNode>,
+) {
+    let hovered = interactions.iter().any(|(action, interaction)| {
+        matches!(action, Action::MapCategory(value) if *value == user)
+            && *interaction != Interaction::None
+    });
+    let state = if selection.user_maps == user || hovered {
+        "Hilighted"
+    } else {
+        "Enabled"
+    };
+    let mut next = data.image(&format!("RadioButton{state}{part}"));
+    next.image_mode = image.image_mode.clone();
+    crate::playtest_ui::set_image(image, next);
 }
 
 fn render_row(
@@ -392,11 +517,7 @@ fn render_row(
     if let Some(mut action) = action {
         *action = Action::MapRow(visible_row);
     }
-    image.color = if selection.highlighted == Some(index) {
-        Color::WHITE
-    } else {
-        Color::NONE
-    };
+    image.color = Color::NONE;
     if let Some(children) = children {
         for child in children.iter() {
             if let Ok((mut text, mut color)) = labels.get_mut(child) {
@@ -573,165 +694,10 @@ fn scrollbar_part(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use super::*;
-    use bevy::ecs::system::RunSystemOnce;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_chooser_setup_applies_bundles_and_preserves_label_layouts() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let mut data =
-            crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let mut maps = super::super::load(&assets, &mut data, crate::playtest::MAP_NAME).unwrap();
-        let mut images = Assets::<Image>::default();
-        for (name, image) in std::mem::take(&mut data.textures) {
-            data.handles.insert(name, images.add(image));
-        }
-        maps.open = true;
-        maps.highlighted = Some(maps.current);
-        let expected = (
-            maps.maps[maps.current].supplies.len(),
-            maps.maps[maps.current].tech.len(),
-        );
-        assert!(
-            expected.0 > 0,
-            "installed Tournament Desert cache must show supply sources"
-        );
-        let title = data.label("GUI:SelectAMapLowerCase").to_owned();
-        let mut world = World::new();
-        world.insert_resource(data);
-        world.insert_resource(images);
-        world.insert_resource(maps);
-        world.insert_resource(Messages::<bevy::input::keyboard::KeyboardInput>::default());
-        world.insert_resource(ButtonInput::<MouseButton>::default());
-        world.spawn((Window::default(), bevy::window::PrimaryWindow));
-        // RunSystemOnce applies deferred Commands, exercising every actual spawn bundle.
-        world
-            .run_system_once(|mut commands: Commands, data: Res<UiData>| {
-                setup(&mut commands, data.into_inner());
-            })
-            .unwrap();
-        let mut rows = world.query::<(&Part, &Children)>();
-        let labels: Vec<Entity> = rows
-            .iter(&world)
-            .filter(|(part, _)| matches!(part, Part::Row(_)))
-            .map(|(_, children)| children[0])
-            .collect();
-        assert_eq!(labels.len(), ROWS + 1);
-        for label in labels {
-            let layout = world.get::<TextLayout>(label).unwrap();
-            assert_eq!(layout.justify, Justify::Left);
-            assert_eq!(layout.linebreak, bevy::text::LineBreak::NoWrap);
-            assert_eq!(world.get::<Text>(label).unwrap().0, "");
-            assert_eq!(world.get::<Node>(label).unwrap().overflow, Overflow::clip());
-        }
-        check_markers(&mut world, expected);
-        let mut texts = world.query::<(&Text, &TextLayout)>();
-        let title_layout = texts
-            .iter(&world)
-            .find_map(|(text, layout)| (text.0 == title).then_some(layout))
-            .unwrap();
-        assert_eq!(title_layout.justify, Justify::Center);
-        for key in [
-            "GUI:SystemMaps",
-            "GUI:UserMaps",
-            "GUI:Accept",
-            "GUI:CancelMapSelect",
-        ] {
-            let value = world.resource::<UiData>().label(key);
-            let layout = texts
-                .iter(&world)
-                .find_map(|(text, layout)| (text.0 == value).then_some(layout))
-                .unwrap();
-            assert_eq!(layout.justify, Justify::Center);
-        }
-    }
-
-    fn check_scrollbar(world: &mut World) {
-        let original = world.resource::<UiData>().image("ScrollBarThumbEnabled");
-        let mut parts = world.query::<(&Part, &Node, &ImageNode, Option<&BorderColor>)>();
-        let mut tracks = 0;
-        let mut thumbs = 0;
-        for (part, node, image, border) in parts.iter(world) {
-            match part {
-                Part::Track => {
-                    tracks += 1;
-                    assert_eq!(image.color, Color::NONE);
-                    assert_eq!(image.image, ImageNode::default().image);
-                    assert_eq!(node.border, UiRect::all(Val::Px(1.0)));
-                    assert_eq!(
-                        *border.unwrap(),
-                        BorderColor::all(Color::srgb_u8(47, 55, 168))
-                    );
-                }
-                Part::Thumb => {
-                    thumbs += 1;
-                    assert_eq!(image.image, original.image);
-                    assert_eq!(image.rect, original.rect);
-                    assert_eq!(image.image_mode, NodeImageMode::Stretch);
-                    assert_eq!(node.width, percent(21.0 / 800.0 * 100.0));
-                    assert_eq!(node.height, percent(22.0 / 600.0 * 100.0));
-                }
-                _ => {}
-            }
-        }
-        assert_eq!((tracks, thumbs), (1, 1));
-    }
-
-    fn check_markers(world: &mut World, expected: (usize, usize)) {
-        world.run_system_once(update).unwrap();
-        world.run_system_once(update).unwrap();
-        check_scrollbar(world);
-        let cash = world.resource::<UiData>().image("Cash");
-        let tech = world.resource::<UiData>().image("TecBuilding");
-        let mut parts = world.query::<(&Part, &Node, &ImageNode, &Visibility)>();
-        let mut counts = (0, 0);
-        for (part, node, image, visibility) in parts.iter(world) {
-            let original = match part {
-                Part::Supply(_) => {
-                    counts.0 += 1;
-                    &cash
-                }
-                Part::Tech(_) => {
-                    counts.1 += 1;
-                    &tech
-                }
-                _ => continue,
-            };
-            assert_eq!(image.image, original.image);
-            assert_eq!(image.rect, original.rect);
-            assert_eq!(image.image_mode, NodeImageMode::Stretch);
-            assert_eq!(node.width, percent(15.0 / 800.0 * 100.0));
-            assert_eq!(node.height, percent(15.0 / 600.0 * 100.0));
-            assert_eq!(*visibility, Visibility::Visible);
-        }
-        assert_eq!(counts, expected);
-        let entities: Vec<_> = world
-            .query_filtered::<Entity, With<Part>>()
-            .iter(world)
-            .collect();
-        world.run_system_once(update).unwrap();
-        assert_eq!(
-            world
-                .query_filtered::<Entity, With<Part>>()
-                .iter(world)
-                .collect::<Vec<_>>(),
-            entities
-        );
-        world
-            .resource_mut::<MapSelection>()
-            .activate(&Action::MapCategory(true));
-        world.run_system_once(update).unwrap();
-        assert!(
-            !world
-                .query::<&Part>()
-                .iter(world)
-                .any(|part| matches!(part, Part::Supply(_) | Part::Tech(_)))
-        );
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/map_selection/ui/tests.rs"
+    ));
 }

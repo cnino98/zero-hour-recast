@@ -1,5 +1,6 @@
 //! Wheel transforms from SH `Drawable::calcPhysicsXformMotorcycle` and `Drawable::calcPhysicsXformWheels`
 //! and `W3DTruckDraw::doDrawModule`, using the committed WW3D sync clock.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     light_environment::DrawPose,
     skirmish_data::{
@@ -199,7 +200,7 @@ impl Chassis {
             ],
         });
         transform.translation +=
-            transform.rotation * (Vec3::Y * (transform.scale.y * height * 0.1));
+            transform.rotation * (Vec3::Y * (transform.scale.y * height * SOURCE_TO_RENDER));
         transform.rotation *= Quat::from_rotation_z(-pitch) * Quat::from_rotation_x(-roll);
     }
 }
@@ -685,4 +686,12 @@ mod tests {
         );
         assert!(controls[1].axes[0][2] < controls[0].axes[0][2]);
     }
+}
+
+#[cfg(all(test, local_validation))]
+mod general_truck_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/combat_bike/general_truck_tests.rs"
+    ));
 }

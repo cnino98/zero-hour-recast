@@ -1,4 +1,5 @@
 //! Native `W3DDebrisDraw` models and native physical-object matrices, SH 2bfaea60.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     model_animation::{Animations, Clock, Frame},
     playtest::Match,
@@ -165,7 +166,10 @@ pub fn transform(
         }
         let game = &battle.simulation;
         let actor = &game.entities[visual.index];
-        let next = if matches!(game.visibility_status(0, visual.index), Status::Fogged) {
+        let next = if matches!(
+            game.visibility_status(battle.viewed_player(), visual.index),
+            Status::Fogged
+        ) {
             // Transform propagation may run again after the real drawable was
             // deleted. Keep the independent last-seen ghost's complete matrix.
             let Some(pose) = draw.0 else { continue };
@@ -185,9 +189,9 @@ pub fn transform(
             // Drawable::getTransformMatrix multiplies the instance translation
             // on the right, so the building's native basis rotates the shudder.
             let translation = Vec3::new(
-                offset[0] * 0.1,
-                (offset[2] + actor.aircraft_draw_height()) * 0.1,
-                -offset[1] * 0.1,
+                offset[0] * SOURCE_TO_RENDER,
+                (offset[2] + actor.aircraft_draw_height()) * SOURCE_TO_RENDER,
+                -offset[1] * SOURCE_TO_RENDER,
             );
             let mut pose = source_transform(position, basis);
             if let Some(instance) = actor.drawable_instance_matrix() {
@@ -215,9 +219,9 @@ fn source_transform(position: [f32; 3], basis: [[f32; 3]; 3]) -> GlobalTransform
         Vec4::new(basis[0][2], basis[2][2], -basis[1][2], 0.0),
         Vec4::new(-basis[0][1], -basis[2][1], basis[1][1], 0.0),
         Vec4::new(
-            position[0] * 0.1,
-            position[2] * 0.1,
-            -position[1] * 0.1,
+            position[0] * SOURCE_TO_RENDER,
+            position[2] * SOURCE_TO_RENDER,
+            -position[1] * SOURCE_TO_RENDER,
             1.0,
         ),
     ))

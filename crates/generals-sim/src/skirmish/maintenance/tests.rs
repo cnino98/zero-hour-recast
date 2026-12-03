@@ -39,7 +39,40 @@ fn deleted_mobile_and_corpse_release_only_their_own_path_claims() {
         assert!(game.entities[mover].ai.path.raw == path);
         assert!(game.entities[mover].ai.path_goal == goal);
         assert!(game.entities[mover].ai.ground_path.is_some());
+        game.presentation.terrain_movement_events.clear();
+        game.refresh_occupancy();
+        assert_eq!(
+            game.occupancy
+                .position_owner_on(crate::grid::LayerCell { cell, layer: 1 }),
+            None
+        );
+        assert!(game.occupancy.goal_cell(removed).is_none());
+        assert!(game.entities[mover].ai.path.raw == path);
+        assert!(game.entities[mover].ai.path_goal == goal);
+        assert!(!game.presentation.terrain_movement_events.iter().any(|event| {
+            matches!(event, super::super::terrain_movement::Event::Moved { object, .. } if *object == removed)
+        }));
     }
+}
+
+#[test]
+fn occupancy_refresh_keeps_existing_dead_object_terrain_callbacks() {
+    let mut game = game();
+    let corpse = game.spawn(5, 0, [355.0, 205.0], true);
+    game.entities[corpse].health = 0.0;
+    assert!(game.entities[corpse].exists());
+    assert!(!game.entities[corpse].alive());
+    game.presentation.terrain_movement_events.clear();
+    // Physical death movement changes the object position before the occupancy pass.
+    game.entities[corpse].position = [375.0, 205.0];
+    game.refresh_occupancy();
+    assert!(game.presentation.terrain_movement_events.iter().any(|event| {
+        matches!(event, super::super::terrain_movement::Event::Moved { object, position, .. }
+            if *object == corpse
+                && position[0].to_bits() == 375.0_f32.to_bits()
+                && position[1].to_bits() == 205.0_f32.to_bits())
+    }));
+    assert!(game.occupancy.goal_cell(corpse).is_none());
 }
 
 #[test]
@@ -1038,4 +1071,16 @@ fn capture_detonates_enemy_trap_before_transfer_and_aborts_only_on_death() {
             }
         }
     }
+}
+
+#[test]
+fn all_ai_slot_zero_uses_computer_maintenance_visibility() {
+    let mut game = crate::skirmish::tests::game();
+    let target = game.spawn(0, 1, [700.0, 500.0], true);
+    game.update_visibility();
+    assert!(!game.maintenance_target_visible(0, target));
+    game.slots[0].difficulty = Some(crate::skirmish::OpponentDifficulty::Hard);
+    assert!(game.maintenance_target_visible(0, target));
+    game.slots[0].difficulty = None;
+    assert!(!game.maintenance_target_visible(0, target));
 }

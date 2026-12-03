@@ -10,12 +10,17 @@ use generals_assets::{
 };
 use std::{collections::VecDeque, error::Error};
 
+#[cfg(any(test, local_validation))]
 mod inspection;
 mod render;
 #[cfg(test)]
 mod tests;
+#[cfg(local_validation)]
 pub use inspection::Inspection;
 pub use render::update;
+
+// W3DScorch.h MAX_SCORCH_MARKS.
+const MAX_SCORCH_MARKS: usize = 500;
 
 pub struct Mark {
     pub position: [f32; 3],
@@ -53,7 +58,7 @@ impl Marks {
         {
             return;
         }
-        if self.entries.len() >= 500 {
+        if self.entries.len() >= MAX_SCORCH_MARKS {
             self.entries.pop_front();
         }
         self.entries.push_back(Mark {
@@ -148,6 +153,7 @@ impl Scorches {
         self.marks.add(position, radius, kind);
     }
 
+    #[cfg(any(test, local_validation))]
     pub(crate) fn marks(&self) -> std::collections::vec_deque::Iter<'_, Mark> {
         self.marks.entries.iter()
     }

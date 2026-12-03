@@ -1,6 +1,7 @@
 //! Original stealth status masks and independently scheduled detector modules.
 use super::{blocks, duration_frames, field, scalar, text};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::stealth::{self, Detector, Rules};
 use std::error::Error;
 
@@ -31,7 +32,8 @@ pub(super) fn load(
         module_order: order,
         delay: field(module, 1, "StealthDelay").map_or(Ok(u32::MAX), duration_frames)?,
         forbidden: forbidden(module)?,
-        threshold_speed: real(module, "MoveThresholdSpeed", 0.0)? * (1.0 / 30.0),
+        threshold_speed: real(module, "MoveThresholdSpeed", 0.0)?
+            * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
         required_status: statuses(module, "RequiredStatus")?,
         forbidden_status: statuses(module, "ForbiddenStatus")?,
         hint_status: statuses(module, "HintDetectableConditions")?,
@@ -276,4 +278,12 @@ mod tests {
         assert_eq!(stealth.upgrades, ["Upgrade_GLACamouflage"]);
         assert_eq!(stealth.forbidden_status, ["SOLD", "UNDER_CONSTRUCTION"]);
     }
+}
+
+#[cfg(all(test, local_validation))]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/stealth/general_tests.rs"
+    ));
 }

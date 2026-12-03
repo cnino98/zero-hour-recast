@@ -1,14 +1,17 @@
 //! Original `W3DProjectileStreamDraw`: projectile points, gaps and tiled `SegLines`.
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
+#[cfg(any(test, local_validation))]
 mod inspection;
 mod render;
 #[cfg(test)]
 mod tests;
+#[cfg(local_validation)]
 pub use inspection::ProjectileStreamInspection;
 pub use render::{Visual as ProjectileStreamVisual, update};
 
 use crate::skirmish_data::{blocks, definition, number, text, unsigned};
 use bevy::prelude::*;
-use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_assets::virtual_assets::VirtualAssets;
 use generals_sim::skirmish::UnitType;
 use std::{collections::BTreeMap, error::Error};
 
@@ -56,9 +59,8 @@ impl Line {
 }
 
 pub fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<Streams, Box<dyn Error>> {
-    let files = [content::scan(
-        assets.read("data/ini/object/weaponobjects.ini")?,
-    )?];
+    let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+    let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut templates = BTreeMap::new();
     for name in types.iter().flat_map(|unit| {
         (0..unit.weapon_template_count())
@@ -86,7 +88,7 @@ pub fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<Streams, Box<d
             name.into(),
             Template {
                 width,
-                tile: number(draw, 1, "TileFactor")?.clamp(0.0, 50.0),
+                tile: number(draw, 1, "TileFactor")?.clamp(0.0, crate::laser_beam::MAX_TILE_FACTOR),
                 scroll: number(draw, 1, "ScrollRate")?,
                 maximum: usize::try_from(unsigned(draw, 1, "MaxSegments")?)?,
                 image: Some(crate::source_texture::load(
@@ -119,7 +121,7 @@ fn runs(points: &[[f32; 3]], maximum: usize) -> Vec<&[[f32; 3]]> {
 
 fn logic_milliseconds(tick: u64, fraction: std::time::Duration) -> u32 {
     // WW3D::Get_Logic_Time_Milliseconds includes the fractional logic step.
-    let full_steps = u128::from(tick) * 1_000_000_000 / 30;
+    let full_steps = u128::from(tick) * 1_000_000_000 / u128::from(LOGIC_FRAMES_PER_SECOND);
     let milliseconds = (full_steps + fraction.as_nanos()) / 1_000_000;
     u32::try_from(milliseconds & u128::from(u32::MAX)).expect("bounded source milliseconds")
 }

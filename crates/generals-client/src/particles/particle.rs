@@ -1,5 +1,10 @@
 use super::{Particle, Shader, Template};
 
+const MIN_PARTICLE_COLOR: f32 = 0.01;
+
+// Existing particle alpha lifetime threshold; do not merge with other numeric tolerances.
+const MIN_PARTICLE_ALPHA: f32 = 0.01;
+
 impl Particle {
     pub(super) fn alpha_rate(&mut self) {
         let index = self.alpha_target;
@@ -71,10 +76,10 @@ impl Particle {
             true
         } else if matches!(template.drawing.shader, Shader::Additive) {
             !(self.color_target >= 8 || self.color_keys[self.color_target].1 == 0)
-                || self.color.iter().any(|&v| v >= 0.01)
+                || self.color.iter().any(|&v| v >= MIN_PARTICLE_COLOR)
         } else {
             !(self.alpha_target >= 8 || self.alpha_keys[self.alpha_target].1 == 0)
-                || self.alpha >= 0.01
+                || self.alpha >= MIN_PARTICLE_ALPHA
         }
     }
     pub(super) fn draw(&mut self, template: &Template, time: f32, wind: Option<(f32, [f32; 3])>) {

@@ -1,6 +1,13 @@
 //! Native vehicle drone creation and `SlavedUpdate`, SH 2bfaea60.
 use super::{Entity, Locomotor, Skirmish, progression, startup};
 
+// SlavedUpdate.h SLAVED_UPDATE_RATE and SlavedUpdate.cpp guard tolerances.
+const SLAVED_UPDATE_RATE: i32 = super::LOGIC_FRAMES_PER_SECOND_SIGNED / 4;
+const GUARD_CLOSE_ENOUGH: f32 = 15.0;
+const STRAY_MULTIPLIER: f32 = 2.0;
+// SlavedUpdate::updateScout follows its parent beyond half the guard range.
+const SCOUT_FOLLOW_RANGE_FACTOR: f32 = 0.5;
+
 mod repair;
 mod spawn;
 pub(super) use spawn::validate;
@@ -181,7 +188,7 @@ impl Skirmish {
                 .as_ref()
                 .and_then(super::path_following::Path::last_position)
         {
-            let radius = rules.guard_range * 0.5;
+            let radius = rules.guard_range * SCOUT_FOLLOW_RANGE_FACTOR;
             if self.drone_point_distance(parent, [position[0], position[1]]) > radius * radius {
                 self.end_drone_repair(id, ordinal);
                 self.drone_follow(id, ordinal, parent, position, false);
@@ -205,7 +212,7 @@ impl Skirmish {
             if state.wait > 0 {
                 return None;
             }
-            state.wait = 30 / 4;
+            state.wait = SLAVED_UPDATE_RATE;
         }
         let parent = state.parent?;
         let actor = &self.entities[id];
@@ -353,9 +360,9 @@ impl Skirmish {
             .expect("SlavedUpdate instance")
             .offset[2] = self.ground_height([pinned[0], pinned[1]]);
         let position = self.object_position(id);
-        let far_idle =
-            self.entities[id].ai_idle() && squared_distance(position, pinned) > 15.0 * 15.0;
-        let stray = range * 2.0;
+        let far_idle = self.entities[id].ai_idle()
+            && squared_distance(position, pinned) > GUARD_CLOSE_ENOUGH * GUARD_CLOSE_ENOUGH;
+        let stray = range * STRAY_MULTIPLIER;
         if !far_idle && squared_distance(position, origin) <= stray * stray {
             return;
         }

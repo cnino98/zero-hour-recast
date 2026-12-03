@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "tests/acceptance"))
 from retention import Payloads
+from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, LOG_READ_BYTES
 SCALING = "skirmish::tests::performance::simulation_scaling"
 STRICT = ["--workspace", "--all-targets", "--all-features", "--locked"]
 
@@ -88,8 +89,9 @@ def export_runtime(original, destination, platform, payloads=None):
                     "CFBundleVersion": "1", "NSHighResolutionCapable": True}
         (contents / "Info.plist").write_bytes(plistlib.dumps(metadata))
     if payloads is not None:
-        payloads.add(candidate, digest(original))
-    shutil.copy2(original, candidate)
+        payloads.copy(original, candidate, digest(original))
+    else:
+        shutil.copy2(original, candidate)
     if digest(candidate) != digest(original):
         raise ValueError("Exported runtime differs from the release build")
     return candidate
@@ -102,10 +104,12 @@ def main():
     parser.add_argument("--runtime-root", type=Path, default=Path(os.environ.get("GENERALS_GAME_ROOT", PROJECT.parent / "private")))
     parser.add_argument("--output", type=Path, help="External test result directory; every run creates a new child")
     parser.add_argument("--executable", type=Path, help="Explicit private runtime candidate; by default export the freshly built release")
-    parser.add_argument("--case-timeout", type=float, default=900, help="Private runtime acceptance timeout per case in seconds")
+    parser.add_argument("--case-timeout", type=float, default=DEFAULT_CASE_TIMEOUT_SECONDS, help="Private runtime acceptance timeout per case in seconds")
     args = parser.parse_args()
     if args.full and os.name != "posix":
         parser.error("Private full acceptance currently requires a POSIX desktop")
+    if args.full and not os.environ.get("GENERALS_LOCAL_VALIDATION"):
+        parser.error("--full requires the local harness; set GENERALS_LOCAL_VALIDATION to its root")
     runtime = external(args.runtime_root)
     output = external(args.output or os.environ.get("GENERALS_TEST_OUTPUT", runtime / "test-results"))
     env = environment(runtime, output)
@@ -124,13 +128,13 @@ def main():
         def run(name, command):
             log = destination / f"{len(manifest['steps']) + 1:02d}-{name}.log"
             print(f"test-gate: {name}; log: {log}", flush=True)
-            status = 127
+            status = LAUNCH_FAILURE_STATUS
             with log.open("xb") as stream:
                 stream.write((json.dumps(command) + "\n").encode())
                 try:
                     process = subprocess.Popen(command, cwd=PROJECT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                     with process.stdout:
-                        while block := process.stdout.read1(65536):
+                        while block := process.stdout.read1(LOG_READ_BYTES):
                             stream.write(block)
                             sys.stdout.buffer.write(block)
                             sys.stdout.buffer.flush()

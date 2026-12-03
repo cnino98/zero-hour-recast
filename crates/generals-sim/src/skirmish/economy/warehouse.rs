@@ -1,4 +1,10 @@
 //! Native `SupplyWarehouseDockUpdate` stock and `SupplyCenterDockUpdate` transactions.
+// SupplyWarehouseDockUpdate searches one-quarter scan distance before announcing depletion.
+const DEPLETED_WAREHOUSE_SCAN_DIVISOR: f32 = 4.0;
+
+// SupplyWarehouseDockUpdate supply waypoint random XY offset.
+const WAYPOINT_POSITION_JITTER: f32 = 4.0;
+
 use super::supply_distance_squared;
 use crate::skirmish::{Skirmish, Supply, object_sounds};
 
@@ -53,8 +59,16 @@ impl Skirmish {
         let diameter = radius * 2.0;
         if separation * separation > diameter * diameter {
             let mut position = self.object_position(id);
-            position[0] += crate::skirmish::startup::random_real(&mut self.random, -4.0, 4.0);
-            position[1] += crate::skirmish::startup::random_real(&mut self.random, -4.0, 4.0);
+            position[0] += crate::skirmish::startup::random_real(
+                &mut self.random,
+                -WAYPOINT_POSITION_JITTER,
+                WAYPOINT_POSITION_JITTER,
+            );
+            position[1] += crate::skirmish::startup::random_real(
+                &mut self.random,
+                -WAYPOINT_POSITION_JITTER,
+                WAYPOINT_POSITION_JITTER,
+            );
             self.set_object_position(id, position);
             return false;
         }
@@ -86,7 +100,7 @@ impl Skirmish {
         self.entities[id].cargo += 1;
         if remaining == 0 {
             let depleted = self.best_supply(id).is_none_or(|source| {
-                let range = self.supply_scan_distance(id) / 4.0;
+                let range = self.supply_scan_distance(id) / DEPLETED_WAREHOUSE_SCAN_DIVISOR;
                 supply_distance_squared(
                     self.object_position(id),
                     self.object_position(self.supplies[source].object),

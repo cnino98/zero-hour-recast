@@ -270,6 +270,7 @@ fn authored_physics_receives_throw_once_and_preserves_vertical_velocity() {
     let index = game.entities[old].type_index;
     let unit = &mut game.catalog[index];
     unit.live_physics = Some(LiveRules {
+        truck_suspension: false,
         motion: MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,

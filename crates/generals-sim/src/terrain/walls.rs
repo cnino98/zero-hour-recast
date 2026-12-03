@@ -1,4 +1,7 @@
 //! SH `PathfindLayer` wall allocation/classification and `Pathfinder` piece IDs.
+use crate::skirmish::CELL_SIZE;
+// Pathfinder wall piece bookkeeping reserves its native sentinel slot.
+const MAX_STORED_WALL_PIECES: usize = 127;
 use super::{BridgeCell, Cell, CellType, TerrainMap};
 use crate::{collision_geometry::Shape, skirmish::Footprint};
 use num_traits::ToPrimitive;
@@ -28,8 +31,8 @@ impl TerrainMap {
     }
 
     pub(crate) fn add_wall_piece(&mut self, id: usize) {
-        // MAX_WALL_PIECES is 128; the native insertion reserves the last slot.
-        if self.walls.pieces.len() < 127 {
+        // MAX_STORED_WALL_PIECES is 128; the native insertion reserves the last slot.
+        if self.walls.pieces.len() < MAX_STORED_WALL_PIECES {
             self.walls.pieces.push(Some(id));
         }
     }
@@ -61,10 +64,10 @@ impl TerrainMap {
         if self.walls.pieces.is_empty() {
             return false;
         }
-        let Some(x) = (point[0] / 10.0).floor().to_u16() else {
+        let Some(x) = (point[0] / CELL_SIZE).floor().to_u16() else {
             return false;
         };
-        let Some(y) = (point[1] / 10.0).floor().to_u16() else {
+        let Some(y) = (point[1] / CELL_SIZE).floor().to_u16() else {
             return false;
         };
         self.walls
@@ -88,10 +91,10 @@ impl TerrainMap {
                 region[1][axis] = region[1][axis].max(next[1][axis]);
             }
         }
-        let origin = region[0].map(|value| (((value - 0.1) / 10.0).floor() - 1.0).max(0.0));
+        let origin = region[0].map(|value| (((value - 0.1) / CELL_SIZE).floor() - 1.0).max(0.0));
         let maximum: [f32; 2] = std::array::from_fn(|axis| {
             let limit = if axis == 0 { self.width } else { self.height };
-            (((region[1][axis] + 0.1) / 10.0).ceil() + 1.0).min(f32::from(limit - 1))
+            (((region[1][axis] + 0.1) / CELL_SIZE).ceil() + 1.0).min(f32::from(limit - 1))
         });
         if maximum[0] <= origin[0] || maximum[1] <= origin[1] {
             return;
@@ -108,10 +111,10 @@ impl TerrainMap {
         };
         for x in origin.x..maximum.x {
             for y in origin.y..maximum.y {
-                let left = f32::from(x) * 10.0;
-                let top = f32::from(y) * 10.0;
-                let right = left + 10.0;
-                let bottom = top + 10.0;
+                let left = f32::from(x) * CELL_SIZE;
+                let top = f32::from(y) * CELL_SIZE;
+                let right = left + CELL_SIZE;
+                let bottom = top + CELL_SIZE;
                 let count = [[left, top], [left, bottom], [right, bottom], [right, top]]
                     .into_iter()
                     .filter(|point| pieces.iter().any(|piece| contains(piece, *point)))

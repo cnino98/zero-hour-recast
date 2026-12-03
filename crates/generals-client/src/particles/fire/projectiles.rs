@@ -1,18 +1,15 @@
 //! Drawable-owned shell trails and missile JAMMED state particles.
 use super::{Attachment, Particles};
 use crate::skirmish_data::{blocks, definition, field, scalar};
-use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_assets::virtual_assets::VirtualAssets;
 use generals_sim::skirmish::{Skirmish, UnitType};
 use std::{collections::BTreeMap, error::Error};
 
 pub(super) type Bindings = BTreeMap<(usize, usize, bool), Vec<String>>;
 
 pub(super) fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<Bindings, Box<dyn Error>> {
-    let mut files = [
-        content::scan(assets.read("data/ini/weapon.ini")?)?,
-        content::scan(assets.read("data/ini/object/weaponobjects.ini")?)?,
-    ];
-    crate::skirmish_data::resolve_reskins(&mut files)?;
+    let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+    let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut result = BTreeMap::new();
     for (kind, unit) in types.iter().enumerate() {
         for slot in 0..unit.weapon_template_count() {

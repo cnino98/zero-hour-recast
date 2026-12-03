@@ -61,6 +61,7 @@ pub(super) fn system(templates: Vec<Template>) -> Particles {
         templates,
         textures: Vec::new(),
         emitters: Vec::new(),
+        emitter_indices: std::collections::HashMap::new(),
         smudges: Vec::new(),
         next_id: 0,
         generation: 0,

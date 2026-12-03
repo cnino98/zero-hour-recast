@@ -1,5 +1,6 @@
 //! Original 64-entry Radar event ring and W3D generic triangle drawing.
 use super::{Display, Radar, area, projection};
+use crate::radar::{LAST_RASTER_PIXEL, RASTER_SIZE};
 use crate::{control_bar::UiData, playtest::Match, playtest_ui::Layer, source_audio::SourceAudio};
 use bevy::{
     asset::RenderAssetUsages,
@@ -12,6 +13,9 @@ use bevy::{
 };
 use generals_sim::skirmish::visibility::AttackKind;
 use std::collections::BTreeSet;
+
+// Original Radar event ring capacity; unrelated to terrain downsampling.
+const EVENT_CAPACITY: usize = 64;
 
 #[derive(PartialEq)]
 enum Kind {
@@ -34,7 +38,7 @@ struct Event {
     kind: Kind,
 }
 pub(super) struct Events {
-    slots: [Option<Event>; 64],
+    slots: [Option<Event>; EVENT_CAPACITY],
     next: usize,
     generation: Option<u32>,
     seen_attacks: BTreeSet<(u64, u64)>,
@@ -118,9 +122,9 @@ impl Events {
             created: frame,
             active: true,
             world: point,
-            radar: (point / (world / 128.0))
+            radar: (point / (world / f32::from(RASTER_SIZE)))
                 .trunc()
-                .clamp(Vec2::ZERO, Vec2::splat(127.0)),
+                .clamp(Vec2::ZERO, Vec2::splat(f32::from(LAST_RASTER_PIXEL))),
             sound_played: false,
             kind,
         });
@@ -187,13 +191,13 @@ pub(super) fn setup(commands: &mut Commands, images: &mut Assets<Image>, data: &
             },
             TextureDimension::D2,
             pixels,
-            TextureFormat::Rgba8UnormSrgb,
+            TextureFormat::Rgba8Unorm,
             RenderAssetUsages::default(),
         );
         image.sampler = ImageSampler::linear();
         image
     };
-    for slot in 0..64 {
+    for slot in 0..EVENT_CAPACITY {
         let image = images.add(make_image(vec![0, 255, 255, 255, 128, 255, 255, 255]));
         for side in 0..3 {
             commands.spawn((
@@ -399,7 +403,7 @@ fn attack_feedback(
                 event.owner,
                 battle
                     .simulation
-                    .allied(battle.observer_player.unwrap_or(0), event.owner),
+                    .allied(battle.viewed_player(), event.owner),
             );
         }
     }
@@ -432,7 +436,7 @@ fn detection_feedback(
         if !events.seen_detection.insert((*frame, *detector, *target)) || !*opposed {
             continue;
         }
-        let viewer = battle.observer_player.unwrap_or(0);
+        let viewer = battle.viewed_player();
         let discovered = *detector_owner == viewer;
         if !discovered && *target_owner != viewer {
             continue;
@@ -508,7 +512,10 @@ fn triangle(center: Vec2, created: u64, frame: u64, bounds: Rect) -> ([Vec2; 3],
     .map(|angle| {
         let angle = angle - rotation;
         let point = (center + Vec2::new(angle.cos(), angle.sin()) * size).trunc();
-        bounds.min + (Vec2::new(point.x, 127.0 - point.y) * bounds.size().trunc() / 128.0).trunc()
+        bounds.min
+            + (Vec2::new(point.x, f32::from(LAST_RASTER_PIXEL) - point.y) * bounds.size().trunc()
+                / f32::from(RASTER_SIZE))
+            .trunc()
     });
     let alpha = if age <= 105 {
         255
@@ -521,139 +528,14 @@ fn triangle(center: Vec2, created: u64, frame: u64, bounds: Rect) -> ([Vec2; 3],
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(local_validation)]
     use bevy::ecs::system::RunSystemOnce;
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn observed_enemy_does_not_replace_local_owner_under_attack_admission() {
-        use generals_sim::skirmish::visibility::AttackWarning;
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        battle.observer_player = Some(1);
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let ui = crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let mut audio =
-            crate::source_audio::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let mut events = Events::new();
-        for (serial, owner) in [1, 0].into_iter().enumerate() {
-            battle
-                .simulation
-                .presentation
-                .radar_attack_events
-                .push(AttackWarning {
-                    frame: battle.simulation.tick,
-                    serial: u64::try_from(serial).unwrap(),
-                    owner,
-                    position: [[100.0, 100.0, 0.0], [300.0, 100.0, 0.0]][owner],
-                    kind: AttackKind::Structure,
-                });
-        }
-        attack_feedback(
-            &mut events,
-            Vec2::splat(1000.0),
-            &battle,
-            &ui,
-            &mut audio,
-            None,
-        );
-        let accepted: Vec<_> = events.slots.iter().flatten().collect();
-        assert_eq!(accepted.len(), 1);
-        assert_eq!(accepted[0].world, Vec2::splat(100.0));
-        assert!(accepted[0].kind == Kind::UnderAttack);
-        assert_eq!(events.glow_remaining, 150);
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/radar/events/tests/installed_items.rs"
+    ));
 
-    fn scaled_marker_world() -> (World, Rect) {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let map = generals_assets::map::MapData::parse(
-            &assets.read(crate::playtest::MAP_NAME).unwrap().bytes,
-        )
-        .unwrap();
-        let terrain = crate::terrain::Terrain::new(map.heightmap, map.tiles, true, true).unwrap();
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let ui = crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let audio =
-            crate::source_audio::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let mut radar = Radar::load(&assets, &terrain, &map.triggers).unwrap();
-        battle.started = true;
-        battle.simulation.tick = 12;
-        let frame = battle.simulation.tick;
-        radar.events.reset(battle.generation);
-        radar
-            .events
-            .infiltrate(radar.world * 0.5, radar.world, frame - 12);
-        let mut window = Window::default();
-        window.resolution.set_scale_factor_override(Some(2.0));
-        let logical = area(&ui, &window, radar.world);
-        let mut world = World::new();
-        world.insert_resource(battle);
-        world.insert_resource(ui);
-        world.insert_resource(audio);
-        world.insert_resource(radar);
-        world.insert_resource(Assets::<Image>::default());
-        world.spawn((window, PrimaryWindow));
-        world.run_system_once(super::super::setup).unwrap();
-        *world
-            .query_filtered::<&mut Visibility, With<Display>>()
-            .single_mut(&mut world)
-            .unwrap() = Visibility::Visible;
-        world.run_system_once(update).unwrap();
-        (world, logical)
-    }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn marker_update_keeps_rotated_lines_local_to_clipped_radar_at_double_scale() {
-        let (mut world, logical) = scaled_marker_world();
-        let mut map = world.query_filtered::<&ImageNode, With<Display>>();
-        // W3DRadar fits the world aspect once, then stretches its 128-square
-        // texture across those bounds shared by events and the view rectangle.
-        assert_eq!(
-            map.single(&world).unwrap().image_mode,
-            NodeImageMode::Stretch
-        );
-        let mut parents = world.query_filtered::<&Node, With<Clip>>();
-        let parent = parents.single(&world).unwrap();
-        assert_eq!(parent.left, px(logical.min.x));
-        assert_eq!(parent.top, px(logical.min.y));
-        assert_eq!(parent.width, px(logical.width()));
-        assert_eq!(parent.height, px(logical.height()));
-        assert_eq!(parent.overflow, Overflow::clip());
-        let mut lines = world
-            .query_filtered::<(&Node, &UiTransform, &Visibility, &ChildOf, &ImageNode), With<Edge>>(
-            );
-        let mut visible = 0;
-        let mut long_lines = 0;
-        for (node, transform, visibility, parent, image) in lines.iter(&world) {
-            if *visibility != Visibility::Visible {
-                continue;
-            }
-            visible += 1;
-            assert!(world.get::<Clip>(parent.parent()).is_some());
-            let (Val::Px(left), Val::Px(top), Val::Px(width), Val::Px(height)) =
-                (node.left, node.top, node.width, node.height)
-            else {
-                panic!("radar line must use pixel coordinates")
-            };
-            // Auto preserves the two-pixel texture's aspect and extracts only
-            // a two-pixel dash. Stretch must fill the original line rectangle.
-            assert_eq!(image.image_mode, NodeImageMode::Stretch);
-            assert_eq!(height.to_bits(), 0.5_f32.to_bits());
-            if width > 1.0 {
-                long_lines += 1;
-            }
-            let center = Vec2::new(width.mul_add(0.5, left), height.mul_add(0.5, top));
-            let delta = transform.rotation * Vec2::new(width * 0.5, 0.0);
-            for point in [center - delta, center + delta] {
-                // Rotation reconstructs the clipped endpoints within float rounding.
-                assert!(point.cmpge(Vec2::splat(-0.0001)).all());
-                assert!(point.cmple(logical.size() + Vec2::splat(0.0001)).all());
-            }
-        }
-        assert!(visible > 0);
-        assert!(long_lines > 0);
-    }
     #[test]
     fn infiltration_outside_map_clamps_to_original_radar_boundary() {
         let mut events = Events::new();
@@ -664,53 +546,6 @@ mod tests {
         );
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn same_frame_capture_warnings_each_create_one_marker_across_repeated_client_updates() {
-        let (mut world, _) = scaled_marker_world();
-        let root = generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        world.insert_resource(crate::notifications::load(&assets).unwrap());
-        let before = world
-            .resource::<Radar>()
-            .events
-            .slots
-            .iter()
-            .flatten()
-            .count();
-        let mut battle = world.resource_mut::<Match>();
-        let frame = battle.simulation.tick;
-        for ordinal in [100, 101] {
-            battle.simulation.presentation.capture_events.push(
-                generals_sim::skirmish::CaptureEvent {
-                    object: 0,
-                    target: 0,
-                    owner: 0,
-                    frame,
-                    ordinal,
-                    effect: generals_sim::skirmish::CaptureEffect::Infiltrated([100.0, 100.0, 0.0]),
-                },
-            );
-        }
-        let mut schedule = Schedule::default();
-        schedule.add_systems(crate::hijacker_feedback::record);
-        schedule.run(&mut world);
-        schedule.run(&mut world);
-        assert_eq!(
-            world
-                .resource::<Radar>()
-                .events
-                .slots
-                .iter()
-                .flatten()
-                .count(),
-            before + 2
-        );
-    }
     #[test]
     fn under_attack_warning_remains_suppressed_after_visual_expiry_until_exact_ten_seconds() {
         let mut events = Events::new();

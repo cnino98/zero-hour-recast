@@ -1,5 +1,10 @@
 //! Ground-layer `Path::computePointOnPath` and native path-arrival calculations.
 //! The full optimized route remains intact; sampling does not consume nodes.
+// Path.h MAX_CPOP and AIPathfind.cpp path-segment/cache tolerances.
+const MAX_CACHED_CLOSEST_POINTS: u8 = 20;
+const ZERO_SEGMENT_LENGTH: f32 = 0.01;
+const CACHE_POSITION_TOLERANCE: f32 = 0.1;
+const CORNER_BLEND_DISTANCE: f32 = 30.0;
 
 pub(super) struct Node {
     pub position: [f32; 3],
@@ -95,7 +100,11 @@ impl Path {
         if let Some(last) = self.nodes.last() {
             let direction = delta(position, last.position);
             let length = length_squared(direction).sqrt();
-            let length = if length == 0.0 { 0.01 } else { length };
+            let length = if length == 0.0 {
+                ZERO_SEGMENT_LENGTH
+            } else {
+                length
+            };
             self.segments.push(Segment {
                 direction: [direction[0] / length, direction[1] / length],
                 length,
@@ -119,7 +128,11 @@ impl Path {
         if count >= 2 {
             let direction = delta(position, self.nodes[count - 2].position);
             let length = length_squared(direction).sqrt();
-            let length = if length == 0.0 { 0.01 } else { length };
+            let length = if length == 0.0 {
+                ZERO_SEGMENT_LENGTH
+            } else {
+                length
+            };
             self.segments[count - 2] = Segment {
                 direction: [direction[0] / length, direction[1] / length],
                 length,
@@ -139,7 +152,11 @@ impl Path {
             .map(|pair| {
                 let direction = delta(pair[1].position, pair[0].position);
                 let length = length_squared(direction).sqrt();
-                let length = if length == 0.0 { 0.01 } else { length };
+                let length = if length == 0.0 {
+                    ZERO_SEGMENT_LENGTH
+                } else {
+                    length
+                };
                 Segment {
                     direction: [direction[0] / length, direction[1] / length],
                     length,
@@ -150,7 +167,7 @@ impl Path {
             nodes,
             segments,
             cache: None,
-            countdown: 20,
+            countdown: MAX_CACHED_CLOSEST_POINTS,
             recent_start: 0,
         }
     }
@@ -176,7 +193,7 @@ impl Path {
             && position
                 .iter()
                 .zip(cache.input)
-                .all(|(value, previous)| (value - previous).abs() <= 0.1)
+                .all(|(value, previous)| (value - previous).abs() <= CACHE_POSITION_TOLERANCE)
         {
             self.countdown -= 1;
             return Sample {
@@ -185,7 +202,7 @@ impl Path {
                 layer: cache.output.layer,
             };
         }
-        self.countdown = 20;
+        self.countdown = MAX_CACHED_CLOSEST_POINTS;
         let closest = self.closest(position);
         let layer = self.selected_layer(closest.segment);
         let goal = closest.segment.map_or(closest.position, |index| {
@@ -364,7 +381,7 @@ impl Path {
         } else {
             offset_squared.sqrt()
         };
-        let mut weight = (offset * (1.0 / 30.0)).min(1.0);
+        let mut weight = (offset * (1.0 / CORNER_BLEND_DISTANCE)).min(1.0);
         if passable(selected_layer, position, next.position) {
             let very_close = segment.length - along < 1.0;
             let try_ahead = (along > segment.length * 0.5

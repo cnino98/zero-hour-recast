@@ -127,6 +127,12 @@ pub(super) fn validate(unit: &UnitType, catalog: &[UnitType]) -> Result<(), &'st
 impl Skirmish {
     #[must_use]
     pub fn crate_visible_to(&self, owner: usize, id: usize) -> bool {
+        if owner == self.observer_viewer() {
+            return self
+                .entities
+                .get(id)
+                .is_some_and(super::Entity::crate_present);
+        }
         let (Some(actor), Some(player)) = (self.entities.get(id), self.players.get(owner)) else {
             return false;
         };

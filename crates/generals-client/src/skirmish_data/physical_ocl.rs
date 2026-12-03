@@ -1,6 +1,7 @@
 //! Authored physical OCLs; unsupported creation forms are rejected before admission.
 use super::{blocks, definition, duration_frames, field, locomotor, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::physical_ocl::{
     self, Death, DebrisDrawRules, List, Nugget, RandomForce, Rules, SlowDeath,
 };
@@ -284,7 +285,7 @@ pub(super) fn nugget(module: &[ContentLine]) -> Result<Nugget, Box<dyn Error>> {
                 if !value.is_finite() {
                     return Err("invalid physical OCL angular rate".into());
                 }
-                Ok(value.to_radians() * (1.0 / 30.0))
+                Ok(value.to_radians() * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL))
             })
             .transpose()?
             .filter(|value| *value >= 0.0))
@@ -328,7 +329,7 @@ pub(super) fn nugget(module: &[ContentLine]) -> Result<Nugget, Box<dyn Error>> {
             angular("RollRate")?,
             angular("PitchRate")?,
         ],
-        extra_friction: real(module, "ExtraFriction", 0.0)? * (1.0 / 30.0),
+        extra_friction: real(module, "ExtraFriction", 0.0)? * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
         bounce_sound: field(module, 1, "BounceSound")
             .map(scalar)
             .transpose()?
@@ -388,7 +389,8 @@ pub(super) fn source_force(module: &[ContentLine]) -> Result<RandomForce, Box<dy
             real(module, "MinForcePitch", 0.0)?.to_radians(),
             real(module, "MaxForcePitch", 0.0)?.to_radians(),
         ],
-        spin_rate: real(module, "SpinRate", 0.0)?.to_radians() * (1.0 / 30.0),
+        spin_rate: real(module, "SpinRate", 0.0)?.to_radians()
+            * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
     };
     if force.magnitude[0] > force.magnitude[1] || force.pitch[0] > force.pitch[1] {
         return Err("invalid ApplyRandomForce range".into());
@@ -479,16 +481,34 @@ pub fn motion_rules(
     Ok(physical_ocl::MotionRules {
         center_of_mass_offset: real(physics, "CenterOfMassOffset", 0.0)?,
         mass: real(physics, "Mass", 1.0)?,
-        gravity: locomotor::per_frame(global, 0, "Gravity", -1.0, (1.0 / 30.0) * (1.0 / 30.0))?,
+        gravity: locomotor::per_frame(
+            global,
+            0,
+            "Gravity",
+            -1.0,
+            (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
+        )?,
         stiffness: locomotor::signed_real(global, 0, "GroundStiffness", 0.5)?,
-        forward_friction: locomotor::per_frame(physics, 1, "ForwardFriction", 0.15, 1.0 / 30.0)?,
-        lateral_friction: locomotor::per_frame(physics, 1, "LateralFriction", 0.15, 1.0 / 30.0)?,
+        forward_friction: locomotor::per_frame(
+            physics,
+            1,
+            "ForwardFriction",
+            0.15,
+            1.0 / LOGIC_FRAMES_PER_SECOND_REAL,
+        )?,
+        lateral_friction: locomotor::per_frame(
+            physics,
+            1,
+            "LateralFriction",
+            0.15,
+            1.0 / LOGIC_FRAMES_PER_SECOND_REAL,
+        )?,
         aerodynamic_friction: locomotor::per_frame(
             physics,
             1,
             "AerodynamicFriction",
             0.0,
-            1.0 / 30.0,
+            1.0 / LOGIC_FRAMES_PER_SECOND_REAL,
         )?,
         angular_factor: real(physics, "PitchRollYawFactor", 2.0)?,
         allow_bouncing: boolean(physics, "AllowBouncing", false)?,
@@ -515,6 +535,7 @@ pub(super) fn live_rules(
     let height = real(physics, "MinFallHeightForDamage", 40.0)?;
     let min_fall_speed = (2.0 * motion.gravity * height).abs().sqrt();
     Ok(Some(physical_ocl::LiveRules {
+        truck_suspension: super::combat_bike::truck_suspension(files, object)?,
         motion,
         resistance: real(physics, "ShockResistance", 0.0)?,
         kill_when_resting: boolean(physics, "KillWhenRestingOnGround", false)?,
@@ -529,5 +550,10 @@ pub(super) fn live_rules(
     }))
 }
 
-#[cfg(test)]
-mod runtime_tests;
+#[cfg(all(test, local_validation))]
+mod runtime_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/physical_ocl/runtime_tests.rs"
+    ));
+}

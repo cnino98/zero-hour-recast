@@ -2330,6 +2330,7 @@ dependencies = [
  "generals-assets",
  "generals-sim",
  "hostname",
+ "image",
  "num-traits",
  "rodio",
  "sysinfo",

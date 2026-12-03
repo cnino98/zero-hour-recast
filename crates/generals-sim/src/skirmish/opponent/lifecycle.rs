@@ -1,4 +1,6 @@
 //! `AIPlayer` build/ready queues and `Team::updateState`, at their native outer phases.
+// AIPlayer team recruitment cannot wait indefinitely for busy members.
+const TEAM_RECRUITMENT_TIMEOUT_FRAMES: u64 = 1800;
 use super::{OpponentRules, RequestPhase, State, recruitment, scripts, teams};
 use crate::skirmish::Skirmish;
 
@@ -77,7 +79,10 @@ pub(super) fn check_ready(game: &mut Skirmish, rules: &OpponentRules, state: &mu
                     .iter()
                     .any(|script| script.name == definition.condition && !script.actions.is_empty())
         });
-        if all_idle || (any_idle && start_action) || game.tick > request.created_at + 1800 {
+        if all_idle
+            || (any_idle && start_action)
+            || game.tick > request.created_at + TEAM_RECRUITMENT_TIMEOUT_FRAMES
+        {
             if request.reinforcement {
                 recruitment::join(game, state, index);
             } else {

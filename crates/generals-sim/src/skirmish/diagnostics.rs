@@ -162,6 +162,19 @@ pub fn movement_sample(game: &Skirmish, id: usize) -> String {
 #[must_use]
 pub fn movement_details(game: &Skirmish, id: usize) -> String {
     let actor = &game.entities[id];
+    let unit = &game.catalog[actor.type_index];
+    let locomotor = actor.active_locomotor(unit);
+    let ground = locomotor.ground.as_ref().map(|rules| {
+        (
+            rules.mass,
+            rules.acceleration,
+            rules.acceleration_damaged,
+            rules.braking,
+            rules.min_speed,
+            rules.close_enough,
+        )
+    });
+    let motion = actor.ai.motion.diagnostic();
     let attack = actor
         .ai
         .attack
@@ -195,7 +208,7 @@ pub fn movement_details(game: &Skirmish, id: usize) -> String {
         .map(|(index, target)| (index, target.owner, target.position, target.build_progress))
         .collect();
     format!(
-        "order={} assigned_foundations={foundations:?} position={:?} health={} velocity={:?} ignored={:?} following_rally={:?} endpoint={:?} goal={goal:?} pending={} failed={} path_frame={} has_motion_goal={} raw_route={raw_route:?} route={route:?} ground_path={path:?} extra_distance={} blocked_frames={} stuck={} retry={:?} temporary={:?} attack_path={} attack_state={attack:?}; {}; {}",
+        "order={} assigned_foundations={foundations:?} position={:?} health={} velocity={:?} ignored={:?} following_rally={:?} endpoint={:?} goal={goal:?} pending={} failed={} path_frame={} has_motion_goal={} raw_route={raw_route:?} route={route:?} ground_path={path:?} extra_distance={} blocked_frames={} stuck={} retry={:?} temporary={:?} attack_path={} attack_state={attack:?}; locomotor(set={},speed_per_second={},speed_per_frame={},turn_per_frame={},command_speed_per_frame={},formation_speed_per_second={:?},ground_mass_accel_damaged_braking_min_close={ground:?}) blocking(max_speed={},blocked={},ignore_until={},through_units={}) disabled={} live_physics_rules={} {motion}; {}; {}",
         order_details(actor.ai.order),
         actor.position,
         actor.health,
@@ -213,6 +226,18 @@ pub fn movement_details(game: &Skirmish, id: usize) -> String {
         actor.ai.blocking.retry_at,
         actor.ai.blocking.temporary_goal(),
         actor.ai.path_request.attack_path,
+        actor.ai.locomotor_set,
+        super::locomotor::speed(actor, unit),
+        super::locomotor::speed(actor, unit) * super::STEP_SECONDS,
+        super::locomotor::turn_rate(actor, unit),
+        actor.ai.command.desired_speed,
+        actor.ai.command.formation_speed,
+        actor.ai.blocking.max_speed,
+        actor.ai.blocking.blocked,
+        actor.ai.blocking.ignore_until,
+        actor.ai.blocking.path_through_units,
+        game.object_disabled_mask(id),
+        unit.live_physics.is_some(),
         movement_sample(game, id),
         super::opponent::team_diagnostic(game, id),
     )

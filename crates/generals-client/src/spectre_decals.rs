@@ -47,6 +47,7 @@ struct Geometry {
 }
 
 #[derive(SystemParam)]
+#[cfg(local_validation)]
 pub struct GridInspection<'w, 's> {
     decals: Res<'w, SpectreDecals>,
     visuals: Query<'w, 's, &'static ViewVisibility>,
@@ -55,6 +56,7 @@ pub struct GridInspection<'w, 's> {
     images: Res<'w, Assets<Image>>,
 }
 
+#[cfg(local_validation)]
 impl GridInspection<'_, '_> {
     pub fn visible(&self, actor: usize, generation: u32) -> Result<bool, &'static str> {
         use bevy::mesh::VertexAttributeValues;
@@ -99,6 +101,7 @@ impl GridInspection<'_, '_> {
         Ok(visible == 30)
     }
 
+    #[cfg(local_validation)]
     pub fn retired(&self, actor: usize, generation: u32) -> bool {
         self.decals.generation == generation
             && self

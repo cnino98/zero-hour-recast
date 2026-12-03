@@ -1,4 +1,5 @@
 //! Retained ground routes connected to the translated ground locomotors.
+use crate::terrain::WALL_LAYER;
 
 use crate::grid::Grid;
 use crate::grid::construction::{CellNode, LineCheck, prepend_cells};
@@ -496,7 +497,7 @@ impl Skirmish {
     fn update_path_layer(&mut self, id: usize, candidate: u8) {
         let actor = &self.entities[id];
         let layer = if candidate != 1
-            && !(candidate == 15 && actor.layer == 15)
+            && !(candidate == WALL_LAYER && actor.layer == WALL_LAYER)
             && !self.movement_terrain.bridge_interacts(
                 candidate,
                 self.object_position(id),

@@ -1,4 +1,5 @@
 //! `W3DInGameUI::drawPlaceAngle`: original `Locater01`/`Locater02` models.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{playtest::Match, playtest_view::Geometry, terrain::Terrain};
 use bevy::prelude::*;
 use generals_assets::{virtual_assets::VirtualAssets, w3d::Model};
@@ -10,12 +11,6 @@ pub struct Orientation {
 #[derive(Component)]
 pub struct Indicator {
     model: usize,
-}
-
-impl Orientation {
-    pub fn matches(&self, indicator: &Indicator, arrow: bool) -> bool {
-        indicator.model == self.models[usize::from(arrow)]
-    }
 }
 
 pub fn load(
@@ -88,7 +83,13 @@ pub fn update(
 }
 
 fn placement_transform(point: Vec2, angle: f32, terrain: &Terrain) -> Transform {
-    let p = point * 0.1;
+    let p = point * SOURCE_TO_RENDER;
     Transform::from_translation(Vec3::new(p.x, terrain.sample(p), -p.y))
         .with_rotation(Quat::from_rotation_y(angle))
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/orientation/installed_tests.rs"
+));

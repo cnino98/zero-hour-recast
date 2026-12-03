@@ -1,5 +1,6 @@
 use super::{blocks, definition, duration_frames, field, finite_number, has_flag, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{HoleExposure, MaintenanceRules, RebuildRules};
 use std::error::Error;
 
@@ -78,7 +79,7 @@ pub(super) fn load(
                         .into(),
                     respawn_frames: field(module, 1, "WorkerRespawnDelay")
                         .map_or(Ok(0.0), |line| finite_number(scalar(line)?))?
-                        * (30.0 / 1000.0),
+                        * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0),
                     regeneration: percent(module, 1, "HoleHealthRegen%PerSecond", 0.1)?,
                 });
             }
@@ -94,7 +95,7 @@ fn idle_repair(
     let value = |key| field(lines, 1, key).map_or(Ok(0.0), |line| finite_number(scalar(line)?));
     Ok(generals_sim::skirmish::IdleRepair {
         // INI::parseDurationReal retains fractional frames, unlike unsigned times.
-        frames: value("BoredTime")? * (30.0 / 1000.0),
+        frames: value("BoredTime")? * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0),
         range: value("BoredRange")?,
     })
 }

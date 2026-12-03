@@ -1,5 +1,7 @@
 //! `JetAI`'s sampled drawable offset and exhaust conditions precede physics.
 use super::{AFTERBURNER, ALLOW_AIR, ENGINE, EXHAUST, LANDING, Phase, TAKEOFF};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::object_state::OBJECT_STATUS_DECK_HEIGHT_OFFSET;
 use crate::skirmish::{Entity, Skirmish, ai_goals::MainState};
 
 impl Entity {
@@ -73,7 +75,7 @@ impl Skirmish {
         let check = matches!(actor.ai.command.main_state, MainState::Jet)
             || height <= 0.0
             || !state.flag(ALLOW_AIR)
-            || actor.object_status & (1 << 29) != 0;
+            || actor.object_status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0;
         let offset = if check {
             (rules.min_height + deck - height.max(0.0)).max(0.0)
         } else {
@@ -109,7 +111,7 @@ impl Skirmish {
         }
         let height = self.height_above_ground(id);
         let engine = state.flag(TAKEOFF | LANDING)
-            || height > -9.0 * self.gravity
+            || height > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
             || actor.moving()
             || actor.ai.path_request.pending.is_some();
         let state = self.entities[id].aircraft.as_mut().expect("aircraft state");

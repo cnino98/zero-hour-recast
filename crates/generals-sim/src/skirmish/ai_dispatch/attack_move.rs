@@ -1,4 +1,9 @@
 //! SH AIStates.cpp1994,3519–3693: primary Move and independent nested Attack.
+use super::primary::IDLE_COUNTDOWN_DELAY;
+// AIAttackMoveToState's blocked-path retry count and three-second retry pause.
+const PATH_RETRIES: u8 = 5;
+const RETRY_DELAY_FRAMES: u32 = 90;
+
 use crate::skirmish::{
     ModelConditions, Order, Skirmish, ai_goals::COMMAND_FROM_AI, combat::attack::Goal,
     ground_movement::MoveResult,
@@ -15,7 +20,7 @@ impl State {
         Self {
             active: false,
             source: COMMAND_FROM_AI,
-            retries: 5,
+            retries: PATH_RETRIES,
             sleep_until: 0,
         }
     }
@@ -75,7 +80,7 @@ impl Skirmish {
         // enter Idle during construction. Their parents skip child updates while
         // idle and reset Idle before entering, so no child offset survives to
         // an update. The onEnter RNG and mood reset remain observable.
-        self.random_between(60);
+        self.random_between(IDLE_COUNTDOWN_DELAY);
         let now = self.update_frame();
         let ai = &mut self.entities[id].ai;
         ai.mood.next_check = u64::from(now.wrapping_add(self.ai_rules.force_idle_frames));
@@ -88,7 +93,7 @@ impl Skirmish {
         let actor = &mut self.entities[id];
         actor.ai.attack_move.active = true;
         actor.ai.attack_move.source = actor.ai.command.last_command_source;
-        actor.ai.attack_move.retries = 5;
+        actor.ai.attack_move.retries = PATH_RETRIES;
         actor.ai.attack_move.sleep_until = 0;
         actor.ai.ai_target = None;
         actor.ai.command.move_to.position = actor.ai.command.goal_position;
@@ -190,7 +195,7 @@ impl Skirmish {
         } else {
             let state = &mut self.entities[id].ai.attack_move;
             state.retries -= 1;
-            state.sleep_until = now.wrapping_add(90);
+            state.sleep_until = now.wrapping_add(RETRY_DELAY_FRAMES);
         }
     }
 

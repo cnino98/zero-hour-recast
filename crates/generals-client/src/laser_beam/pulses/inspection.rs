@@ -1,4 +1,5 @@
 use super::{PulseVisual, Pulses, Template, tile_factor};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     control_bar::UiData,
     laser_beam::Lasers,
@@ -8,6 +9,7 @@ use crate::{
     playtest_view::WorldCamera,
 };
 use bevy::{mesh::VertexAttributeValues, prelude::*, window::PrimaryWindow};
+use num_traits::ToPrimitive;
 use std::error::Error;
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -34,6 +36,96 @@ pub struct PulseInspection<'w, 's> {
 }
 
 impl PulseInspection<'_, '_> {
+    /// Failure-only snapshot of the exact pulse admission gates; does not change rendering.
+    #[cfg(local_validation)]
+    pub fn diagnostic(&self, source: usize, weapon: &str) -> String {
+        let (camera, transform) = *self.camera;
+        let viewport = camera.logical_viewport_rect();
+        let events: Vec<_> = self
+            .battle
+            .simulation
+            .presentation
+            .laser_shots
+            .iter()
+            .filter(|shot| shot.source == source)
+            .map(|shot| {
+                let name = self.battle.simulation.catalog[shot.weapon_type]
+                    .weapon_template(shot.weapon_index)
+                    .map(|rules| rules.name.as_str());
+                (
+                    shot.frame,
+                    shot.weapon_type,
+                    shot.weapon_index,
+                    name,
+                    shot.lifetime,
+                    shot.source_position,
+                    shot.target_position,
+                )
+            })
+            .collect();
+        let pulses: Vec<_> = self
+            .lasers
+            .pulses
+            .active
+            .iter()
+            .filter(|pulse| pulse.source == source && pulse.weapon == weapon)
+            .map(|pulse| {
+                let endpoints = pulse.points.map(|point| {
+                    let projected = camera.world_to_viewport(
+                        transform,
+                        Vec3::new(point[0], point[2], -point[1]) * SOURCE_TO_RENDER,
+                    );
+                    let admission = projected.as_ref().ok().map(|position| {
+                        (
+                            viewport.is_some_and(|rect| rect.contains(*position)),
+                            captures_pointer(
+                                &self.battle,
+                                &self.window,
+                                *position,
+                                &self.ui,
+                                &self.promotions,
+                            ),
+                        )
+                    });
+                    (point, projected, admission)
+                });
+                let visuals: Vec<_> = self
+                    .visuals
+                    .iter()
+                    .filter(|(visual, _, _, _)| visual.serial == pulse.serial)
+                    .map(|(visual, mesh, material, visible)| {
+                        (
+                            visual.generation,
+                            visible.get(),
+                            self.meshes.contains(&mesh.0),
+                            self.materials.contains(&material.0),
+                        )
+                    })
+                    .collect();
+                (
+                    pulse.serial,
+                    pulse.expires,
+                    pulse.offset,
+                    texture_phase(
+                        &self.lasers.pulses.templates
+                            [self.lasers.pulses.bindings[&pulse.weapon].template],
+                        pulse.offset,
+                    ),
+                    super::visible(&self.battle, pulse),
+                    endpoints,
+                    visuals,
+                )
+            })
+            .collect();
+        format!(
+            "Laser pulse gates: frame={} generation={} source={source} weapon={weapon} binding={} active_total={} viewport={viewport:?} source_laser_events={events:?} matching={pulses:?}",
+            self.battle.simulation.tick,
+            self.battle.generation,
+            self.lasers.pulses.bindings.contains_key(weapon),
+            self.lasers.pulses.active.len()
+        )
+    }
+
     pub fn visible(&self, source: usize, weapon: &str) -> Result<bool, Box<dyn Error>> {
         let Self {
             battle,
@@ -58,7 +150,7 @@ impl PulseInspection<'_, '_> {
             .filter(|pulse| pulse.source == source && pulse.weapon == weapon)
         {
             if pulse.points.into_iter().any(|point| {
-                let point = Vec3::new(point[0], point[2], -point[1]) * 0.1;
+                let point = Vec3::new(point[0], point[2], -point[1]) * SOURCE_TO_RENDER;
                 !camera
                     .world_to_viewport(transform, point)
                     .is_ok_and(|position| {
@@ -105,6 +197,11 @@ impl PulseInspection<'_, '_> {
                     })
                 {
                     return Err("weapon laser lost original layered geometry, authored tiled UVs or source texture material".into());
+                }
+                // Capture policy only: retain source scrolling, but wait for a
+                // bright-half phase of the actual authored texture contribution.
+                if !bright_phase(template, pulse.offset) {
+                    continue;
                 }
                 if template.name == "MicrowaveDisableStream" {
                     diagnose(
@@ -190,6 +287,48 @@ fn diagnose(
     );
 }
 
+fn texture_phase(template: &Template, offset: f32) -> Option<(f32, f32, f32)> {
+    let count = template.rows.len();
+    if count == 0 {
+        return None;
+    }
+    // Repeat+linear uses texel centres: V=0 blends last/first rows.
+    let coordinate = offset.rem_euclid(1.0).mul_add(count.to_f32()?, -0.5);
+    let lower = coordinate.floor();
+    let row = usize::try_from(lower.to_i64()?.rem_euclid(i64::try_from(count).ok()?)).ok()?;
+    let next = (row + 1) % count;
+    let fraction = coordinate - lower;
+    let sample = std::array::from_fn::<_, 3, _>(|axis| {
+        let first = f32::from(template.rows[row][axis]);
+        (f32::from(template.rows[next][axis]) - first).mul_add(fraction, first)
+    });
+    let mut current = 0.0_f32;
+    let mut peak = 0.0_f32;
+    for beam in &template.beams {
+        for axis in 0..3 {
+            current = current.max(sample[axis] * beam.color[axis]);
+            peak = peak.max(
+                template
+                    .rows
+                    .iter()
+                    .map(|row| f32::from(row[axis]) * beam.color[axis])
+                    .fold(0.0, f32::max),
+            );
+        }
+    }
+    Some((coordinate, current, peak))
+}
+
+fn bright_phase(template: &Template, offset: f32) -> bool {
+    if !template.tile || template.tiling > 0.0 {
+        return true;
+    }
+    // Capture a naturally bright half of the source texture cycle, rather than
+    // freezing a near-black legitimate phase. This is not a renderer threshold.
+    texture_phase(template, offset)
+        .is_some_and(|(_, current, peak)| peak > 0.0 && current >= peak * 0.5)
+}
+
 fn matches_uvs(template: &Template, points: [[f32; 3]; 2], offset: f32, uv: &[[f32; 2]]) -> bool {
     if uv.len() != template.beams.len() * 4 {
         return false;
@@ -204,7 +343,11 @@ fn matches_uvs(template: &Template, points: [[f32; 3]; 2], offset: f32, uv: &[[f
         .iter()
         .zip(uv.chunks_exact(4))
         .all(|(beam, vertices)| {
-            let tile = tile_factor(length, beam.width, template.aspect, template.tiling);
+            let tile = if template.tile {
+                tile_factor(length, beam.width, template.aspect, template.tiling)
+            } else {
+                1.0
+            };
             let expected = [
                 [0.0, offset],
                 [1.0, offset],
@@ -223,9 +366,16 @@ mod tests {
     use super::super::pulse_mesh;
     use super::*;
 
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/laser_beam/pulses/inspection/tests/installed_items.rs"
+    ));
+
     #[test]
     fn original_positive_microwave_tiling_is_inspected_at_both_beam_endpoints() {
         let mut template = Template {
+            tile: true,
             name: "MicrowaveDisableStream".into(),
             beams: vec![super::super::super::beam(
                 0,
@@ -239,6 +389,7 @@ mod tests {
             tiling: 0.5,
             scroll: -10.0,
             aspect: 1.0,
+            rows: Vec::new(),
             image: None,
             material: None,
         };

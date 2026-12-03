@@ -8,10 +8,11 @@ use crate::{
 use bevy::{
     input::{ButtonState, mouse::MouseButtonInput},
     prelude::*,
-    window::PrimaryWindow,
+    window::{CursorMoved, PrimaryWindow, WindowEvent},
 };
 
 #[derive(Resource)]
+#[cfg(any(test, local_validation))]
 struct Check {
     stage: u8,
     phase: u8,
@@ -19,7 +20,11 @@ struct Check {
     original: Option<Values>,
 }
 
+#[cfg(any(test, local_validation))]
 pub fn register(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<Capture>()
+        .intermediate("options-menu.png");
     app.insert_resource(Check {
         stage: 0,
         phase: 0,
@@ -29,6 +34,7 @@ pub fn register(app: &mut App) {
     app.add_systems(First, step);
 }
 
+#[cfg(any(test, local_validation))]
 fn step(world: &mut World) {
     world.resource_scope(|world, mut check: Mut<Check>| {
         if check.stage == 10 {
@@ -42,6 +48,7 @@ fn step(world: &mut World) {
     });
 }
 
+#[cfg(any(test, local_validation))]
 fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     if now - *check.began.get_or_insert(now) > 90.0 {
@@ -65,13 +72,14 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
         }
         return Err("options pointer traversal timed out");
     }
+    if !world.resource::<Capture>().ready_for_scenario() {
+        return Ok(());
+    }
     if check.original.is_none() {
         check.original = Some(world.resource::<Preferences>().applied().clone());
     }
     if check.stage == 1 || check.stage == 9 {
-        if !world.resource::<Menu>().options_open
-            || !world.resource::<Capture>().ready_for_scenario()
-        {
+        if !world.resource::<Menu>().options_open {
             return Ok(());
         }
         if check.stage == 1 {
@@ -86,9 +94,6 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
             world.resource_mut::<Capture>().finish_scenario();
             check.stage = 10;
         }
-        return Ok(());
-    }
-    if check.stage == 2 && !world.resource::<Capture>().ready_for_scenario() {
         return Ok(());
     }
     if check.stage == 7 {
@@ -135,6 +140,7 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     pointer(world, check)
 }
 
+#[cfg(any(test, local_validation))]
 fn pending_controls(world: &World, stage: u8) -> Result<(), &'static str> {
     let defaults = world.resource::<Preferences>().defaults();
     let draft = &world.resource::<Editor>().draft;
@@ -169,6 +175,7 @@ fn pending_controls(world: &World, stage: u8) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(any(test, local_validation))]
 fn pointer(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let point = world
         .query::<(
@@ -195,11 +202,14 @@ fn pointer(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let Some((point, interaction)) = point else {
         return Ok(());
     };
-    let (window, factor) = world
+    let (window, factor, focused) = world
         .query_filtered::<(Entity, &Window), With<PrimaryWindow>>()
         .single(world)
-        .map(|(entity, window)| (entity, window.scale_factor()))
+        .map(|(entity, window)| (entity, window.scale_factor(), window.focused))
         .map_err(|_| "primary window missing")?;
+    if !focused {
+        return Ok(());
+    }
     // Native CursorMoved events can replace the preceding frame's cursor before
     // this phase. Keep the pointer on the gadget until UI focus acknowledges it.
     world
@@ -215,11 +225,22 @@ fn pointer(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
         2 if interaction == Interaction::Pressed => ButtonState::Released,
         _ => return Ok(()),
     };
-    world.write_message(MouseButtonInput {
+    let input = MouseButtonInput {
         button: MouseButton::Left,
         state,
         window,
-    });
+    };
+    let position = world
+        .get::<Window>(input.window)
+        .and_then(Window::cursor_position)
+        .ok_or("native UI pointer is outside the window")?;
+    world.write_message(WindowEvent::CursorMoved(CursorMoved {
+        window: input.window,
+        position,
+        delta: None,
+    }));
+    world.write_message(WindowEvent::MouseButtonInput(input));
+    world.write_message(input);
     check.phase += 1;
     Ok(())
 }
@@ -229,9 +250,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn initial_menu_capture_blocks_input_before_rendered_readback() {
+        let mut app = App::new();
+        crate::playtest_view::register_capture(&mut app, false, std::path::PathBuf::new());
+        app.init_resource::<Time<Real>>()
+            .add_message::<MouseButtonInput>()
+            .add_message::<WindowEvent>();
+        register(&mut app);
+        assert!(!app.world().resource::<Capture>().ready_for_scenario());
+        let mut check = app.world_mut().remove_resource::<Check>().unwrap();
+        advance(app.world_mut(), &mut check).unwrap();
+        assert_eq!((check.stage, check.phase), (0, 0));
+        assert!(check.original.is_none());
+        assert!(
+            app.world()
+                .resource::<Messages<MouseButtonInput>>()
+                .is_empty()
+        );
+        assert!(app.world().resource::<Messages<WindowEvent>>().is_empty());
+    }
+
+    #[test]
     fn native_cursor_overwrite_cannot_send_unacknowledged_gadget_click() {
         let mut world = World::new();
         world.init_resource::<Messages<MouseButtonInput>>();
+        world.init_resource::<Messages<WindowEvent>>();
         let window = world
             .spawn((
                 Window {
@@ -316,5 +359,73 @@ mod tests {
                 .physical_cursor_position(),
             Some(Vec2::new(1030.0, 338.0)),
         );
+    }
+
+    #[test]
+    fn native_gadget_click_emits_ordered_logical_pointer_events() {
+        let mut world = World::new();
+        world.init_resource::<Messages<MouseButtonInput>>();
+        world.init_resource::<Messages<WindowEvent>>();
+        let window = world
+            .spawn((
+                Window {
+                    resolution: bevy::window::WindowResolution::new(1280, 800)
+                        .with_scale_factor_override(2.0),
+                    focused: false,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        let target = world
+            .spawn((
+                Action::Options,
+                Interaction::None,
+                ComputedNode {
+                    size: Vec2::new(180.0, 40.0),
+                    ..default()
+                },
+                UiGlobalTransform::from_xy(1030.0, 338.0),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        let mut check = Check {
+            stage: 0,
+            phase: 0,
+            began: None,
+            original: None,
+        };
+        *world.get_mut::<Interaction>(target).unwrap() = Interaction::Hovered;
+        pointer(&mut world, &mut check).unwrap();
+        assert_eq!(check.phase, 0);
+        assert!(world.resource::<Messages<MouseButtonInput>>().is_empty());
+        assert!(world.resource::<Messages<WindowEvent>>().is_empty());
+        world.get_mut::<Window>(window).unwrap().focused = true;
+        pointer(&mut world, &mut check).unwrap();
+        *world.get_mut::<Interaction>(target).unwrap() = Interaction::Hovered;
+        pointer(&mut world, &mut check).unwrap();
+        *world.get_mut::<Interaction>(target).unwrap() = Interaction::Pressed;
+        pointer(&mut world, &mut check).unwrap();
+        let ordered: Vec<_> = world
+            .resource_mut::<Messages<WindowEvent>>()
+            .drain()
+            .collect();
+        assert_eq!(ordered.len(), 4);
+        for (pair, state) in ordered
+            .chunks_exact(2)
+            .zip([ButtonState::Pressed, ButtonState::Released])
+        {
+            let [
+                WindowEvent::CursorMoved(cursor),
+                WindowEvent::MouseButtonInput(input),
+            ] = pair
+            else {
+                panic!("pointer event order changed")
+            };
+            assert_eq!(cursor.window, window);
+            assert_eq!(cursor.position, Vec2::new(515.0, 169.0));
+            assert_eq!(input.window, window);
+            assert_eq!(input.state, state);
+        }
     }
 }

@@ -166,5 +166,10 @@ pub(super) fn weapon_fields(
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod toxin_shell_tests;
+#[cfg(all(test, local_validation))]
+mod toxin_shell_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/death_weapons/toxin_shell_tests.rs"
+    ));
+}

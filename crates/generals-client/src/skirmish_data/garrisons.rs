@@ -238,42 +238,6 @@ mod tests {
         );
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_rocky_rampage_pad_loads_real_timer_transport_parachute_and_payload_consumers() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let map = generals_assets::map::MapData::parse(
-            &assets
-                .read("maps/rocky rampage/rocky rampage.map")
-                .unwrap()
-                .bytes,
-        )
-        .unwrap();
-        let records: Vec<_> = map
-            .objects
-            .into_iter()
-            .filter(|record| record.template == "TechReinforcementPad")
-            .collect();
-        assert_eq!(records.len(), 1);
-        let data = super::super::load(&assets, &records).unwrap();
-        assert_eq!(data.deliveries.len(), 3);
-        for name in [
-            "TechReinforcementPad",
-            "AmericaJetCargoPlane",
-            "ChinaJetCargoPlane",
-            "GLAJetCargoPlane",
-            "LargeParachute",
-        ] {
-            let unit = data.types.iter().find(|unit| unit.name == name).unwrap();
-            generals_sim::skirmish::module_updates::validate_registrations(unit).unwrap();
-        }
-    }
-
     #[test]
     fn all_structure_bodies_receive_rubble_height_before_their_die_interfaces() {
         let global = file("GameData\nDefaultStructureRubbleHeight=3\nEnd\n");
@@ -374,4 +338,10 @@ mod tests {
             assert!(rubble_height(&object.declarations[0], &global.declarations[0].lines).is_err());
         }
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/garrisons/tests/installed_tests.rs"
+    ));
 }

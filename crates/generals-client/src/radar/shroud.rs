@@ -1,4 +1,5 @@
 //! SH `W3DRadar::setShroudLevel`: inclusive rectangles in cell-change order.
+use crate::radar::{LAST_RASTER_PIXEL, RASTER_SIZE};
 use bevy::prelude::Vec2;
 use generals_sim::skirmish::{Skirmish, visibility::Status};
 use num_traits::ToPrimitive;
@@ -12,14 +13,14 @@ pub(super) struct Paint {
 impl Paint {
     pub(super) fn new() -> Self {
         Self {
-            factors: vec![255; 128 * 128],
+            factors: vec![255; usize::from(RASTER_SIZE).pow(2)],
             identity: None,
             revision: 0,
         }
     }
 
     pub(super) fn factor(&self, x: u16, y: u16) -> u8 {
-        self.factors[usize::from(y) * 128 + usize::from(x)]
+        self.factors[usize::from(y) * usize::from(RASTER_SIZE) + usize::from(x)]
     }
 
     pub(super) fn refresh(&mut self, game: &Skirmish, viewer: usize, generation: u32, world: Vec2) {
@@ -45,11 +46,11 @@ impl Paint {
     }
 
     fn paint(&mut self, cell: [u16; 2], size: f32, world: Vec2, status: &Status) {
-        let sample = world / 128.0;
+        let sample = world / f32::from(RASTER_SIZE);
         let project = |axis: usize, value: u32| {
             (value.to_f32().expect("partition coordinate") * size / sample[axis])
                 .trunc()
-                .clamp(0.0, 127.0)
+                .clamp(0.0, f32::from(LAST_RASTER_PIXEL))
                 .to_usize()
                 .expect("clipped radar pixel")
         };
@@ -68,7 +69,7 @@ impl Paint {
         };
         for y in low[1]..=high[1] {
             for x in low[0]..=high[0] {
-                self.factors[y * 128 + x] = factor;
+                self.factors[y * usize::from(RASTER_SIZE) + x] = factor;
             }
         }
     }

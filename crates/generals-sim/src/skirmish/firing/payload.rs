@@ -70,7 +70,7 @@ impl Skirmish {
         let fire = weapon
             .incendiary
             .as_ref()
-            .and_then(|fire| fire.impact.clone());
+            .and_then(|fire| fire.firing.clone());
         let origin = self.object_position(source);
         let owner = actor.owner;
         let facing = actor.facing;
@@ -121,7 +121,7 @@ impl Skirmish {
         if let Some(fire) = fire {
             self.create_fire_objects(&fire, owner, origin, facing, velocity);
         }
-        self.create_bound_weapon_hazard(source, binding, owner, origin);
+        self.create_bound_weapon_hazard(source, binding, owner, origin, false);
         self.scatter_weapon_destination(type_index, index, &mut target);
         if self.fire_laser(source, binding, &target, damage_bonus) {
             return;
@@ -192,7 +192,8 @@ mod tests {
         weapon.min_range = 0.0;
         weapon.laser = true;
         weapon.incendiary = Some(fire::Weapon {
-            impact: Some(fire::Creation {
+            impact: None,
+            firing: Some(fire::Creation {
                 names: vec!["PayloadFootFire".into()],
                 count: 1,
                 disposition: fire::Disposition::GroundAligned,

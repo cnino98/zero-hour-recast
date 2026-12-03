@@ -465,6 +465,7 @@ fn grounded_wing_shock_hands_off_full_motion_once_and_keeps_ai_lift() {
         .unwrap()
         .gravity;
     game.catalog[kind].live_physics = Some(LiveRules {
+        truck_suspension: false,
         motion: MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,

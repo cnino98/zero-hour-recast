@@ -6,6 +6,13 @@
 
 use std::collections::BTreeMap;
 
+// ScriptAction/Parameter serialized admission limits and native parameter enum.
+const MAX_SCRIPT_LISTS: usize = 16;
+const MAX_SCRIPT_PLAYERS: i32 = 16;
+const MAX_CALL_PARAMETERS: i32 = 12;
+const PARAM_COORD3D: i32 = 16;
+const PARAM_OBJECT_TYPE: i32 = 15;
+const PARAM_UPGRADE: i32 = 32;
 mod map;
 pub use map::{MapBuildEntry, MapScripts, MapSide, map_scripts};
 
@@ -112,7 +119,10 @@ impl ScriptBundle {
                     let mut entries = Vec::new();
                     while !data.is_empty() {
                         let list = read_chunk(&mut data, &symbols)?;
-                        if list.name != "ScriptList" || list.version != 1 || entries.len() >= 16 {
+                        if list.name != "ScriptList"
+                            || list.version != 1
+                            || entries.len() >= MAX_SCRIPT_LISTS
+                        {
                             return Err(AssetError::Invalid("invalid player script list"));
                         }
                         entries.push(read_list(list.bytes, &symbols)?);
@@ -149,7 +159,7 @@ fn read_players(
     let mut reader = Reader::new(chunk.bytes);
     let dictionaries = chunk.version >= 2 && integer(&mut reader)? != 0;
     let count = integer(&mut reader)?;
-    if !(0..=16).contains(&count) {
+    if !(0..=MAX_SCRIPT_PLAYERS).contains(&count) {
         return Err(AssetError::Invalid("invalid script player count"));
     }
     let mut players = Vec::new();
@@ -273,12 +283,12 @@ fn read_call(
     let id = integer(&mut reader)?;
     let name = if chunk.version >= named_version {
         let key = reader.le_u32()?;
-        if key & 255 != 3 {
+        if key & crate::map::DICT_TYPE_MASK != crate::map::DICT_ASCII {
             return Err(AssetError::Invalid("script name key has wrong type"));
         }
         Some(
             symbols
-                .get(&(key >> 8))
+                .get(&(key >> crate::map::DICT_TYPE_BITS))
                 .ok_or(AssetError::Invalid("unknown script name key"))?
                 .clone(),
         )
@@ -286,7 +296,7 @@ fn read_call(
         None
     };
     let count = integer(&mut reader)?;
-    if !(0..=12).contains(&count) {
+    if !(0..=MAX_CALL_PARAMETERS).contains(&count) {
         return Err(AssetError::Invalid("invalid script parameter count"));
     }
     let mut parameters = Vec::new();
@@ -299,19 +309,19 @@ fn read_call(
             text: String::new(),
             position: None,
         };
-        if kind == 16 {
+        if kind == PARAM_COORD3D {
             parameter.position = Some([real(&mut reader)?, real(&mut reader)?, real(&mut reader)?]);
         } else {
             parameter.integer = integer(&mut reader)?;
             parameter.real = real(&mut reader)?;
             parameter.text = ascii(&mut reader)?;
             // Original loader migrations for old editor template names.
-            if kind == 15
+            if kind == PARAM_OBJECT_TYPE
                 && let Some(suffix) = parameter.text.strip_prefix("Fundamentalist")
             {
                 parameter.text = format!("GLA{suffix}");
             }
-            if kind == 32
+            if kind == PARAM_UPGRADE
                 && matches!(
                     parameter.text.as_str(),
                     "Upgrade_AmericaRangerCaptureBuilding"

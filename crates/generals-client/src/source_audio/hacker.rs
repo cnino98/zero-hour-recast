@@ -1,4 +1,6 @@
-use super::{SourceAudio, data, looping, random::Random};
+#[cfg(local_validation)]
+use super::SourceAudio;
+use super::{data, looping, random::Random};
 use crate::skirmish_data::{definition, field, scalar};
 use generals_assets::{content, virtual_assets::VirtualAssets};
 use rodio::buffer::SamplesBuffer;
@@ -104,6 +106,7 @@ pub(super) fn loop_template(
     })
 }
 
+#[cfg(local_validation)]
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct HackerAudioInspection<'w, 's> {
     audio: bevy::prelude::Res<'w, SourceAudio>,
@@ -117,6 +120,7 @@ pub struct HackerAudioInspection<'w, 's> {
     >,
 }
 
+#[cfg(local_validation)]
 impl HackerAudioInspection<'_, '_> {
     pub fn running(&self, actor: usize, expected: &str) -> bool {
         use bevy::audio::AudioSinkPlayback;
@@ -134,123 +138,11 @@ impl HackerAudioInspection<'_, '_> {
 mod tests {
     use super::*;
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_waves_lake_plays_sequential_bodies_with_native_delay_and_no_filename_rng() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let definitions = data::definitions(&assets).unwrap();
-        for name in [
-            "AmbientWavesLake",
-            "Amb_DesertMarketMoped",
-            "Amb_MountainBell",
-        ] {
-            validate_event(&definitions[name]).unwrap();
-            assert_eq!(definitions[name].control & data::RANDOM, 0);
-        }
-        let event = &definitions["AmbientWavesLake"];
-        assert_eq!(event.control, data::LOOP | data::ALL);
-        assert_eq!(
-            event.sounds,
-            ["awavlaka", "awavlakb", "awavlakc", "awavlakd", "awavlake"]
-        );
-        let mut audio = super::super::speech_tests::audio();
-        audio.settings = data::settings(&assets, std::path::Path::new("")).unwrap();
-        data::load_event(&assets, &audio.settings, event, &mut audio.samples).unwrap();
-        let first_length = audio.samples["awavlaka"].as_ref().unwrap().clone().count();
-        audio.events.insert(event.name.clone(), event.clone());
-        audio.queue(&event.name, None, None, None, false);
-        let request = audio.requests.pop().unwrap();
-        assert_eq!(request.sample_names, ["awavlaka"]);
-        let mut expected = Random::new(74);
-        let initial_delay = expected.real(3000.0, 5000.0);
-        let _ = expected.real(event.pitch[0], event.pitch[1]);
-        let _ = expected.real(1.0 + event.volume_shift, 1.0);
-        assert_eq!(request.delay_ms.to_bits(), initial_delay.to_bits());
-        let mut template = request.looping.unwrap();
-        assert!(!template.randomized);
-        assert_eq!(template.decoder().count(), first_length);
-        assert_eq!(
-            template.take_continuation().unwrap().to_bits(),
-            expected.real(3000.0, 5000.0).to_bits()
-        );
-        assert_eq!(template.previous, 1);
-        assert_eq!(
-            audio.random.lock().unwrap().index(10_000),
-            expected.index(10_000)
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_thunder_keeps_seven_original_samples_and_initial_and_repeated_delays() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let mut definitions = data::definitions(&assets).unwrap();
-        let event = definitions.remove("ThunderAmbienceStereo").unwrap();
-        // INIZH.big SoundEffects.ini:7346 and AudioZH.big use letter suffixes.
-        assert_eq!(
-            event.sounds,
-            [
-                "gthuamba", "gthuambb", "gthuambc", "gthuambd", "gthuambe", "gthuambf", "gthuambg"
-            ]
-        );
-        assert_eq!(
-            event.delay.map(f32::to_bits),
-            [60_000.0_f32, 100_000.0].map(f32::to_bits)
-        );
-        assert_eq!(event.control, data::LOOP | data::ALL | data::RANDOM);
-        assert_eq!(event.loop_count, 0);
-        assert!(event.attack.is_empty() && event.decay.is_empty());
-        let mut audio = super::super::speech_tests::audio();
-        audio.settings = data::settings(&assets, std::path::Path::new("")).unwrap();
-        data::load_event(&assets, &audio.settings, &event, &mut audio.samples).unwrap();
-        assert!(
-            event
-                .sounds
-                .iter()
-                .all(|name| audio.samples[name].is_some())
-        );
-        audio.events.insert(event.name.clone(), event);
-        let mut expected = Random::new(74);
-        let (mut previous, initial_delay, pitch, shift) =
-            super::super::play_info(&audio.events["ThunderAmbienceStereo"], &mut expected, None);
-        audio.ui("ThunderAmbienceStereo");
-        let request = audio.requests.pop().unwrap();
-        assert_eq!(request.delay_ms.to_bits(), initial_delay.to_bits());
-        assert!((60_000.0..=100_000.0).contains(&request.delay_ms));
-        assert_eq!(request.pitch.to_bits(), pitch.to_bits());
-        assert_eq!(request.volume_shift.to_bits(), shift.to_bits());
-        let mut template = request.looping.unwrap();
-        for _ in 0..8 {
-            let frames = template.bodies[previous].as_ref().unwrap().clone().count();
-            // Drain the actual installed recording, ending at the callback's
-            // delay handoff. No silent samples stand in for a pending request.
-            assert_eq!(template.decoder().count(), frames);
-            let selected = super::super::random::choice(&mut expected, 7, Some(previous), true);
-            let delay = expected.real(60_000.0, 100_000.0);
-            assert_eq!(
-                template.take_continuation().unwrap().to_bits(),
-                delay.to_bits()
-            );
-            assert!((60_000.0..=100_000.0).contains(&delay));
-            assert_eq!(template.previous, selected);
-            assert_ne!(selected, previous);
-            previous = selected;
-        }
-        assert_eq!(
-            audio.random.lock().unwrap().index(10_000),
-            expected.index(10_000)
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/hacker/remaining_installed.rs"
+    ));
 
     #[test]
     fn missing_loop_recordings_fail_only_when_their_native_portion_is_opened() {

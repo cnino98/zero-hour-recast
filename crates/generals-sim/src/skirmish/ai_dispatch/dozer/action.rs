@@ -1,6 +1,11 @@
 //! Persistent `PickPosition` -> `MoveToPosition` -> `DoAction` nested machines.
 use super::{BUILD, BuildPhase, Feedback, REPAIR, Result, Skirmish};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{ConstructionState, object_sounds::Action};
+
+// DozerAIUpdate.cpp MIN_ACTION_TOLERANCE and DozerMoveToPositionState SLOP.
+const MIN_ACTION_TOLERANCE: f32 = 70.0;
+const ACTION_POSITION_SLOP: f32 = 15.0;
 
 impl Skirmish {
     pub(super) fn pick_dozer_action_position(&mut self, id: usize) -> Result {
@@ -77,7 +82,7 @@ impl Skirmish {
         let radius = self.catalog[self.entities[id].type_index]
             .geometry_bounds
             .sphere_radius;
-        let tolerance = (radius + 15.0).max(70.0);
+        let tolerance = (radius + ACTION_POSITION_SLOP).max(MIN_ACTION_TOLERANCE);
         if distance_squared <= tolerance * tolerance {
             if task == BUILD {
                 self.entities[target].drawable.model_conditions.construction =
@@ -248,7 +253,7 @@ impl Skirmish {
         let fraction = self.catalog[self.entities[id].type_index]
             .maintenance
             .repair_per_second;
-        let health = self.entities[target].max_health * fraction / 30.0;
+        let health = self.entities[target].max_health * fraction / LOGIC_FRAMES_PER_SECOND_REAL;
         self.entities[target].maintenance.healing_benefactor = Some(id);
         self.entities[target].maintenance.healing_benefactor_until = self.tick + 2;
         self.apply_healing(target, Some(id), health);

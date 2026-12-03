@@ -1,5 +1,6 @@
 //! SH `LaserUpdate.cpp`: client-owned endpoints, radius and particle lifetime.
 use super::{Animations, Players};
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use crate::{particles::Particles, playtest::Match, playtest_view::UnitVisual};
 use bevy::prelude::*;
 use generals_sim::skirmish::laser_update::Event;
@@ -182,9 +183,13 @@ fn current_start(
                 bone.translation[0],
                 bone.translation[2],
                 -bone.translation[1],
-            ) * 0.1,
+            ) * SOURCE_TO_RENDER,
         );
-        [point.x * 10.0, -point.z * 10.0, point.y * 10.0]
+        [
+            point.x * RENDER_TO_SOURCE,
+            -point.z * RENDER_TO_SOURCE,
+            point.y * RENDER_TO_SOURCE,
+        ]
     } else {
         // W3DModelDraw::reactToTransformChange sets the raw Object transform,
         // without draw()'s instance/physics transforms or new turret controls.
@@ -261,8 +266,8 @@ impl Lasers {
         }
         // Native gates BOTH particle creations on the muzzle system handle.
         // Particle positions change only during initLaser, not clientUpdate.
-        let viewer = battle.observer_player.unwrap_or(0);
-        if state.emitters[0].is_none() && event.parent_visible & (1 << viewer) != 0 {
+        let viewer = battle.viewed_player();
+        if state.emitters[0].is_none() && game.presentation_visible(event.parent_visible, viewer) {
             let created = particles.optional_laser_emitters(
                 &rules.particles,
                 state.points,
@@ -319,91 +324,22 @@ impl Lasers {
     }
 }
 
-#[cfg(test)]
-mod lifecycle_tests;
+#[cfg(all(test, local_validation))]
+mod lifecycle_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/laser_beam/native/lifecycle_tests.rs"
+    ));
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn laser_snapshot_keeps_drawn_instance_pose_then_uses_notified_raw_pose_with_old_skeleton() {
-        use bevy::ecs::system::SystemState;
-        use generals_sim::skirmish::laser_update::{DrawableSnapshot, Initialization};
-        let (battle, _, players, actor) = crate::model_animation::laser_snapshot_fixture();
-        let (bone, revision) = players.current_bone("Muzzle01").unwrap();
-        let local = bone.translation;
-        let transform = Transform::from_xyz(10.0, 3.0, -20.0).with_scale(Vec3::splat(2.0));
-        let point = transform.transform_point(Vec3::new(local[0], local[2], -local[1]) * 0.1);
-        let expected_drawn = [point.x * 10.0, -point.z * 10.0, point.y * 10.0];
-        let mut world = World::new();
-        world.spawn((
-            UnitVisual {
-                index: actor,
-                generation: battle.generation,
-            },
-            players,
-            transform,
-        ));
-        let mut query = SystemState::<Query<(&UnitVisual, &Players, &Transform)>>::new(&mut world);
-        let mut event = Event {
-            object: actor,
-            frame: 3,
-            init: Initialization {
-                parent: Some(actor),
-                target: None,
-                start: None,
-                end: Some([500.0, 600.0, 70.0]),
-                bone: "Muzzle01".into(),
-                size_delta: 0,
-            },
-            parent_drawable: Some(actor),
-            parent_pose: Some(DrawableSnapshot {
-                position: [100.0, 200.0, 30.0],
-                basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                revision,
-            }),
-            target_drawable: None,
-            parent_position: Some([100.0, 200.0, 30.0]),
-            target_position: None,
-            parent_visible: 1,
-        };
-        let mut state = State::new();
-        state.bone.clone_from(&event.init.bone);
-        state.initialize_start(&event, battle.generation, &query.get(&world).unwrap());
-        assert_eq!(
-            state.points[0].map(f32::to_bits),
-            expected_drawn.map(f32::to_bits)
-        );
-        let pose = event.parent_pose.as_mut().unwrap();
-        pose.position = [500.0, 600.0, 70.0];
-        pose.revision = revision.wrapping_add(1);
-        let expected_raw = std::array::from_fn::<_, 3, _>(|axis| pose.position[axis] + local[axis]);
-        state.initialize_start(&event, battle.generation, &query.get(&world).unwrap());
-        assert_eq!(
-            state.points[0].map(f32::to_bits),
-            expected_raw.map(f32::to_bits)
-        );
-        assert_ne!(
-            state.points[0].map(f32::to_bits),
-            expected_drawn.map(f32::to_bits)
-        );
-        // Destroying the visual later cannot change an empty/missing bone's
-        // original Drawable fallback, and draw-height/instance offsets do not enter it.
-        world.clear_entities();
-        state.bone.clear();
-        state.initialize_start(&event, battle.generation, &query.get(&world).unwrap());
-        assert_eq!(
-            state.points[0].map(f32::to_bits),
-            [500.0_f32, 600.0, 70.0].map(f32::to_bits)
-        );
-        state.bone = "MissingOriginalBone".into();
-        state.initialize_start(&event, battle.generation, &query.get(&world).unwrap());
-        assert_eq!(
-            state.points[0].map(f32::to_bits),
-            [500.0_f32, 600.0, 70.0].map(f32::to_bits)
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/laser_beam/native/tests/installed_items.rs"
+    ));
 
     #[test]
     fn radius_wraps_clock_and_keeps_decay_precedence_across_reinitialization() {

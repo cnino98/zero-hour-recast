@@ -1,4 +1,5 @@
 //! Client-owned drawables and free particle systems for the Particle Uplink.
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use crate::{
     laser_beam::{self, Beam},
     model_animation::{Animations, Players},
@@ -13,6 +14,7 @@ use bevy::{
     prelude::*,
 };
 use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
     Skirmish, UnitType,
     particle_uplink::{ORBITAL_BEAM_Z_OFFSET, Rules, Stage, Visual},
@@ -50,6 +52,7 @@ pub struct Presentation {
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
+#[cfg(local_validation)]
 pub struct Inspection<'w, 's> {
     presentation: Res<'w, Presentation>,
     visuals: Query<
@@ -65,6 +68,7 @@ pub struct Inspection<'w, 's> {
     images: Res<'w, Assets<Image>>,
 }
 
+#[cfg(local_validation)]
 impl Inspection<'_, '_> {
     pub fn visible_impact(&self, battle: &Match, provider: usize) -> Result<bool, Box<dyn Error>> {
         let presentation = &self.presentation;
@@ -302,7 +306,7 @@ fn collect_beams<'a>(
     res: &mut Resources,
 ) -> BTreeMap<(usize, usize, usize), BeamPose<'a>> {
     let game = &battle.simulation;
-    let viewer = battle.observer_player.unwrap_or(0);
+    let viewer = battle.viewed_player();
     let mut beams = BTreeMap::new();
     if battle.started {
         for (id, actor) in game
@@ -509,10 +513,10 @@ fn mesh(
     let delta = std::array::from_fn::<_, 3, _>(|axis| points[1][axis] - points[0][axis]);
     let [x, y, z] = delta.map(|component| component * component);
     let length = (x + y + z).sqrt();
-    let scroll = (elapsed * laser.scroll / 30.0).rem_euclid(1.0);
+    let scroll = (elapsed * laser.scroll / LOGIC_FRAMES_PER_SECOND_REAL).rem_euclid(1.0);
     for (beam, vertices) in beams.iter().zip(uv.chunks_exact_mut(4)) {
         let tile = laser.tile.map_or(1.0, |(aspect, tiling)| {
-            (length / beam.width * aspect * tiling).clamp(0.0, 50.0)
+            (length / beam.width * aspect * tiling).clamp(0.0, crate::laser_beam::MAX_TILE_FACTOR)
         });
         for uv in vertices {
             let tiled = uv[1] * tile;
@@ -537,8 +541,12 @@ fn animated_bone(
         .animations
         .named_bone_position(&game.entities[id], player, bone)
         .expect("validated Particle Uplink bone animation")?;
-    let point = matrix.transform_point(Vec3::new(p[0], p[2], -p[1]) * 0.1);
-    Some([point.x * 10.0, -point.z * 10.0, point.y * 10.0])
+    let point = matrix.transform_point(Vec3::new(p[0], p[2], -p[1]) * SOURCE_TO_RENDER);
+    Some([
+        point.x * RENDER_TO_SOURCE,
+        -point.z * RENDER_TO_SOURCE,
+        point.y * RENDER_TO_SOURCE,
+    ])
 }
 
 fn world_matrix(game: &Skirmish, id: usize, matrix: [[f32; 4]; 3]) -> [[f32; 4]; 3] {

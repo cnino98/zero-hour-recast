@@ -22,6 +22,7 @@ pub struct ScienceButton {
 }
 
 pub struct ScienceLabel {
+    pub name: String,
     pub area: Rect,
     pub label: String,
     pub size: f32,
@@ -31,6 +32,7 @@ pub(super) fn load(
     assets: &VirtualAssets,
     labels: &BTreeMap<String, String>,
     options: &Path,
+    factions: &[super::FactionChoice],
 ) -> Result<Promotions, Box<dyn Error>> {
     validate_transition(assets)?;
     let players = content::scan(assets.read("data/ini/playertemplate.ini")?)?;
@@ -38,8 +40,12 @@ pub(super) fn load(
     let commands = content::scan(assets.read("data/ini/commandbutton.ini")?)?;
     let sciences = content::scan(assets.read("data/ini/science.ini")?)?;
     let mut buttons = Vec::new();
-    for faction in ["FactionAmerica", "FactionChina", "FactionGLA"] {
-        let player = find(&players, "PlayerTemplate", faction)?;
+    for faction in factions {
+        let player = find(
+            &players,
+            "PlayerTemplate",
+            faction.faction.player_template(),
+        )?;
         let mut entries = Vec::new();
         for rank in [1, 3, 8] {
             let field = format!("PurchaseScienceCommandSetRank{rank}");
@@ -93,6 +99,9 @@ pub(super) fn load(
             .and_then(|(_, suffix)| suffix.split_once('"').map(|(value, _)| value))
         {
             text_labels.push(ScienceLabel {
+                name: super::results::property(block, "NAME")?
+                    .trim_matches('"')
+                    .to_owned(),
                 area: window_area(block)?,
                 label: translate(labels, key)?,
                 size: 10.0, // All three source rank headings use Arial 10.
@@ -118,30 +127,9 @@ pub(super) fn load(
 pub(super) fn special_power(
     lines: &[generals_assets::content::ContentLine],
 ) -> Result<Option<&str>, Box<dyn Error>> {
-    let Some(name) = optional_value(lines, "SpecialPower")? else {
-        return Ok(None);
-    };
-    Ok(matches!(
-        name,
-        "SuperweaponCashHack"
-            | "SuperweaponEmergencyRepair"
-            | "SuperweaponSpectreGunship"
-            | "AirF_SuperweaponSpectreGunship"
-            | "SpecialAbilityRangerCaptureBuilding"
-            | "SpecialAbilityRedGuardCaptureBuilding"
-            | "SpecialAbilityRebelCaptureBuilding"
-            | "SpecialAbilityBlackLotusCaptureBuilding"
-            | "SpecialAbilityBlackLotusDisableVehicleHack"
-            | "SpecialAbilityBlackLotusStealCashHack"
-            | "SpecialAbilityMissileDefenderLaserGuidedMissiles"
-            | "SpecialAbilityHackerDisableBuilding"
-            | "SpecialAbilityChangeBattlePlans"
-            | "SpecialAbilityAmbulanceCleanupArea"
-            | "SpecialAbilityColonelBurtonTimedCharges"
-            | "SpecialAbilityColonelBurtonRemoteCharges"
-            | "SpecialAbilityDisguiseAsVehicle"
-    )
-    .then_some(name))
+    // The selected unit's actual module, rather than a base-faction name list,
+    // determines whether this command has a supported runtime consumer.
+    optional_value(lines, "SpecialPower")
 }
 
 fn validate_transition(assets: &VirtualAssets) -> Result<(), Box<dyn Error>> {

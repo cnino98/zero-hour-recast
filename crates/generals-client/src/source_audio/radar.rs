@@ -117,6 +117,12 @@ impl SourceAudio {
 mod tests {
     use generals_sim::skirmish::radar_update::Event;
 
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/radar/remaining_installed.rs"
+    ));
+
     #[test]
     fn original_ini_keys_bind_all_radar_audio_families() {
         use generals_assets::virtual_assets::{Asset, VirtualAssets};
@@ -136,46 +142,6 @@ mod tests {
                 "neutralized"
             ]
         );
-    }
-
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn installed_radar_warning_names_load_samples_and_queue_the_actual_event() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let mut audio = super::super::load(
-            &assets,
-            &battle.simulation.catalog,
-            std::path::Path::new(""),
-        )
-        .unwrap();
-        for name in [
-            "RadarOn",
-            "RadarOff",
-            "RadarNotifyStructureUnderAttack",
-            "RadarNotifyHarvesterUnderAttack",
-        ] {
-            let event = &audio.events[name];
-            assert!(!event.sounds.is_empty());
-            assert!(
-                event
-                    .sounds
-                    .iter()
-                    .all(|sample| audio.samples[sample].is_some())
-            );
-        }
-        // Original Voice.ini declares these events with all sound fields commented out.
-        for name in ["StealthDiscoveredSound", "StealthNeutralizedSound"] {
-            assert!(audio.events[name].sounds.is_empty());
-        }
-        audio.radar_attack_warning(
-            &generals_sim::skirmish::visibility::AttackKind::Structure,
-            0,
-            true,
-        );
-        let request = audio.requests.last().unwrap();
-        assert_eq!(request.event, "RadarNotifyStructureUnderAttack");
-        assert_eq!(request.sample_names, ["uwarning"]);
-        assert!(request.object.is_none());
     }
 
     #[test]

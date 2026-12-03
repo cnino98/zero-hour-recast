@@ -1,4 +1,5 @@
 //! Source `prependCells/Path::optimize`; domain classification/LOS are supplied by caller.
+use crate::skirmish::CELL_SIZE;
 use std::cmp::Ordering;
 
 pub struct CellNode {
@@ -186,7 +187,7 @@ fn equal(a: f32, b: f32) -> bool {
 
 fn straight_fallback(nodes: &[Node], allow_diagonal_step: bool) -> bool {
     let [mut dx, mut dy] = integer_delta(&nodes[0], &nodes[nodes.len() - 1]);
-    let diagonal_step = equal(dx.abs(), 10.0) && equal(dy.abs(), 10.0);
+    let diagonal_step = equal(dx.abs(), CELL_SIZE) && equal(dy.abs(), CELL_SIZE);
     let mut might_be_passable = false;
     // Native walks from candidate's predecessor back toward (excluding) anchor.
     // Preserve dx/dy mutation and branch order, even for unusual short paths.
@@ -248,25 +249,23 @@ impl super::Grid {
                     self.source_kinds[self.source_index(node.cell)],
                     crate::terrain::CellType::Cliff
                 ),
-            pinched: node.layer == 1 && self.pinched.contains(&node.cell),
+            pinched: node.layer == 1 && self.pinched.contains(node.cell),
             blocked_by_ally,
         }
     }
 
     pub(crate) fn unpinched_line(&self, from: super::LayerCell, to: super::LayerCell) -> bool {
-        super::search::line_cells(self, from.cell, to.cell)
-            .into_iter()
-            .all(|cell| {
-                !self
-                    .path_cell_flags(
-                        super::LayerCell {
-                            cell,
-                            layer: from.layer,
-                        },
-                        false,
-                    )
-                    .pinched
-            })
+        super::search::line_cells_iter(self, from.cell, to.cell).all(|cell| {
+            !self
+                .path_cell_flags(
+                    super::LayerCell {
+                        cell,
+                        layer: from.layer,
+                    },
+                    false,
+                )
+                .pinched
+        })
     }
 
     // Cell-domain previews share construction and optimization with the world
@@ -303,8 +302,8 @@ impl super::Grid {
                 use num_traits::ToPrimitive;
                 super::LayerCell {
                     cell: super::Cell {
-                        x: (point[0] / 10.0).to_u16().expect("bounded preview x"),
-                        y: (point[1] / 10.0).to_u16().expect("bounded preview y"),
+                        x: (point[0] / CELL_SIZE).to_u16().expect("bounded preview x"),
+                        y: (point[1] / CELL_SIZE).to_u16().expect("bounded preview y"),
                     },
                     layer,
                 }
@@ -394,7 +393,7 @@ impl BuiltPath {
             let dy = b[1] - a[1];
             let horizontal = dx * dx;
             let vertical = dy * dy;
-            if horizontal + vertical < 10.0 * 10.0 * 3.9 {
+            if horizontal + vertical < CELL_SIZE * CELL_SIZE * 3.9 {
                 self.optimized.remove(index + 1);
             }
             index += 1;

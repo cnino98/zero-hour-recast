@@ -1,4 +1,9 @@
 //! AIUpdate.cpp1616–1664,1782–1970; Weapon.cpp2093–2220; AIPathfind.cpp5549–5628.
+// AIUpdate airborne attack destination and AIPathfind airborne cell search bounds.
+const WEAPON_RANGE_INSET_FACTOR: f32 = 0.9;
+const AIR_DESTINATION_SEARCH_LIMIT: i32 = 400;
+const AIR_DESTINATION_CELL_INSET: f32 = 0.25;
+
 use super::{Kind, Request};
 use crate::skirmish::{
     CELL_SIZE, Skirmish,
@@ -263,7 +268,7 @@ impl Skirmish {
             return source;
         }
         direction = [boundary[0] / separation, boundary[1] / separation];
-        let range = maximum * 0.9;
+        let range = maximum * WEAPON_RANGE_INSET_FACTOR;
         let displacement = direction.map(|component| component * range);
         let mut destination = [
             target_position[0] + displacement[0],
@@ -310,7 +315,7 @@ impl Skirmish {
             *destination = point;
             return;
         }
-        let mut limit = 400;
+        let mut limit = AIR_DESTINATION_SEARCH_LIMIT;
         let mut delta = 1;
         while limit > 0 {
             for [dx, dy] in [[1, 0], [0, 1], [-1, 0], [0, -1]] {
@@ -340,7 +345,7 @@ impl Skirmish {
         let actor = &self.entities[id];
         let unit = &self.catalog[actor.type_index];
         let weapon = actor.active_weapon(unit);
-        let range_inset = CELL_SIZE * 0.25;
+        let range_inset = CELL_SIZE * AIR_DESTINATION_CELL_INSET;
         let maximum = actor.weapon_range(unit, self.passenger_bonus_flags(id)) - range_inset;
         let maximum_squared = maximum * maximum;
         let point_distance = |point: [f32; 3], radius: f32| {

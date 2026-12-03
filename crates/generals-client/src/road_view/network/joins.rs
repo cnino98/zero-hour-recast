@@ -8,6 +8,8 @@ mod cross_type;
 mod offsets;
 use offsets::Frame;
 
+const JOIN_AXIS_DOT_THRESHOLD: f32 = 0.5;
+
 impl Network<'_> {
     pub(super) fn insert_tee_intersections(&mut self) -> Result<(), Box<dyn Error>> {
         let original = self.segments.len();
@@ -109,7 +111,7 @@ impl Network<'_> {
                 side,
                 width,
             };
-            let kind = if axis.dot(decider).abs() > 0.5 {
+            let kind = if axis.dot(decider).abs() > JOIN_AXIS_DOT_THRESHOLD {
                 let flip = cross(side, decider) > 0.0;
                 offsets::h(&mut points, &frame, flip, mirror);
                 if flip {

@@ -1,6 +1,7 @@
 //! Authored bridge endpoints and original W3D left-mesh deck width.
 //! `W3DBridgeBuffer::loadBridges`, `W3DBridge::{load,getBridgeInfo}`.
 use super::{Declaration, Error, MapObject, Terrain, number, value};
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use generals_assets::{content, virtual_assets::VirtualAssets};
 use generals_sim::{
     skirmish::{NeutralObject, RegularBridge},
@@ -51,7 +52,8 @@ pub(super) fn install(
         let geometry = endpoint_geometry(assets, first, second, definition, default, terrain)?;
         let object = regular_object(first, &geometry)?;
         let layer = movement.add_bridge(geometry, |position| {
-            terrain.sample(bevy::prelude::Vec2::from_array(position) * 0.1) * 10.0
+            terrain.sample(bevy::prelude::Vec2::from_array(position) * SOURCE_TO_RENDER)
+                * RENDER_TO_SOURCE
         })?;
         bridges.push(RegularBridge {
             layer,
@@ -106,8 +108,10 @@ fn endpoint_geometry(
     if !minimum.is_finite() || !maximum.is_finite() {
         return Err("Bridge left mesh is empty".into());
     }
-    let ground =
-        |position: [f32; 2]| terrain.sample(bevy::prelude::Vec2::from_array(position) * 0.1) * 10.0;
+    let ground = |position: [f32; 2]| {
+        terrain.sample(bevy::prelude::Vec2::from_array(position) * SOURCE_TO_RENDER)
+            * RENDER_TO_SOURCE
+    };
     let from = [
         first.position[0],
         first.position[1],
@@ -514,6 +518,7 @@ fn draw_models(
 #[cfg(test)]
 mod installed_tests {
     use super::*;
+    #[cfg(local_validation)]
     use generals_assets::map::MapData;
 
     #[test]
@@ -566,300 +571,11 @@ mod installed_tests {
         assert!(regular_object(&record, &span).is_err());
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_regular_bridge_keeps_native_generic_body_position_names_and_restart() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let mut map = MapData::parse(
-            &assets
-                .read("maps/golden oasis/golden oasis.map")
-                .unwrap()
-                .bytes,
-        )
-        .unwrap();
-        let first = map
-            .objects
-            .iter_mut()
-            .find(|record| record.flags & 0x10 != 0)
-            .unwrap();
-        first.properties.insert(
-            "objectName".into(),
-            generals_assets::map::MapValue::Ascii("Original bridge".into()),
-        );
-        first.properties.insert(
-            "originalOwner".into(),
-            generals_assets::map::MapValue::Ascii("teamplayer0".into()),
-        );
-        let settings = crate::world_data::camera_settings(&assets, root).unwrap();
-        let terrain = Terrain::new(
-            map.heightmap,
-            map.tiles,
-            settings.adjust_cliffs,
-            settings.three_way_blends,
-        )
-        .unwrap();
-        let mut movement = terrain
-            .classify_movement(&map.triggers, &map.objects)
-            .unwrap();
-        let bridges = install(&assets, &map.objects, &terrain, &mut movement).unwrap();
-        assert_eq!(bridges.len(), 3);
-        let expected = bridges[0].object.position;
-        assert_eq!(bridges[0].object.original_team, "team");
-        let mut data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-        let index = data
-            .types
-            .iter()
-            .position(|unit| unit.name == "GenericBridge")
-            .unwrap();
-        assert_original_generic_template(&data.types[index], &data.models[index]);
-        let (mut layout, _) = crate::world_data::load(
-            &assets,
-            &map.objects,
-            &terrain,
-            &data.types,
-            &mut data.models,
-            map.lighting.as_ref().map(|lighting| lighting.time_of_day),
-        )
-        .unwrap();
-        layout.regular_bridges = bridges;
-        let mut game = data.into_simulation(movement, layout).unwrap();
-        for restart in [false, true] {
-            if restart {
-                game.reset(
-                    generals_sim::skirmish::Faction::Usa,
-                    generals_sim::skirmish::Faction::Gla,
-                )
-                .unwrap();
-            }
-            assert_original_golden_map_controls(&game);
-            assert_eq!(
-                game.entities
-                    .iter()
-                    .filter(|actor| actor.type_index == index)
-                    .count(),
-                3
-            );
-            let actor = &game.entities[0];
-            assert_eq!(actor.type_index, index);
-            assert_eq!(actor.owner, game.neutral_owner());
-            assert_eq!(actor.layer, 1);
-            assert_eq!(
-                game.object_position(0).map(f32::to_bits),
-                expected.map(f32::to_bits)
-            );
-            let hit = game.pick_bridge(
-                [expected[0], expected[1], expected[2] + 100.0],
-                [expected[0], expected[1], expected[2] - 100.0],
-            );
-            assert!(hit.is_some());
-        }
-    }
-
-    fn assert_original_generic_template(
-        unit: &generals_sim::skirmish::UnitType,
-        model: &generals_assets::w3d::Model,
-    ) {
-        assert!(!unit.selectable);
-        assert_eq!(unit.max_health.to_bits(), 1.0_f32.to_bits());
-        assert_eq!(unit.minimum_health.to_bits(), 1.0_f32.to_bits());
-        assert!(matches!(
-            unit.geometry.shape,
-            generals_sim::collision_geometry::Shape::Box
-        ));
-        assert_eq!(
-            [
-                unit.geometry.major,
-                unit.geometry.minor,
-                unit.geometry.height
-            ]
-            .map(f32::to_bits),
-            [1.0_f32.to_bits(); 3]
-        );
-        assert!(model.meshes.is_empty());
-    }
-
-    fn assert_original_golden_map_controls(game: &generals_sim::skirmish::Skirmish) {
-        assert_eq!(
-            game.entities
-                .iter()
-                .filter(|actor| actor.script_targetable())
-                .count(),
-            14
-        );
-        for name in ["MarketVender01", "JunkDealer"] {
-            let actors: Vec<_> = game
-                .entities
-                .iter()
-                .filter(|actor| game.catalog[actor.type_index].name == name)
-                .collect();
-            assert_eq!(actors.len(), 1, "{name}");
-            assert!(game.catalog[actors[0].type_index].selectable, "{name}");
-            assert!(
-                !actors[0].selectable(&game.catalog[actors[0].type_index]),
-                "{name}"
-            );
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_killing_fields_under_bridge_terrain() {
-        use generals_sim::{Cell, terrain::CellType};
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let map = MapData::parse(
-            &assets
-                .read("maps/killing fields/killing fields.map")
-                .unwrap()
-                .bytes,
-        )
-        .unwrap();
-        let settings = crate::world_data::camera_settings(&assets, root).unwrap();
-        let terrain = Terrain::new(
-            map.heightmap,
-            map.tiles,
-            settings.adjust_cliffs,
-            settings.three_way_blends,
-        )
-        .unwrap();
-        let mut movement = terrain
-            .classify_movement(&map.triggers, &map.objects)
-            .unwrap();
-        install(&assets, &map.objects, &terrain, &mut movement).unwrap();
-        let landmark = map
-            .objects
-            .iter()
-            .find(|object| object.template == "MonumentTrainBridge")
-            .unwrap();
-        let center = [landmark.position[0], landmark.position[1]];
-        let layer = movement
-            .bridge_layers()
-            .find(|&layer| movement.bridge_contains(layer, center))
-            .unwrap();
-        let mut below = 0;
-        let mut water = 0;
-        let mut cliff = 0;
-        let mut legal = Vec::new();
-        for y in 0..movement.height() {
-            for x in 0..movement.width() {
-                let point = [f32::from(x), f32::from(y)].map(|value| {
-                    let edge = value * 10.0;
-                    edge + 5.0
-                });
-                let Some(deck) = movement.bridge_height(layer, point) else {
-                    continue;
-                };
-                if !movement.bridge_contains(layer, point) {
-                    continue;
-                }
-                let ground = terrain.sample(bevy::prelude::Vec2::from_array(point) * 0.1) * 10.0;
-                if ground >= deck {
-                    continue;
-                }
-                below += 1;
-                let cell = movement.cell(Cell { x, y }).unwrap();
-                water += usize::from(matches!(cell.kind, CellType::Water));
-                cliff += usize::from(matches!(cell.kind, CellType::Cliff));
-                if movement.valid_movement(point, 1) {
-                    legal.push([point[0], point[1], ground]);
-                }
-            }
-        }
-        assert!(below > 0 && water > 0 && cliff > 0);
-        assert!(
-            legal.is_empty(),
-            "original river admits ground routes: {legal:?}"
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_bridge_pairs_landmarks_and_orphan_markers_follow_native_loading() {
-        let (assets, _) = crate::cleanup_verification::tests::installed();
-        let root = &generals_assets::game_root().unwrap();
-        let settings = crate::world_data::camera_settings(&assets, root).unwrap();
-        for (path, count, has_landmark) in [
-            ("maps/tournament island/tournament island.map", 0, false),
-            ("maps/winter wolf/winter wolf.map", 0, false),
-            ("maps/alpine assault/alpine assault.map", 1, true),
-            ("maps/final crusade/final crusade.map", 2, false),
-        ] {
-            let map = MapData::parse(&assets.read(path).unwrap().bytes).unwrap();
-            let terrain = Terrain::new(
-                map.heightmap,
-                map.tiles,
-                settings.adjust_cliffs,
-                settings.three_way_blends,
-            )
-            .unwrap();
-            let mut movement = terrain
-                .classify_movement(&map.triggers, &map.objects)
-                .unwrap();
-            install(&assets, &map.objects, &terrain, &mut movement).unwrap();
-            assert_eq!(movement.bridge_layers().count(), count, "{path}");
-            if count == 0 {
-                // Native W3DBridgeBuffer::loadBridges ignores POINT1 unless the
-                // next serialized object is POINT2; these maps retain orphans.
-                assert!(map.objects.iter().any(|object| object.flags & 0x10 != 0));
-                assert!(
-                    !map.objects
-                        .windows(2)
-                        .any(|pair| pair[0].flags & 0x10 != 0 && pair[1].flags & 0x20 != 0)
-                );
-                assert!(
-                    draw(&assets, &map.objects, &terrain, &mut Vec::new())
-                        .unwrap()
-                        .is_empty()
-                );
-                continue;
-            }
-            if has_landmark {
-                let record = map
-                    .objects
-                    .iter()
-                    .find(|record| record.template == "MonumentTrainBridge")
-                    .unwrap();
-                assert!(movement.bridge_contains(2, [record.position[0], record.position[1]]));
-            } else {
-                let first = map
-                    .objects
-                    .iter()
-                    .find(|object| object.flags & 0x10 != 0)
-                    .unwrap();
-                let geometry = movement.bridge_geometry(2).unwrap();
-                assert_eq!(
-                    [geometry.from[0], geometry.from[1]].map(f32::to_bits),
-                    [first.position[0], first.position[1]].map(f32::to_bits)
-                );
-                let original_ground = terrain
-                    .sample(bevy::prelude::Vec2::new(first.position[0], first.position[1]) * 0.1)
-                    * 10.0;
-                assert_eq!(
-                    geometry.from[2].to_bits(),
-                    (original_ground + 0.25).to_bits()
-                );
-                let mut models = Vec::new();
-                let draws = draw(&assets, &map.objects, &terrain, &mut models).unwrap();
-                assert!(!draws.is_empty());
-                assert!(models.iter().all(|model| model.meshes.len() == 1));
-                assert!(
-                    models
-                        .iter()
-                        .flat_map(|model| &model.meshes)
-                        .all(|mesh| mesh.name.to_ascii_lowercase().contains("bridge_"))
-                );
-            }
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/world_data/bridges/installed_tests/installed_items.rs"
+    ));
 }
 
 fn sections(

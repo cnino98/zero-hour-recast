@@ -1,4 +1,6 @@
-use super::{blocks, definition};
+use super::blocks;
+#[cfg(test)]
+use super::definition;
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use std::error::Error;
 
@@ -11,100 +13,51 @@ pub(super) fn parent(files: &[ContentFile], name: &str) -> Option<String> {
 }
 
 pub(super) fn resolve(files: &mut [ContentFile]) -> Result<(), Box<dyn Error>> {
-    // ThingFactory::parseObjectDefinition copies the template and marks modules
-    // copied-from-default. The first new Draw removes the copied Draw interface.
-    // Represented reskins replace Draw modules and can override template fields.
-    let mut resolved = Vec::new();
+    // ThingFactory::parseObjectDefinition copies an already parsed parent. Keep
+    // the authored descriptors for reskinnedFrom identity and effective metadata.
+    let mut parents = std::collections::BTreeMap::new();
+    let mut resolved: Vec<Declaration> = Vec::new();
     for file in files.iter() {
-        for child in &file.declarations {
-            if child.kind != "ObjectReskin"
-                || !matches!(
-                    child.name.as_str(),
-                    "GLAHoleCommandCenter"
-                        | "GLAHoleBarracks"
-                        | "GLAHoleSupplyStash"
-                        | "GLAHoleArmsDealer"
-                        | "GLAHolePalace"
-                        | "GLAHoleBlackMarket"
-                        | "GLAHoleTunnelNetwork"
-                        | "GLAHoleStingerSite"
-                        | "GLAHoleScudStorm"
-                        | "GLAVehicleTechnicalChassisTwo"
-                        | "GLAVehicleTechnicalChassisThree"
-                        | "SCUDMissilePlusOne"
-                        | "SCUDMissilePlusTwo"
-                        | "ToxicInfantry_TerroristOnly"
-                        | "ToxicInfantryBeta_TerroristOnly"
-                        | "ToxicInfantryBeta"
-                        | "ToxicInfantryGamma"
-                        | "GLAInfantryAngryMobPistol03"
-                        | "GLAInfantryAngryMobPistol05"
-                        | "GLAInfantryAngryMobRock04"
-                )
-            {
-                continue;
-            }
-            let expected = expected_parent(&child.name);
-            if child.parent.as_deref() != Some(expected) {
-                return Err("unexpected original reskin parent".into());
-            }
-            let base = definition(files, "Object", expected)?;
-            let replacements = blocks(&child.lines, 0, "Draw")?;
-            if replacements.is_empty()
-                || child.lines.iter().any(|line| {
-                    line.depth == Some(0)
-                        && !matches!(
-                            line.tokens.first().map(String::as_str),
-                            Some(
-                                "Draw"
-                                    | "End"
-                                    | "Geometry"
-                                    | "GeometryMajorRadius"
-                                    | "GeometryMinorRadius"
-                                    | "GeometryHeight"
-                                    | "GeometryIsSmall"
-                                    | "MaxSimultaneousOfType"
-                                    | "MaxSimultaneousLinkKey"
+        for declaration in &file.declarations {
+            match declaration.kind.as_str() {
+                "Object" => {
+                    if parents
+                        .insert(declaration.name.as_str(), declaration)
+                        .is_some()
+                        || resolved.iter().any(|entry| entry.name == declaration.name)
+                    {
+                        return Err(
+                            format!("duplicate object definition: {}", declaration.name).into()
+                        );
+                    }
+                }
+                "ObjectReskin" => {
+                    validate(declaration)?;
+                    if parents.contains_key(declaration.name.as_str())
+                        || resolved.iter().any(|entry| entry.name == declaration.name)
+                    {
+                        return Err(
+                            format!("duplicate object definition: {}", declaration.name).into()
+                        );
+                    }
+                    let parent = declaration
+                        .parent
+                        .as_deref()
+                        .ok_or("reskin parent missing")?;
+                    let base = parents
+                        .get(parent)
+                        .copied()
+                        .or_else(|| resolved.iter().find(|entry| entry.name == parent))
+                        .ok_or_else(|| {
+                            format!(
+                                "{} requires earlier reskin parent {parent}",
+                                declaration.name
                             )
-                        )
-                })
-            {
-                return Err(format!("unsupported original reskin fields: {}", child.name).into());
+                        })?;
+                    resolved.push(inherit(base, declaration)?);
+                }
+                _ => {}
             }
-            let mut lines = Vec::new();
-            let mut skip = false;
-            for (index, source) in base.lines.iter().enumerate() {
-                if source.depth == Some(0) && source.tokens.first().is_some_and(|key| key == "Draw")
-                {
-                    skip = true;
-                }
-                let replaced = source.depth == Some(0)
-                    && source.tokens.first().is_some_and(|key| {
-                        (key.starts_with("Geometry")
-                            || matches!(
-                                key.as_str(),
-                                "MaxSimultaneousOfType" | "MaxSimultaneousLinkKey"
-                            ))
-                            && child.lines.iter().any(|line| {
-                                line.depth == Some(0) && line.tokens.first() == Some(key)
-                            })
-                    });
-                if !skip && !replaced && index + 1 < base.lines.len() {
-                    lines.push(copy_line(source));
-                }
-                if skip && source.depth == Some(0) && source.tokens == ["End"] {
-                    skip = false;
-                }
-            }
-            lines.extend(child.lines.iter().map(copy_line));
-            resolved.push(Declaration {
-                kind: "Object".into(),
-                name: child.name.clone(),
-                parent: None,
-                line: child.line,
-                header: copy_line(&child.header),
-                lines,
-            });
         }
     }
     if let Some(file) = files.first_mut() {
@@ -113,23 +66,75 @@ pub(super) fn resolve(files: &mut [ContentFile]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn expected_parent(name: &str) -> &'static str {
-    if matches!(
-        name,
-        "GLAInfantryAngryMobPistol03" | "GLAInfantryAngryMobPistol05"
-    ) {
-        "GLAInfantryAngryMobPistol01"
-    } else if name == "GLAInfantryAngryMobRock04" {
-        "GLAInfantryAngryMobRock02"
-    } else if name.starts_with("GLAVehicleTechnical") {
-        "GLAVehicleTechnicalChassisOne"
-    } else if name.starts_with("SCUDMissile") {
-        "SCUDMissile"
-    } else if name.starts_with("ToxicInfantry") {
-        "ToxicInfantry"
-    } else {
-        "GLAHole"
+pub(super) fn validate(child: &Declaration) -> Result<(), String> {
+    // Core ThingTemplate::s_objectReskinFieldParseTable: appearance plus the
+    // Zero Hour rebuild-hole type limits; gameplay fields are not accepted.
+    for line in &child.lines {
+        if line.depth == Some(0)
+            && !matches!(
+                line.tokens.first().map(String::as_str),
+                Some(
+                    "Draw"
+                        | "End"
+                        | "Geometry"
+                        | "GeometryMajorRadius"
+                        | "GeometryMinorRadius"
+                        | "GeometryHeight"
+                        | "GeometryIsSmall"
+                        | "FenceWidth"
+                        | "FenceXOffset"
+                        | "MaxSimultaneousOfType"
+                        | "MaxSimultaneousLinkKey"
+                )
+            )
+        {
+            return Err(format!(
+                "{}: invalid reskin field {:?} at {}",
+                child.name,
+                line.tokens.first(),
+                line.line
+            ));
+        }
     }
+    Ok(())
+}
+
+fn inherit(base: &Declaration, child: &Declaration) -> Result<Declaration, Box<dyn Error>> {
+    let replaces_draw = !blocks(&child.lines, 0, "Draw")?.is_empty();
+    let mut lines = Vec::new();
+    let mut skip = false;
+    for source in base.lines.iter().take(base.lines.len().saturating_sub(1)) {
+        if replaces_draw
+            && source.depth == Some(0)
+            && source.tokens.first().is_some_and(|key| key == "Draw")
+        {
+            skip = true;
+        }
+        let replaced = source.depth == Some(0)
+            && source.tokens.first().is_some_and(|key| {
+                key != "Draw"
+                    && key != "End"
+                    && child
+                        .lines
+                        .iter()
+                        .any(|line| line.depth == Some(0) && line.tokens.first() == Some(key))
+            });
+        if !skip && !replaced {
+            lines.push(copy_line(source));
+        }
+        if skip && source.depth == Some(0) && source.tokens == ["End"] {
+            skip = false;
+        }
+    }
+    lines.extend(child.lines.iter().map(copy_line));
+    Ok(Declaration {
+        kind: "Object".into(),
+        name: child.name.clone(),
+        parent: None,
+        line: child.line,
+        header: copy_line(&child.header),
+        lines,
+    })
 }
 
 fn copy_line(line: &ContentLine) -> ContentLine {
@@ -141,6 +146,9 @@ fn copy_line(line: &ContentLine) -> ContentLine {
         depth: line.depth,
     }
 }
+
+#[cfg(test)]
+mod general_tests;
 
 #[cfg(test)]
 mod tests {
@@ -339,56 +347,10 @@ mod tests {
             Some("Superweapon")
         );
     }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_mob_reskins_keep_parent_weapons_and_slaved_ai_with_original_models() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        for (name, base, model) in [
-            (
-                "GLAInfantryAngryMobPistol03",
-                "GLAInfantryAngryMobPistol01",
-                "UIMOB03_SKN",
-            ),
-            (
-                "GLAInfantryAngryMobPistol05",
-                "GLAInfantryAngryMobPistol01",
-                "UIMOB05_SKN",
-            ),
-            (
-                "GLAInfantryAngryMobRock04",
-                "GLAInfantryAngryMobRock02",
-                "UIMOB04_SKN",
-            ),
-        ] {
-            let child = definition(&files, "Object", name).unwrap();
-            let base_object = definition(&files, "Object", base).unwrap();
-            assert_eq!(parent(&files, name).as_deref(), Some(base));
-            let draws = blocks(&child.lines, 0, "Draw").unwrap();
-            assert_eq!(draws.len(), 1);
-            let normal = super::super::normal_state(draws[0]).unwrap();
-            assert_eq!(super::super::text(normal, 2, "Model").unwrap(), model);
-            for key in ["Body", "Behavior", "WeaponSet"] {
-                let inherited = blocks(&child.lines, 0, key).unwrap();
-                let original = blocks(&base_object.lines, 0, key).unwrap();
-                let fields = |blocks: Vec<&[ContentLine]>| {
-                    blocks
-                        .into_iter()
-                        .map(|block| {
-                            block
-                                .iter()
-                                .map(|line| (line.tokens.clone(), line.depth))
-                                .collect::<Vec<_>>()
-                        })
-                        .collect::<Vec<_>>()
-                };
-                assert_eq!(fields(inherited), fields(original));
-            }
-        }
-    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/reskins/tests/installed_tests.rs"
+    ));
 }

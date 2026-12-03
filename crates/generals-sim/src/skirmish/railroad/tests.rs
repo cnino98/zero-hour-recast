@@ -74,6 +74,7 @@ fn train_contacts_distinguish_active_ends_from_interior_and_inactive_cars() {
         car_type.name = "TrainCoal".into();
         car_type.railroad = Some(Arc::new(rules(false)));
         car_type.live_physics = Some(LiveRules {
+            truck_suspension: false,
             motion: MotionRules {
                 center_of_mass_offset: 0.0,
                 mass: 50.0,

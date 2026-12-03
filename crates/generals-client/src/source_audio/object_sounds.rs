@@ -20,6 +20,7 @@ impl State {
         Self(BTreeMap::new())
     }
 
+    #[cfg(local_validation)]
     pub(super) fn running(&self, actor: usize, name: &str) -> bool {
         self.0.iter().any(|((object, event, _), stop)| {
             *object == actor && event == name && !stop.load(Ordering::Acquire)
@@ -144,7 +145,7 @@ fn module_sounds(unit: &UnitType) -> impl Iterator<Item = &str> {
 }
 
 impl SourceAudio {
-    pub fn object_sound(&mut self, event: &Event, viewer: usize) {
+    pub fn object_sound(&mut self, event: &Event, viewer: usize, clear: bool) {
         if matches!(event.action, Action::StopAmbient) {
             self.stop_aircraft_ambient(event.object);
             self.stop_map_ambient(event.object);
@@ -176,8 +177,7 @@ impl SourceAudio {
         // Direct addAudioEvent constructs play info before SoundManager culls it.
         let hidden = sound.world
             && sound.priority != 4
-            && ((sound.restrictions & data::ST_SHROUDED != 0
-                && event.clear_cells & (1 << viewer) == 0)
+            && ((sound.restrictions & data::ST_SHROUDED != 0 && !clear)
                 || point.distance_squared(self.listener) >= sound.max_range * sound.max_range);
         let count = self.requests.len();
         let bound = (!matches!(
@@ -234,9 +234,9 @@ mod tests {
             name: "click".into(),
             action: Action::Play,
         };
-        hidden.object_sound(&event, 0);
+        hidden.object_sound(&event, 0, event.clear_cells & 1 != 0);
         event.clear_cells = 1;
-        clear.object_sound(&event, 0);
+        clear.object_sound(&event, 0, event.clear_cells & 1 != 0);
         assert!(hidden.requests.is_empty());
         assert_eq!(clear.requests.len(), 1);
         assert_eq!(clear.requests[0].object, Some(13));
@@ -263,9 +263,9 @@ mod tests {
             name: "click".into(),
             action: Action::PlayAtPosition,
         };
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         assert!(audio.requests.is_empty());
-        audio.object_sound(&event, 2);
+        audio.object_sound(&event, 2, event.clear_cells & 4 != 0);
         assert_eq!(audio.requests[0].object, None);
         assert_eq!(
             audio.requests[0].position,
@@ -286,14 +286,14 @@ mod tests {
             name: "click".into(),
             action: Action::Play,
         };
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         let first = audio.requests[0].looping.as_ref().unwrap().stop.clone();
         event.object = 5;
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         let second = audio.requests[1].looping.as_ref().unwrap().stop.clone();
         event.object = 4;
         event.action = Action::Stop;
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         assert!(first.load(Ordering::Acquire));
         assert!(!second.load(Ordering::Acquire));
         assert_eq!(audio.requests.len(), 2);
@@ -313,13 +313,13 @@ mod tests {
             name: "click".into(),
             action: Action::PlayLoop(0),
         };
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         let first = audio.requests[0].looping.as_ref().unwrap().stop.clone();
         event.action = Action::PlayLoop(1);
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         let second = audio.requests[1].looping.as_ref().unwrap().stop.clone();
         event.action = Action::StopLoop(0);
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         assert!(first.load(Ordering::Acquire));
         assert!(!second.load(Ordering::Acquire));
     }
@@ -338,10 +338,10 @@ mod tests {
         };
         audio.events.get_mut("click").unwrap().restrictions =
             data::ST_PLAYER | data::ST_REQUIRES_OWNER;
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         assert!(audio.requests.is_empty());
         audio.events.get_mut("click").unwrap().restrictions = 0;
-        audio.object_sound(&event, 0);
+        audio.object_sound(&event, 0, event.clear_cells & 1 != 0);
         assert_eq!(audio.requests.len(), 1);
         assert_eq!(audio.requests[0].object, None);
     }

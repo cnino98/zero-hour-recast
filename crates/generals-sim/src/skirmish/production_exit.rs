@@ -6,6 +6,9 @@
 use super::movement::{bounding_radius, distance_squared, footprints_overlap};
 use super::{Footprint, Skirmish};
 
+// BuildAssistant::isLocationClearOfObjects reserves extra factory space for AI.
+const MIN_COMPUTER_FACTORY_BIB_WIDTH: f32 = 30.0;
+
 #[cfg(test)]
 mod tests;
 
@@ -184,8 +187,8 @@ impl Skirmish {
         let shape = unit.footprint(position, angle);
         let mut extra = unit.factory_bib.extra_width;
         let mut exit_width = unit.factory_bib.exit_width;
-        if computer && extra < 30.0 {
-            extra = 30.0;
+        if computer && extra < MIN_COMPUTER_FACTORY_BIB_WIDTH {
+            extra = MIN_COMPUTER_FACTORY_BIB_WIDTH;
             exit_width = (exit_width - extra).max(0.0);
         }
         let bounds = bib_bounds(&shape, extra, extra);
@@ -266,6 +269,7 @@ impl Skirmish {
             .find_map(|other| obstruction(other, 0.0, 0.0, false, true))
     }
 
+    #[cfg(test)]
     pub(super) fn spawn_produced_unit(
         &mut self,
         producer: usize,
@@ -354,9 +358,7 @@ impl Skirmish {
             crate::skirmish::ai_goals::COMMAND_FROM_AI,
             true,
         );
-        if self.catalog[self.entities[producer].type_index].kind == super::Kind::SupplyCenter {
-            self.entities[spawned].ai.supply.force_wanting = true;
-        }
+        self.apply_supply_exit_effects(producer, spawned);
         if !free_spawn {
             self.opponent_unit_produced(producer, spawned);
             self.map_unit_produced(Some(producer), spawned);
@@ -433,6 +435,34 @@ pub(super) fn transform_point(center: [f32; 2], angle: f32, local: [f32; 2]) -> 
 }
 
 impl Skirmish {
+    fn apply_supply_exit_effects(&mut self, producer: usize, child: usize) {
+        // SupplyCenterProductionExitUpdate::exitObjectViaDoor calls the child's
+        // SupplyTruckAIInterface after installing the exit path. Worker and
+        // Chinook AI derive that interface; the building's Kind is irrelevant.
+        let supply_exit = self.catalog[self.entities[producer].type_index]
+            .behavior_modules
+            .iter()
+            .any(|module| module.family == "SupplyCenterProductionExitUpdate");
+        if !supply_exit {
+            return;
+        }
+        if matches!(
+            self.catalog[self.entities[child].type_index].ai.update,
+            super::UnitAiUpdate::Worker | super::UnitAiUpdate::SupplyTruck
+        ) {
+            self.entities[child].ai.supply.force_wanting = true;
+        }
+        let frames = self.catalog[self.entities[producer].type_index]
+            .behavior
+            .production_exit
+            .as_ref()
+            .expect("supply exit data")
+            .temporary_stealth_frames;
+        if frames != 0 && self.entities[producer].stealthed() {
+            self.receive_temporary_stealth(child, frames);
+        }
+    }
+
     pub(super) fn exit_delivered_unit(&mut self, producer: usize, rider: usize) {
         let building = &self.entities[producer];
         let exit = self.catalog[building.type_index]
@@ -452,12 +482,17 @@ impl Skirmish {
             rally[2] = self.ground_height(horizontal);
         }
         let user_rally = building.rally_point;
+        let adjust_rally = exit.extend_rally;
         self.place_production_exit(producer, rider, create);
         self.update_position_claim(rider);
         let user_rally = user_rally.and_then(|goal| {
-            self.attack_ground_movement(rider)
-                .then(|| self.adjusted_destination_world(rider, goal))
-                .flatten()
+            if adjust_rally {
+                self.attack_ground_movement(rider)
+                    .then(|| self.adjusted_destination_world(rider, goal))
+                    .flatten()
+            } else {
+                Some(goal)
+            }
         });
         let mut points = vec![rally];
         points.extend(user_rally);
@@ -468,5 +503,6 @@ impl Skirmish {
             crate::skirmish::ai_goals::COMMAND_FROM_AI,
             true,
         );
+        self.apply_supply_exit_effects(producer, rider);
     }
 }

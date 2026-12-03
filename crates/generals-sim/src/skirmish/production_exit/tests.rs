@@ -754,3 +754,71 @@ fn queue_airborne_creation_keeps_transformed_z_only_when_authored_and_snaps_rall
         );
     }
 }
+
+#[test]
+fn supply_wanting_follows_actual_exit_and_child_interface_not_building_kind() {
+    use crate::skirmish::{UnitAiUpdate, tests};
+    for supply_exit in [false, true] {
+        for supply_ai in [false, true] {
+            let mut game = tests::ground_game();
+            let depot = game.type_for(0, Kind::SupplyCenter).unwrap();
+            let worker = game.type_for(0, Kind::Builder).unwrap();
+            if supply_exit {
+                tests::install_supply_exit(&mut game.catalog[depot]);
+            }
+            if !supply_ai {
+                game.catalog[worker].ai.update = UnitAiUpdate::Ordinary;
+                for module in &mut game.catalog[worker].behavior_modules {
+                    if module.family == "WorkerAIUpdate" {
+                        module.family = "AIUpdateInterface".into();
+                    }
+                }
+                for module in &mut game.catalog[worker].update_modules {
+                    if let crate::skirmish::module_updates::ModuleRegistration::Behavior {
+                        family,
+                        ..
+                    } = module
+                        && family == "WorkerAIUpdate"
+                    {
+                        *family = "AIUpdateInterface".into();
+                    }
+                }
+            }
+            let parent = game.spawn(depot, 0, [345.0, 175.0], true);
+            let child = game.spawn_produced_unit(parent, worker, false).unwrap();
+            assert!(matches!(game.entities[child].ai.order, Order::Exit(_)));
+            assert_eq!(
+                game.entities[child].ai.supply.force_wanting,
+                supply_exit && supply_ai
+            );
+        }
+    }
+}
+
+#[test]
+fn delivered_supply_exit_keeps_raw_airborne_user_rally_while_default_exit_does_not() {
+    for supply_exit in [false, true] {
+        let (mut game, parent, unit) = factory(false);
+        let parent_type = game.entities[parent].type_index;
+        if supply_exit {
+            crate::skirmish::tests::install_supply_exit(&mut game.catalog[parent_type]);
+        }
+        game.catalog[unit].movement_surface = crate::skirmish::MovementSurface::Air;
+        game.catalog[unit].locomotor.legal_surfaces = 8;
+        game.catalog[unit].locomotor.ground = None;
+        game.catalog[unit].locomotor.flight = Some(crate::skirmish::flight::tests::rules(
+            crate::skirmish::flight::Appearance::Hover,
+        ));
+        let raw = [505.25, 405.75, 77.0];
+        game.set_rally_point(parent, raw).unwrap();
+        let child = game.new_object(unit, 0, true);
+        game.entities[child].producer = Some(parent);
+        assert!(!game.attack_ground_movement(child));
+        game.exit_delivered_unit(parent, child);
+        let points = &game.entities[child].ai.waypoints.points;
+        assert_eq!(points.len(), if supply_exit { 2 } else { 1 });
+        if supply_exit {
+            assert_eq!(points[1].map(f32::to_bits), raw.map(f32::to_bits));
+        }
+    }
+}

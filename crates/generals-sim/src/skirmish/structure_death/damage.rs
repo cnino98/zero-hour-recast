@@ -1,4 +1,6 @@
 //! Native body-state callbacks: old systems retire even on healing or Water.
+// StructureBody rubble collapse bone scan and cache capacity.
+const MAX_COLLAPSE_BONES: usize = 32;
 use super::{Skirmish, TRANSITION_SLOTS, VisualAction, physical_ocl};
 use crate::skirmish::DamageType;
 
@@ -95,12 +97,12 @@ fn transition_bones(
         let Some(state) = draw.select(conditions) else {
             continue;
         };
-        for index in 1..=32 {
+        for index in 1..=MAX_COLLAPSE_BONES {
             let Some(matrix) = state.transforms.get(&format!("{prefix}{index:02}")) else {
                 break;
             };
             result.push(matrix.map(|row| row[3]));
-            if result.len() == 32 {
+            if result.len() == MAX_COLLAPSE_BONES {
                 return result;
             }
         }

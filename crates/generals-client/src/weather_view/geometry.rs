@@ -1,10 +1,14 @@
 //! `W3DSnow` camera-relative lattice and D3D8 point-size attenuation.
 use super::data::Settings;
 use crate::water_view::geometry::fast_sin;
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
 use num_traits::ToPrimitive;
+
+// Preserve the existing recursive tile subdivision and traversal order.
+const MAX_UNSPLIT_GRID_SPAN: i32 = 45;
 
 pub(super) fn noise(dimension: f32, seed: &mut u32) -> Vec<f32> {
     let dimension = dimension.to_u32().expect("validated snow cube");
@@ -31,7 +35,7 @@ pub(super) fn mesh(
         camera.translation.x,
         -camera.translation.z,
         camera.translation.y,
-    ) * 10.0;
+    ) * RENDER_TO_SOURCE;
     let spacing = 1.0 / settings.density;
     let half = (settings.dimension / spacing * 0.5)
         .floor()
@@ -69,14 +73,14 @@ pub(super) fn mesh(
             settings.amplitude * fast_sin(height * settings.frequency[0] + sx),
             settings.amplitude * fast_sin(height * settings.frequency[1] + sy),
         );
-        let mut point = Vec3::new(sx * spacing, height, -sy * spacing) * 0.1;
+        let mut point = Vec3::new(sx * spacing, height, -sy * spacing) * SOURCE_TO_RENDER;
         if settings.points {
-            point += Vec3::new(drift.x, 0.0, -drift.y) * 0.1;
+            point += Vec3::new(drift.x, 0.0, -drift.y) * SOURCE_TO_RENDER;
         }
         let mut view = inverse.transform_point3(point);
         if !settings.points {
-            let horizontal = drift.x * 0.1;
-            let vertical = drift.y * 0.1;
+            let horizontal = drift.x * SOURCE_TO_RENDER;
+            let vertical = drift.y * SOURCE_TO_RENDER;
             view.x += horizontal;
             view.y += vertical;
         }
@@ -85,7 +89,7 @@ pub(super) fn mesh(
             continue;
         }
         let size = if settings.points {
-            let pixels = point_pixels(settings, viewport.y, view.length() * 10.0);
+            let pixels = point_pixels(settings, viewport.y, view.length() * RENDER_TO_SOURCE);
             Vec2::new(
                 pixels * clip.w / (viewport.x * projection.x_axis.x),
                 pixels * clip.w / (viewport.y * projection.y_axis.y),
@@ -129,8 +133,8 @@ fn points_in_box(minimum: [i32; 2], maximum: [i32; 2], result: &mut Vec<[i32; 2]
     let width = maximum[0] - minimum[0];
     let height = maximum[1] - minimum[1];
     let middle = [minimum[0] + (width + 1) / 2, minimum[1] + (height + 1) / 2];
-    if width > 45 {
-        if height > 45 {
+    if width > MAX_UNSPLIT_GRID_SPAN {
+        if height > MAX_UNSPLIT_GRID_SPAN {
             points_in_box([minimum[0], middle[1]], [middle[0], maximum[1]], result);
             points_in_box(middle, maximum, result);
             points_in_box(minimum, middle, result);
@@ -139,7 +143,7 @@ fn points_in_box(minimum: [i32; 2], maximum: [i32; 2], result: &mut Vec<[i32; 2]
             points_in_box(minimum, [middle[0], maximum[1]], result);
             points_in_box([middle[0], minimum[1]], maximum, result);
         }
-    } else if height > 45 {
+    } else if height > MAX_UNSPLIT_GRID_SPAN {
         points_in_box([minimum[0], middle[1]], maximum, result);
         points_in_box(minimum, [maximum[0], middle[1]], result);
     } else {

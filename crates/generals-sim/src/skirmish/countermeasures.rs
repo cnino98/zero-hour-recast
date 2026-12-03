@@ -386,6 +386,7 @@ mod tests {
             crate::skirmish::flight::Appearance::Hover,
         ));
         flare.live_physics = Some(LiveRules {
+            truck_suspension: false,
             motion: MotionRules {
                 center_of_mass_offset: 0.0,
                 mass: 1.0,

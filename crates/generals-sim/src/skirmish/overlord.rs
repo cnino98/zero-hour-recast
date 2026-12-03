@@ -11,7 +11,7 @@ pub struct Upgrade {
     pub trigger: String,
     pub conflicts: Vec<String>,
     pub object: String,
-    pub command_set: String,
+    pub command_set: Option<String>,
 }
 
 pub(super) fn validate(
@@ -38,7 +38,7 @@ pub(super) fn validate(
                 .iter()
                 .any(|kind| kind == "PORTABLE_STRUCTURE")
             || !child.behavior.attachments.is_empty()
-            || upgrade.command_set.is_empty()
+            || upgrade.command_set.as_ref().is_some_and(String::is_empty)
             || !unit
                 .maintenance
                 .research

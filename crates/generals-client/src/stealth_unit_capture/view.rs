@@ -246,56 +246,10 @@ fn fit_detection_bounds(
     Ok(false)
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod framing_tests {
-    use super::*;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn recorded_scout_crop_dollies_within_source_limits_without_relaxing_pixel_gates() {
-        use generals_assets::virtual_assets::VirtualAssets;
-        let root = generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let settings = crate::world_data::camera_settings(&assets, &root).unwrap();
-        let minimum = settings.min_height;
-        let original = [
-            settings.min_height,
-            settings.max_height,
-            settings.pitch,
-            settings.yaw,
-        ]
-        .map(f32::to_bits);
-        let mut camera = crate::playtest::CameraRig {
-            focus: Vec2::ZERO,
-            distance: minimum,
-            generation: 1,
-            settings,
-        };
-        // Actual failed native Scout body: opaque/submitted, ample size, but x4<12.
-        let viewport = Rect::new(0.0, 0.0, 640.0, 272.0);
-        let scout = Rect::new(4.112_262_7, 57.139_645, 52.859_27, 84.597_15);
-        let target = Rect::new(590.0, 170.0, 610.0, 205.0);
-        assert!(!fit_detection_bounds(&mut camera, viewport, scout, target).unwrap());
-        assert!(camera.distance > minimum && camera.distance <= camera.settings.max_height);
-        assert_eq!(
-            [
-                camera.settings.min_height,
-                camera.settings.max_height,
-                camera.settings.pitch,
-                camera.settings.yaw
-            ]
-            .map(f32::to_bits),
-            original
-        );
-        camera.distance = camera.settings.max_height;
-        assert!(fit_detection_bounds(&mut camera, viewport, scout, target).is_err());
-        let framed = Rect::new(13.0, 57.0, 62.0, 85.0);
-        assert!(fit_detection_bounds(&mut camera, viewport, framed, target).unwrap());
-        let tiny = Rect::new(13.0, 57.0, 28.0, 68.0);
-        assert!(fit_detection_bounds(&mut camera, viewport, tiny, target).is_err());
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/stealth_unit_capture/view/framing_tests.rs"
+    ));
 }

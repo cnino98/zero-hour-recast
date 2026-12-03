@@ -3,6 +3,7 @@ use super::{
     ABILITY_MODEL_FLAGS, FOREVER, Facing, PACKING, PackingState, PowerType, RAISING_FLAG, Skirmish,
     UNPACKING,
 };
+use crate::skirmish::object_state::OBJECT_STATUS_IS_USING_ABILITY;
 use crate::skirmish::{combat::attack::Goal, object_sounds::Action, startup};
 use num_traits::ToPrimitive;
 
@@ -80,7 +81,7 @@ impl Skirmish {
         cleanup: bool,
     ) {
         self.ability_model_flags(id, 0, ABILITY_MODEL_FLAGS);
-        self.entities[id].object_status &= !(1 << 24);
+        self.entities[id].object_status &= !OBJECT_STATUS_IS_USING_ABILITY;
         self.stop_ability_loop(id, ordinal);
         self.end_native_preparation(id, ordinal);
         let rules = &self.ability_rules(id, ordinal).objects;

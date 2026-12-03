@@ -1,5 +1,6 @@
 //! Source contact/LOS range gates use partition membership, not weapon legality.
 use super::{PowerType, Skirmish};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use crate::{
     collision_geometry::{Body, Shape},
     skirmish::partition::Identity,
@@ -68,7 +69,7 @@ impl Skirmish {
             .any(|&(_, other)| other == target)
             && distance < range * range
             && self.ability_line_of_sight(id, target)
-            && (self.height_above_ground(target) > -9.0 * self.gravity
+            && (self.height_above_ground(target) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
                 || !self.attack_view_blocked(
                     id,
                     Some(target),

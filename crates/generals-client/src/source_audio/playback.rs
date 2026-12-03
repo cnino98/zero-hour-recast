@@ -1,4 +1,5 @@
 use crate::playtest_view;
+use crate::world_data::RENDER_TO_SOURCE;
 use bevy::{audio::Volume, ecs::system::SystemParam, prelude::*};
 
 use super::{
@@ -10,6 +11,7 @@ use super::{
 pub(super) struct Playing {
     pub(super) event: String,
     handle: Option<std::sync::Arc<()>>,
+    #[cfg(local_validation)]
     pub(super) sample_names: Vec<String>,
     pub(super) object: Option<usize>,
     projectile: Option<u64>,
@@ -22,11 +24,13 @@ pub(super) struct Playing {
     looping: Option<super::looping::Template>,
 }
 
+#[cfg(local_validation)]
 #[derive(SystemParam)]
 pub struct EventInspection<'w, 's> {
     sinks: Query<'w, 's, (&'static Playing, &'static AudioSink)>,
 }
 
+#[cfg(local_validation)]
 impl EventInspection<'_, '_> {
     pub fn played(self, events: [(&str, Option<usize>, &[&str]); 3]) -> [bool; 3] {
         use bevy::audio::AudioSinkPlayback;
@@ -59,7 +63,7 @@ struct Active {
 }
 
 impl Playing {
-    fn continuation(&mut self, event: &Event) -> Option<Request> {
+    fn continuation(&mut self, #[cfg(local_validation)] event: &Event) -> Option<Request> {
         let looping = self.looping.as_mut()?;
         let delay_ms = looping.take_continuation()?;
         Some(Request {
@@ -71,6 +75,7 @@ impl Playing {
             orbital: self.orbital,
             position: self.position,
             samples: Vec::new(),
+            #[cfg(local_validation)]
             sample_names: vec![event.sounds[looping.previous].clone()],
             looping: self.looping.take(),
             pitch: self.pitch,
@@ -116,7 +121,7 @@ impl Playing {
                 .get(id)
                 .is_some_and(generals_sim::skirmish::Entity::exists)
             {
-                self.position = Some(playtest_view::unit_position(game, id) * 10.0);
+                self.position = Some(playtest_view::unit_position(game, id) * RENDER_TO_SOURCE);
             } else if let Some(looping) = &self.looping {
                 // AudioEventRTS retains the last position and marks its missing
                 // owner dead; Miles then requests stop at the next completion.
@@ -214,8 +219,12 @@ pub(super) fn update(
         }
         if let Some(mut sink) = sink {
             if sink.empty() {
+                #[cfg(local_validation)]
                 let event = &audio.events[&sound.event];
-                if let Some(request) = sound.continuation(event) {
+                if let Some(request) = sound.continuation(
+                    #[cfg(local_validation)]
+                    event,
+                ) {
                     continuations.push(request);
                 }
                 if audio.events[&sound.event].speech {
@@ -270,10 +279,10 @@ fn update_match_sounds(audio: &mut SourceAudio, battle: &Match, playing: &Sounds
     });
     audio.update_sabotage(battle, eva_playing);
     if battle.started {
-        audio.update_map_ambient(&battle.simulation, battle.observer_player.unwrap_or(0));
-        audio.update_aircraft(&battle.simulation, battle.observer_player.unwrap_or(0));
-        audio.update_hazards(&battle.simulation, battle.observer_player.unwrap_or(0));
-        audio.update_fires(&battle.simulation, battle.observer_player.unwrap_or(0));
+        audio.update_map_ambient(&battle.simulation, battle.viewed_player());
+        audio.update_aircraft(&battle.simulation, battle.viewed_player());
+        audio.update_hazards(&battle.simulation, battle.viewed_player());
+        audio.update_fires(&battle.simulation, battle.viewed_player());
     }
 }
 
@@ -544,6 +553,7 @@ fn spawn(
             Playing {
                 handle: request.handle,
                 event: request.event,
+                #[cfg(local_validation)]
                 sample_names: request.sample_names,
                 object: request.object,
                 projectile: request.projectile,
@@ -617,6 +627,12 @@ mod tests {
         audio
     }
 
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/playback/remaining_installed.rs"
+    ));
+
     #[test]
     fn loop_request_threshold_and_update_count_keep_native_f32_milliseconds() {
         let mut request = delayed_audio().requests.pop().unwrap();
@@ -641,152 +657,6 @@ mod tests {
                 assert_eq!(request.delay_ms.to_bits(), remaining);
             }
         }
-    }
-
-    fn delayed_app(mut audio: super::SourceAudio) -> bevy::prelude::App {
-        use bevy::prelude::*;
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        battle.started = false;
-        let map = generals_assets::map::MapData::parse(
-            &assets.read(crate::playtest::MAP_NAME).unwrap().bytes,
-        )
-        .unwrap();
-        let terrain = crate::terrain::Terrain::new(map.heightmap, map.tiles, true, true).unwrap();
-        let mouse = crate::input::load(
-            &assets,
-            std::path::Path::new(""),
-            &battle.simulation.catalog,
-        )
-        .unwrap();
-        audio.requests[0].delay_ms = 0.0;
-        let mut app = App::new();
-        app.init_resource::<Assets<super::Sequence>>()
-            .init_resource::<Time<Real>>()
-            .insert_resource(audio)
-            .insert_resource(battle)
-            .insert_resource(terrain)
-            .insert_resource(mouse)
-            .add_systems(
-                PostUpdate,
-                super::super::before_audio_backend(super::update),
-            );
-        app
-    }
-
-    fn complete_portion(app: &mut bevy::prelude::App) -> Entity {
-        use bevy::{audio::Decodable, prelude::*};
-        let world = app.world_mut();
-        let (entity, player) = world
-            .query::<(Entity, &AudioPlayer<super::Sequence>)>()
-            .single(world)
-            .unwrap();
-        let decoder = world
-            .resource::<Assets<super::Sequence>>()
-            .get(&player.0)
-            .unwrap()
-            .decoder();
-        assert_eq!(decoder.count(), 32);
-        // An exhausted platform sink lets the ordinary game-thread update
-        // observe the callback. No sound device is needed for this ownership test.
-        world
-            .entity_mut(entity)
-            .insert(AudioSink::new(rodio::Player::new().0));
-        entity
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn delayed_loop_releases_sink_requeues_once_and_preserves_play_info_after_stop() {
-        use bevy::{audio::Decodable, prelude::*};
-        use std::sync::{Arc, atomic::Ordering};
-        let audio = delayed_audio();
-        let initial = &audio.requests[0];
-        let pitch = initial.pitch;
-        let volume = initial.volume;
-        let shift = initial.volume_shift;
-        let stop = initial.looping.as_ref().unwrap().stop.clone();
-        let mut app = delayed_app(audio);
-        app.update();
-        let old = complete_portion(&mut app);
-        app.update();
-        assert!(app.world().get_entity(old).is_err());
-        let request = &app.world().resource::<super::SourceAudio>().requests[0];
-        assert_eq!(request.delay_ms.to_bits(), 100.0_f32.to_bits());
-        assert_eq!(request.pitch.to_bits(), pitch.to_bits());
-        assert_eq!(request.volume.to_bits(), volume.to_bits());
-        assert_eq!(request.volume_shift.to_bits(), shift.to_bits());
-        assert_eq!(request.object, Some(7));
-        assert!(Arc::ptr_eq(&request.looping.as_ref().unwrap().stop, &stop));
-        stop.store(true, Ordering::Release);
-        let mut updates = 0;
-        while !app
-            .world()
-            .resource::<super::SourceAudio>()
-            .requests
-            .is_empty()
-        {
-            app.update();
-            updates += 1;
-            assert!(updates <= 4);
-        }
-        assert_eq!(updates, 4);
-        let world = app.world_mut();
-        let (player, playing, settings) = world
-            .query::<(
-                &AudioPlayer<super::Sequence>,
-                &super::Playing,
-                &PlaybackSettings,
-            )>()
-            .single(world)
-            .unwrap();
-        assert_eq!(playing.pitch.to_bits(), pitch.to_bits());
-        assert_eq!(playing.serial, 2);
-        assert_eq!(world.resource::<super::SourceAudio>().serial, 2);
-        assert_eq!(settings.speed.to_bits(), pitch.to_bits());
-        let source = world
-            .resource::<Assets<super::Sequence>>()
-            .get(&player.0)
-            .unwrap();
-        assert!(source.looping.as_ref().unwrap().attack.is_none());
-        assert_eq!(
-            source.decoder().count(),
-            64,
-            "selected body then decay, even after queued stop"
-        );
-        assert!(
-            source
-                .looping
-                .as_ref()
-                .unwrap()
-                .pending
-                .lock()
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn delayed_missing_body_fails_at_requeued_open_without_reselection_or_decay() {
-        let mut audio = delayed_audio();
-        let source = audio.requests[0].looping.as_mut().unwrap();
-        source.bodies.fill(None);
-        let mut app = delayed_app(audio);
-        app.update();
-        let old = complete_portion(&mut app);
-        app.update();
-        assert!(app.world().get_entity(old).is_err());
-        for _ in 0..4 {
-            app.update();
-        }
-        assert!(
-            app.world()
-                .resource::<super::SourceAudio>()
-                .requests
-                .is_empty()
-        );
-        let world = app.world_mut();
-        assert_eq!(world.query::<&super::Playing>().iter(world).count(), 0);
     }
 
     #[test]
@@ -1001,96 +871,6 @@ mod tests {
         assert_eq!(world.query::<&super::Playing>().iter(world).count(), 0);
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn first_logic_frame_retains_script_volume_and_sound_after_restart() {
-        use bevy::prelude::*;
-        use generals_sim::skirmish::map_scripts::AudioAction;
-        fn startup(mut audio: ResMut<super::SourceAudio>) {
-            audio.map_script_actions(&[
-                AudioAction::OverrideVolume("click".into(), 0.125),
-                AudioAction::Play("click".into()),
-            ]);
-        }
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        battle.generation = 1;
-        let mut audio = crate::source_audio::speech_tests::audio();
-        audio.ui("click"); // This request belongs to the old match.
-        let mut app = App::new();
-        app.insert_resource(audio)
-            .insert_resource(battle)
-            .add_systems(FixedFirst, super::reset_before_logic)
-            .add_systems(FixedUpdate, startup);
-        app.world_mut().run_schedule(FixedFirst);
-        app.world_mut().run_schedule(FixedUpdate);
-        // Playback's fallback runs later in PostUpdate and must not erase it.
-        app.world_mut().run_system_cached(reset_speech).unwrap();
-        let audio = app.world().resource::<super::SourceAudio>();
-        assert_eq!(audio.generation, 1);
-        assert_eq!(audio.requests.len(), 1);
-        assert_eq!(audio.requests[0].volume.to_bits(), 0.125_f32.to_bits());
-        assert_eq!(audio.events["click"].volume_override, Some(0.125));
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn active_volume_override_preserves_the_sampled_shift_and_reset_leaves_it_active() {
-        use bevy::prelude::*;
-        use generals_sim::skirmish::map_scripts::AudioAction;
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        battle.started = false;
-        let map = generals_assets::map::MapData::parse(
-            &assets.read(crate::playtest::MAP_NAME).unwrap().bytes,
-        )
-        .unwrap();
-        let terrain = crate::terrain::Terrain::new(map.heightmap, map.tiles, true, true).unwrap();
-        let mouse = crate::input::load(
-            &assets,
-            std::path::Path::new(""),
-            &battle.simulation.catalog,
-        )
-        .unwrap();
-        let mut audio = crate::source_audio::speech_tests::audio();
-        let event = audio.events.get_mut("click").unwrap();
-        event.volume = 0.3;
-        event.volume_shift = -0.2;
-        let shift = crate::source_audio::random::Random::new(74).real(0.8, 1.0);
-        audio.ui("click");
-        let mut app = App::new();
-        app.init_resource::<Assets<super::Sequence>>()
-            .init_resource::<Time<Real>>()
-            .insert_resource(audio)
-            .insert_resource(battle)
-            .insert_resource(terrain)
-            .insert_resource(mouse)
-            .add_systems(Update, super::update);
-        app.update();
-        app.world_mut()
-            .resource_mut::<super::SourceAudio>()
-            .map_script_actions(&[AudioAction::OverrideVolume("click".into(), 2.0)]);
-        app.update();
-        let world = app.world_mut();
-        let (playing, settings) = world
-            .query::<(&super::Playing, &PlaybackSettings)>()
-            .single(world)
-            .unwrap();
-        assert_eq!(playing.volume.to_bits(), (2.0 * shift).to_bits());
-        assert_eq!(
-            settings.volume.to_linear().to_bits(),
-            (2.0 * shift * 0.2).to_bits()
-        );
-        world
-            .resource_mut::<super::SourceAudio>()
-            .map_script_actions(&[
-                AudioAction::OverrideVolume("click".into(), -1.0),
-                AudioAction::OverrideVolume(String::new(), 0.0),
-            ]);
-        app.update();
-        let world = app.world_mut();
-        let playing = world.query::<&super::Playing>().single(world).unwrap();
-        assert_eq!(playing.volume.to_bits(), (2.0 * shift).to_bits());
-    }
-
     fn request() -> Request {
         Request {
             handle: None,
@@ -1102,6 +882,7 @@ mod tests {
             position: None,
             samples: Vec::new(),
             looping: None,
+            #[cfg(local_validation)]
             sample_names: Vec::new(),
             pitch: 1.0,
             volume: 1.0,

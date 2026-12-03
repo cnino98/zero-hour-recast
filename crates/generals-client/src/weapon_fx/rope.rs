@@ -1,5 +1,6 @@
 //! `W3DRopeDraw` constructor, ordered client RNG, and each-client-frame drawing.
 use super::{WeaponFx, line};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     model_animation::Animations, particles::Particles, playtest::Match,
     source_material::SourceMaterial,
@@ -9,6 +10,7 @@ use generals_sim::skirmish::chinook::{RopeDrawable, VisualEvent};
 use num_traits::ToPrimitive;
 use std::{collections::BTreeMap, f32::consts::TAU};
 
+#[cfg(local_validation)]
 #[derive(Component)]
 pub struct RopeSegment(pub u64);
 
@@ -58,7 +60,9 @@ impl Ropes {
                 visible_players,
                 ..
             } => {
-                if visible_players & (1 << battle.observer_player.unwrap_or(0)) != 0
+                if battle
+                    .simulation
+                    .presentation_visible(*visible_players, battle.viewed_player())
                     && animations.effect_real(battle.generation, 0.0, *elevation) < 5.0
                 {
                     particles.chinook_rotor_wash(battle, particle, *position, animations);
@@ -198,8 +202,11 @@ pub fn update(
                     rope.width
                 };
                 let vertices = line::vertices(axes, length, width);
-                let transform =
-                    Transform::from_xyz(start[0] * 0.1, start[2] * 0.1, -start[1] * 0.1);
+                let transform = Transform::from_xyz(
+                    start[0] * SOURCE_TO_RENDER,
+                    start[2] * SOURCE_TO_RENDER,
+                    -start[1] * SOURCE_TO_RENDER,
+                );
                 if let Some((entity, mesh)) = drawable.segments.get(index * 2 + soft) {
                     meshes
                         .get_mut(mesh)
@@ -222,13 +229,14 @@ pub fn update(
                     );
                     let entity = commands
                         .spawn((
-                            RopeSegment(*id),
                             Mesh3d(mesh.clone()),
                             MeshMaterial3d(materials.add(material)),
                             transform,
                             RenderLayers::layer(2),
                         ))
                         .id();
+                    #[cfg(local_validation)]
+                    commands.entity(entity).insert(RopeSegment(*id));
                     drawable.segments.push((entity, mesh));
                 }
             }

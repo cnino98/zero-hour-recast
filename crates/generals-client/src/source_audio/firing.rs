@@ -1,6 +1,8 @@
 //! `FiringTracker`'s per-object looping fire sound, including pending audio handles.
 use super::{SourceAudio, data::ST_SHROUDED};
-use bevy::prelude::*;
+use bevy::prelude::Vec3;
+#[cfg(any(test, local_validation))]
+use bevy::prelude::{AudioSink, Query};
 use generals_sim::skirmish::{Skirmish, visibility::Status};
 use std::{
     collections::BTreeMap,
@@ -150,12 +152,15 @@ impl SourceAudio {
     }
 }
 
+#[cfg(any(test, local_validation))]
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct FiringAudioInspection<'w, 's> {
     sinks: Query<'w, 's, (&'static super::playback::Playing, &'static AudioSink)>,
 }
 
+#[cfg(any(test, local_validation))]
 impl FiringAudioInspection<'_, '_> {
+    #[cfg(local_validation)]
     pub fn present(&self, object: usize, event: &str) -> bool {
         self.sinks
             .iter()

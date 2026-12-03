@@ -274,34 +274,7 @@ fn selected_ancestry(
 }
 
 fn validate_reskin(declaration: &Declaration) -> Result<(), String> {
-    // Runtime admission retains original Draw, geometry and production limits.
-    // Reject unrepresented semantic changes instead of treating reskin as Object.
-    for line in &declaration.lines {
-        if line.depth == Some(0)
-            && !matches!(
-                line.tokens.first().map(String::as_str),
-                Some(
-                    "Draw"
-                        | "End"
-                        | "Geometry"
-                        | "GeometryMajorRadius"
-                        | "GeometryMinorRadius"
-                        | "GeometryHeight"
-                        | "GeometryIsSmall"
-                        | "MaxSimultaneousOfType"
-                        | "MaxSimultaneousLinkKey"
-                )
-            )
-        {
-            return Err(format!(
-                "{}: unadmitted reskin field {:?} at {}",
-                declaration.name,
-                line.tokens.first(),
-                line.line
-            ));
-        }
-    }
-    Ok(())
+    super::reskins::validate(declaration)
 }
 
 fn end_of_block(lines: &[ContentLine], start: usize, depth: u32) -> Result<usize, String> {

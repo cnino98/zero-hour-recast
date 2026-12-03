@@ -3,6 +3,7 @@ use crate::skirmish::tests;
 mod camo;
 mod detector_feedback;
 mod disguise;
+mod reveal_response;
 
 pub(in crate::skirmish) fn rules() -> Rules {
     Rules {
@@ -383,4 +384,96 @@ fn temporary_center_grant_preserves_permanent_stealth_and_permanent_upgrade_canc
             .frames_granted,
         0
     );
+}
+
+fn supply_exit_scene(parent_stealthed: bool, permanent_child: bool) -> (Skirmish, usize, usize) {
+    let mut game = tests::ground_game();
+    let depot = game.type_for(0, super::super::Kind::SupplyCenter).unwrap();
+    let worker = game.type_for(0, super::super::Kind::Builder).unwrap();
+    tests::install_supply_exit(&mut game.catalog[depot]);
+    game.catalog[depot]
+        .behavior
+        .production_exit
+        .as_mut()
+        .unwrap()
+        .temporary_stealth_frames = 3;
+    for (index, innate) in [(depot, true), (worker, permanent_child)] {
+        let mut stealth = rules();
+        stealth.innate = innate;
+        game.catalog[index].behavior.stealth = Some(stealth);
+        tests::register_update(&mut game.catalog[index], "StealthUpdate");
+    }
+    let parent = game.spawn(depot, 0, [345.0, 175.0], true);
+    if parent_stealthed {
+        game.grant_stealth(parent);
+    } else {
+        game.receive_stealth_grant(parent, false, 0);
+    }
+    (game, parent, worker)
+}
+
+#[test]
+fn supply_exit_grants_temporary_stealth_only_from_cloaked_parent_and_preserves_permanent_grants() {
+    for delivered in [false, true] {
+        for parent_stealthed in [false, true] {
+            for permanent in [false, true] {
+                let (mut game, parent, unit) = supply_exit_scene(parent_stealthed, permanent);
+                let child = if delivered {
+                    let child = game.new_object(unit, 0, true);
+                    game.entities[child].producer = Some(parent);
+                    game.exit_delivered_unit(parent, child);
+                    child
+                } else {
+                    game.spawn_produced_unit(parent, unit, false).unwrap()
+                };
+                let expected = if parent_stealthed && !permanent { 3 } else { 0 };
+                assert_eq!(
+                    game.entities[child]
+                        .stealth
+                        .as_ref()
+                        .unwrap()
+                        .frames_granted,
+                    expected
+                );
+                assert_eq!(
+                    game.entities[child]
+                        .stealth
+                        .as_ref()
+                        .unwrap()
+                        .has(CAN_STEALTH),
+                    permanent || parent_stealthed
+                );
+                for _ in 0..3 {
+                    game.update_concealment(child);
+                }
+                assert_eq!(
+                    game.entities[child]
+                        .stealth
+                        .as_ref()
+                        .unwrap()
+                        .has(CAN_STEALTH),
+                    permanent
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn supply_exit_refreshes_an_existing_temporary_grant_only_while_parent_is_cloaked() {
+    for parent_stealthed in [false, true] {
+        let (mut game, parent, unit) = supply_exit_scene(parent_stealthed, false);
+        let child = game.new_object(unit, 0, true);
+        game.receive_stealth_grant(child, true, 1);
+        game.entities[child].producer = Some(parent);
+        game.exit_delivered_unit(parent, child);
+        assert_eq!(
+            game.entities[child]
+                .stealth
+                .as_ref()
+                .unwrap()
+                .frames_granted,
+            if parent_stealthed { 3 } else { 1 }
+        );
+    }
 }

@@ -15,7 +15,13 @@ use bevy::{
 use generals_assets::{ani, content, virtual_assets::VirtualAssets};
 use std::{error::Error, time::Duration};
 
-pub mod verification;
+#[cfg(local_validation)]
+pub mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/attack_cursor/verification.rs"
+    ));
+}
 
 #[derive(Resource)]
 pub struct AttackCursor {
@@ -111,6 +117,7 @@ pub fn load(assets: &VirtualAssets) -> Result<AttackCursor, Box<dyn Error>> {
     })
 }
 
+#[cfg(local_validation)]
 pub fn verify(assets: &VirtualAssets) -> Result<(), Box<dyn Error>> {
     let cursor = load(assets)?;
     let frame = &cursor.cursors[0].animation.frames[0];
@@ -139,7 +146,7 @@ pub fn setup(
                 },
                 TextureDimension::D2,
                 frame.rgba,
-                TextureFormat::Rgba8UnormSrgb,
+                TextureFormat::Rgba8Unorm,
                 RenderAssetUsages::default(),
             );
             image.sampler = ImageSampler::nearest();
@@ -191,7 +198,7 @@ pub fn update(
     let point = window.cursor_position().filter(|&point| {
         window.focused
             && (mouse.guard_hint().is_some()
-                || (battle.simulation.has_radar(0)
+                || (battle.simulation.has_radar(battle.viewed_player())
                     && radar.mouse_world(data, window, point).is_some())
                 || !crate::playtest_ui::captures_pointer(battle, window, point, data, promotions))
     });
@@ -203,7 +210,7 @@ pub fn update(
             .and_then(|point| {
                 battle
                     .simulation
-                    .has_radar(0)
+                    .has_radar(battle.viewed_player())
                     .then(|| radar.mouse_world(data, window, point))
                     .flatten()
             })
@@ -236,6 +243,7 @@ pub fn update(
 
 // Source CommandXlat checks entry before ordinary attack; targeted special powers
 // use their command's CursorName/InvalidCursorName even over empty ground.
+#[cfg(any(test, local_validation))]
 pub fn context(battle: &mut Match, mouse: &Mouse) -> Option<usize> {
     context_at(battle, mouse, mouse.world_position)
 }
@@ -524,6 +532,15 @@ fn targeted_object(battle: &mut Match, mouse: &Mouse) -> Option<usize> {
                 .is_some_and(|target| crate::input::bomb_truck::can_target(battle, target))
             {
                 20
+            } else {
+                3
+            },
+        ),
+        CommandMode::FireWeaponAtObject(slot) => Some(
+            if mouse.hovered.is_some_and(|target| {
+                crate::input::attack::object_weapon_target(battle, target, slot)
+            }) {
+                5
             } else {
                 3
             },

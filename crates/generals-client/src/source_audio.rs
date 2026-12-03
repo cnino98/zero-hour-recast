@@ -1,4 +1,5 @@
 //! Native audio event selection, limits and volumes over original decoded samples.
+use crate::world_data::RENDER_TO_SOURCE;
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -22,6 +23,7 @@ use crate::{input::Mouse, playtest::Match};
 mod aircraft;
 mod capture;
 mod car_bomb;
+#[cfg(any(test, local_validation))]
 pub mod cleanup_verification;
 mod contain;
 mod data;
@@ -32,6 +34,7 @@ mod hacker;
 mod hazards;
 mod looping;
 mod lotus;
+#[cfg(any(test, local_validation))]
 pub use lotus::Inspection as LotusAudioInspection;
 mod map_ambient;
 mod map_scripts;
@@ -41,6 +44,7 @@ mod object_fx;
 mod object_sounds;
 mod pilot;
 mod playback;
+#[cfg(local_validation)]
 pub use playback::EventInspection;
 mod radar;
 mod random;
@@ -48,18 +52,28 @@ mod research;
 mod sabotage;
 mod salvage;
 mod strategy;
+#[cfg(any(test, local_validation))]
 mod verification;
 mod wheels;
+#[cfg(local_validation)]
 pub use capture::CaptureAudioInspection;
 pub use contain::record as container_tick;
 pub use drones::repair_sound;
 pub use fire::tick as burning_tick;
+#[cfg(any(test, local_validation))]
 pub use firing::FiringAudioInspection;
+#[cfg(local_validation)]
 pub use hacker::HackerAudioInspection;
-pub use music::{RetiringMusic, ScoreMusic, finish_load_screen, tick as music_tick};
+#[cfg(local_validation)]
+pub use music::ScoreMusic;
+pub use music::{RetiringMusic, finish_load_screen, tick as music_tick};
+#[cfg(local_validation)]
 pub use music_scripts::verify as verify_result_scripts;
 pub use research::record as research_tick;
-pub use strategy::{StrategyAudioInspection, record as strategy_tick};
+#[cfg(local_validation)]
+pub use strategy::StrategyAudioInspection;
+pub use strategy::record as strategy_tick;
+#[cfg(local_validation)]
 pub use verification::enable_verification;
 
 pub struct Plugin;
@@ -201,6 +215,7 @@ pub struct VoiceRequest {
 }
 
 impl VoiceRequest {
+    #[cfg(any(test, local_validation))]
     pub const fn voice(&self) -> &Voice {
         &self.voice
     }
@@ -262,14 +277,27 @@ impl VoiceRequest {
                     || (matches!(voice, Voice::ContaminateMode | Voice::PoisonLocation)
                         && unit.behavior.contamination.is_empty())
                     || (matches!(voice, Voice::FlameMode | Voice::FlameLocation)
-                        && unit.name != "ChinaTankDragon")
+                        && !(1..3).any(|slot| {
+                            unit.weapon_template(object.weapon_index(slot))
+                                .is_some_and(|weapon| {
+                                    matches!(
+                                        weapon.damage_type,
+                                        generals_sim::skirmish::DamageType::Flame
+                                    )
+                                })
+                        }))
                     || (matches!(
                         voice,
                         Voice::BurtonKnifeMode
                             | Voice::BurtonTimedMode
                             | Voice::BurtonRemoteMode
                             | Voice::BurtonKnifeAttack
-                    ) && unit.name != "AmericaInfantryColonelBurton")
+                    ) && !unit.weapon_in_slot(1).is_some_and(|weapon| {
+                        matches!(
+                            weapon.damage_type,
+                            generals_sim::skirmish::DamageType::Melee
+                        )
+                    }))
                     || (matches!(
                         voice,
                         Voice::BombTruckDisguiseMode
@@ -281,7 +309,9 @@ impl VoiceRequest {
                         .as_ref()
                         .is_none_or(|rules| rules.disguise.is_none()))
                     || (matches!(voice, Voice::RocketPodMode)
-                        && unit.name != "AmericaVehicleComanche")
+                        && unit
+                            .weapon_in_slot(2)
+                            .is_none_or(|weapon| weapon.name != "ComancheRocketPodWeapon"))
                     || (matches!(voice, Voice::Move | Voice::Salvage)
                         && (unit.kind.is_building() || (waypoint_mode && object.moving())))
                 {
@@ -306,6 +336,7 @@ struct Binding {
     previous: Option<usize>,
 }
 struct UnitAudio {
+    #[cfg(local_validation)]
     name: String,
     voices: Vec<Binding>,
     weapon: Vec<String>,
@@ -332,6 +363,7 @@ struct Request {
     position: Option<Vec3>,
     samples: Vec<SamplesBuffer>,
     looping: Option<looping::Template>,
+    #[cfg(local_validation)]
     sample_names: Vec<String>,
     pitch: f32,
     volume: f32,
@@ -549,8 +581,13 @@ pub fn load_shell(assets: &VirtualAssets, options: &Path) -> Result<SourceAudio,
     })
 }
 
-#[cfg(test)]
-pub mod shell_tests;
+#[cfg(all(test, local_validation))]
+pub mod shell_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/shell_tests.rs"
+    ));
+}
 
 fn validate_events(
     units: &[UnitAudio],
@@ -624,7 +661,13 @@ impl SourceAudio {
             generals_sim::skirmish::income::Effect::Cash { .. } => 2,
         };
         let name = self.units[type_index].hacker[index].clone();
-        let _ = self.queue(&name, Some(object_id), Some(position * 10.0), None, false);
+        let _ = self.queue(
+            &name,
+            Some(object_id),
+            Some(position * RENDER_TO_SOURCE),
+            None,
+            false,
+        );
     }
 
     fn voice(&mut self, request: &VoiceRequest) {
@@ -692,6 +735,7 @@ impl SourceAudio {
         let (index, delay, pitch, volume_shift) = play_info(event, &mut random, previous);
         let volume = event.volume_override.unwrap_or(event.volume) * volume_shift;
         let mut samples = Vec::new();
+        #[cfg(local_validation)]
         let mut sample_names = Vec::new();
         for (section, list) in [&event.attack, &event.sounds, &event.decay]
             .into_iter()
@@ -715,6 +759,7 @@ impl SourceAudio {
             if let Some(sample) = sample {
                 samples.push(sample.clone());
             }
+            #[cfg(local_validation)]
             sample_names.push(list[picked].clone());
         }
         drop(random);
@@ -728,6 +773,7 @@ impl SourceAudio {
             position,
             looping: hacker::loop_template(event, &self.samples, index, self.random.clone()),
             samples,
+            #[cfg(local_validation)]
             sample_names,
             pitch,
             volume,
@@ -739,8 +785,8 @@ impl SourceAudio {
 
     // GameAudio::update microphone placement, including native zoom attenuation.
     pub fn set_listener(&mut self, pivot: Vec3, camera: Vec3) {
-        let pivot = pivot * 10.0;
-        let camera = camera * 10.0;
+        let pivot = pivot * RENDER_TO_SOURCE;
+        let camera = camera * RENDER_TO_SOURCE;
         let delta = camera - pivot;
         let fraction = if delta.y <= self.settings.microphone_height || delta.y <= 0.0 {
             self.settings.microphone_fraction
@@ -830,12 +876,27 @@ fn play_info(
 #[cfg(test)]
 mod speech_tests;
 
-#[cfg(test)]
-mod disarm_tests;
-#[cfg(test)]
-mod fx_dependency_tests;
-#[cfg(test)]
-mod helix_tests;
+#[cfg(all(test, local_validation))]
+mod disarm_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/disarm_tests.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod fx_dependency_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/fx_dependency_tests.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod helix_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/helix_tests.rs"
+    ));
+}
 
 #[derive(Asset, TypePath)]
 struct Sequence {
@@ -856,5 +917,10 @@ impl Decodable for Sequence {
 #[cfg(test)]
 mod lifecycle_tests;
 
-#[cfg(test)]
-mod options_tests;
+#[cfg(all(test, local_validation))]
+mod options_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/options_tests.rs"
+    ));
+}

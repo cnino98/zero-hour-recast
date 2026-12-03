@@ -1,5 +1,8 @@
 //! SH `DozerAIUpdate::construct` / `WorkerAIUpdate::construct`, `isRebuild` branch.
 use super::{BUILD, Skirmish};
+use crate::skirmish::object_state::{
+    OBJECT_STATUS_RECONSTRUCTING, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::skirmish::{BodyKind, ConstructionState};
 
 impl Skirmish {
@@ -30,8 +33,8 @@ impl Skirmish {
         // initial health remains intact until construct's internalChangeHealth call.
         let id = self.allocate_object(template, owner, true);
         self.entities[id].build_progress = 0.0;
-        self.entities[id].collector_pending = false;
-        self.entities[id].object_status |= (1 << 3) | (1 << 21);
+        self.entities[id].object_status |=
+            OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_RECONSTRUCTING;
         self.map_unit_produced(None, id);
         self.register_object_updates(id);
         self.entities[id].producer = Some(worker);

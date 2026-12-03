@@ -1,11 +1,29 @@
 //! Raw and timecoded W3D animation: EA `HRawAnimClass`, `MotionChannelClass`, `BitChannelClass`
 //! and `Fast_Slerp`, GPL-3.0-or-later, `SuperHackers` revision 2bfaea60.
 use super::{
-    Chunks, Error, MAX_PIVOTS, hierarchy_header, parse_hierarchy, read_float, read_name, read_u32,
-    set_once, top_level_chunk,
+    Chunks, Error, MAX_PIVOTS, chunk_ids, hierarchy_header, parse_hierarchy, read_float, read_name,
+    read_u32, set_once, top_level_chunk,
 };
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
+
+// HRawAnimClass frame conversion; preserve the native Win32 rounding bias.
+const NATIVE_FRAME_ROUNDING_BIAS: f32 = 0.499_999;
+// Existing port admission guard for malformed zero-length quaternion channels.
+pub(super) const MIN_QUATERNION_LENGTH_SQUARED: f32 = 0.000_001;
+const QUATERNION_CHANNEL: u16 = 6;
+const ANIMATION_HEADER_BYTES: usize = 44;
+const MIN_ANIMATION_VERSION: u32 = 0x0003_0000;
+// WWMath lookup table resolutions and Cached_Slerp branch threshold.
+const SIN_TABLE_STEPS: f32 = 1024.0;
+const SIN_TABLE_LAST_INDEX: u16 = 1023;
+const SIN_TABLE_LENGTH: u16 = 1024;
+const ACOS_TABLE_LAST_INDEX: u16 = 511;
+const ACOS_DIRECT_THRESHOLD: f32 = 0.975;
+const ACOS_TABLE_SCALE: f32 = 512.0;
+const CACHED_SLERP_LINEAR_THRESHOLD: f64 = 0.001;
+// Retained port fast-slerp cutoff; native quat.cpp uses WWMATH_EPSILON squared.
+const FAST_SLERP_LINEAR_THRESHOLD: f32 = 0.000_001;
 
 pub struct Clip {
     pub name: String,
@@ -49,11 +67,11 @@ impl Clip {
         if bytes.is_empty() {
             return Err(Error::InvalidChunk("empty animation input"));
         }
-        if top_level_chunk(bytes, 0x2c0)?.is_some() {
+        if top_level_chunk(bytes, chunk_ids::MORPH_ANIMATION)?.is_some() {
             return Err(Error::Unsupported("morph animation"));
         }
-        let Some(bytes) = top_level_chunk(bytes, 0x200)? else {
-            let Some(body) = top_level_chunk(bytes, 0x280)? else {
+        let Some(bytes) = top_level_chunk(bytes, chunk_ids::ANIMATION)? else {
+            let Some(body) = top_level_chunk(bytes, chunk_ids::COMPRESSED_ANIMATION)? else {
                 return Ok(None);
             };
             let compressed = super::compressed::Compressed::parse(body)?;
@@ -71,12 +89,12 @@ impl Clip {
         let mut header = None;
         for chunk in Chunks::new(bytes) {
             let chunk = chunk?;
-            if chunk.id == 0x201 {
+            if chunk.id == chunk_ids::ANIMATION_HEADER {
                 set_once(&mut header, chunk.body)?;
             }
         }
         let header = header.ok_or(Error::InvalidChunk("animation header missing"))?;
-        if header.len() != 44 || read_u32(header, 0)? < 0x0003_0000 {
+        if header.len() != ANIMATION_HEADER_BYTES || read_u32(header, 0)? < MIN_ANIMATION_VERSION {
             return Err(Error::Unsupported("animation header version/size"));
         }
         let frame_count = u16::try_from(read_u32(header, 36)?)
@@ -101,11 +119,11 @@ impl Clip {
         for chunk in Chunks::new(bytes) {
             let chunk = chunk?;
             match chunk.id {
-                0x202 => {
+                chunk_ids::ANIMATION_CHANNEL => {
                     let (pivot, kind, channel) = channel(chunk.body, frame_count)?;
                     clip.channels.insert((pivot, kind), channel);
                 }
-                0x203 => {
+                chunk_ids::BIT_CHANNEL => {
                     let (pivot, visibility) = visibility(chunk.body, frame_count)?;
                     clip.visibility.insert(pivot, visibility);
                 }
@@ -120,7 +138,7 @@ impl Clip {
     /// # Errors
     /// Rejects missing/misnamed hierarchies and malformed pivot data.
     pub fn bind_hierarchy(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let body = top_level_chunk(bytes, 0x100)?
+        let body = top_level_chunk(bytes, chunk_ids::HIERARCHY)?
             .ok_or(Error::InvalidChunk("animation hierarchy missing"))?;
         let header = hierarchy_header(body)?;
         if !read_name(&header[4..20])?.eq_ignore_ascii_case(&self.hierarchy) {
@@ -154,7 +172,9 @@ impl Clip {
         }
         // Original Win32 Float_To_Long uses x87 nearest-even conversion.
         let first = floor_index(
-            (frame - 0.499_999).round_ties_even().max(0.0),
+            (frame - NATIVE_FRAME_ROUNDING_BIAS)
+                .round_ties_even()
+                .max(0.0),
             self.frame_count - 1,
         );
         let next = if first + 1 == self.frame_count {
@@ -170,8 +190,8 @@ impl Clip {
             let scaled = (b - a) * ratio;
             a + scaled
         });
-        let a = self.value(pivot, 6, first);
-        let b = self.value(pivot, 6, next);
+        let a = self.value(pivot, QUATERNION_CHANNEL, first);
+        let b = self.value(pivot, QUATERNION_CHANNEL, next);
         let rotation = if ratio.to_bits().trailing_zeros() >= 31 {
             a
         } else {
@@ -190,7 +210,7 @@ impl Clip {
     }
 
     fn value(&self, pivot: usize, kind: u16, frame: u16) -> [f32; 4] {
-        let identity = if kind == 6 {
+        let identity = if kind == QUATERNION_CHANNEL {
             [0.0, 0.0, 0.0, 1.0]
         } else {
             [0.0; 4]
@@ -235,7 +255,7 @@ fn channel(bytes: &[u8], frames: u16) -> Result<(usize, u16, Channel), Error> {
     if pivot >= MAX_PIVOTS {
         return Err(Error::LimitExceeded("animation pivot"));
     }
-    if !matches!((kind, width), (0..=2, 1) | (6, 4)) {
+    if !matches!((kind, width), (0..=2, 1) | (QUATERNION_CHANNEL, 4)) {
         return Err(Error::Unsupported("animation channel kind/dimension"));
     }
     let count = usize::from(last - first + 1) * width;
@@ -246,10 +266,10 @@ fn channel(bytes: &[u8], frames: u16) -> Result<(usize, u16, Channel), Error> {
     let values = (0..count)
         .map(|index| read_float(bytes, 12 + index * 4))
         .collect::<Result<Vec<_>, _>>()?;
-    if kind == 6
+    if kind == QUATERNION_CHANNEL
         && values
             .chunks_exact(4)
-            .any(|q| q.iter().map(|v| v * v).sum::<f32>() < 0.000_001)
+            .any(|q| q.iter().map(|v| v * v).sum::<f32>() < MIN_QUATERNION_LENGTH_SQUARED)
     {
         return Err(Error::InvalidChunk("zero animation quaternion"));
     }
@@ -306,27 +326,28 @@ fn floor_index(value: f32, maximum: u16) -> u16 {
 }
 
 fn fast_sin(value: f32) -> f32 {
-    let value = (value * (1024.0 / (2.0 * std::f32::consts::PI))).rem_euclid(1024.0);
-    let index = floor_index(value, 1023);
+    let value =
+        (value * (SIN_TABLE_STEPS / (2.0 * std::f32::consts::PI))).rem_euclid(SIN_TABLE_STEPS);
+    let index = floor_index(value, SIN_TABLE_LAST_INDEX);
     let fraction = value - f32::from(index);
     let table = |index: u16| {
-        let angle = f32::from(index) * 2.0 * std::f32::consts::PI / 1024.0;
+        let angle = f32::from(index) * 2.0 * std::f32::consts::PI / SIN_TABLE_STEPS;
         angle.sin()
     };
     let left = (1.0 - fraction) * table(index);
-    let right = fraction * table((index + 1) % 1024);
+    let right = fraction * table((index + 1) % SIN_TABLE_LENGTH);
     left + right
 }
 
 fn fast_acos(value: f32) -> f32 {
-    if value.abs() > 0.975 {
+    if value.abs() > ACOS_DIRECT_THRESHOLD {
         return value.acos();
     }
-    let scaled = value * 512.0;
-    let index = floor_index(scaled, 511);
+    let scaled = value * ACOS_TABLE_SCALE;
+    let index = floor_index(scaled, ACOS_TABLE_LAST_INDEX);
     let fraction = scaled - f32::from(index);
-    let left = (1.0 - fraction) * (f32::from(index) / 512.0).acos();
-    let right = fraction * (f32::from(index + 1) / 512.0).acos();
+    let left = (1.0 - fraction) * (f32::from(index) / ACOS_TABLE_SCALE).acos();
+    let right = fraction * (f32::from(index + 1) / ACOS_TABLE_SCALE).acos();
     left + right
 }
 
@@ -342,7 +363,7 @@ pub fn cached_slerp(a: [f32; 4], b: [f32; 4], mut fraction: f32) -> [f32; 4] {
     let second = first + products[2];
     let dot = second + products[3];
     let cosine = dot.abs();
-    let weight = if f64::from(1.0_f32 - cosine) < 0.001 {
+    let weight = if f64::from(1.0_f32 - cosine) < CACHED_SLERP_LINEAR_THRESHOLD {
         1.0 - fraction
     } else {
         let theta = f64::from(cosine).acos().to_f32().expect("native acos");
@@ -369,7 +390,7 @@ pub fn cached_slerp(a: [f32; 4], b: [f32; 4], mut fraction: f32) -> [f32; 4] {
 pub(super) fn slerp(a: [f32; 4], b: [f32; 4], mut fraction: f32) -> [f32; 4] {
     let dot = a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
     let cosine = dot.abs();
-    let weight = if 1.0 - cosine < 0.000_001 {
+    let weight = if 1.0 - cosine < FAST_SLERP_LINEAR_THRESHOLD {
         1.0 - fraction
     } else {
         let angle = fast_acos(cosine);

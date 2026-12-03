@@ -495,3 +495,55 @@ fn primary_panic_bounces_blocked_infantry_without_marking_it_blocked() {
     assert!(!game.process_ground_contact(actor, blocker));
     assert!(game.entities[actor].ai.blocking.blocked);
 }
+
+#[test]
+fn yielding_cancels_queued_attack_before_in_range_completion_can_destroy_its_path() {
+    use crate::skirmish::path_service::{Kind as PathKind, Request};
+
+    let mut game = game();
+    let tank = game.type_for(0, Kind::Tank).unwrap();
+    let infantry = game.type_for(0, Kind::Infantry).unwrap();
+    let mover = game.spawn(tank, 0, [105.0, 105.0], true);
+    let yielding = game.spawn(infantry, 0, [155.0, 105.0], true);
+    let target = game.spawn(tank, 1, [455.0, 205.0], true);
+    game.move_to(mover, [355.0, 105.0]).unwrap();
+    game.process_path_service();
+    game.refresh_occupancy();
+    game.attack(yielding, target).unwrap();
+    let requested = game.object_position(target);
+    assert!(!game.attack_path_satisfied(yielding, target, requested));
+    game.request_ground_path(
+        yielding,
+        Request {
+            goal: requested,
+            range: 0.0,
+            kind: PathKind::Attack(target),
+        },
+    );
+    assert!(game.entities[yielding].ai.path_request.pending.is_some());
+    game.move_away_from(yielding, mover, 0);
+    let goal = game.entities[yielding]
+        .ai
+        .blocking
+        .temporary_goal()
+        .unwrap();
+    let route = game.entities[yielding].ai.path.raw.clone();
+    assert!(!route.is_empty());
+    assert!(game.entities[yielding].ai.ground_path.is_some());
+
+    // The target enters range before the old queue slot is serviced. Without
+    // destroyPath's cancellation, computeAttackPath clears the avoidance path.
+    game.set_object_position(target, [155.0, 205.0, 0.0]);
+    assert!(game.attack_path_satisfied(yielding, target, requested));
+    game.process_path_service();
+    assert!(game.update_move_aside(yielding));
+    assert!(game.entities[yielding].ai.path_request.pending.is_none());
+    assert!(!game.entities[yielding].ai.path_request.attack_path);
+    assert!(game.entities[yielding].ai.path.raw == route);
+    assert!(game.entities[yielding].ai.ground_path.is_some());
+    assert_eq!(
+        game.entities[yielding].ai.blocking.temporary_goal(),
+        Some(goal)
+    );
+    assert!(matches!(game.entities[yielding].ai.order, Order::Attack(id) if id == target));
+}

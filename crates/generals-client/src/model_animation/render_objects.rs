@@ -71,7 +71,7 @@ pub(super) fn bind(
     Ok(())
 }
 
-fn turret_names(state: &State) -> [String; 4] {
+pub(super) fn turret_names(state: &State) -> [String; 4] {
     // parseBoneNameKey lowercases names and maps NONE to NAMEKEY_INVALID.
     // Loaded, nonempty states have native TURRETS_VALID even for missing bones.
     ["Turret", "TurretPitch", "AltTurret", "AltTurretPitch"].map(|key| {

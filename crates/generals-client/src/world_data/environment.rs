@@ -132,72 +132,9 @@ mod tests {
         std::fs::remove_dir_all(path).unwrap();
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn same_static_template_day_and_night_placements_select_distinct_original_models() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        ).unwrap().with_map_ini(vec![Asset {
-            path: "data/ini/object/environment-prop.ini".into(), origin: "custom model environment declaration".into(),
-            bytes: b"Object EnvironmentProp\nKindOf=PROP\nDraw=W3DModelDraw ModuleTag_01\nDefaultConditionState\nModel=ZBSupplyWH\nEnd\nConditionState=NIGHT\nModel=ZBSupplyWH_N\nEnd\nEnd\nEnd\n".to_vec(),
-        }]).unwrap();
-        let mut map = generals_assets::map::MapData::parse(
-            &assets.read(crate::playtest::MAP_NAME).unwrap().bytes,
-        )
-        .unwrap();
-        let mut data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-        for (time, x) in [(1, 128.0), (2, 178.0)] {
-            map.objects.push(MapObject {
-                template: "EnvironmentProp".into(),
-                position: [x, 128.0, 0.0],
-                angle: 0.0,
-                flags: 0,
-                properties: [("objectTime".into(), MapValue::Int(time))].into(),
-            });
-        }
-        let terrain = crate::terrain::Terrain::new(map.heightmap, map.tiles, true, true).unwrap();
-        let (_, objects) = super::super::load(
-            &assets,
-            &map.objects,
-            &terrain,
-            &data.types,
-            &mut data.models,
-            Some(4),
-        )
-        .unwrap();
-        let indices = [128.0_f32, 178.0].map(|x| {
-            objects
-                .0
-                .iter()
-                .find(|object| {
-                    object.position[0].to_bits() == x.to_bits()
-                        && object.position[1].to_bits() == 128.0_f32.to_bits()
-                })
-                .unwrap()
-                .model_index
-        });
-        assert_ne!(
-            indices[0], indices[1],
-            "template cache must include effective native conditions"
-        );
-        for (index, name) in indices.into_iter().zip(["ZBSupplyWH", "ZBSupplyWH_N"]) {
-            let expected = generals_assets::w3d::Model::load(&assets, name).unwrap();
-            let actual = &data.models[index];
-            assert!(!actual.meshes.is_empty());
-            assert_eq!(
-                actual
-                    .meshes
-                    .iter()
-                    .map(|mesh| &mesh.name)
-                    .collect::<Vec<_>>(),
-                expected
-                    .meshes
-                    .iter()
-                    .map(|mesh| &mesh.name)
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/world_data/environment/tests/installed_items.rs"
+    ));
 }

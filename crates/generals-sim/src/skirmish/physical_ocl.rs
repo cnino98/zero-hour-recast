@@ -1,5 +1,10 @@
 //! Physical `GenericObjectCreationNugget` objects and their original body modules.
 //! SH 2bfaea60: ObjectCreationList.cpp, PhysicsUpdate.cpp and SlowDeathBehavior.cpp.
+// PhysicsUpdate.cpp friction and collision spring coefficient bounds.
+pub(super) const MIN_NON_AERO_FRICTION: f32 = 0.01;
+pub(super) const MAX_FRICTION: f32 = 0.99;
+pub(super) const MIN_STIFFNESS: f32 = 0.01;
+pub(super) const MAX_STIFFNESS: f32 = 0.99;
 use super::{Entity, Skirmish, partition::Identity, startup};
 use num_traits::ToPrimitive;
 

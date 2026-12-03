@@ -1,4 +1,7 @@
 //! SH `UndeadBody.cpp` and per-instance `BattleBusSlowDeathBehavior.cpp`.
+// BattleBusSlowDeathBehavior schedules its first ground check ten frames after death.
+const FIRST_GROUND_CHECK_DELAY_FRAMES: u32 = 10;
+
 use super::death_lifecycle::{Derived, native::Extension};
 use super::{
     DAMAGE_TYPE_COUNT, DamageType, DeathType, Entity, ModelConditions, Skirmish, UnitType,
@@ -177,7 +180,9 @@ impl Skirmish {
             self.activate_slow_death(id, index);
             return;
         }
-        let frame = self.update_frame().wrapping_add(10);
+        let frame = self
+            .update_frame()
+            .wrapping_add(FIRST_GROUND_CHECK_DELAY_FRAMES);
         let state = self.battle_bus_death_state_mut(id, index);
         state.first_death = true;
         state.ground_check = frame;

@@ -1,6 +1,9 @@
 //! `SpawnBehavior` and its `SpawnPointProductionExitUpdate`, SH 2bfaea60.
 use super::{Entity, Skirmish, UnitType};
 
+// SpawnBehavior.h SPAWN_UPDATE_RATE.
+const SPAWN_UPDATE_RATE: i32 = super::LOGIC_FRAMES_PER_SECOND_SIGNED / 2;
+
 mod exits;
 mod mob;
 pub(super) use exits::ExitState;
@@ -228,7 +231,7 @@ impl Skirmish {
         if state.frames_to_wait > 0 {
             return 1;
         }
-        state.frames_to_wait = 15;
+        state.frames_to_wait = SPAWN_UPDATE_RATE;
         if state.flags & ACTIVE == 0 {
             return 1;
         }

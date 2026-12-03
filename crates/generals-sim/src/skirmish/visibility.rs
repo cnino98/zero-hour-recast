@@ -1,4 +1,6 @@
 //! Original partition looker counts, discrete reveal circles and object fog memory.
+use crate::skirmish::CELL_SIZE;
+use crate::skirmish::MAX_PLAYER_COUNT;
 
 use std::collections::VecDeque;
 
@@ -318,6 +320,20 @@ impl Skirmish {
         }
     }
 
+    /// Read-only, permanently revealed `ReplayObserver` view. This index is not a
+    /// player or a map slot and must never be used as an object or command owner.
+    #[must_use]
+    pub const fn observer_viewer(&self) -> usize {
+        self.players.len()
+    }
+
+    /// Presentation events store only combat-player visibility bits. The permanent
+    /// observer sees these effects without changing any player's event snapshot.
+    #[must_use]
+    pub const fn presentation_visible(&self, mask: u16, viewer: usize) -> bool {
+        viewer == self.observer_viewer() || mask & (1_u16 << viewer) != 0
+    }
+
     #[must_use]
     pub const fn player_observer_enabled(&self) -> bool {
         self.visibility.rules.enable_player_observer
@@ -339,12 +355,14 @@ impl Skirmish {
         owner: usize,
     ) -> impl Iterator<Item = ([u16; 2], Status, u64)> + '_ {
         let width = usize::from(self.visibility.dimensions[0]);
-        self.visibility.cells[owner]
+        let observer = owner == self.observer_viewer();
+        let grid_owner = if observer { 0 } else { owner };
+        self.visibility.cells[grid_owner]
             .iter()
-            .zip(&self.visibility.cell_changes[owner])
+            .zip(&self.visibility.cell_changes[grid_owner])
             .enumerate()
             .map(move |(index, (&count, &revision))| {
-                let status = match cell_status_code(count) {
+                let status = match if observer { 0 } else { cell_status_code(count) } {
                     0 => Status::Clear,
                     1 => Status::Fogged,
                     _ => Status::Shrouded,
@@ -355,7 +373,7 @@ impl Skirmish {
                         u16::try_from(index / width).expect("partition row"),
                     ],
                     status,
-                    revision,
+                    if observer { 0 } else { revision },
                 )
             })
     }
@@ -371,8 +389,8 @@ impl Skirmish {
         self.visibility = Visibility::new(
             rules,
             [
-                f32::from(self.grid.width()) * 10.0,
-                f32::from(self.grid.height()) * 10.0,
+                f32::from(self.grid.width()) * CELL_SIZE,
+                f32::from(self.grid.height()) * CELL_SIZE,
             ],
             self.players.len(),
         );
@@ -387,6 +405,10 @@ impl Skirmish {
         self.visibility
             .records
             .resize_with(self.entities.len(), || None);
+        if !self.entities[id].exists() {
+            self.retire_visibility(id);
+            return;
+        }
         let actor = &self.entities[id];
         let unit = &self.catalog[actor.type_index];
         let center = self.visibility.center(actor.position);
@@ -456,11 +478,28 @@ impl Skirmish {
         self.visibility.records[id] = Some(record);
     }
 
+    fn retire_visibility(&mut self, id: usize) {
+        let Some(mut record) = self.visibility.records[id].take() else {
+            return;
+        };
+        self.visibility.unlook(record.look.take(), self.tick);
+        self.visibility.unlook(record.reveal.take(), self.tick);
+        // PartitionManager::unRegisterObject retains only an orphaned fog memory.
+        // Once orphaned, seen tracks the owners whose snapshots still need reveal.
+        let immobile = self.catalog[self.entities[id].type_index].sight.immobile;
+        for (seen, status) in record.seen.iter_mut().zip(&record.statuses) {
+            *seen = *seen && immobile && matches!(status, Status::Fogged);
+        }
+        if record.seen.iter().any(|&seen| seen) {
+            self.visibility.records[id] = Some(record);
+        }
+    }
+
     pub(super) fn update_visibility(&mut self) {
         self.visibility.expire(self.tick);
         // PartitionData::getShroudedStatus uses the viewing Player's relationship
         // to the object's team, including separate authored civilian Players.
-        let mut neutral_relationships = [[false; 16]; 16];
+        let mut neutral_relationships = [[false; MAX_PLAYER_COUNT]; MAX_PLAYER_COUNT];
         for (viewer, relations) in neutral_relationships
             .iter_mut()
             .enumerate()
@@ -474,6 +513,7 @@ impl Skirmish {
             let Some(record) = self.visibility.records.get_mut(id).and_then(Option::as_mut) else {
                 continue;
             };
+            let orphan = !actor.exists();
             let unit = &self.catalog[actor.type_index];
             let body = Body {
                 geometry: &unit.geometry,
@@ -491,6 +531,10 @@ impl Skirmish {
                 .enumerate()
                 .take(self.players.len())
             {
+                if orphan && !record.seen[owner] {
+                    record.statuses[owner] = Status::Shrouded;
+                    continue;
+                }
                 let values = cells.iter().map(|[x, y]| {
                     self.visibility.cells[owner][usize::from(*y)
                         * usize::from(self.visibility.dimensions[0])
@@ -502,16 +546,17 @@ impl Skirmish {
                     record.seen[owner] = false;
                     Status::Shrouded
                 } else if shrouded + fogged == cells.len() {
-                    if unit.sight.immobile
-                        && (relations[actor.owner] || record.seen[owner])
-                        && !unit.sight.mine
+                    if orphan
+                        || (unit.sight.immobile
+                            && (relations[actor.owner] || record.seen[owner])
+                            && !unit.sight.mine)
                     {
                         Status::Fogged
                     } else {
                         Status::Shrouded
                     }
                 } else {
-                    record.seen[owner] = true;
+                    record.seen[owner] = !orphan;
                     if shrouded + fogged == 0 {
                         Status::Clear
                     } else {
@@ -519,11 +564,17 @@ impl Skirmish {
                     }
                 };
             }
+            if orphan && !record.seen.iter().any(|&seen| seen) {
+                self.visibility.records[id] = None;
+            }
         }
     }
 
     #[must_use]
     pub fn visibility_status(&self, owner: usize, id: usize) -> &Status {
+        if owner == self.observer_viewer() && self.entities.get(id).is_some() {
+            return &Status::Clear;
+        }
         self.visibility
             .records
             .get(id)
@@ -541,6 +592,9 @@ impl Skirmish {
     /// Partition coverage status before the immobile-object ghost policy.
     #[must_use]
     pub fn visibility_footprint(&self, owner: usize, body: &Body<'_>) -> Status {
+        if owner == self.observer_viewer() {
+            return Status::Clear;
+        }
         let cells = coverage(
             body,
             body.geometry.is_small,
@@ -583,7 +637,11 @@ impl Skirmish {
 
     #[must_use]
     pub fn visibility_cell(&self, owner: usize, point: [f32; 2]) -> Status {
-        self.visibility.cell(owner, point)
+        if owner == self.observer_viewer() {
+            Status::Clear
+        } else {
+            self.visibility.cell(owner, point)
+        }
     }
 
     #[must_use]
@@ -600,7 +658,7 @@ impl Skirmish {
     #[must_use]
     pub fn has_radar(&self, owner: usize) -> bool {
         // The local elimination callback forces radar on independently of providers.
-        if owner == 0 && self.defeated[owner] {
+        if owner == self.observer_viewer() || owner == 0 && self.defeated[owner] {
             return true;
         }
         self.players

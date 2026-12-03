@@ -94,7 +94,7 @@ fn overlay(commands: &mut Commands, data: &UiData, button: Entity, area: Rect) {
 }
 
 pub(super) fn foundation(battle: &Match) -> Option<usize> {
-    if !battle.simulation.player_active(0) {
+    if !battle.local_player_active() {
         return None;
     }
     let [id] = battle.selected.as_slice() else {
@@ -191,7 +191,7 @@ pub fn update(
             .simulation
             .entities
             .get(*id)
-            .filter(|unit| unit.complete() && unit.owner == 0 && battle.simulation.player_active(0))
+            .filter(|unit| unit.complete() && unit.owner == 0 && battle.local_player_active())
             .map(|unit| (*id, unit))
     } else {
         None

@@ -1,6 +1,7 @@
 //! `Pathfinder::internal_classifyObjectFootprint`, AIPathfind.cpp:4372–4525.
 use super::{BTreeSet, Cell, Footprint, Grid};
 use crate::collision_geometry::Shape;
+use crate::skirmish::CELL_SIZE;
 use num_traits::ToPrimitive;
 
 pub(in crate::skirmish) fn cells(footprint: &Footprint, grid: &Grid) -> BTreeSet<Cell> {
@@ -30,8 +31,8 @@ pub(in crate::skirmish) fn fence_cells(
         let (mut x, mut y) = (left, top);
         for _ in 0..columns {
             if let (Some(x), Some(y)) = (
-                super::super::grid_coordinate((x + 0.5) / 10.0, grid.width() - 1),
-                super::super::grid_coordinate((y + 0.5) / 10.0, grid.height() - 1),
+                super::super::grid_coordinate((x + 0.5) / CELL_SIZE, grid.width() - 1),
+                super::super::grid_coordinate((y + 0.5) / CELL_SIZE, grid.height() - 1),
             ) {
                 cells.insert(Cell { x, y });
             }
@@ -63,8 +64,8 @@ fn box_cells(footprint: &Footprint, grid: &Grid) -> BTreeSet<Cell> {
         let (mut x, mut y) = (left, top);
         for _ in 0..columns {
             if let (Some(x), Some(y)) = (
-                super::super::grid_coordinate((x + 0.5) / 10.0, grid.width() - 1),
-                super::super::grid_coordinate((y + 0.5) / 10.0, grid.height() - 1),
+                super::super::grid_coordinate((x + 0.5) / CELL_SIZE, grid.width() - 1),
+                super::super::grid_coordinate((y + 0.5) / CELL_SIZE, grid.height() - 1),
             ) {
                 cells.insert(Cell { x, y });
             }
@@ -81,9 +82,9 @@ fn circle_cells(footprint: &Footprint, grid: &Grid) -> BTreeSet<Cell> {
     let radius = footprint.major;
     let top = footprint
         .position
-        .map(|position| crate::native_real::floor(0.5 + (position - radius) / 10.0) - 1);
-    let center = footprint.position.map(|position| position / 10.0);
-    let mut size = radius / 10.0;
+        .map(|position| crate::native_real::floor(0.5 + (position - radius) / CELL_SIZE) - 1);
+    let center = footprint.position.map(|position| position / CELL_SIZE);
+    let mut size = radius / CELL_SIZE;
     size += 0.4;
     let squared = size * size;
     let diameter = 2.0 * size;

@@ -16,6 +16,15 @@ import tempfile
 import threading
 
 
+DEFAULT_CASE_TIMEOUT_SECONDS = 900
+TERMINATION_GRACE_SECONDS = 5
+LOG_READ_BYTES = 65536
+RETAINED_COMPLETED_LOGS = 40
+HASH_READ_BYTES = 1024 * 1024
+LAUNCH_FAILURE_STATUS = 127
+SIGNAL_STATUS_BASE = 128
+
+
 def utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
@@ -47,7 +56,7 @@ def retain_logs(directory):
                 except BlockingIOError:
                     continue
                 completed += 1
-                if completed > 40:
+                if completed > RETAINED_COMPLETED_LOGS:
                     path.unlink(missing_ok=True)
         except FileNotFoundError:
             # Another launcher may finish and rotate the same history concurrently.
@@ -104,7 +113,7 @@ def run_logged(project, executable, command, session_path=None, timeout=None):
         try:
             digest = hashlib.sha256()
             with executable.open("rb") as binary:
-                while block := binary.read(1024 * 1024):
+                while block := binary.read(HASH_READ_BYTES):
                     digest.update(block)
             write(f"executable_sha256: {digest.hexdigest()}\n")
         except OSError as error:
@@ -114,7 +123,7 @@ def run_logged(project, executable, command, session_path=None, timeout=None):
                            CLICOLOR="0", CLICOLOR_FORCE="0", RUST_LOG_STYLE="never")
         write("rust_backtrace: full\nrust_lib_backtrace: 0\nbevy_backtrace: full\n--- game output ---\n")
         mirror = mirror_output(f"Game session log: {path}\n".encode())
-        status = 127
+        status = LAUNCH_FAILURE_STATUS
         try:
             for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                 handlers[signum] = signal.signal(signum, forward)
@@ -125,7 +134,7 @@ def run_logged(project, executable, command, session_path=None, timeout=None):
                 nonlocal termination_deadline
                 timed_out.set()
                 send_signal(signal.SIGTERM)
-                termination_deadline = threading.Timer(5, send_signal, args=(signal.SIGKILL,))
+                termination_deadline = threading.Timer(TERMINATION_GRACE_SECONDS, send_signal, args=(signal.SIGKILL,))
                 termination_deadline.daemon = True
                 termination_deadline.start()
 
@@ -137,7 +146,7 @@ def run_logged(project, executable, command, session_path=None, timeout=None):
             for signum in pending_signals:
                 send_signal(signum)
             with child.stdout:
-                while block := child.stdout.read1(65536):
+                while block := child.stdout.read1(LOG_READ_BYTES):
                     log.write(block)
                     if mirror:
                         mirror = mirror_output(block)
@@ -146,7 +155,7 @@ def run_logged(project, executable, command, session_path=None, timeout=None):
             if timed_out.is_set():
                 write(f"\nacceptance_timeout_seconds: {timeout}\n")
                 code = -signal.SIGTERM if code == 0 else code
-            status = code if code >= 0 else 128 - code
+            status = code if code >= 0 else SIGNAL_STATUS_BASE - code
             if code < 0:
                 write(f"\ntermination_signal: {-code} ({signal.Signals(-code).name})\n")
         except OSError as error:

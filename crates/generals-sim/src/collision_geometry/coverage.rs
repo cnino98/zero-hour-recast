@@ -93,19 +93,12 @@ fn cell_range(center: f32, radius: f32, cell_size: f32, limit: u16) -> std::ops:
 }
 
 fn cell(value: f32, limit: u16) -> Option<u16> {
-    if value < 0.0 || value >= f32::from(limit) {
+    if !value.is_finite() || value < 0.0 || value >= f32::from(limit) {
         return None;
     }
-    let (mut low, mut high) = (0, limit);
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if f32::from(middle) <= value {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    Some(low)
+    // PartitionManager::worldToCell uses REAL_TO_INT_FLOOR. Admitted
+    // coordinates are finite and inside this nonnegative u16-sized extent.
+    Some(u16::try_from(crate::native_real::floor(value)).expect("bounded partition cell"))
 }
 
 fn step_count(value: f32) -> u16 {
@@ -118,6 +111,33 @@ fn step_count(value: f32) -> u16 {
 mod tests {
     use super::*;
     use crate::collision_geometry::Geometry;
+
+    #[test]
+    fn native_cell_floor_preserves_integer_edges_and_map_bounds() {
+        for limit in [1, 64, 256, 1024, u16::MAX] {
+            assert_eq!(cell(-0.0, limit), Some(0));
+            assert_eq!(cell(-f32::from_bits(1), limit), None);
+            assert_eq!(cell(f32::from(limit), limit), None);
+            for index in 0..limit {
+                let boundary = f32::from(index);
+                assert_eq!(cell(boundary, limit), Some(index));
+                assert_eq!(
+                    cell(f32::from_bits(boundary.to_bits() + 1), limit),
+                    Some(index)
+                );
+                if index > 0 {
+                    assert_eq!(
+                        cell(f32::from_bits(boundary.to_bits() - 1), limit),
+                        Some(index - 1)
+                    );
+                }
+            }
+        }
+        assert_eq!(cell(0.0, 0), None);
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(cell(value, 64), None);
+        }
+    }
 
     #[test]
     fn small_fill_clamps_radius_and_preserves_x_major_order() {

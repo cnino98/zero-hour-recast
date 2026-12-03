@@ -1235,3 +1235,83 @@ fn masked_physical_debris_keeps_registered_physics_but_held_still_prevents_displ
         }
     }
 }
+
+#[test]
+fn finalized_physical_debris_never_reenters_legacy_physics_or_death_updates() {
+    let (mut game, _) = fixture();
+    let kind = game.catalog.len() - 1;
+    crate::skirmish::tests::register_update(&mut game.catalog[kind], "PhysicsBehavior");
+    let id = game.new_object(kind, 0, true);
+    game.set_object_transform(id, [300.0, 300.0, 100.0], transform::yaw(0.0));
+    game.entities[id].physical.as_mut().unwrap().motion.velocity = [2.0, 0.0, -1.0];
+    game.tick = 1;
+    game.run_object_updates();
+    assert!(game.registered_physics(id));
+    assert!(game.object_position(id)[0] > 300.0);
+    game.destroy_maintenance_object(id);
+    assert!(game.entities[id].exists());
+    game.process_update_destruction();
+    assert!(!game.entities[id].exists());
+    assert!(!game.registered_physics(id));
+    let state = game.entities[id].physical.as_ref().unwrap();
+    let expected = (
+        state.motion.position.map(f32::to_bits),
+        state.motion.velocity.map(f32::to_bits),
+        state.physics_frame,
+        state.normal_frame,
+    );
+    let random = game.random;
+    let scores = |game: &Skirmish| {
+        game.players
+            .iter()
+            .map(|player| {
+                let score = &player.statistics;
+                [
+                    player.cash,
+                    score.units_built,
+                    score.units_lost,
+                    score.units_destroyed,
+                    score.buildings_built,
+                    score.buildings_lost,
+                    score.buildings_destroyed,
+                    score.money_earned,
+                    score.money_spent,
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    let statistics = scores(&game);
+    let health: Vec<_> = game
+        .entities
+        .iter()
+        .map(|actor| actor.health.to_bits())
+        .collect();
+    let sounds = game.presentation.object_sounds.len();
+    let effects = game.presentation.object_fx_events.len();
+    for _ in 0..3 {
+        game.tick += 1;
+        game.update_physics(game.entities.len());
+        game.update_deaths(0); // also exercises the newborn legacy-physics branch
+        let state = game.entities[id].physical.as_ref().unwrap();
+        assert_eq!(
+            (
+                state.motion.position.map(f32::to_bits),
+                state.motion.velocity.map(f32::to_bits),
+                state.physics_frame,
+                state.normal_frame
+            ),
+            expected
+        );
+        assert_eq!(game.random, random);
+        assert_eq!(scores(&game), statistics);
+        assert_eq!(
+            game.entities
+                .iter()
+                .map(|actor| actor.health.to_bits())
+                .collect::<Vec<_>>(),
+            health
+        );
+        assert_eq!(game.presentation.object_sounds.len(), sounds);
+        assert_eq!(game.presentation.object_fx_events.len(), effects);
+    }
+}

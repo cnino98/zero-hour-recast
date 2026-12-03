@@ -133,29 +133,7 @@ impl Skirmish {
             }
         }
         for &id in members {
-            if self.container_fire_allowed(id, None) {
-                for rider in self.passengers(id).to_vec() {
-                    if matches!(
-                        self.player_weapon_attack_result(rider, None, position, false),
-                        CanAttackResult::Possible | CanAttackResult::PossibleAfterMoving
-                    ) {
-                        self.player_group_attack_member(rider, Goal::Position(position), false);
-                    }
-                }
-            }
-            if self.catalog[self.entities[id].type_index]
-                .behavior
-                .spawns
-                .first()
-                .is_some_and(|rules| !rules.has(super::spawn::Rules::FREE_WILL))
-            {
-                for child in self.spawned_children(id).to_vec() {
-                    if self.entities[child].exists() {
-                        self.player_group_attack_member(child, Goal::Position(position), false);
-                    }
-                }
-            }
-            self.player_group_attack_member(id, Goal::Position(position), false);
+            self.group_attack_position_member(id, position);
         }
         if !idle {
             for &id in members {
@@ -163,6 +141,98 @@ impl Skirmish {
             }
         }
         Ok(())
+    }
+
+    /// `onDoWeapon`: lock the whole selected group before attacking each member's position.
+    /// # Errors
+    /// Rejects a foreign or missing group, or a group with no available requested weapon.
+    pub fn group_fire_weapon_at_self(
+        &mut self,
+        owner: usize,
+        members: &[usize],
+        slot: usize,
+    ) -> Result<(), &'static str> {
+        if members.is_empty()
+            || members.iter().any(|&id| {
+                self.entities
+                    .get(id)
+                    .is_none_or(|actor| !actor.exists() || actor.owner != owner)
+            })
+            || !members
+                .iter()
+                .any(|&id| self.player_weapon_ready(owner, id, slot))
+        {
+            return Err("Self-position weapon is unavailable for the selected group");
+        }
+        self.lock_group_weapon_slot(members, slot);
+        for &id in members {
+            self.group_attack_position_member(id, self.object_position(id));
+        }
+        Ok(())
+    }
+
+    /// `onDoWeaponAtObject`: lock all members before the ordinary object traversal.
+    /// # Errors
+    /// Rejects a foreign or missing group, or no usable requested weapon/target pair.
+    pub fn group_fire_weapon_at_object(
+        &mut self,
+        owner: usize,
+        members: &[usize],
+        victim: usize,
+        slot: usize,
+    ) -> Result<(), &'static str> {
+        if members.is_empty()
+            || members.iter().any(|&id| {
+                self.entities
+                    .get(id)
+                    .is_none_or(|actor| !actor.exists() || actor.owner != owner)
+            })
+            || !members
+                .iter()
+                .any(|&id| self.can_fire_object_weapon(owner, id, victim, slot))
+        {
+            return Err("Object weapon is unavailable for the selected group and target");
+        }
+        self.lock_group_weapon_slot(members, slot);
+        self.group_attack_object_members(members, victim, false);
+        Ok(())
+    }
+
+    fn lock_group_weapon_slot(&mut self, members: &[usize], slot: usize) {
+        for &id in members {
+            if self.allocated_weapon(id, slot).is_some()
+                && !matches!(self.entities[id].weapon_set.lock, Lock::Permanent)
+            {
+                self.entities[id].weapon_set.current = slot;
+                self.entities[id].weapon_set.lock = Lock::Temporary;
+            }
+        }
+    }
+
+    fn group_attack_position_member(&mut self, id: usize, position: [f32; 3]) {
+        if self.container_fire_allowed(id, None) {
+            for rider in self.passengers(id).to_vec() {
+                if matches!(
+                    self.player_weapon_attack_result(rider, None, position, false),
+                    CanAttackResult::Possible | CanAttackResult::PossibleAfterMoving
+                ) {
+                    self.player_group_attack_member(rider, Goal::Position(position), false);
+                }
+            }
+        }
+        if self.catalog[self.entities[id].type_index]
+            .behavior
+            .spawns
+            .first()
+            .is_some_and(|rules| !rules.has(super::spawn::Rules::FREE_WILL))
+        {
+            for child in self.spawned_children(id).to_vec() {
+                if self.entities[child].exists() {
+                    self.player_group_attack_member(child, Goal::Position(position), false);
+                }
+            }
+        }
+        self.player_group_attack_member(id, Goal::Position(position), false);
     }
 
     /// `AIGroup::groupAttackObjectPrivate`: prepend, stable near-to-far, then
@@ -189,6 +259,11 @@ impl Skirmish {
         for &id in members {
             self.release_group_temporary_lock(id);
         }
+        self.group_attack_object_members(members, victim, forced);
+        Ok(())
+    }
+
+    fn group_attack_object_members(&mut self, members: &[usize], victim: usize, forced: bool) {
         let position = self.object_position(victim);
         let mut ordered: Vec<_> = members
             .iter()
@@ -224,7 +299,6 @@ impl Skirmish {
                 self.player_group_attack_member(id, Goal::Object(victim), forced);
             }
         }
-        Ok(())
     }
 
     fn player_group_attack_member(&mut self, id: usize, goal: Goal, forced: bool) {

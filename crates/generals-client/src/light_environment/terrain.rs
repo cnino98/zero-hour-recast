@@ -1,5 +1,6 @@
 //! `HeightMap`'s CPU vertex-buffer update, including its double attenuation factor.
 use super::{Parameters, Resources, SourceMaterial, TerrainState, squared_length};
+use crate::world_data::RENDER_TO_SOURCE;
 use bevy::{mesh::VertexAttributeValues, prelude::*};
 use num_traits::ToPrimitive;
 
@@ -8,9 +9,9 @@ pub(super) struct MeshState {
     original: Vec<[f32; 4]>,
     baseline: Vec<[u8; 4]>,
     parameters: Parameters,
-    positions: [Vec4; 20],
-    colors: [Vec4; 20],
-    regions: [Option<Region>; 20],
+    positions: [Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+    colors: [Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+    regions: [Option<Region>; super::MAX_ENABLED_DYNAMIC_LIGHTS],
     output: Vec<[f32; 4]>,
 }
 
@@ -21,9 +22,9 @@ pub(super) fn apply(
         With<crate::terrain::changes::Surface>,
     >,
     state: &mut TerrainState,
-    positions: &[Vec4; 20],
-    colors: &[Vec4; 20],
-    regions: &[Option<Region>; 20],
+    positions: &[Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+    colors: &[Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+    regions: &[Option<Region>; super::MAX_ENABLED_DYNAMIC_LIGHTS],
 ) {
     let selected = regions.iter().any(Option::is_some);
     let revision = (
@@ -55,9 +56,9 @@ pub(super) fn apply(
                 original: original.clone(),
                 baseline: Vec::new(),
                 parameters: parameters.clone(),
-                positions: [Vec4::ZERO; 20],
-                colors: [Vec4::ZERO; 20],
-                regions: [None; 20],
+                positions: [Vec4::ZERO; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+                colors: [Vec4::ZERO; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+                regions: [None; super::MAX_ENABLED_DYNAMIC_LIGHTS],
                 output: Vec::new(),
             });
         let changed = cached.prepare(mesh, revision, parameters);
@@ -139,9 +140,9 @@ impl MeshState {
     fn paint(
         &mut self,
         mesh: &Mesh,
-        positions: &[Vec4; 20],
-        colors: &[Vec4; 20],
-        regions: &[Option<Region>; 20],
+        positions: &[Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+        colors: &[Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+        regions: &[Option<Region>; super::MAX_ENABLED_DYNAMIC_LIGHTS],
     ) -> bool {
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -173,7 +174,11 @@ impl MeshState {
             }
             for (corner, point) in quad.iter().enumerate() {
                 let index = quad_index * 4 + corner;
-                let point = Vec3::new(point[0] * 10.0, -point[2] * 10.0, point[1] * 10.0);
+                let point = Vec3::new(
+                    point[0] * RENDER_TO_SOURCE,
+                    -point[2] * RENDER_TO_SOURCE,
+                    point[1] * RENDER_TO_SOURCE,
+                );
                 let normal = normals[index];
                 let normal = Vec3::new(normal[0], -normal[2], normal[1]);
                 self.output[index] =
@@ -220,8 +225,8 @@ fn illuminate(
     base: [u8; 4],
     point: Vec3,
     normal: Vec3,
-    positions: &[Vec4; 20],
-    colors: &[Vec4; 20],
+    positions: &[Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
+    colors: &[Vec4; super::MAX_ENABLED_DYNAMIC_LIGHTS],
 ) -> [u8; 4] {
     let mut rgb = [
         f32::from(base[0]) * (1.0_f32 / 255.0),

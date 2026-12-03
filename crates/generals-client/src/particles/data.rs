@@ -40,13 +40,6 @@ const INITIAL_PARTICLES: [&str; 26] = [
     "SonicRangeUpgraded",
 ];
 
-pub fn load(
-    assets: &VirtualAssets,
-    types: &[generals_sim::skirmish::UnitType],
-) -> Result<Particles, Box<dyn Error>> {
-    load_with_position_effects(assets, types, &std::collections::BTreeSet::new())
-}
-
 pub fn load_with_position_effects(
     assets: &VirtualAssets,
     types: &[generals_sim::skirmish::UnitType],
@@ -109,6 +102,7 @@ pub fn load_with_position_effects(
         templates,
         textures,
         emitters: Vec::new(),
+        emitter_indices: std::collections::HashMap::new(),
         smudges: Vec::new(),
         object_emitters: super::object_effects::Attachments::new(),
         next_id: 0,
@@ -228,7 +222,7 @@ fn load_templates(
                 image: if matches!(style(lines)?, Style::Smudge) {
                     None
                 } else {
-                    Some(source_texture::load(assets, texture_name)?)
+                    Some(source_texture::load_w3d(assets, texture_name)?)
                 },
                 handle: None,
                 materials: [None, None, None],
@@ -532,6 +526,12 @@ fn normalize_alpha_frames(keys: &mut [AlphaKey]) {
     }
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/data/installed_tests.rs"
+));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,118 +551,6 @@ mod tests {
         }
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_damage_smoke_slave_uses_none_emission_and_keeps_master_motion() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = [content::scan(assets.read("data/ini/particlesystem.ini").unwrap()).unwrap()];
-        let names = ["SmallTankStruckSmoke", "TankStruckFlameSlave"];
-        let templates = names
-            .iter()
-            .map(|name| {
-                template(
-                    &definition(&files, "ParticleSystem", name).unwrap().lines,
-                    name,
-                    0,
-                    &names,
-                )
-                .unwrap()
-            })
-            .collect();
-        let mut particles = super::super::tests::system(templates);
-        assert!(matches!(particles.templates[1].volume, Volume::None));
-        assert!(matches!(particles.templates[1].velocity, Velocity::None));
-        let pose = super::super::Pose {
-            position: [100.0, 200.0, 300.0],
-            axes: [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-        };
-        let mut random = |low: f32, high: f32| {
-            if low.to_bits() == 0.0_f32.to_bits() && high.to_bits() == 10.0_f32.to_bits() {
-                high
-            } else {
-                low
-            }
-        };
-        let master = particles.create(0, pose, None, &mut random);
-        assert_eq!(particles.emitters[0].template, 1);
-        assert_eq!(particles.emitters[1].id, master);
-        particles.logic(0, &mut random, &|_| 0.0);
-        let slave = &particles.emitters[0];
-        assert!(slave.master);
-        assert_eq!(slave.particles.len(), 15);
-        assert_eq!(particles.emitters[1].particles.len(), 15);
-        for particle in &slave.particles {
-            assert_eq!(
-                particle.position.map(f32::to_bits),
-                [100.0_f32, 210.0, 300.0].map(f32::to_bits)
-            );
-            assert_eq!(
-                particle.velocity.map(f32::to_bits),
-                [0.0_f32, 0.08, 0.0].map(f32::to_bits)
-            );
-            assert_eq!(particle.remaining.to_bits(), 60.0_f32.to_bits());
-            assert_eq!(particle.size.to_bits(), 1.0_f32.to_bits());
-            assert_eq!(particle.angular_damping.to_bits(), 0.0_f32.to_bits());
-            assert_eq!(
-                particle.color.map(f32::to_bits),
-                [43.0_f32 / 255.0; 3].map(f32::to_bits)
-            );
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_jet_debris_keeps_alpha_test_instead_of_alpha_blending() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = [content::scan(assets.read("data/ini/particlesystem.ini").unwrap()).unwrap()];
-        let declaration = definition(&files, "ParticleSystem", "JetDebris").unwrap();
-        let rules = template(&declaration.lines, "JetDebris", 0, &[]).unwrap();
-        assert!(matches!(
-            rules.drawing.shader,
-            super::super::Shader::AlphaTest
-        ));
-        assert!(matches!(rules.drawing.style, Style::Billboard));
-        assert!(rules.lifetime.low > 0.0 && rules.lifetime.high >= rules.lifetime.low);
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_fire_base_arms_keep_zero_lifetime_and_long_burst_delay() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = [content::scan(assets.read("data/ini/particlesystem.ini").unwrap()).unwrap()];
-        let name = "FireBaseHowitzerPillarArms";
-        let declaration = definition(&files, "ParticleSystem", name).unwrap();
-        let rules = template(&declaration.lines, name, 0, &["FirebasePillarArmFlame"]).unwrap();
-        assert_eq!(rules.lifetime.low.to_bits(), 0.0_f32.to_bits());
-        assert_eq!(rules.lifetime.high.to_bits(), 0.0_f32.to_bits());
-        assert_eq!(rules.burst_delay.low.to_bits(), 99_999.0_f32.to_bits());
-        assert_eq!(rules.burst_delay.high.to_bits(), 99_999.0_f32.to_bits());
-        assert_eq!(rules.attached, Some(0));
-        assert_eq!(rules.size.high.to_bits(), 0.0_f32.to_bits());
-        assert!(matches!(
-            rules.drawing.shader,
-            super::super::Shader::Additive
-        ));
-        assert_eq!(
-            rules.color[0].value[0].to_bits(),
-            (3.0_f32 / 255.0).to_bits()
-        );
-    }
     #[test]
     fn volume_depth_defaults_and_native_cap_preserve_authored_single_layer() {
         for (value, expected) in [
@@ -733,107 +621,7 @@ mod tests {
             assert_eq!(keys.map(|key| key.frame), expected);
         }
     }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_dragon_trail_alpha_keys_are_normalized_before_particle_creation() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = [content::scan(assets.read("data/ini/particlesystem.ini").unwrap()).unwrap()];
-        let name = "FlameThrowerTrail01";
-        let source = definition(&files, "ParticleSystem", name).unwrap();
-        let rules = template(&source.lines, name, 0, &[]).unwrap();
-        assert_eq!(
-            rules.alpha.each_ref().map(|key| key.frame),
-            [0, 8, 9, 0, 0, 0, 0, 0]
-        );
-        let mut particles = crate::particles::tests::system(vec![rules]);
-        particles.create(
-            0,
-            crate::particles::Pose::at([0.0; 3]),
-            None,
-            &mut |_, high| high,
-        );
-        let rules = &particles.templates[0];
-        let mut particle = particles.emitters[0].generate(rules, 1.0, 0, 1, 0, &mut |_, high| high);
-        assert_eq!(
-            particle.alpha_keys.map(|key| key.1),
-            [0, 8, 9, 0, 0, 0, 0, 0]
-        );
-        assert_eq!(particle.alpha_rate.to_bits(), (1.0_f32 / 8.0).to_bits());
-        // The actual trail is additive and dies at six frames; normalized alpha
-        // keys remain part of its original template but do not control its color.
-        assert!(matches!(
-            rules.drawing.shader,
-            super::super::Shader::Additive
-        ));
-        for frame in 0..5 {
-            assert!(particle.update(rules, frame));
-            particle.draw(rules, 1.0, None);
-            assert_eq!(particle.alpha.to_bits(), 0.0_f32.to_bits());
-            assert!(particle.color.iter().all(|value| value.is_finite()));
-        }
-        assert!(!particle.update(rules, 5));
-    }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_upgraded_firestorm_equal_color_keys_keep_native_clamped_transition() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = [content::scan(assets.read("data/ini/particlesystem.ini").unwrap()).unwrap()];
-        let name = "FireStormMainUpgraded";
-        let source = definition(&files, "ParticleSystem", name).unwrap();
-        let rules = template(&source.lines, name, 0, &["FireStormMainEmbersUpgraded"]).unwrap();
-        assert_eq!(rules.color[1].frame, 20);
-        assert_eq!(rules.color[2].frame, 20);
-        let mut particles = crate::particles::tests::system(vec![rules]);
-        particles.create(
-            0,
-            crate::particles::Pose::at([0.0; 3]),
-            None,
-            &mut |low, _| low,
-        );
-        let rules = &particles.templates[0];
-        let mut particle = particles.emitters[0].generate(rules, 1.0, 0, 1, 0, &mut |low, _| low);
-        for frame in 0..=20 {
-            assert!(particle.update(rules, frame));
-            particle.draw(rules, 1.0, None);
-        }
-        assert_eq!(particle.color_target, 1);
-        assert!(particle.color_rate.iter().all(|rate| rate.is_finite()));
-        assert!(particle.update(rules, 21));
-        assert_eq!(particle.color_target, 2);
-        assert_eq!(
-            particle.color_rate.map(f32::to_bits),
-            [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY].map(f32::to_bits)
-        );
-        particle.draw(rules, 0.25, None);
-        assert_eq!(
-            particle.color.map(f32::to_bits),
-            [0.0, 0.0, 1.0].map(f32::to_bits)
-        );
-        particle.draw(rules, 0.75, None);
-        assert_eq!(
-            particle.color.map(f32::to_bits),
-            [0.0, 0.0, 1.0].map(f32::to_bits)
-        );
-        assert!(particle.update(rules, 22));
-        assert_eq!(particle.color_target, 3);
-        assert!(particle.color_rate.iter().all(|rate| rate.is_finite()));
-        particle.draw(rules, 1.0, None);
-        let blue = 1.0_f32 - (208.0 / 255.0) / 30.0 - 1.0 / 255.0;
-        assert_eq!(
-            particle.color.map(f32::to_bits),
-            [0.0, 0.0, blue].map(f32::to_bits)
-        );
-    }
+
     #[test]
     fn nonfinite_ranges_and_wrong_coordinate_axes_are_rejected() {
         assert!(real("NaN").is_err());
@@ -841,4 +629,10 @@ mod tests {
         let fields = ["X:1", "Y:2", "X:3"].map(str::to_owned);
         assert!(coordinate(&fields).is_err());
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/data/tests/installed_tests.rs"
+    ));
 }

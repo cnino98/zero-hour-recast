@@ -1,4 +1,7 @@
 //! `AIPlayer::queueSupplyTruck` and the resource branch of `onUnitProduced`.
+// AIPlayer supply-center/resource routing search radius padding.
+const SUPPLY_CENTER_SEARCH_PADDING: f32 = 200.0;
+
 use super::{OpponentRules, State, SupplyQuota, Team, WorkOrder, teams};
 use crate::skirmish::{
     Skirmish,
@@ -106,7 +109,7 @@ fn recount(game: &mut Skirmish, rules: &OpponentRules, state: &mut State, index:
         return;
     };
     let actor = &game.entities[center];
-    let radius = 200.0
+    let radius = SUPPLY_CENTER_SEARCH_PADDING
         + bounding_radius(&game.catalog[actor.type_index].footprint(actor.position, actor.facing));
     let closest = game
         .supplies

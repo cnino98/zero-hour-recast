@@ -11,6 +11,7 @@ use bevy::{
 };
 use std::error::Error;
 
+#[cfg(local_validation)]
 pub struct TreadSample {
     pub model: usize,
     pub mesh: usize,
@@ -110,6 +111,7 @@ impl AircraftFrame<'_, '_> {
             .is_some_and(|bounds| contained(viewport, bounds)))
     }
 
+    #[cfg(local_validation)]
     pub fn visible_mesh(
         &self,
         battle: &Match,
@@ -162,6 +164,7 @@ impl AircraftFrame<'_, '_> {
                 .is_some_and(|bounds| contained(viewport, bounds)))
     }
 
+    #[cfg(local_validation)]
     pub fn tread_offset(
         &self,
         battle: &Match,
@@ -368,6 +371,7 @@ impl AircraftFrame<'_, '_> {
     }
 
     /// Overlap is safe only when the entire actor is nearer than the carrier.
+    #[cfg(local_validation)]
     pub fn unobscured_actor(
         &self,
         battle: &Match,
@@ -410,6 +414,7 @@ impl AircraftFrame<'_, '_> {
         }))
     }
 
+    #[cfg(local_validation)]
     pub fn separated_projectile(
         &self,
         battle: &Match,
@@ -816,6 +821,136 @@ mod tests {
                 assert!(view.x.abs() < 0.0001 && view.y.abs() < 0.0001 && view.z < 0.0);
             }
         }
+    }
+
+    #[test]
+    fn airborne_effect_ground_focus_clips_while_elevation_focus_centres_same_point() {
+        use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
+        let pitch = 37.5_f32.to_radians();
+        let projection = PerspectiveProjection {
+            fov: 50.0_f32.to_radians(),
+            aspect_ratio: 2.0,
+            ..default()
+        };
+        let camera = Camera {
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(800, 400),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        };
+        // Source XYZ is mapped to Bevy X/Z/-Y. Keep the identical airborne
+        // point and camera height/projection; change only capture focus.
+        let source = [1012.5, 1875.0, 320.0];
+        let point = Vec2::new(source[0], source[1]) * 0.1;
+        let ground = 4.0;
+        let height = source[2].mul_add(0.1, -ground);
+        let actual = Vec3::new(point.x, ground + height, -point.y);
+        let project = |focus: Vec2| {
+            let focus = Vec3::new(focus.x, ground, -focus.y);
+            let offset = Vec3::new(0.0, 31.0, 31.0 / pitch.tan());
+            let transform = GlobalTransform::from(
+                Transform::from_translation(focus + offset).looking_at(focus, Vec3::Y),
+            );
+            camera.world_to_viewport(&transform, actual).unwrap()
+        };
+        let before = project(point);
+        assert_eq!(before.round(), Vec2::new(400.0, -81.0));
+        assert!(!camera.logical_viewport_rect().unwrap().contains(before));
+        let after = project(elevated_focus(point, height, pitch, 0.0));
+        assert_eq!(after.round(), Vec2::new(400.0, 200.0));
+        assert!(camera.logical_viewport_rect().unwrap().contains(after));
+    }
+
+    #[test]
+    fn missile_extent_focus_fits_head_and_trail_without_changing_projection_or_camera_height() {
+        use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
+        let pitch = 37.5_f32.to_radians();
+        let projection = PerspectiveProjection {
+            fov: 50.0_f32.to_radians(),
+            aspect_ratio: 2.0,
+            ..default()
+        };
+        let camera = Camera {
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(800, 400),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        };
+        let head = [
+            Vec3::new(-1.0, 4.0, 0.0),
+            Vec3::new(1.0, 4.0, 0.0),
+            Vec3::new(1.0, 6.0, 0.0),
+            Vec3::new(-1.0, 6.0, 0.0),
+        ];
+        let trail = [
+            head[0],
+            head[1],
+            Vec3::new(1.0, -20.0, 18.0),
+            Vec3::new(-1.0, -20.0, 18.0),
+        ];
+        // Independent exact world bounds: min(-1,-20,0), max(1,6,18).
+        // Same finite viewport, fixed height 31, pitch/yaw/FOV and HUD edge 350.
+        let project = |center: Vec3, points: [Vec3; 4]| {
+            let focus = elevated_focus(Vec2::new(center.x, -center.z), center.y - 4.0, pitch, 0.0);
+            let focus = Vec3::new(focus.x, 4.0, -focus.y);
+            let offset = Vec3::new(0.0, 31.0, 31.0 / pitch.tan());
+            let transform = GlobalTransform::from(
+                Transform::from_translation(focus + offset).looking_at(focus, Vec3::Y),
+            );
+            points.map(|point| camera.world_to_viewport(&transform, point).unwrap())
+        };
+        let old_head = project(Vec3::new(0.0, 4.0, 0.0), head);
+        let old_trail = project(Vec3::new(0.0, 4.0, 0.0), trail);
+        assert_eq!(
+            old_head.map(Vec2::round),
+            [
+                Vec2::new(392.0, 200.0),
+                Vec2::new(408.0, 200.0),
+                Vec2::new(409.0, 186.0),
+                Vec2::new(391.0, 186.0)
+            ]
+        );
+        assert_eq!(old_trail[2].round(), Vec2::new(408.0, 451.0));
+        let center = Vec3::new(0.0, -7.0, 9.0);
+        let new_head = project(center, head);
+        let new_trail = project(center, trail);
+        assert_eq!(
+            new_head.map(Vec2::round),
+            [
+                Vec2::new(394.0, 112.0),
+                Vec2::new(406.0, 112.0),
+                Vec2::new(406.0, 101.0),
+                Vec2::new(394.0, 101.0)
+            ]
+        );
+        assert_eq!(
+            new_trail.map(Vec2::round),
+            [
+                Vec2::new(394.0, 112.0),
+                Vec2::new(406.0, 112.0),
+                Vec2::new(406.0, 297.0),
+                Vec2::new(394.0, 297.0)
+            ]
+        );
+        let viewport = camera.logical_viewport_rect().unwrap();
+        let accepts = |points: [Vec2; 4]| {
+            points
+                .into_iter()
+                .all(|point| viewport.contains(point) && point.y < 350.0)
+        };
+        assert!(accepts(old_head));
+        assert!(!accepts(old_trail));
+        assert!(accepts(new_head) && accepts(new_trail));
     }
 
     #[test]

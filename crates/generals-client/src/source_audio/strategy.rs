@@ -1,5 +1,6 @@
 //! `BattlePlanUpdate::setStatus` announcement callbacks over the installed audio data.
 use super::{SourceAudio, data::Event};
+use crate::world_data::RENDER_TO_SOURCE;
 use crate::{
     control_bar::UiData,
     notifications::Notifications,
@@ -111,7 +112,8 @@ pub fn record(
         };
         messages.add(data.label(&bindings.labels[index]).to_owned(), event.frame);
         let name = bindings.names[index * 3 + 2].clone();
-        let position = playtest_view::unit_position(&battle.simulation, event.object) * 10.0;
+        let position =
+            playtest_view::unit_position(&battle.simulation, event.object) * RENDER_TO_SOURCE;
         announce(&mut audio, &name, position);
     }
 }
@@ -149,12 +151,14 @@ mod tests {
     }
 }
 
+#[cfg(local_validation)]
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct StrategyAudioInspection<'w, 's> {
     audio: Res<'w, SourceAudio>,
     sinks: Query<'w, 's, (&'static super::playback::Playing, &'static AudioSink)>,
 }
 
+#[cfg(local_validation)]
 impl StrategyAudioInspection<'_, '_> {
     pub fn played(self, type_index: usize, index: usize) -> bool {
         use bevy::audio::AudioSinkPlayback;

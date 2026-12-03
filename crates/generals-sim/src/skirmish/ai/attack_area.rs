@@ -1,4 +1,8 @@
 //! `AIAttackAreaState` and its retained attack-then-idle submachine.
+// AIAttackAreaState::ENEMY_SCAN_RATE and its unrestricted closest-enemy query.
+const ENEMY_SCAN_RATE: u32 = crate::skirmish::LOGIC_FRAMES_PER_SECOND;
+const ENEMY_SEARCH_RANGE: f32 = 9999.9;
+
 use crate::skirmish::{AiArea, Order, Skirmish, UnitAiUpdate, startup};
 
 pub(in crate::skirmish) struct State {
@@ -50,7 +54,8 @@ impl Skirmish {
         self.clear_ai_goal(id);
         self.set_last_command_source(id, source);
         self.set_order(id, Order::AttackArea);
-        let next_scan = self.tick + u64::from(startup::random_between(&mut self.random, 30));
+        let next_scan =
+            self.tick + u64::from(startup::random_between(&mut self.random, ENEMY_SCAN_RATE));
         self.entities[id].ai.command.attack_area = Some(State {
             area: AiArea {
                 name: String::new(),
@@ -81,8 +86,8 @@ impl Skirmish {
                 self.set_order(id, Order::Idle);
                 return;
             }
-            state.next_scan = self.tick + 30;
-            state.target = self.prioritized_target(id, 9999.9, |target| {
+            state.next_scan = self.tick + u64::from(ENEMY_SCAN_RATE);
+            state.target = self.prioritized_target(id, ENEMY_SEARCH_RANGE, |target| {
                 self.enemy(id, target)
                     && self.building_target_allowed(id, target)
                     && crate::skirmish::opponent::map::inside(

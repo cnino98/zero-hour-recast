@@ -5,13 +5,20 @@ mod pose;
 mod random;
 mod render;
 mod runtime;
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/w3d_emitter/tests.rs"
+    ));
+}
 use bevy::prelude::*;
 pub use data::validate;
 pub use data::{load, validate_draw, validate_object};
 use generals_assets::w3d::emitter::Definition;
-pub use render::{update, verification};
+pub use render::update;
+#[cfg(local_validation)]
+pub use render::verification;
 use std::sync::Arc;
 
 struct Binding {

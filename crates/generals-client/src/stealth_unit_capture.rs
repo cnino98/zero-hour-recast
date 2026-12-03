@@ -10,8 +10,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use std::error::Error;
 mod pathfinder;
 mod scout;
-#[cfg(test)]
-mod tests;
+
 mod view;
 use view::View;
 
@@ -36,40 +35,7 @@ struct Animation {
     advanced: bool,
 }
 
-pub fn prepare(app: &mut App, battle: &mut Match, scout: bool) -> Result<(), Box<dyn Error>> {
-    let (actor, target) = if scout {
-        crate::infiltrator_verification::prepare_scout(&mut battle.simulation)?
-    } else {
-        crate::progression_verification::pathfinder::prepare_capture(&mut battle.simulation)?
-    };
-    let game = &battle.simulation;
-    let credit = [
-        game.players[0].statistics.units_destroyed,
-        game.players[1].statistics.units_lost,
-    ];
-    let experience = game.entities[actor].experience;
-    battle.select_objects(&[actor], true);
-    app.insert_resource(Check {
-        actor,
-        target,
-        scout,
-        phase: 0,
-        command_frame: 0,
-        purchase_cash: 0,
-        sounds: [false; 3],
-        speech_finished: false,
-        animation: Animation {
-            previous: None,
-            advanced: false,
-        },
-        shots: 0,
-        credit,
-        experience,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
-}
-
+#[cfg(local_validation)]
 pub fn register(app: &mut App) {
     let check = app.world().resource::<Check>();
     let game = &app.world().resource::<Match>().simulation;
@@ -231,6 +197,20 @@ fn finish(check: &mut Check, control: &mut Control) {
     check.phase = 255;
     control.clock.pause();
     control.capture.finish_scenario();
+}
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/stealth_unit_capture/installed.rs"
+));
+
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/stealth_unit_capture/tests.rs"
+    ));
 }
 
 #[cfg(test)]

@@ -4,6 +4,11 @@
 //! `WorldHeightMap::{ParseObjectData,ParseObjectsDataChunk,ParseWorldDictDataChunk}`,
 //! `DataChunkInput::readDict`, and `TerrainLogic::parseWaypointData`.
 
+const MAX_MAP_OBJECTS: usize = 100_000;
+const MAX_WAYPOINT_LINKS: u32 = 1_000_000;
+// WorldHeightMap::parseObjectDataChunk: native terrain representable Z range.
+const MIN_PLACED_OBJECT_Z: f32 = -1000.0;
+const MAX_PLACED_OBJECT_Z: f32 = 1593.75;
 mod lighting;
 #[cfg(test)]
 mod tests;
@@ -22,6 +27,15 @@ use crate::{
     decompress,
     heightmap::{parse_heights, read_symbols},
 };
+
+// DataChunkInput::readDict: low byte is Dict::DataType, upper bits are symbol ID.
+pub(crate) const DICT_TYPE_BITS: u32 = 8;
+pub(crate) const DICT_TYPE_MASK: u32 = 255;
+const DICT_BOOL: u32 = 0;
+const DICT_INT: u32 = 1;
+const DICT_REAL: u32 = 2;
+pub(crate) const DICT_ASCII: u32 = 3;
+const DICT_UNICODE: u32 = 4;
 
 /// The five serialized `Dict` value types, without interpreting map scripts.
 pub enum MapValue {
@@ -174,7 +188,7 @@ fn read_objects(
         if chunk.name != "Object" || !(1..=3).contains(&chunk.version) {
             return Err(AssetError::Invalid("unsupported placed object chunk"));
         }
-        if objects.len() >= 100_000 {
+        if objects.len() >= MAX_MAP_OBJECTS {
             return Err(AssetError::Invalid("too many placed map objects"));
         }
         let mut object = Reader::new(chunk.bytes);
@@ -192,7 +206,7 @@ fn read_objects(
         };
         finish(&object)?;
         // The source loader drops objects outside the representable terrain Z range.
-        if (-1000.0..=1593.75).contains(&position[2]) {
+        if (MIN_PLACED_OBJECT_Z..=MAX_PLACED_OBJECT_Z).contains(&position[2]) {
             objects.push(MapObject {
                 template,
                 position,
@@ -208,7 +222,7 @@ fn read_objects(
 fn read_links(bytes: &[u8]) -> Result<Vec<[i32; 2]>, AssetError> {
     let mut reader = Reader::new(bytes);
     let count = reader.le_u32()?;
-    if count > 1_000_000 {
+    if count > MAX_WAYPOINT_LINKS {
         return Err(AssetError::Invalid("too many waypoint links"));
     }
     let links = (0..count)
@@ -227,14 +241,14 @@ pub(crate) fn read_dict(
     for _ in 0..count {
         let key = reader.le_u32()?;
         let name = symbols
-            .get(&(key >> 8))
+            .get(&(key >> DICT_TYPE_BITS))
             .ok_or(AssetError::Invalid("map dictionary uses unknown key"))?;
-        let value = match key & 255 {
-            0 => MapValue::Bool(reader.byte()? != 0),
-            1 => MapValue::Int(integer(reader)?),
-            2 => MapValue::Real(real(reader)?),
-            3 => MapValue::Ascii(ascii(reader)?),
-            4 => {
+        let value = match key & DICT_TYPE_MASK {
+            DICT_BOOL => MapValue::Bool(reader.byte()? != 0),
+            DICT_INT => MapValue::Int(integer(reader)?),
+            DICT_REAL => MapValue::Real(real(reader)?),
+            DICT_ASCII => MapValue::Ascii(ascii(reader)?),
+            DICT_UNICODE => {
                 let length = reader.le_u16()?;
                 let units = (0..length)
                     .map(|_| reader.le_u16())

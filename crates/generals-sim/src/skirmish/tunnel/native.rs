@@ -1,4 +1,7 @@
 //! Authored `TunnelContain` callbacks and `TunnelTracker` healing/nemesis, SH 2bfaea60.
+// TunnelContain retains recent damage and the attacker through separate clocks.
+const DAMAGE_RETENTION_FRAMES: u32 = 30;
+const NEMESIS_RETENTION_FRAMES: u32 = 120;
 use crate::skirmish::{Skirmish, maintenance};
 
 impl Skirmish {
@@ -74,7 +77,7 @@ impl Skirmish {
             self.apply_healing(rider, None, amount);
         }
         let damage = &self.entities[id].damage_state;
-        if damage.retained_frame.wrapping_add(30) > self.update_frame()
+        if damage.retained_frame.wrapping_add(DAMAGE_RETENTION_FRAMES) > self.update_frame()
             && let Some(attacker) = damage
                 .retained_source
                 .filter(|&attacker| self.entities[attacker].exists())
@@ -108,7 +111,10 @@ impl Skirmish {
 
     pub(in crate::skirmish) fn current_tunnel_nemesis(&mut self, owner: usize) -> Option<usize> {
         let target = self.tunnels[owner].nemesis?;
-        let valid = self.tunnels[owner].nemesis_frame.wrapping_add(120) >= self.update_frame()
+        let valid = self.tunnels[owner]
+            .nemesis_frame
+            .wrapping_add(NEMESIS_RETENTION_FRAMES)
+            >= self.update_frame()
             && self.entities.get(target).is_some_and(|actor| {
                 actor.exists()
                     && !actor.is_effectively_dead()

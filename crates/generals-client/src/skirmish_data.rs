@@ -1,3 +1,14 @@
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
+// GameData gravity is authored per second squared; Locomotor uses logic frames.
+const GRAVITY_FRAME_SCALE: f32 =
+    (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL);
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_data/installed_tests.rs"
+));
+
 #[cfg(test)]
 mod admission_tests;
 mod aircraft;
@@ -7,8 +18,13 @@ mod assisted_targeting;
 mod auto_find_healing;
 mod battle_bus;
 mod behavior_data;
-#[cfg(test)]
-mod body_admission_tests;
+#[cfg(all(test, local_validation))]
+mod body_admission_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/body_admission_tests.rs"
+    ));
+}
 mod bone_fx;
 mod bridge_behavior;
 mod cash_hack;
@@ -19,6 +35,13 @@ mod dynamic_shroud;
 mod eject_pilot;
 mod emp;
 mod float_update;
+#[cfg(all(test, local_validation))]
+mod general_china_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/general_china_tests.rs"
+    ));
+}
 mod gps_scrambler;
 mod helicopter_death;
 mod helix;
@@ -49,6 +72,7 @@ mod toppling;
 mod unit_crate;
 mod veterancy_crate;
 mod weapon_bonus_update;
+mod weapon_ocl;
 use generals_assets::{
     content::{self, ContentFile, ContentLine, Declaration},
     virtual_assets::VirtualAssets,
@@ -75,12 +99,19 @@ mod demo_trap;
 mod deployment;
 mod drones;
 mod fake_buildings;
+
 pub use fake_buildings::REAL_TEMPLATES as REAL_FAKE_REPLACEMENTS;
 mod fire;
 mod garrisons;
+mod general_roster;
 #[cfg(test)]
-#[cfg(test)]
-mod hacker_disable;
+#[cfg(all(test, local_validation))]
+mod hacker_disable {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/hacker_disable.rs"
+    ));
+}
 mod hazards;
 mod hive_body;
 mod horde;
@@ -116,8 +147,13 @@ mod strategy;
 mod support;
 pub use support::geometry;
 mod reinforcement;
-#[cfg(test)]
-mod reinforcement_runtime_tests;
+#[cfg(all(test, local_validation))]
+mod reinforcement_runtime_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/reinforcement_runtime_tests.rs"
+    ));
+}
 mod turret;
 mod veterancy;
 mod weapons;
@@ -213,6 +249,15 @@ pub fn load(
     assets: &VirtualAssets,
     records: &[generals_assets::map::MapObject],
 ) -> Result<SkirmishData, Box<dyn Error>> {
+    load_for_factions(assets, records, &[])
+}
+
+/// Load the base catalog and the source-reachable objects of selected factions.
+pub fn load_for_factions(
+    assets: &VirtualAssets,
+    records: &[generals_assets::map::MapObject],
+    factions: &[Faction],
+) -> Result<SkirmishData, Box<dyn Error>> {
     let roster_files = source_files(assets)?;
     let mut types = Vec::new();
     let mut models = Vec::new();
@@ -237,6 +282,7 @@ pub fn load(
                 .map(|name| (name.to_owned(), Faction::Civilian, Kind::Effect)),
         );
     }
+    general_roster::extend(assets, factions, &mut roster)?;
     let (files, metadata) = source_files::with_runtime_dependencies(assets, &mut roster)?;
     let selected: Vec<_> = roster.iter().map(|(name, _, _)| name.as_str()).collect();
     let mut deliveries = reinforcement::lists(&files, &selected)?;
@@ -303,7 +349,7 @@ pub fn load(
         command_buttons: command_button_hunt::definitions(&files)?,
         disabled_sounds,
         command_sets: production::command_sets(&files)?,
-        gravity: locomotor::per_frame(global, 0, "Gravity", -1.0, (1.0 / 30.0) * (1.0 / 30.0))?,
+        gravity: locomotor::per_frame(global, 0, "Gravity", -1.0, GRAVITY_FRAME_SCALE)?,
         visibility: crate::visibility_data::rules(assets, global)?,
         progression,
         types,
@@ -576,7 +622,9 @@ pub fn definition<'a>(
     for file in files {
         for declaration in &file.declarations {
             if declaration.kind == kind && declaration.name == name {
-                if found.is_some()
+                // ObjectCreationListStore::parseObjectCreationListDefinition
+                // clears the existing list before reading its new nuggets.
+                if (found.is_some() && kind != "ObjectCreationList")
                     || declaration.parent.is_some()
                     || declaration.lines.iter().any(|line| line.depth.is_none())
                 {
@@ -816,6 +864,7 @@ fn finish_type(
     stats.maintenance.subdual = microwave::body(active_body(files, object, stats.kind)?)?;
     weapons::global_bonuses(files, &mut stats)?;
     fire::load(files, &mut stats)?;
+    weapon_ocl::load(files, &mut stats)?;
     hazards::load(files, &mut stats)?;
     let name = normal_set(&object.lines, "ArmorSet")?
         .map_or(Ok("NoArmor"), |set| text(set, 1, "Armor"))?;
@@ -861,9 +910,6 @@ fn supply_collector(stats: &mut UnitType, object: &Declaration) -> Result<(), Bo
             stats.supply.dropoff_seconds = field(module, 1, "SupplyCenterActionDelay")
                 .map_or(Ok(0.0), |_| duration(module, 1, "SupplyCenterActionDelay"))?;
         }
-    }
-    if stats.kind == Kind::SupplyCenter {
-        validate_supply_spawn(object, stats.faction)?;
     }
     Ok(())
 }
@@ -1048,6 +1094,11 @@ fn production_exit(
             _ => return Err(format!("unsupported production exit {name}").into()),
         };
         exit = Some(ProductionExit {
+            temporary_stealth_frames: if name == "SupplyCenterProductionExitUpdate" {
+                field(module, 1, "GrantTemporaryStealth").map_or(Ok(0), duration_frames)?
+            } else {
+                0
+            },
             use_spawn_rally_point: match field(module, 1, "UseSpawnRallyPoint")
                 .map(scalar)
                 .transpose()?
@@ -1123,36 +1174,6 @@ fn exit_point(lines: &[ContentLine], key: &str) -> Result<[f32; 3], Box<dyn Erro
         Err(format!("{key} lacks {label}").into())
     };
     Ok([component("X:")?, component("Y:")?, component("Z:")?])
-}
-
-fn validate_supply_spawn(object: &Declaration, faction: Faction) -> Result<(), Box<dyn Error>> {
-    let expected = match faction {
-        Faction::Usa => "AmericaVehicleChinook",
-        Faction::China => "ChinaVehicleSupplyTruck",
-        Faction::Gla => "GLAInfantryWorker",
-        Faction::Civilian => return Err("neutral supply creation is unsupported".into()),
-    };
-    let mut found = false;
-    for module in blocks(&object.lines, 0, "Behavior")? {
-        if module[0]
-            .tokens
-            .get(1)
-            .is_some_and(|name| name == "SpawnBehavior")
-        {
-            if found
-                || unsigned(module, 1, "SpawnNumber")? != 1
-                || text(module, 1, "SpawnTemplateName")? != expected
-                || !text(module, 1, "OneShot")?.eq_ignore_ascii_case("Yes")
-            {
-                return Err("unsupported supply-center collector spawn".into());
-            }
-            found = true;
-        }
-    }
-    if !found {
-        return Err("supply center lacks its collector spawn".into());
-    }
-    Ok(())
 }
 
 fn weapon_aim_delta(lines: &[ContentLine]) -> Result<f32, Box<dyn Error>> {
@@ -1304,7 +1325,7 @@ pub fn duration_frames(line: &ContentLine) -> Result<u32, Box<dyn Error>> {
     // All active AI millisecond fields are integer-valued in the installed INIs.
     let milliseconds: u32 = scalar(line)?.parse()?;
     Ok(u32::try_from(
-        (u64::from(milliseconds) * 30).div_ceil(1000),
+        (u64::from(milliseconds) * u64::from(LOGIC_FRAMES_PER_SECOND)).div_ceil(1000),
     )?)
 }
 
@@ -1824,7 +1845,10 @@ pub fn number(lines: &[ContentLine], depth: u32, key: &str) -> Result<f32, Box<d
 
 fn duration(lines: &[ContentLine], depth: u32, key: &str) -> Result<f32, Box<dyn Error>> {
     // INI::parseDurationUnsignedInt and WeaponTemplate::parseShotDelay round up to logic frames.
-    Ok((number(lines, depth, key)? * 30.0 / 1000.0).ceil() / 30.0)
+    Ok(
+        (number(lines, depth, key)? * LOGIC_FRAMES_PER_SECOND_REAL / 1000.0).ceil()
+            / LOGIC_FRAMES_PER_SECOND_REAL,
+    )
 }
 
 fn optional_text<'a>(lines: &'a [ContentLine], key: &str) -> Result<&'a str, Box<dyn Error>> {
@@ -2303,7 +2327,35 @@ mod tests {
             assert!(finite_number(token).is_err(), "{token}");
         }
     }
+    #[test]
+    fn supply_exit_parses_native_temporary_stealth_duration_and_zero_default() {
+        for (field, expected) in [("", 0), ("GrantTemporaryStealth=20000\n", 600)] {
+            let file = content::scan(Asset {
+                path: "supply-exit.ini".into(), origin: "SupplyCenterProductionExitUpdate data".into(),
+                bytes: format!("Object Depot\nBehavior=SupplyCenterProductionExitUpdate Exit\n{field}End\nEnd\n").into_bytes(),
+            }).unwrap();
+            let exit = super::production_exit(
+                &file.declarations[0],
+                generals_sim::skirmish::Kind::SupplyCenter,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(exit.temporary_stealth_frames, expected);
+            assert!(!exit.extend_rally);
+        }
+    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/tests/installed_tests.rs"
+    ));
 }
 
-#[cfg(test)]
-mod model_loading_tests;
+#[cfg(all(test, local_validation))]
+mod model_loading_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/model_loading_tests.rs"
+    ));
+}

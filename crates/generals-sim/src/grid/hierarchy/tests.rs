@@ -231,7 +231,7 @@ fn bridge_fixture() -> Grid {
     // This fixture supplies clear ground zone inputs independently of the
     // separately source-tested terrain classification underneath a bridge.
     Arc::make_mut(&mut grid.source_kinds).fill(crate::terrain::CellType::Clear);
-    grid.pinched = Arc::new(std::collections::BTreeSet::new());
+    grid.pinched = Arc::new(crate::grid::CellSet::new(grid.width, grid.height));
     grid.recalculate_source_zones();
     assert_eq!(
         grid.bridge_endpoints(2)

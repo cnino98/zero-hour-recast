@@ -1,4 +1,6 @@
 //! `BaseRegenerateUpdate`: damage restarts its delay; healing uses three-frame pulses.
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::module_updates::SLEEP_FOREVER;
 use crate::skirmish::{Skirmish, UnitType};
 
 pub struct Regeneration {
@@ -63,14 +65,15 @@ impl Skirmish {
         if actor.selling()
             || actor.health.partial_cmp(&actor.max_health) == Some(std::cmp::Ordering::Equal)
         {
-            return 0x3fff_ffff;
+            return SLEEP_FOREVER;
         }
         let rules = self.catalog[actor.type_index]
             .maintenance
             .regeneration
             .as_ref()
             .expect("registered BaseRegenerateUpdate data");
-        let amount = 3.0 * (actor.max_health * rules.percent_per_second) / 30.0;
+        let amount =
+            3.0 * (actor.max_health * rules.percent_per_second) / LOGIC_FRAMES_PER_SECOND_REAL;
         self.apply_healing(id, Some(id), amount);
         3
     }

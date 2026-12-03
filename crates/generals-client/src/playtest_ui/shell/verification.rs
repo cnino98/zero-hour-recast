@@ -1,22 +1,25 @@
 //! Bounded native traversal through actual shell, chooser, error and load controls.
+use crate::playtest_ui::Action;
+#[cfg(local_validation)]
 use crate::{
     map_selection::{Admission, MapSelection},
     playtest::{Match, startup::Shell},
-    playtest_ui::{Action, Menu},
+    playtest_ui::Menu,
     playtest_view::Capture,
 };
+#[cfg(local_validation)]
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::{
-    input::{
-        ButtonState,
-        mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
-    },
+    input::{ButtonState, mouse::MouseButtonInput},
     prelude::*,
-    window::PrimaryWindow,
+    window::{CursorMoved, PrimaryWindow, WindowEvent},
 };
 
-const REJECTED_MAP: &str = "user-maps/p04invalidmap/p04invalidmap.map";
+#[cfg(local_validation)]
+const REJECTED_MAP: &str = "user-maps/invalid map/invalid map.map";
 
 #[derive(Resource)]
+#[cfg(local_validation)]
 struct Check {
     stage: u8,
     phase: u8,
@@ -25,6 +28,7 @@ struct Check {
     changing_category: bool,
 }
 
+#[cfg(local_validation)]
 struct BuildCheck {
     builder: usize,
     product: usize,
@@ -36,6 +40,7 @@ struct BuildCheck {
     admitted: Option<u64>,
 }
 
+#[cfg(local_validation)]
 pub fn register(app: &mut App) {
     app.insert_resource(Check {
         stage: 0,
@@ -50,6 +55,7 @@ pub fn register(app: &mut App) {
     app.add_systems(First, step);
 }
 
+#[cfg(local_validation)]
 fn step(world: &mut World) {
     world.resource_scope(|world, mut check: Mut<Check>| {
         if check.stage == 26 {
@@ -66,17 +72,20 @@ fn step(world: &mut World) {
     });
 }
 
+#[cfg(local_validation)]
 fn next(check: &mut Check) {
     check.stage += 1;
     check.phase = 0;
     eprintln!("Native shell flow: stage={}", check.stage);
 }
 
+#[cfg(local_validation)]
 fn snapshot(world: &mut World, check: &mut Check, name: &'static str) {
     world.resource_mut::<Capture>().intermediate(name);
     next(check);
 }
 
+#[cfg(local_validation)]
 fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     if now - *check.began.get_or_insert(now) > 180.0 {
@@ -148,6 +157,7 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(local_validation)]
 fn finish(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let Some(battle) = world.get_resource::<Match>() else {
         return Ok(());
@@ -159,15 +169,7 @@ fn finish(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
         .resource::<Shell>()
         .loading_slots()
         .ok_or("original loading slots absent")?;
-    if battle.simulation.player_colors != resolved.colors
-        || battle.simulation.start_positions != resolved.start_positions
-        || battle
-            .simulation
-            .players
-            .iter()
-            .zip(&resolved.factions)
-            .any(|(player, &faction)| player.faction != faction)
-    {
+    if !loading_matches_match(&battle.simulation, resolved) {
         return Err("original loading choices differ from the started match");
     }
     let maps = world.resource::<MapSelection>();
@@ -196,6 +198,40 @@ fn finish(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(local_validation)]
+fn loading_matches_match(
+    game: &generals_sim::skirmish::Skirmish,
+    resolved: &generals_sim::skirmish::ResolvedSlots,
+) -> bool {
+    use generals_sim::skirmish::Faction;
+
+    // LoadScreen.cpp maps each occupied lobby slot to a compact display row.
+    // The simulation retains original owner indices, but trims unused trailing
+    // choices and appends neutral/map-authored players outside that owner span.
+    let choices = game.original_lobby_slots();
+    let owners = game.slots.len();
+    resolved.factions.len() == choices.len()
+        && resolved.colors.len() == choices.len()
+        && resolved.start_positions.len() == choices.len() + 1
+        && game.player_colors.len() == owners
+        && game.start_positions.len() == owners + 1
+        && game.start_positions[owners].is_none()
+        && choices.iter().skip(owners).all(|slot| !slot.occupied)
+        && (0..owners).all(|owner| {
+            game.slots[owner].occupied == choices.get(owner).is_some_and(|slot| slot.occupied)
+                && game.players[owner].faction
+                    == resolved
+                        .factions
+                        .get(owner)
+                        .copied()
+                        .unwrap_or(Faction::Civilian)
+                && game.player_colors[owner] == resolved.colors.get(owner).copied().flatten()
+                && game.start_positions[owner]
+                    == resolved.start_positions.get(owner).copied().flatten()
+        })
+}
+
+#[cfg(local_validation)]
 fn advance_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     match check.stage {
         20 => prepare_build(world, check)?,
@@ -244,6 +280,7 @@ fn advance_build(world: &mut World, check: &mut Check) -> Result<(), &'static st
     Ok(())
 }
 
+#[cfg(local_validation)]
 fn prepare_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let builder = {
         let mut battle = world.resource_mut::<Match>();
@@ -298,6 +335,7 @@ fn prepare_build(world: &mut World, check: &mut Check) -> Result<(), &'static st
     Ok(())
 }
 
+#[cfg(local_validation)]
 fn plan_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let build = check.build.as_mut().ok_or("missing fresh builder check")?;
     let mut window_query = world.query_filtered::<&Window, With<PrimaryWindow>>();
@@ -369,6 +407,7 @@ fn plan_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> 
     Ok(())
 }
 
+#[cfg(local_validation)]
 fn click_build_ground(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let build = check.build.as_mut().ok_or("missing fresh builder check")?;
     if check.phase == 0 {
@@ -406,6 +445,7 @@ fn click_build_ground(world: &mut World, check: &mut Check) -> Result<(), &'stat
     Ok(())
 }
 
+#[cfg(local_validation)]
 fn verify_build(world: &World, check: &mut Check) -> Result<bool, &'static str> {
     let build = check.build.as_mut().ok_or("missing fresh builder check")?;
     let battle = world.resource::<Match>();
@@ -447,6 +487,7 @@ fn verify_build(world: &World, check: &mut Check) -> Result<bool, &'static str> 
     Ok(true)
 }
 
+#[cfg(local_validation)]
 fn click_stage(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let stage = check.stage;
     if click(world, &mut check.phase, |action| {
@@ -467,6 +508,7 @@ fn click_stage(world: &mut World, check: &mut Check) -> Result<(), &'static str>
     Ok(())
 }
 
+#[cfg(local_validation)]
 fn select_map(world: &mut World, check: &mut Check, path: &str) -> Result<bool, &'static str> {
     if !world.resource::<MapSelection>().open {
         return Ok(false);
@@ -543,6 +585,7 @@ fn select_map(world: &mut World, check: &mut Check, path: &str) -> Result<bool, 
     Ok(false)
 }
 
+#[cfg(any(test, local_validation))]
 fn visible_click_point(center: Vec2, size: Vec2, clip: Option<Rect>) -> Option<Vec2> {
     let bounds = Rect::from_center_size(center, size);
     let visible = clip.map_or(bounds, |clip| bounds.intersect(clip));
@@ -553,7 +596,8 @@ fn visible_click_point(center: Vec2, size: Vec2, clip: Option<Rect>) -> Option<V
         .then_some(visible.center())
 }
 
-fn click(
+#[cfg(any(test, local_validation))]
+pub fn click(
     world: &mut World,
     phase: &mut u8,
     target: impl Fn(&Action) -> bool,
@@ -601,26 +645,40 @@ fn click(
         2 if interaction == Interaction::Pressed => ButtonState::Released,
         _ => return Ok(false),
     };
-    world.write_message(MouseButtonInput {
+    let input = MouseButtonInput {
         button: MouseButton::Left,
         state,
         window: entity,
-    });
+    };
+    let position = world
+        .get::<Window>(input.window)
+        .and_then(Window::cursor_position)
+        .ok_or("native UI pointer is outside the window")?;
+    world.write_message(WindowEvent::CursorMoved(CursorMoved {
+        window: input.window,
+        position,
+        delta: None,
+    }));
+    world.write_message(WindowEvent::MouseButtonInput(input));
+    world.write_message(input);
     *phase += 1;
     Ok(false)
 }
 
 #[derive(Resource)]
+#[cfg(local_validation)]
 struct MenuProbes {
     next: usize,
     output: std::path::PathBuf,
 }
 
+#[cfg(local_validation)]
 pub fn register_menu_probes(app: &mut App, output: std::path::PathBuf) {
     app.insert_resource(MenuProbes { next: 0, output });
     app.add_systems(Last, probe_menu);
 }
 
+#[cfg(local_validation)]
 fn probe_menu(mut commands: Commands, shell: Res<Shell>, mut probes: ResMut<MenuProbes>) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
     const TARGETS: [(f64, &str); 3] = [
@@ -657,13 +715,23 @@ fn probe_menu(mut commands: Commands, shell: Res<Shell>, mut probes: ResMut<Menu
     );
 }
 
+#[cfg(all(test, local_validation))]
+mod loading_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/shell/verification/loading_tests.rs"
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(local_validation)]
     use crate::{
         input,
         skirmish_verification::{construction_position, friendly_entity},
     };
+    #[cfg(local_validation)]
     use generals_sim::skirmish::{Faction, Kind};
 
     #[test]
@@ -709,137 +777,9 @@ mod tests {
         );
     }
 
-    #[ignore = "requires original game installation and private invalid-map fixture"]
-    #[test]
-    fn invalid_custom_shell_map_stays_selectable_and_category_release_cannot_select_a_row() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = crate::content_overlay::assets(&root, None).unwrap();
-        let bytes = assets.read(REJECTED_MAP).unwrap().bytes;
-        generals_assets::map::MapData::parse(&bytes).unwrap();
-        let error = crate::world_data::map_content(&assets, REJECTED_MAP)
-            .err()
-            .expect("the valid map must reject its malformed local INI");
-        assert_eq!(error.to_string(), "Malformed map-local INI");
-        let mut data =
-            crate::control_bar::load_shell(&assets, &root.join("UserData/Options.ini")).unwrap();
-        let mut maps =
-            crate::map_selection::load_shell(&assets, &mut data, crate::playtest::MAP_NAME)
-                .unwrap();
-        assert!(
-            maps.maps
-                .iter()
-                .any(|map| map.path == REJECTED_MAP && matches!(map.admission, Admission::Unknown))
-        );
-        maps.activate(&Action::SelectMap);
-        maps.activate(&Action::MapCategory(true));
-        let mut world = World::new();
-        world.insert_resource(maps);
-        let mut check = Check {
-            stage: 8,
-            phase: 3,
-            began: None,
-            build: None,
-            changing_category: true,
-        };
-        // The release changed the category before the click helper acknowledges
-        // it. That acknowledgement must not count as a click on the desired row.
-        assert!(!select_map(&mut world, &mut check, REJECTED_MAP).unwrap());
-        assert_eq!(check.phase, 0);
-        assert!(!check.changing_category);
-        assert!(world.resource::<MapSelection>().requested.is_none());
-        assert!(!world.contains_resource::<Match>());
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn paid_build_observer_waits_for_update_admission_then_fixed_execution_and_rejects_lost_queue()
-    {
-        for retained in [true, false] {
-            let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-            battle
-                .simulation
-                .reset(Faction::Usa, Faction::China)
-                .unwrap();
-            let builder = friendly_entity(&battle.simulation, Kind::Builder, 0).unwrap();
-            let product =
-                crate::strategy_verification::template(&battle.simulation, "AmericaPowerPlant")
-                    .unwrap();
-            let site = construction_position(&battle.simulation, builder, product, 0).unwrap();
-            let angle = battle.simulation.catalog[product].placement_angle;
-            let cash = battle.simulation.players[0].cash;
-            let mut mouse = input::load(
-                &assets,
-                std::path::Path::new(""),
-                &battle.simulation.catalog,
-            )
-            .unwrap();
-            battle.select_objects(&[builder], true);
-            battle.placing = Some(input::placement::Placement::new(product, builder, angle));
-            let mut check = Check {
-                stage: 24,
-                phase: 0,
-                began: None,
-                changing_category: false,
-                build: Some(BuildCheck {
-                    builder,
-                    product,
-                    slot: 1,
-                    point: None,
-                    site: Some(site.into()),
-                    cash,
-                    foundation: None,
-                    admitted: None,
-                }),
-            };
-            let mut world = World::new();
-            world.insert_resource(battle);
-            // FixedUpdate may run before Update admits the ground release.
-            input::commands::step(&mut world.resource_mut::<Match>(), &mut mouse);
-            assert!(!verify_build(&world, &mut check).unwrap());
-            assert!(check.build.as_ref().unwrap().admitted.is_none());
-            {
-                let mut battle = world.resource_mut::<Match>();
-                input::commands::enqueue(
-                    &mut battle,
-                    Some(&mouse),
-                    input::commands::Kind::Build {
-                        unit: product,
-                        point: site.into(),
-                        angle,
-                    },
-                );
-                battle.placing = None;
-                if !retained {
-                    battle.commands.clear();
-                }
-            }
-            // Admission is not execution, even across repeated rendered frames.
-            assert!(!verify_build(&world, &mut check).unwrap());
-            assert!(!verify_build(&world, &mut check).unwrap());
-            assert_eq!(world.resource::<Match>().simulation.players[0].cash, cash);
-            assert!(check.build.as_ref().unwrap().foundation.is_none());
-            assert!(
-                world
-                    .resource::<Match>()
-                    .simulation
-                    .entities
-                    .iter()
-                    .all(|unit| { unit.owner != 0 || unit.type_index != product })
-            );
-            input::commands::step(&mut world.resource_mut::<Match>(), &mut mouse);
-            if retained {
-                assert!(verify_build(&world, &mut check).unwrap());
-                let id = check.build.as_ref().unwrap().foundation.unwrap();
-                let game = &world.resource::<Match>().simulation;
-                assert!(!game.entities[id].complete());
-                assert_eq!(game.entities[id].type_index, product);
-                assert_eq!(cash - game.build_cost(0, product), game.players[0].cash);
-            } else {
-                assert_eq!(
-                    verify_build(&world, &mut check).unwrap_err(),
-                    "no Power Plant at the clicked site"
-                );
-            }
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/shell/verification/tests/installed_items.rs"
+    ));
 }

@@ -1,11 +1,13 @@
 //! Native terrain full-update, scorch invalidation and road-lighting consumers.
 use super::Terrain;
 use crate::playtest::Match;
+use crate::world_data::RENDER_TO_SOURCE;
 use bevy::{
     camera::primitives::{Aabb, MeshAabb},
     mesh::VertexAttributeValues,
     prelude::*,
 };
+use generals_assets::HeightMap;
 use num_traits::ToPrimitive;
 
 // Batch order follows immutable opaque tile/class keys and blended layer/class indices.
@@ -60,7 +62,10 @@ pub fn update(
             .iter()
             .map(|point| {
                 terrain
-                    .road_vertex_normal(Vec2::new(point[0] * 10.0, -point[2] * 10.0))
+                    .road_vertex_normal(Vec2::new(
+                        point[0] * RENDER_TO_SOURCE,
+                        -point[2] * RENDER_TO_SOURCE,
+                    ))
                     .to_array()
             })
             .collect();
@@ -74,7 +79,9 @@ impl Terrain {
         assert_eq!([self.raw_width, self.raw_height], [map.width, map.height]);
         assert_eq!(self.heights.len(), map.samples.len());
         for (height, &sample) in self.heights.iter_mut().zip(&map.samples) {
-            *height = (sample / 0.625).to_u16().expect("native raw terrain byte");
+            *height = (sample / HeightMap::HEIGHT_SCALE)
+                .to_u16()
+                .expect("native raw terrain byte");
         }
     }
 }

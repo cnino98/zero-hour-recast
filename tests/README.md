@@ -16,19 +16,16 @@ On POSIX hosts, generated executables and captures are kept for the latest three
 
 Run `python3 -B tests/run.py --references` to include differential checks against the pinned C++ engine source. To run just those comparisons, use `python3 -B tests/reference/run.py`. Both commands require the external checkout and compilers described in the [reference guide](reference/PROVENANCE.md).
 
-## Installed-game checks
+## Optional local validation
 
-Use a POSIX desktop with graphics and audio, both [game installations and UI fonts](../README.md#build-and-play), and the pinned checkout from the [reference guide](reference/PROVENANCE.md). Installed playtesting has used Apple Silicon. Run against a separate writable runtime so your normal game settings stay intact.
+Installed scenarios, original-game fixtures and native capture drivers live in a separate, unpublished local harness. Their setup requires owned [game installations and UI fonts](../README.md#build-and-play), the pinned [reference checkout](reference/PROVENANCE.md), and a POSIX desktop with graphics and audio. The local harness documentation supplies its fixture preparation and full-suite commands.
 
-1. From the checkout root, run all three [fixture preparation commands](installed/client-fixtures.md#prepare-the-fixtures). Run `prepare-metadata.py` to generate the comparison inputs and map chooser entries, then `prepare-repair-pad.py` to generate the Repair Pad map and `prepare-skirmish-fixtures.py` to generate the declared observer, startup-rejection and water scenarios. Use the same external runtime directory for all three commands and the full suite below.
-2. Copy or link the installed `GameData/` directory into that runtime, with both named game directories inside it. Copy the original user's `Options.ini` into the runtime's `UserData/` alongside the generated `Maps/` directory.
-3. Run the full suite from the checkout root, reusing the source-check build and dependency caches.
+Ordinary builds and all public Cargo features work without that harness. Keep `GENERALS_LOCAL_VALIDATION` unset for public checks; an explicitly configured absolute path enables the local harness. Asset-free regression tests and the existing `simulation_scaling` measurement remain in this checkout and run through the default public runner.
 
-   ```sh
-   CARGO_HOME=../private/cache/cargo CARGO_TARGET_DIR=../private/cache/target \
-     python3 -B tests/run.py --full --runtime-root ../private/installed-runtime
-   ```
+Before packaging, local validation must cover installed startup, menu and shell-flow checks, followed by opening the actual launcher without diagnostic arguments and checking its visible main menu and startup timings. Direct-to-match captures do not cover ordinary launcher startup.
 
-The full run adds ignored installed and GPU tests, reference comparisons, a release build, runtime scenarios, native captures and performance measurements. It tests a verified copy of the freshly built client unless you pass `--executable PATH` to select another external build. Use `--case-timeout SECONDS` to change the per-case timeout. Open the manifests and logs to find failing steps and individual cases. Native captures and performance results apply to the tested build, game data and hardware.
+## Bevy upgrades
 
-Before packaging a client, run the installed `playtest::startup::tests` regressions and the `native-smoke-menu` and `native-smoke-shell-flow` acceptance cases. Also open the actual launcher without diagnostic arguments and check its visible menu and startup timings. Cases that enter a match directly do not test ordinary startup.
+Keep measured engine contracts unchanged when upgrading Bevy. The ordinary tests exercise actual UI hit testing and image extraction across DPI scales, and verify simulation step counts and clock deltas. The radar extraction regression requires a 70 × 1 physical-pixel strip at DPI 1.0, 1.25 and 2.0; checking the requested node width alone would miss Bevy shrinking its image to 2 × 1.
+
+The local harness also runs `native_ui_gpu_blends_encoded_panels_tints_tiles_and_icons_over_world` on a GPU. It reads back generated pixels without game assets and checks colors, coverage and neighboring pixels; its one-byte tolerance accounts only for GPU UNORM/sRGB rounding. Installed loading-preview and native input/startup checks cover original layouts and real windows. Investigate changed measurements against the original source and the Bevy migration guide before accepting an upgrade; do not simply replace expected values.

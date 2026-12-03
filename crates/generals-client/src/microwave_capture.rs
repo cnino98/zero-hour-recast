@@ -29,26 +29,6 @@ struct Check {
     evidence: Option<emitter::Evidence>,
 }
 
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = microwave_verification::prepare(&mut battle.simulation)?;
-    let health = [setup.target, setup.garrison].map(|id| battle.simulation.entities[id].health);
-    battle.select_objects(&[setup.tank], true);
-    app.insert_resource(Check {
-        setup,
-        phase: 0,
-        began: None,
-        health,
-        diagnostic_tick: 0,
-        diagnostic_saved: false,
-        last_actual: battle.simulation.tick,
-        emission: None,
-        production: None,
-        evidence: None,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
-}
-
 pub fn register(app: &mut App) {
     app.add_systems(PreUpdate, begin);
     app.add_systems(FixedUpdate, record.after(crate::laser_beam::record));
@@ -351,3 +331,9 @@ fn diagnose(
     check.diagnostic_tick = game.tick + 300;
     Ok(())
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/microwave_capture/installed.rs"
+));

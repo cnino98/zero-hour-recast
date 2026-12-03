@@ -1,3 +1,5 @@
+// Locomotor.cpp BIGNUM: inactive locomotor speed/lift/turn/braking limits.
+pub(super) const LOCOMOTOR_NO_LIMIT: f32 = 99_999.0;
 use std::f32::consts::{PI, TAU};
 
 use super::physical_ocl::transform::TerrainContext;
@@ -66,7 +68,7 @@ pub(super) fn turn_rate(actor: &Entity, unit: &UnitType) -> f32 {
         } else {
             actor.active_locomotor(unit).turn_rate_damaged
         }
-        .min(99_999.0);
+        .min(LOCOMOTOR_NO_LIMIT);
     if actor.ai.motion.ultra_accurate() {
         rate * 2.0
     } else {
@@ -169,7 +171,11 @@ fn rotate_actor(
     };
     let mut basis = actor.object_basis();
     let mut wheel_angle = 0.0;
-    let wheels = unit.combat_bike.is_some() || unit.name == "GLAVehicleBombTruck";
+    let wheels = unit.combat_bike.is_some()
+        || unit
+            .live_physics
+            .as_ref()
+            .is_some_and(|rules| rules.truck_suspension);
     let mut relative = relative;
     let reported = if wheels {
         Some(&mut wheel_angle)

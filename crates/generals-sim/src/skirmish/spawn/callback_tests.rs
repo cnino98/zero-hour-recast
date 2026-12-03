@@ -148,6 +148,7 @@ fn initial_burst_uses_structure_kindof_and_first_real_spawn_point_exit() {
     let barracks = game.spawn(barracks_type, 0, [300.0, 300.0], true);
     let mut nexus = tests::fixture_type(Faction::Gla, Kind::Vehicle);
     nexus.behavior.production_exit = Some(crate::skirmish::ProductionExit {
+        temporary_stealth_frames: 0,
         use_spawn_rally_point: false,
         create: [0.0; 3],
         rally: [0.0; 3],

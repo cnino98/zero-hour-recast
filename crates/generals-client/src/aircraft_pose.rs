@@ -4,6 +4,9 @@ use bevy::prelude::*;
 use generals_sim::skirmish::flight::draw::{Motion, Rules};
 use std::collections::BTreeMap;
 
+// Existing vertical orientation velocity deadzone; do not merge with other numeric tolerances.
+const VERTICAL_VELOCITY_EPSILON: f32 = 0.001;
+
 #[cfg(test)]
 mod tests;
 
@@ -82,7 +85,7 @@ impl Pose {
     }
 
     fn react(&mut self, rules: &Rules, facing: f32, velocity: [f32; 3], acceleration: [f32; 3]) {
-        if rules.velocity[2] != 0.0 && velocity[2].abs() > 0.001 {
+        if rules.velocity[2] != 0.0 && velocity[2].abs() > VERTICAL_VELOCITY_EPSILON {
             let x = velocity[0] * velocity[0];
             let y = velocity[1] * velocity[1];
             let pitch = velocity[2].atan2((x + y).sqrt());
@@ -134,7 +137,11 @@ pub fn update(
             continue;
         }
         let actor = &battle.simulation.entities[visual.index];
-        if !actor.alive() || !battle.simulation.logically_visible(0, visual.index) {
+        if !actor.alive()
+            || !battle
+                .simulation
+                .logically_visible(battle.viewed_player(), visual.index)
+        {
             continue;
         }
         let Some(motion) = actor.aircraft_draw_motion(

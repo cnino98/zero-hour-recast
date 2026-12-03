@@ -10,6 +10,7 @@ use std::{
 };
 
 const MAX_LOOSE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_MAP_INI_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_LISTED_FILES: usize = 250_000;
 const MAX_DIRECTORY_DEPTH: usize = 32;
 
@@ -222,7 +223,7 @@ impl VirtualAssets {
             total = total
                 .checked_add(size)
                 .ok_or_else(|| invalid("map INI size overflow"))?;
-            if size > MAX_LOOSE_BYTES || total > 512 * 1024 * 1024 {
+            if size > MAX_LOOSE_BYTES || total > MAX_MAP_INI_BYTES {
                 return Err(invalid("map INI payload exceeds size limit"));
             }
             if self.map_ini.insert(asset.path.clone(), asset).is_some() {

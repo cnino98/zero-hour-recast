@@ -5,8 +5,13 @@ use crate::{
     source_audio::{Voice, VoiceRequest},
 };
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/contamination/tests.rs"
+    ));
+}
 
 pub fn issue(battle: &mut Match, mouse: &mut Mouse, slot: usize, point: [f32; 2]) {
     let response = VoiceRequest::new(
@@ -15,8 +20,15 @@ pub fn issue(battle: &mut Match, mouse: &mut Mouse, slot: usize, point: [f32; 2]
         if slot == 2 {
             Voice::Attack
         } else if battle.selected.iter().any(|&id| {
-            battle.simulation.catalog[battle.simulation.entities[id].type_index].name
-                == "ChinaTankDragon"
+            let actor = &battle.simulation.entities[id];
+            battle.simulation.catalog[actor.type_index]
+                .weapon_template(actor.weapon_index(slot))
+                .is_some_and(|weapon| {
+                    matches!(
+                        weapon.damage_type,
+                        generals_sim::skirmish::DamageType::Flame
+                    )
+                })
         }) {
             Voice::FlameLocation
         } else {

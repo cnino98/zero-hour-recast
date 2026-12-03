@@ -2,7 +2,23 @@
 //!
 //! This admits standalone quad emitters with box randomizers and linear color,
 //! opacity and size properties. Other render/property forms remain explicit errors.
-use super::{Chunks, Error, read_float, read_name, read_u32, read_vector};
+use super::{Chunks, Error, chunk_ids, read_float, read_name, read_u32, read_vector};
+
+// Packed W3dEmitter records in w3d_file.h; offsets refer to serialized bytes.
+const EMITTER_HEADER_BYTES: usize = 20;
+const EMITTER_USER_DATA_BYTES: usize = 12;
+const EMITTER_INFO_BYTES: usize = 332;
+const EMITTER_INFOV2_BYTES: usize = 124;
+const EMITTER_VERSION: u32 = 0x0002_0000;
+const EMITTER_LIFETIME_OFFSET: usize = 268;
+const EMITTER_EMISSION_RATE_OFFSET: usize = 272;
+const EMITTER_MAX_EMISSIONS_OFFSET: usize = 276;
+const EMITTER_VELOCITY_OFFSET: usize = 300;
+const EMITTER_ACCELERATION_OFFSET: usize = 312;
+const MAX_PROPERTY_KEYS: u32 = 256;
+const EMITTER_PROPERTY_HEADER_BYTES: usize = 40;
+const EMITTER_PROPERTY_KEY_BYTES: usize = 8;
+const EMITTER_TEXTURE_NAME_BYTES: usize = 260;
 
 #[derive(Clone)]
 pub struct Definition {
@@ -56,19 +72,23 @@ pub struct ScalarKey {
 pub(super) fn parse(bytes: &[u8]) -> Result<Definition, Error> {
     let mut chunks = Chunks::new(bytes);
     // Native Load_W3D reads these five records in order before optional chunks.
-    let header = required(&mut chunks, 0x501, 20)?;
-    if read_u32(header, 0)? != 0x0002_0000 {
+    let header = required(&mut chunks, chunk_ids::EMITTER_HEADER, EMITTER_HEADER_BYTES)?;
+    if read_u32(header, 0)? != EMITTER_VERSION {
         return Err(Error::Unsupported("emitter version"));
     }
     let name = read_name(&header[4..20])?;
-    let user = required(&mut chunks, 0x502, 12)?;
+    let user = required(
+        &mut chunks,
+        chunk_ids::EMITTER_USER_DATA,
+        EMITTER_USER_DATA_BYTES,
+    )?;
     if read_u32(user, 0)? != 0 || read_u32(user, 4)? != 0 {
         return Err(Error::Unsupported("emitter user data"));
     }
-    let info = required(&mut chunks, 0x503, 332)?;
-    let v2 = required(&mut chunks, 0x504, 124)?;
+    let info = required(&mut chunks, chunk_ids::EMITTER_INFO, EMITTER_INFO_BYTES)?;
+    let v2 = required(&mut chunks, chunk_ids::EMITTER_INFOV2, EMITTER_INFOV2_BYTES)?;
     let props = chunks.next().ok_or(Error::Truncated)??;
-    if props.id != 0x505 {
+    if props.id != chunk_ids::EMITTER_PROPS {
         return Err(Error::InvalidChunk("missing emitter properties"));
     }
     let properties = properties(props.body)?;
@@ -78,7 +98,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Definition, Error> {
         return Err(Error::Unsupported("emitter render or texture-frame mode"));
     }
     optional(chunks)?;
-    let texture = read_name(&info[..260])?;
+    let texture = read_name(&info[..EMITTER_TEXTURE_NAME_BYTES])?;
     if name.is_empty() || texture.is_empty() {
         return Err(Error::InvalidChunk("unnamed emitter or texture"));
     }
@@ -88,16 +108,16 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Definition, Error> {
         name,
         texture,
         emission: Emission {
-            rate: read_float(info, 272)?,
+            rate: read_float(info, EMITTER_EMISSION_RATE_OFFSET)?,
             burst: read_u32(v2, 0)?,
-            lifetime: read_float(info, 268)?,
-            maximum: read_float(info, 276)?,
+            lifetime: read_float(info, EMITTER_LIFETIME_OFFSET)?,
+            maximum: read_float(info, EMITTER_MAX_EMISSIONS_OFFSET)?,
         },
         motion: Motion {
             position_box: box_volume(v2, 4)?,
             velocity_box: box_volume(v2, 36)?,
-            velocity: read_vector(info, 300)?,
-            acceleration: read_vector(info, 312)?,
+            velocity: read_vector(info, EMITTER_VELOCITY_OFFSET)?,
+            acceleration: read_vector(info, EMITTER_ACCELERATION_OFFSET)?,
             outward: read_float(v2, 68)?,
             inherit: read_float(v2, 72)?,
         },
@@ -123,7 +143,7 @@ fn box_volume(bytes: &[u8], offset: usize) -> Result<[f32; 3], Error> {
 }
 
 fn properties(bytes: &[u8]) -> Result<Properties, Error> {
-    if bytes.len() < 40 {
+    if bytes.len() < EMITTER_PROPERTY_HEADER_BYTES {
         return Err(Error::Truncated);
     }
     let counts = [
@@ -131,18 +151,22 @@ fn properties(bytes: &[u8]) -> Result<Properties, Error> {
         read_u32(bytes, 4)?,
         read_u32(bytes, 8)?,
     ];
-    if counts.iter().any(|&count| count == 0 || count > 256) {
+    if counts
+        .iter()
+        .any(|&count| count == 0 || count > MAX_PROPERTY_KEYS)
+    {
         return Err(Error::LimitExceeded("emitter property key count"));
     }
     let total: u32 = counts.iter().sum();
-    let expected = 40 + usize::try_from(total).map_err(|_| Error::Truncated)? * 8;
+    let expected = EMITTER_PROPERTY_HEADER_BYTES
+        + usize::try_from(total).map_err(|_| Error::Truncated)? * EMITTER_PROPERTY_KEY_BYTES;
     if bytes.len() != expected {
         return Err(Error::InvalidChunk("emitter property count or size"));
     }
     if bytes[12..15] != [0; 3] || read_float(bytes, 16)? != 0.0 {
         return Err(Error::Unsupported("emitter color or opacity randomizer"));
     }
-    let mut offset = 40;
+    let mut offset = EMITTER_PROPERTY_HEADER_BYTES;
     let mut colors = Vec::new();
     for _ in 0..counts[0] {
         colors.push(ColorKey {
@@ -227,25 +251,30 @@ fn optional(chunks: Chunks<'_>) -> Result<(), Error> {
     for chunk in chunks {
         let chunk = chunk?;
         let seen = match chunk.id {
-            0x50a => &mut rotation,
-            0x50b => &mut frame,
-            0x50d => &mut extra,
+            chunk_ids::EMITTER_ROTATION_KEYFRAMES => &mut rotation,
+            chunk_ids::EMITTER_FRAME_KEYFRAMES => &mut frame,
+            chunk_ids::EMITTER_EXTRA_INFO => &mut extra,
             _ => return Err(Error::Unsupported("emitter optional chunk")),
         };
         if *seen || chunk.container {
             return Err(Error::InvalidChunk("duplicate or nested emitter property"));
         }
         *seen = true;
-        let size = if chunk.id == 0x50d { 40 } else { 24 };
+        let size = if chunk.id == chunk_ids::EMITTER_EXTRA_INFO {
+            40
+        } else {
+            24
+        };
         if chunk.body.len() != size {
             return Err(Error::InvalidChunk("emitter constant property size"));
         }
-        let nonzero = if chunk.id == 0x50d {
+        let nonzero = if chunk.id == chunk_ids::EMITTER_EXTRA_INFO {
             read_float(chunk.body, 0)? != 0.0
         } else {
             read_u32(chunk.body, 0)? != 0
                 || read_float(chunk.body, 4)? != 0.0
-                || (chunk.id == 0x50a && read_float(chunk.body, 8)? != 0.0)
+                || (chunk.id == chunk_ids::EMITTER_ROTATION_KEYFRAMES
+                    && read_float(chunk.body, 8)? != 0.0)
                 || read_float(chunk.body, 20)? != 0.0
         };
         // Native ignores reserved words and the first (start-value) key time.

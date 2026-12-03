@@ -47,7 +47,7 @@ impl SourceAudio {
                     *object,
                     *weapon,
                     *position,
-                    clear_cells & (1 << viewer) != 0,
+                    game.presentation_visible(*clear_cells, viewer),
                 );
             }
             WeaponFxEvent::StopFiringSound(object) => self.stop_firing(*object),
@@ -58,7 +58,12 @@ impl SourceAudio {
                 self.ability_feedback(&game.presentation.ability_feedback[*index], viewer);
             }
             WeaponFxEvent::ObjectSound(index) => {
-                self.object_sound(&game.presentation.object_sounds[*index], viewer);
+                let event = &game.presentation.object_sounds[*index];
+                self.object_sound(
+                    event,
+                    viewer,
+                    game.presentation_visible(event.clear_cells, viewer),
+                );
             }
             WeaponFxEvent::SuperweaponEva(index) => {
                 let event = &game.presentation.superweapon_eva[*index];
@@ -96,10 +101,10 @@ impl SourceAudio {
         }
     }
 
-    pub fn position_fx(&mut self, event: &generals_sim::skirmish::object_fx::Event, viewer: usize) {
+    pub fn position_fx(&mut self, event: &generals_sim::skirmish::object_fx::Event, clear: bool) {
         // FXList::doFXPos tests only the position's cell. SoundFXNugget then
         // supplies a position without the object callback's player index.
-        if event.clear_cells & (1 << viewer) == 0 {
+        if !clear {
             return;
         }
         let names = self.object_fx[&event.effect].clone();
@@ -116,7 +121,7 @@ impl SourceAudio {
         viewer: usize,
     ) {
         if !event.oriented_object {
-            self.position_fx(event, viewer);
+            self.position_fx(event, event.clear_cells & (1 << viewer) != 0);
             return;
         }
         if event.visible_players & (1 << viewer) == 0 {
@@ -124,7 +129,7 @@ impl SourceAudio {
         }
         let names = self.object_fx[&event.effect].clone();
         for name in names {
-            self.object_fx_sound(event, &name, viewer);
+            self.object_fx_sound(event, &name, viewer, event.clear_cells & (1 << viewer) != 0);
         }
     }
 
@@ -133,6 +138,7 @@ impl SourceAudio {
         event: &generals_sim::skirmish::object_fx::Event,
         name: &str,
         viewer: usize,
+        clear: bool,
     ) {
         let Some(sound) = self.events.get(name) else {
             return;
@@ -140,10 +146,8 @@ impl SourceAudio {
         if sound.restrictions & ST_PLAYER != 0 && event.owner != viewer {
             return;
         }
-        let hidden = sound.world
-            && sound.restrictions & ST_SHROUDED != 0
-            && sound.priority != 4
-            && event.clear_cells & (1 << viewer) == 0;
+        let hidden =
+            sound.world && sound.restrictions & ST_SHROUDED != 0 && sound.priority != 4 && !clear;
         let point = Vec3::new(event.position[0], event.position[2], -event.position[1]);
         let count = self.requests.len();
         let _ = self.queue(name, None, Some(point), None, false);
@@ -177,11 +181,11 @@ mod tests {
             clear_cells: 5,
             effect: "bone".into(),
         };
-        audio.object_fx_sound(&event, "click", 0);
+        audio.object_fx_sound(&event, "click", 0, event.clear_cells & 1 != 0);
         assert!(audio.requests.is_empty());
         audio.fx("click", [40.0, 50.0, 60.0]);
         audio.fx("click", [70.0, 80.0, 90.0]);
-        audio.object_fx_sound(&event, "click", 2);
+        audio.object_fx_sound(&event, "click", 2, event.clear_cells & 4 != 0);
         assert_eq!(audio.requests.len(), 3);
         assert!(
             audio

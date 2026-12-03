@@ -1,6 +1,7 @@
 //! Installed refinery `CostModifierUpgrade`, restricted to the translated create grant.
 use super::{blocks, field, finite_number, scalar, support};
 use generals_assets::content::ContentLine;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
     NeutralTechRules, ProductionCostModifier, RepairDock, TechBuildingRules,
 };
@@ -153,7 +154,8 @@ fn repair_dock_rules(behaviors: &[&[ContentLine]]) -> Result<Option<RepairDock>,
         }
         let full_heal_frames = field(module, 1, "TimeForFullHeal")
             .map(|line| {
-                finite_number(scalar(line)?).map(|milliseconds| milliseconds * 30.0 / 1000.0)
+                finite_number(scalar(line)?)
+                    .map(|milliseconds| milliseconds * LOGIC_FRAMES_PER_SECOND_REAL / 1000.0)
             })
             .transpose()?
             .unwrap_or(1.0);

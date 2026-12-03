@@ -31,11 +31,8 @@ impl BurtonCharge {
 
 impl Skirmish {
     fn burton_actor(&self, id: usize) -> bool {
-        self.ready_actor(id).is_ok_and(|actor| {
-            self.catalog[actor.type_index].name == "AmericaInfantryColonelBurton"
-                && !actor.masked()
-                && !self.object_disabled(id)
-        })
+        self.ready_actor(id)
+            .is_ok_and(|actor| !actor.masked() && !self.object_disabled(id))
     }
 
     pub fn burton_knife_ready(&mut self, id: usize) -> bool {
@@ -85,6 +82,16 @@ impl Skirmish {
         Ok(())
     }
 
+    fn burton_charge_power(&self, id: usize, charge: BurtonCharge) -> Option<usize> {
+        let ordinal = self.first_special_ability(id, charge.kind())?;
+        let power = self.catalog[self.entities[id].type_index]
+            .behavior
+            .special_abilities[ordinal]
+            .power
+            .as_ref()?;
+        self.special_power_ordinal(id, &power.name)
+    }
+
     pub fn burton_charge_ready(&mut self, id: usize, charge: BurtonCharge) -> bool {
         if !self.burton_actor(id) {
             return false;
@@ -100,39 +107,55 @@ impl Skirmish {
                 state.packing,
                 PackingState::Unpacking | PackingState::Unpacked
             );
-        !in_use && self.special_power_ready(id, charge.power())
+        !in_use
+            && self
+                .burton_charge_power(id, charge)
+                .is_some_and(|power| self.special_power_ready_at_ordinal(id, power))
     }
 
+    /// # Panics
+    /// Panics if a validated ready ability loses its bound `SpecialPower` before target admission.
     pub fn burton_charge_target(&mut self, id: usize, charge: BurtonCharge, target: usize) -> bool {
-        self.burton_charge_ready(id, charge)
-            && self.entities.get(target).is_some_and(|victim| {
+        if !self.burton_charge_ready(id, charge)
+            || !self.entities.get(target).is_some_and(|victim| {
                 victim.alive() && !victim.masked() && victim.contained_by().is_none()
             })
-            && self.object_relationship(id, target) != 2
-            && self.can_special_power_at_object_from(
-                id,
-                charge.power(),
-                charge.kind(),
-                target,
-                COMMAND_FROM_PLAYER,
-            )
+            || self.object_relationship(id, target) == 2
+        {
+            return false;
+        }
+        let ordinal = self
+            .burton_charge_power(id, charge)
+            .expect("ready bound charge power");
+        let name = self.catalog[self.entities[id].type_index].special_powers[ordinal]
+            .name
+            .clone();
+        self.can_special_power_at_object_from(id, &name, charge.kind(), target, COMMAND_FROM_PLAYER)
     }
 
     /// # Errors
     /// Rejects unavailable charges, invalid targets and targets Burton has already rigged.
+    /// # Panics
+    /// Panics if a validated charge target loses its bound `SpecialPower` before dispatch.
     pub fn burton_order_charge(
         &mut self,
         id: usize,
         charge: BurtonCharge,
         target: usize,
     ) -> Result<(), &'static str> {
-        if self.burton_charge_target(id, charge, target)
-            && self.special_power_at_object(id, charge.power(), target)
-        {
-            Ok(())
-        } else {
-            Err("Choose a visible vehicle or structure Burton can rig with a charge")
+        if !self.burton_charge_target(id, charge, target) {
+            return Err("Choose a visible vehicle or structure Burton can rig with a charge");
         }
+        let ordinal = self
+            .burton_charge_power(id, charge)
+            .expect("ready bound charge power");
+        let name = self.catalog[self.entities[id].type_index].special_powers[ordinal]
+            .name
+            .clone();
+        if !self.special_power_at_object(id, &name, target) {
+            return Err("Choose a visible vehicle or structure Burton can rig with a charge");
+        }
+        Ok(())
     }
 
     pub fn burton_can_detonate(&mut self, id: usize) -> bool {
@@ -142,19 +165,29 @@ impl Skirmish {
                 .is_some_and(|ordinal| {
                     self.entities[id].behaviors.special_abilities[ordinal].object_entries != 0
                 })
-            && self.special_power_ready(id, BurtonCharge::Remote.power())
+            && self
+                .burton_charge_power(id, BurtonCharge::Remote)
+                .is_some_and(|power| self.special_power_ready_at_ordinal(id, power))
     }
 
     /// # Errors
     /// Rejects detonation when Burton cannot act or has no remote charges.
+    /// # Panics
+    /// Panics if validated remote-charge readiness loses its bound `SpecialPower` before dispatch.
     pub fn burton_detonate(&mut self, id: usize) -> Result<(), &'static str> {
-        if self.burton_can_detonate(id)
-            && self.native_special_power(id, BurtonCharge::Remote.power(), None, None, false)
-        {
-            Ok(())
-        } else {
-            Err("Burton has no remote charges ready to detonate")
+        if !self.burton_can_detonate(id) {
+            return Err("Burton has no remote charges ready to detonate");
         }
+        let ordinal = self
+            .burton_charge_power(id, BurtonCharge::Remote)
+            .expect("ready bound remote charge power");
+        let name = self.catalog[self.entities[id].type_index].special_powers[ordinal]
+            .name
+            .clone();
+        if !self.native_special_power(id, &name, None, None, false) {
+            return Err("Burton has no remote charges ready to detonate");
+        }
+        Ok(())
     }
 }
 

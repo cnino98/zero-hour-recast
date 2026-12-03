@@ -2,6 +2,8 @@
 //! Pinned sources: `Player.cpp` rank, kill and purchase methods; `Science.cpp`;
 //! `CashBountyPower`, `CashHackSpecialPower`, `OCLSpecialPower`, `AutoHealBehavior`
 //! and `Object::attemptHealingFromSoleBenefactor`.
+// Binary32 represents every integer through 2^24 exactly.
+const MAX_EXACT_XP_INTEGER: u32 = 16_777_216;
 
 use super::movement::distance_squared;
 use super::{Faction, Player, Skirmish};
@@ -112,7 +114,7 @@ impl Skirmish {
                     .progression
                     .skill_point_value
                     .iter()
-                    .any(|value| *value > 16_777_216)
+                    .any(|value| *value > MAX_EXACT_XP_INTEGER)
             {
                 return Err("Progression source values exceed the supported exact numeric range");
             }

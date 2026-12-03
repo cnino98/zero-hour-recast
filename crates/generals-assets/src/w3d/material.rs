@@ -1,5 +1,16 @@
 //! W3D fixed-function material records, matching `meshmdlio.cpp` at 2bfaea60.
-use super::{Chunks, Error, read_float, read_name, read_u32, set_once};
+use super::{Chunks, Error, chunk_ids, read_float, read_name, read_u32, set_once};
+
+const MAX_MATERIAL_PASSES: usize = 4;
+const MAX_MATERIAL_RECORDS: usize = 4096;
+const MAX_TEXTURE_STAGES: usize = 2;
+const SHADER_RECORD_BYTES: usize = 16;
+const MATERIAL_INFO_BYTES: usize = 16;
+const VERTEX_MATERIAL_INFO_BYTES: usize = 32;
+const STAGE0_MAPPING_MASK: u32 = 0x00ff_0000;
+const STAGE0_MAPPING_LINEAR_OFFSET: u32 = 0x0004_0000;
+// Older W3D exporters use this obsolete texture-coordinate chunk tag.
+const LEGACY_VERTEX_TEXCOORDS: u32 = 0x05;
 
 pub struct VertexMaterial {
     pub name: String,
@@ -25,7 +36,7 @@ pub struct LinearMapper {
 }
 
 fn linear_mapper(attributes: u32, bytes: &[u8]) -> Result<Option<LinearMapper>, Error> {
-    if attributes & 0x00ff_0000 != 0x0004_0000 {
+    if attributes & STAGE0_MAPPING_MASK != STAGE0_MAPPING_LINEAR_OFFSET {
         return Ok(None);
     }
     let text = std::str::from_utf8(bytes.split(|byte| *byte == 0).next().unwrap_or_default())
@@ -113,12 +124,12 @@ pub(super) fn parse(
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
         match chunk.id {
-            0x28 => set_once(&mut info, chunk.body)?,
-            0x29 => set_once(&mut shaders, chunk.body)?,
-            0x2a => set_once(&mut vertex_materials, chunk.body)?,
-            0x30 => set_once(&mut textures, chunk.body)?,
-            0x38 => {
-                if passes.len() == 4 {
+            chunk_ids::MATERIAL_INFO => set_once(&mut info, chunk.body)?,
+            chunk_ids::SHADERS => set_once(&mut shaders, chunk.body)?,
+            chunk_ids::VERTEX_MATERIALS => set_once(&mut vertex_materials, chunk.body)?,
+            chunk_ids::TEXTURES => set_once(&mut textures, chunk.body)?,
+            chunk_ids::MATERIAL_PASS => {
+                if passes.len() == MAX_MATERIAL_PASSES {
                     return Err(Error::LimitExceeded("material pass count"));
                 }
                 passes.push(chunk.body);
@@ -136,24 +147,24 @@ pub(super) fn parse(
         }
         return Ok(None);
     };
-    if info.len() != 16 {
+    if info.len() != MATERIAL_INFO_BYTES {
         return Err(Error::InvalidChunk("material count header size"));
     }
     let mut counts = [0; 4];
     for (index, count) in counts.iter_mut().enumerate() {
         *count = usize::try_from(read_u32(info, index * 4)?)
             .map_err(|_| Error::LimitExceeded("materials"))?;
-        if *count > 4096 {
+        if *count > MAX_MATERIAL_RECORDS {
             return Err(Error::LimitExceeded("materials"));
         }
     }
     let vertex_materials = parse_vertex_materials(vertex_materials.unwrap_or(&[]))?;
     let shader_bytes = shaders.unwrap_or(&[]);
-    if shader_bytes.len() % 16 != 0 {
+    if shader_bytes.len() % SHADER_RECORD_BYTES != 0 {
         return Err(Error::InvalidChunk("shader record size"));
     }
     let shaders = shader_bytes
-        .chunks_exact(16)
+        .chunks_exact(SHADER_RECORD_BYTES)
         .map(|data| {
             data.try_into()
                 .map_err(|_| Error::InvalidChunk("shader record size"))
@@ -187,22 +198,22 @@ fn parse_vertex_materials(bytes: &[u8]) -> Result<Vec<VertexMaterial>, Error> {
     let mut materials = Vec::new();
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
-        if chunk.id != 0x2b {
+        if chunk.id != chunk_ids::VERTEX_MATERIAL {
             return Err(Error::Unsupported("vertex material child"));
         }
         let (mut name, mut info, mut mapper, mut detail_mapper) = (None, None, None, None);
         for field in Chunks::new(chunk.body) {
             let field = field?;
             match field.id {
-                0x2c => set_once(&mut name, field.body)?,
-                0x2d => set_once(&mut info, field.body)?,
-                0x2e => set_once(&mut mapper, field.body)?,
-                0x2f => set_once(&mut detail_mapper, field.body)?,
+                chunk_ids::VERTEX_MATERIAL_NAME => set_once(&mut name, field.body)?,
+                chunk_ids::VERTEX_MATERIAL_INFO => set_once(&mut info, field.body)?,
+                chunk_ids::VERTEX_MAPPER_ARGS0 => set_once(&mut mapper, field.body)?,
+                chunk_ids::VERTEX_MAPPER_ARGS1 => set_once(&mut detail_mapper, field.body)?,
                 _ => {}
             }
         }
         let info = info.ok_or(Error::InvalidChunk("missing vertex material info"))?;
-        if info.len() != 32 {
+        if info.len() != VERTEX_MATERIAL_INFO_BYTES {
             return Err(Error::InvalidChunk("vertex material size"));
         }
         let color =
@@ -234,15 +245,15 @@ fn parse_textures(bytes: &[u8]) -> Result<Vec<Texture>, Error> {
     let mut textures = Vec::new();
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
-        if chunk.id != 0x31 {
+        if chunk.id != chunk_ids::TEXTURE {
             return Err(Error::Unsupported("texture child"));
         }
         let (mut name, mut info) = (None, None);
         for field in Chunks::new(chunk.body) {
             let field = field?;
             match field.id {
-                0x32 => set_once(&mut name, field.body)?,
-                0x33 => set_once(&mut info, field.body)?,
+                chunk_ids::TEXTURE_NAME => set_once(&mut name, field.body)?,
+                chunk_ids::TEXTURE_INFO => set_once(&mut info, field.body)?,
                 _ => {}
             }
         }
@@ -291,11 +302,11 @@ fn parse_pass(
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
         match chunk.id {
-            0x39 => set_once(&mut materials, chunk.body)?,
-            0x3a => set_once(&mut shaders, chunk.body)?,
-            0x3b => set_once(&mut colors, chunk.body)?,
-            0x48 => {
-                if stages.len() == 2 {
+            chunk_ids::VERTEX_MATERIAL_IDS => set_once(&mut materials, chunk.body)?,
+            chunk_ids::SHADER_IDS => set_once(&mut shaders, chunk.body)?,
+            chunk_ids::DCG => set_once(&mut colors, chunk.body)?,
+            chunk_ids::TEXTURE_STAGE => {
+                if stages.len() == MAX_TEXTURE_STAGES {
                     return Err(Error::LimitExceeded("texture stages"));
                 }
                 stages.push(parse_stage(chunk.body, vertices, triangles, counts[3])?);
@@ -342,9 +353,11 @@ fn parse_stage(
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
         match chunk.id {
-            0x49 => set_once(&mut textures, chunk.body)?,
-            0x05 | 0x4a => set_once(&mut coordinates, chunk.body)?,
-            0x4b => set_once(&mut faces, chunk.body)?,
+            chunk_ids::TEXTURE_IDS => set_once(&mut textures, chunk.body)?,
+            LEGACY_VERTEX_TEXCOORDS | chunk_ids::STAGE_TEXCOORDS => {
+                set_once(&mut coordinates, chunk.body)?;
+            }
+            chunk_ids::PER_FACE_TEXCOORD_IDS => set_once(&mut faces, chunk.body)?,
             _ => {}
         }
     }

@@ -9,6 +9,13 @@ use bevy::{
     window::{Ime, PrimaryWindow, WindowEvent},
 };
 
+// W3DTextEntry.cpp: drawTextEntryText and the image-draw text/caret margins.
+use super::super::artwork::ENTRY_INSET as CLIP_INSET_PIXELS;
+use super::super::artwork::ENTRY_TEXT_OFFSET;
+const CARET_OFFSET_PIXELS: i32 = 7;
+const CARET_INSET_PIXELS: f32 = 3.0;
+const CARET_WIDTH_PIXELS: f32 = 2.0;
+
 #[derive(Component)]
 pub struct NameEntry;
 #[derive(Component)]
@@ -25,17 +32,13 @@ pub struct Edit {
     focused: bool,
     draw_count: u8,
     composition: String,
-    width: i16,
-    tiles: Vec<Entity>,
 }
 
-pub(super) fn setup(commands: &mut Commands, data: &UiData) {
+pub(super) fn setup(commands: &mut Commands, data: &UiData) -> Entity {
     commands.insert_resource(Edit {
         focused: false,
         draw_count: 0,
         composition: String::new(),
-        width: 0,
-        tiles: Vec::new(),
     });
     let area = data.name_entry.window.area;
     let parent = commands
@@ -52,7 +55,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
             Clip,
             Node {
                 left: px(5),
-                right: px(5),
+                right: px(26),
                 top: px(5),
                 position_type: PositionType::Absolute,
                 overflow: Overflow::clip(),
@@ -64,13 +67,13 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
     let label = commands
         .spawn((
             NameText,
+            data.window_fonts
+                .window("SkirmishGameOptionsMenu.wnd:TextEntryPlayerName"),
+            crate::playtest_ui::FontPoints(data.name_entry.window.font_size),
             Text::new(&data.preferences.name),
             TextFont {
                 font: data.font_handle.clone().into(),
-                // Native WND fonts use GDI MulDiv(points, 96, 72).
-                font_size: FontSize::Px(
-                    (data.name_entry.window.font_size.min(512.0) * 96.0 / 72.0).round(),
-                ),
+                font_size: FontSize::Px(data.name_entry.window.font_size),
                 ..default()
             },
             TextColor(data.name_entry.window.text_color),
@@ -106,54 +109,42 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
         ))
         .id();
     commands.entity(parent).add_child(caret);
+    artwork(commands, data, parent);
+    parent
 }
 
-fn artwork(commands: &mut Commands, data: &UiData, parent: Entity, width: i16) -> Vec<Entity> {
-    let left = data.image_size("TextEntryEnabledLeftEnd").as_i16vec2().x;
-    let right = data.image_size("TextEntryEnabledRightEnd").as_i16vec2().x;
-    let mut parts = Vec::new();
-    let mut x = left;
-    for (part, limit) in [
-        ("RepeatingCenter", width - right),
-        (
-            "SmallRepeatingCenter",
-            width - right
-                + data
-                    .image_size("TextEntryEnabledSmallRepeatingCenter")
-                    .as_i16vec2()
-                    .x,
-        ),
+fn artwork(commands: &mut Commands, data: &UiData, parent: Entity) {
+    use super::super::artwork::{Family, Section, Strip, piece};
+    let caps = Vec2::new(
+        data.image_size("TextEntryEnabledLeftEnd").x,
+        data.image_size("TextEntryEnabledRightEnd").x,
+    );
+    for (part, section) in [
+        ("LeftEnd", Section::Left),
+        ("RepeatingCenter", Section::Center),
+        ("SmallRepeatingCenter", Section::Remainder),
+        ("RightEnd", Section::Right),
     ] {
-        let size = data
-            .image_size(&format!("TextEntryEnabled{part}"))
-            .as_i16vec2()
-            .x;
-        while x + size <= limit {
-            parts.push((part, x, size));
-            x += size;
-        }
-    }
-    parts.extend([("LeftEnd", 0, left), ("RightEnd", width - right, right)]);
-    let mut tiles = Vec::new();
-    for (part, x, size) in parts {
         let images = ["Enabled", "Hilite"].map(|state| format!("TextEntry{state}{part}"));
-        let child = commands
-            .spawn((
-                data.image(&images[0]),
-                EntryPart(images),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(f32::from(x)),
-                    width: px(f32::from(size)),
-                    height: percent(100),
-                    ..default()
-                },
-            ))
-            .id();
-        commands.entity(parent).add_child(child);
-        tiles.push(child);
+        let child = piece(
+            commands,
+            data,
+            parent,
+            [images[0].clone(), images[1].clone(), images[1].clone()],
+            Strip::new(
+                parent,
+                section,
+                caps,
+                super::COMBO_ARROW_WIDTH,
+                data.image_size("TextEntryEnabledRepeatingCenter").x,
+                Family::TextEntry,
+            ),
+        );
+        commands
+            .entity(child)
+            .remove::<crate::playtest_ui::MenuButtonPart>()
+            .insert(EntryPart(images));
     }
-    tiles
 }
 
 #[derive(SystemParam)]
@@ -178,6 +169,8 @@ pub fn input(
     let (window_entity, window) = &mut *events.window;
     if battle.as_ref().is_some_and(|battle| battle.started)
         || !matches!(menu.page, super::super::Page::Skirmish)
+        || menu.opponents[0].difficulty().is_some()
+        || menu.open.is_some()
         || !window.focused
     {
         edit.focused = false;
@@ -298,7 +291,16 @@ type CaretView<'w, 's> = Single<
 #[derive(SystemParam)]
 pub struct View<'w, 's> {
     window: Single<'w, 's, &'static mut Window, With<PrimaryWindow>>,
-    entry: Single<'w, 's, (Entity, &'static Interaction), With<NameEntry>>,
+    entry: Single<
+        'w,
+        's,
+        (
+            &'static Interaction,
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+        ),
+        With<NameEntry>,
+    >,
     label: Single<
         'w,
         's,
@@ -322,7 +324,6 @@ type ClipView<'w, 's> =
 pub fn presentation(
     context: (Option<Res<Match>>, Res<Menu>, Res<UiData>),
     mut edit: ResMut<Edit>,
-    mut commands: Commands,
     view: View,
 ) {
     let View {
@@ -342,7 +343,8 @@ pub fn presentation(
     }
     let data = data.into_inner();
     let mut window = window.into_inner();
-    let (entry, interaction) = entry.into_inner();
+    let (interaction, geometry, transform) = entry.into_inner();
+    let inverse_scale = geometry.inverse_scale_factor();
     let hovered = *interaction != Interaction::None;
     let source = &data.name_entry;
     let color = if hovered {
@@ -355,18 +357,12 @@ pub fn presentation(
     } else {
         source.window.text_border
     };
-    let size =
-        source.window.area.size() * Vec2::new(window.width() / 800.0, window.height() / 600.0);
-    let width = size.as_i16vec2().x;
-    if edit.width != width {
-        for tile in edit.tiles.drain(..) {
-            commands.entity(tile).despawn();
-        }
-        edit.tiles = artwork(&mut commands, data, entry, width);
-        edit.width = width;
-    }
     let (mut label, mut label_color, mut shadow, mut node, layout) = label.into_inner();
-    let mut displayed = data.preferences.name.clone();
+    let mut displayed = if menu.opponents[0].difficulty().is_some() {
+        data.label(menu.opponents[0].label()).to_owned()
+    } else {
+        data.preferences.name.clone()
+    };
     append_bounded(&mut displayed, &edit.composition, source.max_length - 1);
     label
         .reborrow()
@@ -374,28 +370,19 @@ pub fn presentation(
         .set_if_neq(displayed);
     label_color.set_if_neq(TextColor(color));
     shadow.set_if_neq(TextShadow {
-        offset: Vec2::ONE,
+        offset: Vec2::splat(inverse_scale),
         color: border,
     });
-    let width = i32::from(width) - 10;
-    // Bevy UI converts TextLayoutInfo.size back to logical pixels after shaping.
-    let measured = layout.size.as_ivec2();
-    let offset = text_offset(measured.x, width);
-    let positions = IVec2::new(2 - offset, 7 + measured.x - offset).as_vec2();
-    window.ime_position = source.window.area.min
-        * Vec2::new(window.width() / 800.0, window.height() / 600.0)
-        + Vec2::new(positions.y, 3.0 + measured.as_vec2().y);
-    node.reborrow()
-        .map_unchanged(|node| &mut node.left)
-        .set_if_neq(px(positions.x));
-    clip.into_inner()
-        .map_unchanged(|node| &mut node.height)
-        .set_if_neq(px(measured.as_vec2().y));
+    let mut clip = clip.into_inner();
     let (mut caret, mut visible, mut background) = caret.into_inner();
-    caret
-        .reborrow()
-        .map_unchanged(|node| &mut node.left)
-        .set_if_neq(px(positions.y));
+    position_content(
+        (geometry, transform),
+        layout.size,
+        &mut window,
+        &mut node,
+        &mut clip,
+        &mut caret,
+    );
     background.set_if_neq(BackgroundColor(color));
     visible.set_if_neq(if edit.focused && (edit.draw_count >> 3) & 1 != 0 {
         Visibility::Inherited
@@ -406,8 +393,60 @@ pub fn presentation(
         edit.draw_count = edit.draw_count.wrapping_add(1);
     }
     for (part, mut image) in &mut parts {
-        crate::playtest_ui::set_image(&mut image, data.image(&part.0[usize::from(hovered)]));
+        let mut next = data.image(&part.0[usize::from(hovered)]);
+        next.image_mode = image.image_mode.clone();
+        crate::playtest_ui::set_image(&mut image, next);
     }
+}
+
+fn position_content(
+    (geometry, transform): (&ComputedNode, &UiGlobalTransform),
+    measured: Vec2,
+    window: &mut Window,
+    node: &mut Mut<Node>,
+    clip: &mut Mut<Node>,
+    caret: &mut Mut<Node>,
+) {
+    let inverse_scale = geometry.inverse_scale_factor();
+    // W3DTextEntry uses integer physical pixels for its 5px margins,
+    // half-width scrolling and +2px text/+7px caret positions. Reserve the
+    // own-slot combo arrow in that same frame, then return to Bevy logical UI.
+    let content = super::super::artwork::entry_content(geometry, transform);
+    let content_width = content.size().as_ivec2().x;
+    let measured = (measured / inverse_scale).as_ivec2();
+    let offset = text_offset(measured.x, content_width);
+    let physical_positions = IVec2::new(
+        i32::from(ENTRY_TEXT_OFFSET) - offset,
+        CARET_OFFSET_PIXELS + measured.x - offset,
+    )
+    .as_vec2();
+    let positions = physical_positions * inverse_scale;
+    let origin = transform.translation - geometry.size() * 0.5;
+    window.ime_position = (origin
+        + Vec2::new(
+            physical_positions.y,
+            CARET_INSET_PIXELS + measured.as_vec2().y,
+        ))
+        * inverse_scale;
+    node.reborrow()
+        .map_unchanged(|node| &mut node.left)
+        .set_if_neq(px(positions.x));
+    let next_clip = Node {
+        left: px(CLIP_INSET_PIXELS * inverse_scale),
+        right: px((CLIP_INSET_PIXELS + super::COMBO_ARROW_WIDTH) * inverse_scale),
+        top: px(CLIP_INSET_PIXELS * inverse_scale),
+        height: px(measured.as_vec2().y * inverse_scale),
+        ..clip.clone()
+    };
+    clip.set_if_neq(next_clip);
+    let next_caret = Node {
+        left: px(positions.y),
+        top: px(CARET_INSET_PIXELS * inverse_scale),
+        bottom: px(CARET_INSET_PIXELS * inverse_scale),
+        width: px(CARET_WIDTH_PIXELS * inverse_scale),
+        ..caret.clone()
+    };
+    caret.set_if_neq(next_caret);
 }
 
 fn text_offset(text_width: i32, width: i32) -> i32 {
@@ -579,4 +618,12 @@ mod tests {
         append_bounded(&mut name, "AB\nC", 11);
         assert_eq!(name, "123456789AB");
     }
+}
+
+#[cfg(all(test, local_validation))]
+mod geometry_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/menu/skirmish/name_entry/geometry_tests.rs"
+    ));
 }

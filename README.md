@@ -1,16 +1,14 @@
 # Zero Hour Recast
 
-Zero Hour Recast is a work-in-progress Rust and Bevy translation of *Command & Conquer: Generals – Zero Hour* for local skirmish. Play as USA, China or GLA against computer opponents using the maps, models, interface and sounds from your own installation. Generals variants and broader custom-map compatibility remain in development. The [roadmap](ROADMAP.md) tracks known issues and planned work.
+Zero Hour Recast is a work-in-progress Rust and Bevy translation of *Command & Conquer: Generals – Zero Hour* for local skirmish. Play as any of the twelve factions—USA, China, GLA and their nine Generals variants—against computer opponents using maps, models, interface and sounds from your own installation. Game assets remain external and must be supplied from your installation. Broader custom-map compatibility remains in development. The [roadmap](ROADMAP.md) tracks known issues and planned work.
 
 ## Development releases
 
-Development checkpoint 0.4.0 adds original skirmish maps, base-faction AI,
-neutral-world interactions, radar and observer behavior. It also fixes a crash
-when projectiles remained active after victory. The latest tagged prerelease is
-0.2.1; newer checkpoints are available from the source branch. Work next covers
-all nine Generals variants and their shared gameplay interactions. Builds use
-game assets from your own installation. Version 1.0 is reserved for completion
-of the skirmish scope and final acceptance in the [roadmap](ROADMAP.md).
+The current source includes all nine Generals variants alongside the three base
+factions. It remains a development build, with rendering, audio, camera and
+large-battle performance work still underway. The binary version is 0.4.0;
+version 1.0 is reserved for the completed skirmish scope and final validation in
+the [roadmap](ROADMAP.md).
 
 ## Build and play
 
@@ -34,6 +32,11 @@ cargo build --release --locked -p generals-client --bin generals-client --target
 ```
 
 From that same directory, run `../private/cache/target/release/generals-client` on macOS or Linux, or `..\private\cache\target\release\generals-client.exe` in PowerShell on Windows. Choose **Solo Play**, then **Skirmish**, to select a map and opponents. Native playtesting to date has used Apple Silicon. The [CI workflow](.github/workflows/ci.yml) checks x64 and ARM64 builds on macOS, Linux and Windows without an installed game.
+
+Game Speed **30** is normal speed. The slider's maximum, shown as **--**, runs
+uncapped: one simulation step per application iteration, without waiting for a
+wall-clock tick or display refresh where the graphics backend supports it. Actual
+speed depends on the battle and hardware. Camera controls remain at normal speed.
 
 For a different layout, pass `--game-root "/path/to/runtime"` to the executable or set `GENERALS_GAME_ROOT`. Both take the directory containing `GameData`. The command-line flag takes precedence. Keep this directory writable and outside the checkout. The client reads the game archives in place and saves settings and logs under `output/`. To import existing preferences, copy `Options.ini` and, if available, `Skirmish.ini` into `UserData/` beside `GameData/`.
 

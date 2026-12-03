@@ -5,8 +5,13 @@ use crate::{
     source_audio::{Voice, VoiceRequest},
 };
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/cleanup/tests.rs"
+    ));
+}
 
 pub fn issue(battle: &mut Match, mouse: &mut Mouse, point: [f32; 2]) -> bool {
     let response = VoiceRequest::new(

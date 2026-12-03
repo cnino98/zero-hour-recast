@@ -507,6 +507,7 @@ fn explicit_remove_and_add_reclassify_cells_before_deferred_destruction() {
 fn synchronous_water_refresh_discards_queued_removal_replay_and_retains_path_request() {
     use crate::terrain::{TerrainMap, WaterPolygon};
     let mut game = game();
+    game.catalog[6].locomotor.legal_surfaces |= 4;
     let mut terrain = TerrainMap::classify(100, 100, [], []).unwrap();
     terrain
         .set_water_classification_heights(vec![0.0; 10_201], vec![0.0; 10_000])
@@ -553,7 +554,9 @@ fn synchronous_water_refresh_discards_queued_removal_replay_and_retains_path_req
     // A final timed change with no damage isolates the synchronous refresh.
     game.movement_terrain
         .schedule_water_height("Flood", 10.0, 1.0 / 30.0, 0.0);
+    let random = game.random;
     game.update_dynamic_water();
+    assert_eq!(game.random, random);
     assert_eq!(game.path_service.zone_recalculate_at, None);
     assert!(game.entities[building].alive());
     assert_eq!(
@@ -569,6 +572,14 @@ fn synchronous_water_refresh_discards_queued_removal_replay_and_retains_path_req
     );
     assert!(game.grid.is_blocked(Cell { x: 30, y: 30 }));
     assert!(game.navigation.is_blocked(Cell { x: 30, y: 30 }));
+    let cliff = game.cliff_navigation.as_ref().unwrap();
+    for y in 0..game.grid.height() {
+        for x in 0..game.grid.width() {
+            let cell = Cell { x, y };
+            // Flooded flat terrain has no cliff-only admission differences.
+            assert_eq!(game.navigation.is_blocked(cell), cliff.is_blocked(cell));
+        }
+    }
     assert!(matches!(
         game.movement_terrain
             .cell(Cell { x: 30, y: 30 })
@@ -576,4 +587,53 @@ fn synchronous_water_refresh_discards_queued_removal_replay_and_retains_path_req
             .kind,
         crate::terrain::CellType::Water
     ));
+}
+
+#[test]
+fn sparse_lobby_reset_rebinds_fence_owner_without_changing_navigation() {
+    let mut game = game();
+    game.layout.fences.push(crate::skirmish::MapFence {
+        position: [355.0, 205.0],
+        angle: 0.0,
+        width: 30.0,
+        x_offset: 15.0,
+    });
+    game.layout
+        .obstacle_order
+        .push(crate::skirmish::MapObstacle::Fence {
+            index: 0,
+            transparent: false,
+        });
+    let legacy = game.slots.clone();
+    let mut sparse = vec![legacy[0].clone(); 8];
+    for (owner, slot) in sparse.iter_mut().enumerate() {
+        slot.occupied = owner == 0 || owner == 7;
+        slot.start = match owner {
+            0 => Some(0),
+            7 => Some(1),
+            _ => None,
+        };
+        slot.color = Some(owner);
+    }
+    let cell = Cell { x: 35, y: 20 };
+    for (choices, neutral) in [(legacy.clone(), 2), (sparse, 8), (legacy, 2)] {
+        game.reset_slots(choices).unwrap();
+        assert_eq!(game.neutral_owner(), neutral);
+        let registration = game.navigation_obstacles.fences[0].as_ref().unwrap();
+        assert_eq!(registration.owner.player, neutral);
+        assert!(registration.cells.contains(&cell));
+        let claim = game
+            .navigation_obstacles
+            .claims
+            .at(LayerCell { cell, layer: 1 })
+            .unwrap();
+        assert!(matches!(claim.id, OwnerId::Fence(0)));
+        assert_eq!(claim.player, neutral);
+        assert!(game.navigation.is_obstacle(cell));
+        let route = game
+            .navigation
+            .path(Cell { x: 33, y: 20 }, Cell { x: 39, y: 20 })
+            .unwrap();
+        assert!(!route.contains(&cell));
+    }
 }

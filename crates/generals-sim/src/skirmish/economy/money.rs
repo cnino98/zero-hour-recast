@@ -1,8 +1,12 @@
 //! Native `Money::deposit`, income buckets and `AcademyStats::recordIncome`.
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND;
 use crate::skirmish::Skirmish;
 
+// Money.h retains one bucket per second for the previous minute.
+const INCOME_HISTORY_SECONDS: u8 = 60;
+
 pub(in crate::skirmish) struct State {
-    buckets: [u32; 60],
+    buckets: [u32; INCOME_HISTORY_SECONDS as usize],
     current: usize,
     per_minute: u32,
     last_income: u32,
@@ -12,7 +16,7 @@ pub(in crate::skirmish) struct State {
 impl State {
     pub(in crate::skirmish) const fn new() -> Self {
         Self {
-            buckets: [0; 60],
+            buckets: [0; INCOME_HISTORY_SECONDS as usize],
             current: 0,
             per_minute: 0,
             last_income: 0,
@@ -60,7 +64,10 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn update_native_money_buckets(&mut self) {
-        let next = usize::try_from((self.update_frame() / 30) % 60).expect("native income bucket");
+        let next = usize::try_from(
+            (self.update_frame() / LOGIC_FRAMES_PER_SECOND) % u32::from(INCOME_HISTORY_SECONDS),
+        )
+        .expect("native income bucket");
         for player in &mut self.players {
             let money = &mut player.native_money;
             if next != money.current {

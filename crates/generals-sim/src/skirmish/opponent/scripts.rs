@@ -2,7 +2,9 @@ use super::{
     AiCall, AiScript, Counter, OpponentRules, State, construction, defenses, map, priorities,
     recruitment, teams,
 };
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::Skirmish;
+use crate::skirmish::object_state::OBJECT_STATUS_UNDER_CONSTRUCTION;
 
 pub(super) fn update(game: &mut Skirmish, rules: &OpponentRules, state: &mut State) {
     // ScriptEngine::update decrements timers before evaluating this frame's scripts.
@@ -159,13 +161,12 @@ fn condition(
                     .and_then(|value| usize::try_from(value.integer - 1).ok())
         }),
         "SKIRMISH_PLAYER_FACTION" => {
-            let faction = game.players[owner(state, &p.first()?.text)?].faction;
-            matches!(
-                (faction, p.get(1)?.text.as_str()),
-                (crate::skirmish::Faction::Usa, "America")
-                    | (crate::skirmish::Faction::China, "China")
-                    | (crate::skirmish::Faction::Gla, "GLA")
-            )
+            // ScriptConditions::evaluateSkirmishPlayerIsFaction compares the
+            // player's actual PlayerTemplate Side, not its base-family enum.
+            let player = &p.first()?.text;
+            let side = p.get(1)?.text.as_str();
+            owner(state, player)
+                .is_some_and(|owner| game.players[owner].side.as_deref().unwrap_or("") == side)
         }
         "SKIRMISH_UNOWNED_FACTION_UNIT_EXISTS" => {
             let count = game
@@ -465,7 +466,7 @@ fn count(game: &Skirmish, state: &State, owner: usize, name: &str) -> Option<i64
                 .into_iter()
                 .filter(|&id| {
                     let entity = &game.entities[id];
-                    game.object_status_bits(id) & (1 << 3) == 0
+                    game.object_status_bits(id) & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
                         && templates
                             .iter()
                             .any(|template| game.catalog[entity.type_index].equivalent_to(template))
@@ -702,11 +703,20 @@ fn production_action(
             build_nearest_team(game, rules, state, call, team)?;
         }
         "BUILD_TEAM" => {
-            let index = rules.factions[state.faction]
+            // Player::init qualifies every SCB TEAM parameter with the caller's
+            // multiplayer start index (Scripts.cpp Parameter::qualify). Keeping
+            // this lookup in its owner profile is the equivalent raw-name model;
+            // another slot's same/foreign basename is not the qualified target.
+            let name = &p.first()?.text;
+            if let Some(index) = rules.factions[state.faction]
                 .teams
                 .iter()
-                .position(|template| template.name == p.first().map_or("", |p| p.text.as_str()))?;
-            teams::queue(game, rules, state, index, true);
+                .position(|template| template.name == *name)
+            {
+                teams::queue(game, rules, state, index, true);
+            }
+            // doBuildTeam guards an absent qualified prototype. A malformed
+            // signature still fails above instead of becoming a successful no-op.
         }
         "RECRUIT_TEAM" => {
             let name = &p.first()?.text;
@@ -743,7 +753,7 @@ fn timer_value(game: &mut Skirmish, call: &AiCall) -> Option<i32> {
         };
         // ScriptEngine::setTimer: ceil(ConvertDurationFromMsecsToFrames(value*1000)).
         let milliseconds = seconds * 1000.0;
-        let frames = (milliseconds * (30.0 / 1000.0)).ceil();
+        let frames = (milliseconds * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0)).ceil();
         if !frames.is_finite() {
             return None;
         }

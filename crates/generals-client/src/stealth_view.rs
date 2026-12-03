@@ -1,12 +1,16 @@
 //! Native `StealthUpdate` pulse and `Drawable/W3DScene` cloak material passes.
 use crate::{model_animation::Animations, playtest::Match};
 use bevy::prelude::*;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::stealth::Event;
 use std::collections::BTreeMap;
 mod order;
 mod render;
 pub use order::register;
 pub use render::{HeatPart, render};
+
+// Existing heat-vision lifetime intensity threshold; do not merge with other numeric tolerances.
+const MIN_HEAT_INTENSITY: f32 = 0.001;
 
 #[derive(PartialEq)]
 enum Look {
@@ -64,7 +68,7 @@ impl State {
         self.look = look;
     }
     fn fade(&mut self, alive: bool, time_scale: f32) {
-        if !alive || self.heat <= 0.001 {
+        if !alive || self.heat <= MIN_HEAT_INTENSITY {
             self.heat = 0.0;
         } else {
             let decrement = (1.0 - 0.8) * time_scale;
@@ -95,6 +99,20 @@ impl Cloaks {
         state.opacity = opacity;
         result.states.insert(id, state);
         result
+    }
+
+    /// Samples the lower half of the authored friendly pulse for effect captures.
+    /// Friendly cloak continuously pulses; it has no settled constant opacity.
+    #[cfg(any(test, local_validation))]
+    pub fn friendly_capture_opacity(&self, id: usize) -> Option<f32> {
+        let state = self.states.get(&id)?;
+        if !matches!(state.look, Look::Friendly | Look::FriendlyDetected) {
+            return None;
+        }
+        // Drawable::setEffectiveOpacity: minimum + (1 - minimum) * pulseFactor.
+        let midpoint = (1.0 - state.minimum).mul_add(0.5, state.minimum);
+        (state.opacity > 0.0 && state.opacity < 1.0 && state.opacity <= midpoint)
+            .then_some(state.opacity)
     }
 
     pub fn base_opacity(&self, id: usize) -> Option<f32> {
@@ -220,7 +238,7 @@ pub fn fade(mut cloaks: ResMut<Cloaks>, mut battle: ResMut<Match>, time: Res<Tim
     let scale = if battle.paused {
         0.0
     } else {
-        time.delta_secs() * 30.0
+        time.delta_secs() * LOGIC_FRAMES_PER_SECOND_REAL
     };
     for (&id, state) in &mut cloaks.states {
         let alive = battle
@@ -241,6 +259,38 @@ pub fn fade(mut cloaks: ResMut<Cloaks>, mut battle: ResMut<Match>, time: Res<Tim
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn friendly_capture_waits_for_actual_lower_pulse_after_opaque_transition() {
+        let mut cloaks = Cloaks::new();
+        let mut state = State::new(std::f32::consts::FRAC_PI_2);
+        state.pulse(false);
+        state.set_look(Look::Friendly, 0.5, false);
+        cloaks.states.insert(7, state);
+        assert!(cloaks.friendly_capture_opacity(7).is_none());
+        cloaks.states.get_mut(&7).unwrap().pulse(false);
+        let onset = cloaks.base_opacity(7).unwrap();
+        assert!(onset > 0.99 && onset < 1.0);
+        assert!(cloaks.friendly_capture_opacity(7).is_none());
+        // Follow real successive pulse samples, without setting a capture timer.
+        let mut lower = None;
+        for _ in 0..32 {
+            cloaks.states.get_mut(&7).unwrap().pulse(false);
+            if let Some(opacity) = cloaks.friendly_capture_opacity(7) {
+                lower = Some(opacity);
+                break;
+            }
+        }
+        let lower = lower.expect("one complete native pulse reaches its lower half");
+        assert!((0.5..=0.75).contains(&lower));
+        assert_eq!(lower.to_bits(), cloaks.base_opacity(7).unwrap().to_bits());
+        cloaks
+            .states
+            .get_mut(&7)
+            .unwrap()
+            .set_look(Look::Normal, 1.0, false);
+        assert!(cloaks.friendly_capture_opacity(7).is_none());
+    }
+
     #[test]
     fn friendly_pulse_uses_native_minimum_and_heat_scan_retriggers_then_fades() {
         let mut state = State::new(std::f32::consts::FRAC_PI_2);

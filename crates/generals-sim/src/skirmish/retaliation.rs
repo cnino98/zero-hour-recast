@@ -1,5 +1,6 @@
 //! SH `ActiveBody`696–807 recruits idle allies; `AIGuardRetaliate` owns pursuit/return.
 use super::{Order, Skirmish, ai::GuardPhase, movement::distance_squared};
+use crate::skirmish::object_state::OBJECT_STATUS_IS_USING_ABILITY;
 
 #[cfg(test)]
 mod tests;
@@ -69,7 +70,7 @@ impl Skirmish {
                 || actor.hacked()
                 || !actor.ai_idle()
                 || actor.laser_target().is_some()
-                || actor.object_status & (1 << 24) != 0
+                || actor.object_status & OBJECT_STATUS_IS_USING_ABILITY != 0
                 || (actor.stealthed() && !actor.detected())
                 || unit
                     .kind_of

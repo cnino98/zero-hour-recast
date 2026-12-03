@@ -21,9 +21,14 @@ import threading
 import time
 from xml.parsers.expat import ExpatError
 
-from run_logged import run_logged
+from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, SIGNAL_STATUS_BASE, run_logged
 from retention import Payloads
 
+
+PROGRESS_INTERVAL_SECONDS = 30
+HELP_TIMEOUT_SECONDS = 30
+MAX_INFO_PLIST_BYTES = 128 * 1024
+PROFILE_FRAME_COUNT = 300
 
 PROJECT = Path(__file__).resolve().parents[2]
 REPOSITORY = PROJECT
@@ -34,31 +39,42 @@ HEADERS = {
 }
 AUDIO_COMPLETE = "Audio verification PASSED: original click/voice/weapon events and all three authored initial music tracks reached advancing output sinks."
 SCALING_TEST = "skirmish::tests::performance::simulation_scaling"
-COUNTS = {"installed": 31, "native": 152, "benchmarks": 3, "profiles": 3}
+COUNTS = {"installed": 31, "native": 162, "benchmarks": 3, "profiles": 3}
 REQUIRED_IMAGES = {
-    "native-smoke-internet-center": ("p03-internet-satellite-one-mines.png", "internet-center.png"),
-    "native-p03-recon-capture": ("p03-recon-cia.png", "p03-recon-satellite.png", "p03-recon-drone-grid.png", "p03-recon-drone.png", "p03-recon-cleared.png"),
-    'native-p03-usa-capture': ('p03-particle-ready.png', 'p03-particle-beam.png', 'p03-particle-scorch.png'),
-    'native-p03-china-capture': ('p03-nuke-ready.png', 'p03-nuke-flight.png', 'p03-nuke-blast.png'),
-    'native-p03-gla-capture': ('p03-scud-ready.png', 'p03-scud-flight.png', 'p03-scud-toxin.png'),
-    'native-p03-a10-capture': ('p03-a10-ready.png', 'p03-a10-approach.png', 'p03-a10-payload.png', 'p03-a10-effect.png', 'p03-a10-cleared.png'),
-    'native-p03-paradrop-capture': ('p03-paradrop-ready.png', 'p03-paradrop-approach.png', 'p03-paradrop-payload.png', 'p03-paradrop-effect.png', 'p03-paradrop-cleared.png'),
-    'native-p03-daisy-capture': ('p03-daisy-ready.png', 'p03-daisy-approach.png', 'p03-daisy-payload.png', 'p03-daisy-effect.png', 'p03-daisy-cleared.png'),
-    'native-p03-moab-capture': ('p03-moab-ready.png', 'p03-moab-approach.png', 'p03-moab-payload.png', 'p03-moab-effect.png', 'p03-moab-cleared.png'),
-    'native-p03-leaflet-capture': ('p03-leaflet-ready.png', 'p03-leaflet-approach.png', 'p03-leaflet-payload.png', 'p03-leaflet-effect.png', 'p03-leaflet-cleared.png'),
-    'native-p03-spectre-capture': ('p03-spectre-ready.png', 'p03-spectre-approach.png', 'p03-spectre-payload.png', 'p03-spectre-effect.png', 'p03-spectre-cleared.png'),
-    'native-p03-china-artillery-capture': ('p03-china-artillery.png',),
-    'native-p03-china-cluster-capture': ('p03-china-cluster.png',),
-    'native-p03-china-carpet-capture': ('p03-china-carpet.png',),
-    'native-p03-china-emp-capture': ('p03-china-emp.png',),
-    'native-p03-china-frenzy-capture': ('p03-china-frenzy.png',),
-    'native-p03-china-cannon-capture': ('p03-china-cannon-nuclear.png', 'p03-china-cannon-neutron.png'),
-    'native-p03-gla-ambush-capture': ('p03-gla-ambush.png',),
-    'native-p03-gla-gps-capture': ('p03-gla-gps.png',),
-    'native-p03-gla-sneak-capture': ('p03-gla-sneak.png',),
-    'native-p03-gla-anthrax-capture': ('p03-gla-anthrax.png',),
-    'native-p03-gla-radar-capture': ('p03-gla-radar.png',),
-    'native-p03-gla-booby-capture': ('p03-gla-booby.png',),
+    "native-smoke-general-airforce": ("general-airforce-setup.png", "general-airforce-hud.png", "general-airforce-subject.png", "general-airforce-effect.png", "general-airforce.png"),
+    "native-smoke-general-laser": ("general-laser-setup.png", "general-laser-hud.png", "general-laser-subject.png", "general-laser-effect.png", "general-laser.png"),
+    "native-smoke-general-superweapon": ("general-superweapon-setup.png", "general-superweapon-hud.png", "general-superweapon-subject.png", "general-superweapon-effect.png", "general-superweapon.png"),
+    "native-smoke-general-tank": ("general-tank-setup.png", "general-tank-hud.png", "general-tank-subject.png", "general-tank-effect.png", "general-tank.png"),
+    "native-smoke-general-infantry": ("general-infantry-setup.png", "general-infantry-hud.png", "general-infantry-subject.png", "general-infantry-effect.png", "general-infantry.png"),
+    "native-smoke-general-nuke": ("general-nuke-setup.png", "general-nuke-hud.png", "general-nuke-subject.png", "general-nuke-effect.png", "general-nuke.png"),
+    "native-smoke-general-toxin": ("general-toxin-setup.png", "general-toxin-hud.png", "general-toxin-subject.png", "general-toxin-effect.png", "general-toxin.png"),
+    "native-smoke-general-demolition": ("general-demolition-setup.png", "general-demolition-hud.png", "general-demolition-subject.png", "general-demolition-effect.png", "general-demolition.png"),
+    "native-smoke-general-stealth": ("general-stealth-setup.png", "general-stealth-hud.png", "general-stealth-subject.png", "general-stealth-effect.png", "general-stealth.png"),
+
+    "native-smoke-ai-only": ("ai-only-menu.png", "ai-only-player-hover.png", "ai-only-faction-hover.png", "ai-only-team-hover.png", "ai-only-setup.png", "ai-only-follow-0-before.png", "ai-only-follow.png", "ai-only-follow-7-before.png", "ai-only-follow-7-base.png", "ai-only.png"),
+    "native-smoke-internet-center": ("power-internet-satellite-one-mines.png", "internet-center.png"),
+    "native-power-recon-capture": ("power-recon-cia.png", "power-recon-satellite.png", "power-recon-drone-grid.png", "power-recon-drone.png", "power-recon-cleared.png"),
+    'native-power-usa-capture': ('power-particle-ready.png', 'power-particle-beam.png', 'power-particle-scorch.png'),
+    'native-power-china-capture': ('power-nuke-ready.png', 'power-nuke-flight.png', 'power-nuke-blast.png'),
+    'native-power-gla-capture': ('power-scud-ready.png', 'power-scud-flight.png', 'power-scud-toxin.png'),
+    'native-power-a10-capture': ('power-a10-ready.png', 'power-a10-approach.png', 'power-a10-payload.png', 'power-a10-effect.png', 'power-a10-cleared.png'),
+    'native-power-paradrop-capture': ('power-paradrop-ready.png', 'power-paradrop-approach.png', 'power-paradrop-payload.png', 'power-paradrop-effect.png', 'power-paradrop-cleared.png'),
+    'native-power-daisy-capture': ('power-daisy-ready.png', 'power-daisy-approach.png', 'power-daisy-payload.png', 'power-daisy-effect.png', 'power-daisy-cleared.png'),
+    'native-power-moab-capture': ('power-moab-ready.png', 'power-moab-approach.png', 'power-moab-payload.png', 'power-moab-effect.png', 'power-moab-cleared.png'),
+    'native-power-leaflet-capture': ('power-leaflet-ready.png', 'power-leaflet-approach.png', 'power-leaflet-payload.png', 'power-leaflet-effect.png', 'power-leaflet-cleared.png'),
+    'native-power-spectre-capture': ('power-spectre-ready.png', 'power-spectre-approach.png', 'power-spectre-payload.png', 'power-spectre-effect.png', 'power-spectre-cleared.png'),
+    'native-power-china-artillery-capture': ('power-china-artillery.png',),
+    'native-power-china-cluster-capture': ('power-china-cluster.png',),
+    'native-power-china-carpet-capture': ('power-china-carpet.png',),
+    'native-power-china-emp-capture': ('power-china-emp.png',),
+    'native-power-china-frenzy-capture': ('power-china-frenzy.png',),
+    'native-power-china-cannon-capture': ('power-china-cannon-nuclear.png', 'power-china-cannon-neutron.png'),
+    'native-power-gla-ambush-capture': ('power-gla-ambush.png',),
+    'native-power-gla-gps-capture': ('power-gla-gps.png',),
+    'native-power-gla-sneak-capture': ('power-gla-sneak.png',),
+    'native-power-gla-anthrax-capture': ('power-gla-anthrax.png',),
+    'native-power-gla-radar-capture': ('power-gla-radar.png',),
+    'native-power-gla-booby-capture': ('power-gla-booby.png',),
 
     "native-parachute-terrain-capture": ("parachute-bridge-canopy.png", "parachute-bridge-landed.png", "parachute-water-canopy.png", "parachute-water-destruction.png"),
     "native-neutral-damage-capture": ("neutral-tech-damaged.png", "neutral-tech-death.png"),
@@ -76,14 +92,14 @@ REQUIRED_IMAGES = {
     "native-reinforcement-pad-china-capture": ("reinforcement-pad-plane.png", "reinforcement-pad-descent.png", "reinforcement-pad.png"),
     "native-reinforcement-pad-gla-capture": ("reinforcement-pad-plane.png", "reinforcement-pad-descent.png", "reinforcement-pad.png"),
     "native-supply-drop-zone-capture": ("supply-drop-zone-countdown.png", "supply-drop-zone.png"),
-    "native-p04-world-train-capture": ("p04-train-1-before.png", "p04-train-1-after.png", "p04-train-2-before.png", "p04-train-2-after.png", "p04-train-3-before.png", "p04-train-3-after.png", "p04-train-4-before.png", "p04-train-4-after.png", "p04-train-5-before.png", "p04-train-5-after.png"),
-    "native-p04-world-float-capture": ("p04-boat-before.png", "p04-boat-after.png", "p04-xp-1.png", "p04-xp-2.png", "p04-xp-3.png"),
-    "native-p04-world-fountain-capture": ("p04-fountain-fog.png", "p04-fountain-before.png", "p04-fountain-after.png", "p04-statues.png"),
-    "native-p04-world-crates-capture": ("p04-money-1.png", "p04-money-2.png", "p04-money-3.png", "p04-money-4.png", "p04-salvage.png", "p04-trawler-ambient.png", "p04-static-scorch.png"),
-    "native-p04-world-water-capture": ("p04-water-before.png", "p04-water-raised.png", "p04-water-lowered.png"),
-    "native-p04-world-fire-capture": ("p04-tree-fire-embers-before.png", "p04-tree-fire-embers-after.png", "p04-tree-fire-retired.png"),
-    "native-p04-car-bomb-capture": ("p04-car-bomb-civilian.png", "p04-car-bomb-converted.png", "p04-car-bomb-debris-before.png", "p04-car-bomb-debris-after.png"),
-    "native-p04-radar-interaction-capture": ("p04-radar-under-attack.png", "p04-radar-power.png"),
+    "native-world-train-capture": ("world-train-1-before.png", "world-train-1-after.png", "world-train-2-before.png", "world-train-2-after.png", "world-train-3-before.png", "world-train-3-after.png", "world-train-4-before.png", "world-train-4-after.png", "world-train-5-before.png", "world-train-5-after.png"),
+    "native-world-float-capture": ("world-boat-before.png", "world-boat-after.png", "world-xp-1.png", "world-xp-2.png", "world-xp-3.png"),
+    "native-world-fountain-capture": ("world-fountain-fog.png", "world-fountain-before.png", "world-fountain-after.png", "world-statues.png"),
+    "native-world-crates-capture": ("world-money-1.png", "world-money-2.png", "world-money-3.png", "world-money-4.png", "world-salvage.png", "world-trawler-ambient.png", "world-static-scorch.png"),
+    "native-world-water-capture": ("world-water-before.png", "world-water-raised.png", "world-water-lowered.png"),
+    "native-world-fire-capture": ("world-tree-fire-embers-before.png", "world-tree-fire-embers-after.png", "world-tree-fire-retired.png"),
+    "native-world-car-bomb-capture": ("world-car-bomb-civilian.png", "world-car-bomb-converted.png", "world-car-bomb-debris-before.png", "world-car-bomb-debris-after.png"),
+    "native-world-radar-interaction-capture": ("world-radar-under-attack.png", "world-radar-power.png"),
     "native-smoke-observer-memory": ("observer-memory-player1.png", "observer-memory-player2.png", "observer-memory-revealed.png"),
     "native-world-rain-capture": ("world-rain-initial.png", "world-rain-lightning.png", "world-rain-restarted.png", "world-rain.png", "world-tree-before.png", "world-tree-after.png", "world-tree-initial-fogged.png", "world-tree-fogged.png", "world-tree-revealed.png"),
     "native-world-bridge-capture": ("world-bridge-crossing.png", "world-bridge.png"),
@@ -177,7 +193,7 @@ def bundle_identity(binary):
     if binary.parent.name != "MacOS" or contents.name != "Contents" or bundle.suffix != ".app":
         return None
     info = contents / "Info.plist"
-    if info.is_symlink() or not info.is_file() or info.stat().st_size > 128 * 1024:
+    if info.is_symlink() or not info.is_file() or info.stat().st_size > MAX_INFO_PLIST_BYTES:
         raise ValueError("Candidate bundle requires a regular Info.plist of at most 128 KiB")
     payload = info.read_bytes()
     try:
@@ -212,8 +228,9 @@ def preserve_runtime(executable, destination, identity, payloads=None):
         snapshot.parent.mkdir(parents=True, exist_ok=False)
         shutil.copy2(executable.parent.parent / "Info.plist", snapshot.parent.parent / "Info.plist")
     if payloads is not None:
-        payloads.add(snapshot, identity)
-    shutil.copy2(executable, snapshot)
+        payloads.copy(executable, snapshot, identity)
+    else:
+        shutil.copy2(executable, snapshot)
     frozen_bundle = bundle_identity(snapshot)
     if (digest(snapshot) != identity or digest(executable) != identity
             or not bundle_unchanged(executable, bundle)
@@ -229,15 +246,27 @@ def source_identity(project):
     paths.update(path for path in (project / "tests").rglob("*")
                  if path.is_file() and path.suffix != ".pyc"
                  and "__pycache__" not in path.relative_to(project / "tests").parts)
+    build_script = project / "build.rs"
+    if build_script.is_file():
+        paths.add(build_script)
     configuration = project / ".cargo/config.toml"
     if configuration.is_file():
         paths.add(configuration)
     files = {str(path.relative_to(project)): digest(path) for path in sorted(paths)
              if path.name != ".DS_Store" and not path.name.startswith("._")}
+    local_root = os.environ.get("GENERALS_LOCAL_VALIDATION")
+    if local_root:
+        root = Path(local_root).resolve(strict=True)
+        for directory in ("client", "simulation", "assets", "fixtures"):
+            for path in sorted((root / directory).rglob("*")):
+                if (path.is_file() and path.suffix in (".rs", ".wgsl", ".py")
+                        and not path.name.startswith("._")):
+                    files[f"local-validation/{path.relative_to(root)}"] = digest(path)
     combined = hashlib.sha256()
-    for name, identity in files.items():
+    for name, identity in sorted(files.items()):
         combined.update(name.encode() + b"\0" + identity.encode() + b"\n")
-    return {"sha256": combined.hexdigest(), "files": files}
+    return {"sha256": combined.hexdigest(), "files": files,
+            "mode": "local-validation" if local_root else "public"}
 
 
 def overlay_identity(project, path):
@@ -282,16 +311,18 @@ def inventory(help_text, source):
         "benchmarks": [flag for flag in sections["performance"] if flag.startswith("--benchmark-")],
         "profiles": [flag for flag in sections["performance"] if flag.startswith("--profile-")],
     }
-    for anchor in ("fn run()", "fn validate_arguments", "const SCREEN_CAPTURES:", "fn screen_capture"):
+    for anchor in ("macro_rules! validation_capture_cases", "macro_rules! validation_capture_flags",
+                   "const INSTALLED_CHECKS:", "const PERFORMANCE_CHECKS:"):
         if source.count(anchor) != 1:
             raise ValueError(f"Acceptance source registry changed: {anchor}")
-    dispatch = source.split("fn run()", 1)[1].split("fn validate_arguments", 1)[0]
-    captures = source.split("const SCREEN_CAPTURES:", 1)[1].split("fn screen_capture", 1)[0]
+    captures = source.split("macro_rules! validation_capture_cases", 1)[1].split("macro_rules! validation_capture_flags", 1)[0]
+    installed = source.split("const INSTALLED_CHECKS:", 1)[1].split("];", 1)[0]
+    performance = source.split("const PERFORMANCE_CHECKS:", 1)[1].split("];", 1)[0]
     expected = {
-        "installed": set(re.findall(r'"(--verify-[a-z0-9-]+)"', dispatch)),
+        "installed": set(re.findall(r'"(--verify-[a-z0-9-]+)"', installed)),
         "native": set(re.findall(r'"(--[a-z0-9-]+)"', captures)),
-        "benchmarks": set(re.findall(r'"(--benchmark-[a-z0-9-]+)"', dispatch)),
-        "profiles": set(re.findall(r'"(--profile-[a-z0-9-]+)"', dispatch)),
+        "benchmarks": set(re.findall(r'"(--benchmark-[a-z0-9-]+)"', performance)),
+        "profiles": set(re.findall(r'"(--profile-[a-z0-9-]+)"', performance)),
     }
     for group, flags in found.items():
         if len(flags) != COUNTS[group] or len(set(flags)) != len(flags) or set(flags) != expected[group]:
@@ -330,19 +361,25 @@ def save_json(path, value):
 
 
 def images(project):
-    return {path.name: (path.stat().st_mtime_ns, path.stat().st_size, digest(path))
-            for path in (project / "output").glob("*.png") if path.is_file()}
+    captures = {}
+    for path in (project / "output").glob("*.png"):
+        if path.is_file():
+            info = path.stat()
+            # A replacement can preserve both pixels and modification time.
+            identity = (info.st_mtime_ns, info.st_ctime_ns, info.st_ino)
+            captures[path.name] = (identity, info.st_size, digest(path))
+    return captures
 
 
 def complete_profile(log):
     summaries = [line for line in log.splitlines() if line.startswith("live-frames ")]
     return len(summaries) == 1 and re.fullmatch(
-        r"live-frames count=300 p50_ms=\d+\.\d{3} p95_ms=\d+\.\d{3} max_ms=\d+\.\d{3} "
+        r"live-frames count=" + str(PROFILE_FRAME_COUNT) + r" p50_ms=\d+\.\d{3} p95_ms=\d+\.\d{3} max_ms=\d+\.\d{3} "
         r"over_60hz=\d+ over_30hz=\d+ over_100ms=\d+", summaries[0]) is not None
 
 
 def progress(stop, case, started):
-    while not stop.wait(30):
+    while not stop.wait(PROGRESS_INTERVAL_SECONDS):
         print(f"acceptance-progress case={case} elapsed_seconds={time.monotonic() - started:.1f}",
               file=sys.stderr, flush=True)
 
@@ -369,17 +406,28 @@ def run_case(project, binary, identity, case, destination, bundle=None, payloads
             options["timeout"] = case["timeout_seconds"]
         status = run_logged(project, logged_executable, command, **options)
     except OSError as error:
-        status = 127
+        status = LAUNCH_FAILURE_STATUS
         errors.append(f"Session logging failed: {error}")
     finally:
         stop.set()
         reporter.join()
+    log = ""
     if session.is_file():
         log = session.read_text(errors="replace")
         if re.search(r"(?m)^.*\bERROR (?:bevy_render|bevy_pbr|wgpu)(?:::|:)", log):
             errors.append("Rendering backend reported an error; inspect the preserved session log")
         if case["id"] == "native-verify-audio" and AUDIO_COMPLETE not in log.splitlines():
             errors.append("Audio case did not complete its original event and music sink checks")
+        if case["id"].startswith("native-smoke-general-"):
+            general = case["id"].removeprefix("native-smoke-general-")
+            marker = f"GENERAL_RENDERED faction={general} actual_menu=true paid_hud=true original_model=true source_effect=true"
+            if marker not in log.splitlines():
+                errors.append("General case lacks its actual menu, paid HUD, original model and source effect proof")
+        if case["id"] == "native-smoke-ai-only":
+            if "AI_ONLY_RENDERED actual_mouse=true slots=8 own_slot_ai=true slot0_active=true economy=true production=true no_owned_controls=true full_observer=true follow0=true follow7=true original_stats=true owned_models=true back=true" not in log.splitlines():
+                errors.append("All-AI case did not verify eight occupied slots, active AI economy, visible statistics/owned models and observer follow/Back")
+            if not re.search(r"(?m)^AI_ONLY_ACTIVITY tick=[1-9]\d* slot0_earned=[1-9]\d* slot0_spent=[1-9]\d* slot0_units=(?:[2-9]|[1-9]\d+) slot1_earned=[1-9]\d* slot1_spent=[1-9]\d* slot1_units=(?:[2-9]|[1-9]\d+)$", log):
+                errors.append("All-AI case lacks actual economy and production evidence from both players")
         if case["id"] == "native-smoke-shell-flow":
             if not re.search(r"(?m)^SHELL_FLOW_RENDERED actual_mouse=true options=true metadata_without_match=true rejected_map_dialog=true rejected_map_retry=true original_loading_screen=true resolved_slots=true original_models=[1-9]\d*(?:\s|$)", log):
                 errors.append("Shell flow did not verify its menu, failure, retry and original-model transition")
@@ -399,13 +447,19 @@ def run_case(project, binary, identity, case, destination, bundle=None, payloads
     else:
         errors.append("Session log was not created")
     captured = []
+    saved = set(log.splitlines())
     for name, fingerprint in images(project).items():
+        # File metadata can change while another review reads an older capture.
+        # Require this process's verified render-and-save callback as well.
+        if f"Verified screenshot saved: {project / 'output' / name}" not in saved:
+            continue
         if before.get(name) == fingerprint:
             continue
         image = destination / name
         if payloads is not None:
-            payloads.add(image, fingerprint[2])
-        shutil.copy2(project / "output" / name, image)
+            payloads.copy(project / "output" / name, image, fingerprint[2])
+        else:
+            shutil.copy2(project / "output" / name, image)
         captured.append({"file": name, "sha256": digest(image)})
     if digest(binary) != identity or not bundle_unchanged(binary, bundle):
         errors.append("Preserved runtime changed during acceptance")
@@ -433,8 +487,8 @@ def run(arguments):
     executable = Path(arguments.executable).resolve(strict=True)
     frozen_source = source_identity(PROJECT)
     help_result = subprocess.run([str(executable), "--help"], cwd=project,
-                                 capture_output=True, text=True, check=True, timeout=30)
-    source = (PROJECT / "crates/generals-client/src/main.rs").read_text()
+                                 capture_output=True, text=True, check=True, timeout=HELP_TIMEOUT_SECONDS)
+    source = (PROJECT / "crates/generals-client/src/validation_cases.rs").read_text()
     cases = inventory(help_result.stdout, source)
     groups = arguments.group or (["all"] if arguments.list else [])
     selected = [case for case in cases if "all" in groups or case["group"] in groups]
@@ -473,7 +527,7 @@ def run(arguments):
         snapshot, frozen_bundle = preserve_runtime(executable, destination, identity, payloads)
         (destination / "runtime-help.txt").write_text(help_result.stdout)
         manifest = {"runtime_sha256": identity, "runtime": str(snapshot), "original_runtime": str(executable),
-                    "main_source_sha256": digest(PROJECT / "crates/generals-client/src/main.rs"),
+                    "registry_source_sha256": digest(PROJECT / "crates/generals-client/src/validation_cases.rs"),
                     "source": frozen_source, "content_overlay": frozen_overlay, "runtime_bundle": frozen_bundle,
                     "counts": counts(selected),
                     "cases": selected, "results": [], "not_run": [case["id"] for case in selected],
@@ -503,7 +557,7 @@ def run(arguments):
             manifest["results"].append(result)
             manifest["not_run"].remove(case["id"])
             save_json(destination / "manifest.json", manifest)
-            if source_changed or overlay_changed or result["exit_status"] >= 128 or arguments.stop_on_failure and result["process_gates"] != "pass":
+            if source_changed or overlay_changed or result["exit_status"] >= SIGNAL_STATUS_BASE or arguments.stop_on_failure and result["process_gates"] != "pass":
                 break
         return int(bool(manifest["not_run"]) or any(result["process_gates"] != "pass" for result in manifest["results"]))
     finally:
@@ -526,7 +580,7 @@ def main():
     parser.add_argument("--list", action="store_true", help="Print checked inventory without launching acceptance cases")
     parser.add_argument("--output", help="New directory under the external runtime output; existing evidence is never replaced")
     parser.add_argument("--stop-on-failure", action="store_true")
-    parser.add_argument("--case-timeout", type=float, default=900,
+    parser.add_argument("--case-timeout", type=float, default=DEFAULT_CASE_TIMEOUT_SECONDS,
                         help="Seconds per case before termination; default 900, increase for long workloads")
     parser.add_argument("--content-overlay", help="Explicit overlay under output/content-overlays, for native windows/profiles")
     arguments = parser.parse_args()

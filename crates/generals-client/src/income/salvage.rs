@@ -1,5 +1,6 @@
 //! The crate's `GUI:AddCash` popup, with original owner color, alpha and height.
 use super::{Floating, Match, SourceAudio, UiData};
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{prelude::*, ui::FocusPolicy};
 use generals_sim::skirmish::salvage::Reward;
 
@@ -27,7 +28,7 @@ pub(super) fn record(
             event.position[0],
             event.position[2] + 10.0,
             -event.position[1],
-        ) * 0.1;
+        ) * SOURCE_TO_RENDER;
         commands.spawn((
             Floating {
                 generation: battle.generation,

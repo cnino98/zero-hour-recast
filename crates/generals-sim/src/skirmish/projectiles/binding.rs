@@ -1,5 +1,6 @@
 //! Object-owned projectile controls; module construction precedes weapon launch.
 use super::{Control, Flight, FlightRules, LaunchTransform, Shell};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{Skirmish, WeaponBinding, module_updates::ModuleRegistration};
 
 impl Skirmish {
@@ -217,7 +218,7 @@ impl Skirmish {
         let weapon = self.catalog[binding.type_index]
             .weapon_template(binding.weapon_index)
             .expect("firing weapon");
-        let speed = weapon.speed * (1.0 / 30.0);
+        let speed = weapon.speed * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL);
         let flight = self.entities[id]
             .projectile_flight
             .as_mut()

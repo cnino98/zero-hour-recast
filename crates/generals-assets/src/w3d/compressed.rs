@@ -2,9 +2,17 @@
 //! `TimeCodedMotionChannelClass`/`TimeCodedBitChannelClass`, EA GPL-3.0-or-later,
 //! pinned `SuperHackers` 2bfaea60. Adaptive delta remains explicitly unsupported.
 use super::{
-    Chunks, Error, MAX_PIVOTS, animation::slerp, read_float, read_name, read_u32, set_once,
+    Chunks, Error, MAX_PIVOTS, animation::slerp, chunk_ids, read_float, read_name, read_u32,
+    set_once,
 };
 use std::collections::BTreeMap;
+
+// Packed W3dCompressedAnimHeaderStruct and timecoded channel flags.
+const QUATERNION_CHANNEL: u8 = 6;
+const COMPRESSED_ANIMATION_HEADER_BYTES: usize = 44;
+const BINARY_MOVEMENT_FLAG: u32 = 0x8000_0000;
+const TIMECODE_MASK: u32 = 0x7fff_ffff;
+const TIMECODED_BIT_MASK: u32 = 0x8000_0000;
 
 pub(super) struct Compressed {
     pub name: String,
@@ -26,12 +34,12 @@ impl Compressed {
         let mut header = None;
         for chunk in Chunks::new(bytes) {
             let chunk = chunk?;
-            if chunk.id == 0x281 {
+            if chunk.id == chunk_ids::COMPRESSED_ANIMATION_HEADER {
                 set_once(&mut header, chunk.body)?;
             }
         }
         let header = header.ok_or(Error::InvalidChunk("compressed animation header missing"))?;
-        if header.len() != 44 || read_u32(header, 0)? != 1 {
+        if header.len() != COMPRESSED_ANIMATION_HEADER_BYTES || read_u32(header, 0)? != 1 {
             return Err(Error::Unsupported(
                 "compressed animation header version/size",
             ));
@@ -58,11 +66,11 @@ impl Compressed {
         for chunk in Chunks::new(bytes) {
             let chunk = chunk?;
             match chunk.id {
-                0x282 => {
+                chunk_ids::COMPRESSED_ANIMATION_CHANNEL => {
                     let (pivot, kind, keys) = motion(chunk.body, frame_count)?;
                     clip.channels.insert((pivot, kind), keys);
                 }
-                0x283 => {
+                chunk_ids::COMPRESSED_BIT_CHANNEL => {
                     let (pivot, bits) = visibility(chunk.body, frame_count)?;
                     clip.visibility.insert(pivot, bits);
                 }
@@ -118,7 +126,7 @@ fn motion(bytes: &[u8], frames: u16) -> Result<(usize, u8, Vec<Key>), Error> {
     let (count, pivot) = channel_header(bytes, frames)?;
     let width = usize::from(*bytes.get(6).ok_or(Error::Truncated)?);
     let kind = *bytes.get(7).ok_or(Error::Truncated)?;
-    if !matches!((kind, width), (0..=2, 1) | (6, 4)) {
+    if !matches!((kind, width), (0..=2, 1) | (QUATERNION_CHANNEL, 4)) {
         return Err(Error::Unsupported(
             "compressed animation channel kind/dimension",
         ));
@@ -139,12 +147,15 @@ fn motion(bytes: &[u8], frames: u16) -> Result<(usize, u8, Vec<Key>), Error> {
         for (component, target) in value.iter_mut().take(width).enumerate() {
             *target = read_float(bytes, offset + 4 + component * 4)?;
         }
-        if kind == 6 && value.iter().map(|value| value * value).sum::<f32>() < 0.000_001 {
+        if kind == QUATERNION_CHANNEL
+            && value.iter().map(|value| value * value).sum::<f32>()
+                < super::animation::MIN_QUATERNION_LENGTH_SQUARED
+        {
             return Err(Error::InvalidChunk("zero compressed animation quaternion"));
         }
         keys.push(Key {
             frame,
-            binary: encoded & 0x8000_0000 != 0,
+            binary: encoded & BINARY_MOVEMENT_FLAG != 0,
             value,
         });
     }
@@ -171,7 +182,7 @@ fn visibility(bytes: &[u8], frames: u16) -> Result<(usize, Vec<(u16, bool)>), Er
         if keys.last().is_some_and(|(previous, _)| *previous >= frame) {
             return Err(Error::InvalidChunk("compressed visibility key order"));
         }
-        keys.push((frame, encoded & 0x8000_0000 != 0));
+        keys.push((frame, encoded & TIMECODED_BIT_MASK != 0));
     }
     Ok((pivot, keys))
 }
@@ -190,7 +201,7 @@ fn channel_header(bytes: &[u8], frames: u16) -> Result<(usize, usize), Error> {
 }
 
 fn key_time(encoded: u32, frames: u16) -> Result<u16, Error> {
-    let frame = u16::try_from(encoded & 0x7fff_ffff)
+    let frame = u16::try_from(encoded & TIMECODE_MASK)
         .map_err(|_| Error::InvalidChunk("compressed animation key time"))?;
     if frame >= frames {
         return Err(Error::InvalidChunk("compressed animation key time"));

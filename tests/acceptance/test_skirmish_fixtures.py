@@ -8,7 +8,7 @@ import struct
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "installed/prepare-skirmish-fixtures.py"
+SCRIPT = Path(__file__).resolve().with_name("skirmish_fixture_data.py")
 SPEC = importlib.util.spec_from_file_location("skirmish_fixtures", SCRIPT)
 FIXTURES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(FIXTURES)
@@ -88,8 +88,8 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(actors[0][2]["originalOwner"], "teamplayer0")
         self.assertEqual(actors[1][2]["originalOwner"], "teamPlyrCivilian")
         self.assertEqual([(obj[2]["waypointName"], obj[0][:2]) for obj in actors[3:]],
-                         [("P04WaterStart", [900., 1100.]), ("P04WaterGoal", [900., 700.]),
-                          ("P04WaterFocus", [1000., 1200.])])
+                         [("WaterStart", [900., 1100.]), ("WaterGoal", [900., 700.]),
+                          ("WaterFocus", [1000., 1200.])])
         reader = FIXTURES.Reader(result[1][2])
         self.assertEqual(reader.take(8), struct.pack("<ii", 0, 0))
         _, _, lists = reader.chunk(names)
@@ -99,7 +99,7 @@ class ProducerTests(unittest.TestCase):
             name, version, body = reader.chunk(names)
             self.assertEqual((name, version), ("Script", 2))
             script_names.append(FIXTURES.Reader(body).string())
-        self.assertEqual(script_names, ["P04WaterTimers", "P04WaterRise", "P04WaterLower"])
+        self.assertEqual(script_names, ["WaterTimers", "WaterRise", "WaterLower"])
         for frames in (120, 180):
             self.assertIn(struct.pack("<iifH", 0, frames, 0., 0) * 2, scripts)
         for value in (55., .5, 7., -1.):

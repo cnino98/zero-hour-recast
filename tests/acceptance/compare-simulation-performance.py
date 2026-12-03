@@ -8,6 +8,7 @@ import statistics
 
 
 CASES = {"idle", "movement", "contacts", "casualties"}
+RNG_WORD_MAX = 0xffffffff
 COUNTS = {64, 128, 256, 512}
 WORKLOADS = {(case, count) for case in CASES for count in COUNTS}
 TIMINGS = ("command_us", "p50_us", "p95_us", "max_us")
@@ -70,7 +71,7 @@ def parse(path):
         values["trace"] = int(values["trace"], 16)
         values["rng"] = json.loads(values["rng"])
         if not isinstance(values["rng"], list) or len(values["rng"]) != 6 or any(
-                type(word) is not int or not 0 <= word <= 0xffffffff for word in values["rng"]):
+                type(word) is not int or not 0 <= word <= RNG_WORD_MAX for word in values["rng"]):
             raise ValueError(f"Malformed six-word RNG in {path}: {key}")
         values["rng"] = tuple(values["rng"])
         if not values["p50_us"] <= values["p95_us"] <= values["max_us"]:

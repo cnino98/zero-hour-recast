@@ -1,4 +1,7 @@
 //! SH `CleanupHazardUpdate` scans independently for native cleanup-hazard Objects.
+// CleanupHazardUpdate staggers lost-target rescans by zero through three frames.
+const MAX_RESCAN_JITTER_FRAMES: u32 = 3;
+
 use super::{Entity, Order, Skirmish, movement::distance_squared, startup, weapons::Lock};
 
 pub struct Rules {
@@ -183,7 +186,7 @@ impl Skirmish {
             if inside {
                 self.entities[id].behaviors.cleanup[ordinal].in_range = true;
             } else if previous {
-                let delay = startup::random_between(&mut self.random, 3);
+                let delay = startup::random_between(&mut self.random, MAX_RESCAN_JITTER_FRAMES);
                 self.entities[id].behaviors.cleanup[ordinal].scan_left = delay;
                 self.entities[id].behaviors.cleanup[ordinal].target = None;
                 if delay == 0 {

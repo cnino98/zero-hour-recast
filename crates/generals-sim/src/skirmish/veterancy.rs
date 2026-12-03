@@ -1,4 +1,7 @@
 //! `ExperienceTracker`, `VeterancyGainCreate` and the inherited self-heal upgrade.
+// ExperienceTracker heroic veterancy is the highest of the four source ranks.
+const HEROIC_LEVEL: u8 = 3;
+
 use super::{Entity, Skirmish, UnitType};
 use num_traits::ToPrimitive;
 
@@ -141,7 +144,7 @@ impl Skirmish {
         };
         entity.experience = entity.experience.wrapping_add(scaled);
         let mut level = 0_u8;
-        while level < 3 && entity.experience >= rules.required[usize::from(level + 1)] {
+        while level < HEROIC_LEVEL && entity.experience >= rules.required[usize::from(level + 1)] {
             level += 1;
         }
         self.change_veterancy(id, level, true);
@@ -154,7 +157,7 @@ impl Skirmish {
         can_scale: bool,
     ) {
         let actor = &self.entities[id];
-        let next = actor.veterancy.saturating_add(levels).min(3);
+        let next = actor.veterancy.saturating_add(levels).min(HEROIC_LEVEL);
         if next > actor.veterancy {
             let needed = self.catalog[actor.type_index].veterancy.required[usize::from(next)]
                 .wrapping_sub(actor.experience);
@@ -190,7 +193,7 @@ impl Skirmish {
         {
             self.entities[id].experience = 0;
             let mut level = 0;
-            while level < 3 && rules.required[usize::from(level + 1)] == 0 {
+            while level < HEROIC_LEVEL && rules.required[usize::from(level + 1)] == 0 {
                 level += 1;
             }
             self.change_veterancy(id, level, false);

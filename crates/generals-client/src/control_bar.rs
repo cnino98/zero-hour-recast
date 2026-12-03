@@ -1,7 +1,27 @@
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::source_texture;
 
 mod cancellation;
+mod factions;
+#[cfg(test)]
+#[cfg(local_validation)]
+mod general_fire_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/control_bar/general_fire_tests.rs"
+    ));
+}
+pub use factions::FactionChoice;
+pub mod font_data;
 mod garrison;
+#[cfg(all(test, local_validation))]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/control_bar/general_tests.rs"
+    ));
+}
+mod image_sampling;
 pub mod loading;
 mod name_entry;
 pub mod observer;
@@ -23,8 +43,13 @@ use std::{
     path::Path,
 };
 
+// CSF decoder admission limits; these bound input allocation, not game rules.
+const MAX_CSF_LABELS: usize = 100_000;
+const MAX_CSF_VARIANTS: usize = 64;
+
 #[derive(Resource)]
 pub struct UiData {
+    pub window_fonts: font_data::Data,
     pub starting_cash: Vec<u32>,
     pub default_starting_cash: u32,
     pub default_game_speed: u8,
@@ -47,7 +72,9 @@ pub struct UiData {
     pub power_shortcuts: Option<power_shortcuts::Data>,
     pub windows: BTreeMap<String, Rect>,
     pub labels: BTreeMap<String, String>,
-    pub factions: [String; 3],
+    pub factions: Vec<FactionChoice>,
+    pub random_factions: Vec<generals_sim::skirmish::Faction>,
+    pub faction_max_display: BTreeMap<usize, usize>,
     pub font: Option<Font>,
     pub font_handle: Handle<Font>,
     pub serif_font: Option<Font>,
@@ -122,6 +149,8 @@ pub enum CommandAction {
     Hack(usize),
     Cleanup,
     FireWeapon(usize),
+    FireWeaponAtSelf(usize),
+    FireWeaponAtObject(usize),
     ClearMines(usize),
     SnipeVehicle(usize),
     BurtonKnife,
@@ -146,6 +175,7 @@ pub enum CommandAction {
     CombatDrop,
     ExitContainer(usize),
     SwitchWeapon(usize),
+    Overcharge,
     LaserLock,
     BattlePlan(generals_sim::skirmish::battle_plan::Plan),
 }
@@ -188,6 +218,17 @@ fn supported_power(name: &str) -> Option<&'static str> {
         "SuperweaponSneakAttack",
         "SpecialPowerRadarVanScan",
         "SpecialAbilityBoobyTrap",
+        "SpecialAbilityTankHunterTNTAttack",
+        "AirF_SuperweaponA10ThunderboltMissileStrike",
+        "AirF_SuperweaponCarpetBomb",
+        "Early_SuperweaponEmergencyRepair",
+        "Early_SuperweaponFrenzy",
+        "Early_SuperweaponLeafletDrop",
+        "Infa_SuperweaponInfantryParadrop",
+        "Tank_SuperweaponTankParadrop",
+        "Nuke_SuperweaponNeutronMissile",
+        "Nuke_SuperweaponChinaCarpetBomb",
+        "Slth_SuperweaponGPSScrambler",
     ]
     .into_iter()
     .find(|power| *power == name)
@@ -246,6 +287,22 @@ struct Picture {
 }
 
 impl UiData {
+    pub fn faction_label(&self, faction: generals_sim::skirmish::Faction) -> &str {
+        &self
+            .factions
+            .iter()
+            .find(|choice| choice.faction == faction)
+            .expect("selected faction has a source-eligible PlayerTemplate")
+            .label
+    }
+
+    pub fn source_faction_index(&self, faction: generals_sim::skirmish::Faction) -> usize {
+        self.factions
+            .iter()
+            .position(|choice| choice.faction == faction)
+            .expect("playable source faction has interface data")
+    }
+
     pub const fn ocl_timer(&self) -> &ocl_timer::Data {
         self.ocl_timer
             .as_ref()
@@ -269,14 +326,14 @@ impl UiData {
     }
 
     pub fn image(&self, name: &str) -> ImageNode {
-        let picture = &self.pictures[&name.to_ascii_lowercase()];
+        let name = name.to_ascii_lowercase();
+        let picture = &self.pictures[&name];
         assert!(
             picture.status == "NONE",
             "rotated mapped image requires the original UV material: {name}"
         );
         ImageNode {
-            image: self.handles[&picture.texture].clone(),
-            rect: Some(picture.rect),
+            image: self.handles[&image_sampling::key(&name)].clone(),
             image_mode: NodeImageMode::Stretch,
             ..default()
         }
@@ -332,6 +389,7 @@ impl UiData {
     }
 }
 
+#[cfg(local_validation)]
 pub fn load(
     assets: &VirtualAssets,
     catalog: &[UnitType],
@@ -360,6 +418,7 @@ fn load_ui(
     map_path: Option<&str>,
 ) -> Result<UiData, Box<dyn Error>> {
     let labels = ui_labels(assets, map_path)?;
+    let (factions, random_factions) = factions::load(assets, &labels)?;
     let schemes = load_schemes(assets)?;
     let windows = menu_windows(assets)?;
     let (units, ocl_timer, bomb_icons) = if let Some(catalog) = catalog {
@@ -373,9 +432,9 @@ fn load_ui(
     };
     let cancel_construction = cancellation::load(assets, &labels)?;
     let power_shortcuts = catalog
-        .map(|catalog| power_shortcuts::load(assets, catalog, &labels))
+        .map(|catalog| power_shortcuts::load(assets, catalog, &labels, &factions))
         .transpose()?;
-    let promotions = load_promotions(assets, &labels, options, &windows)?;
+    let promotions = load_promotions(assets, &labels, options, &windows, &factions)?;
     let pictures = mapped_images(assets)?;
     let results = results::load(assets, &labels)?;
     let observer = observer::load(assets, &labels)?;
@@ -407,15 +466,12 @@ fn load_ui(
     )?;
     let font = crate::fonts::load("Arial", false)?;
     let (power_base, power_intervals, power_yellow) = power_rules(assets)?;
-    let factions = [
-        translate(&labels, "SIDE:America")?,
-        translate(&labels, "SIDE:China")?,
-        translate(&labels, "SIDE:GLA")?,
-    ];
+    let faction_max_display = factions::display_limits(assets)?;
     let (starting_cash, default_starting_cash) =
         starting_money(&content::scan(assets.read("data/ini/multiplayer.ini")?)?)?;
     let default_game_speed = game_speed(assets)?;
     Ok(UiData {
+        window_fonts: font_data::Data::load(assets, options)?,
         starting_cash,
         default_starting_cash,
         default_game_speed,
@@ -442,6 +498,8 @@ fn load_ui(
             .map(|(key, value)| (key, value.replace('&', "")))
             .collect(),
         factions,
+        random_factions,
+        faction_max_display,
         font: Some(font),
         font_handle: Handle::default(),
         serif_font: Some(crate::fonts::load("Times New Roman", false)?),
@@ -497,8 +555,9 @@ fn load_promotions(
     labels: &BTreeMap<String, String>,
     options: &Path,
     windows: &BTreeMap<String, Rect>,
+    factions: &[FactionChoice],
 ) -> Result<Promotions, Box<dyn Error>> {
-    let promotions = promotions::load(assets, labels, options)?;
+    let promotions = promotions::load(assets, labels, options, factions)?;
     for button in promotions.buttons.iter().flatten() {
         if !windows.contains_key(&button.window) {
             return Err(
@@ -529,7 +588,10 @@ fn game_speed(assets: &VirtualAssets) -> Result<u8, Box<dyn Error>> {
         "FramesPerSecondLimit",
     )?
     .parse::<u8>()?
-    .clamp(15, 61))
+    .clamp(
+        crate::skirmish_preferences::MIN_GAME_SPEED,
+        crate::skirmish_preferences::UNLIMITED_GAME_SPEED,
+    ))
 }
 
 fn required_upgrade(
@@ -572,16 +634,9 @@ fn location_weapon_action(
     if command_option(button, "NEED_TARGET_POS")
         && command_option(button, "USES_MINE_CLEARING_WEAPONSET")
     {
-        if !unit.weapon_set_rules.templates.iter().any(|weapon| {
-            weapon.slot == slot
-                && weapon.flags & 16 != 0
-                && matches!(
-                    weapon.rules.damage_type,
-                    generals_sim::skirmish::DamageType::Disarm
-                )
-        }) {
-            return Err("mine-clearing command lacks its original DISARM weapon set".into());
-        }
+        // CommandSetUpgrade may name a dormant set containing this command.
+        // Native availability checks the selected object's AI and allocated
+        // weapon at runtime; merely loading its metadata must not reject it.
         return Ok(CommandAction::ClearMines(slot));
     }
     if !command_option(button, "NEED_TARGET_POS") || unit.location_weapons & (1 << slot) == 0 {
@@ -666,6 +721,9 @@ fn command_action(
                 })
             }
             "FIRE_WEAPON" => return fire_weapon_action(button, unit),
+            "TOGGLE_OVERCHARGE" if !unit.maintenance.overcharges.is_empty() => {
+                CommandAction::Overcharge
+            }
             "HACK_INTERNET" if behavior.hacking.is_some() => CommandAction::HackInternet,
             "HIJACK_VEHICLE" if unit.hijacker.is_some() => CommandAction::Hijack,
             "CONVERT_TO_CARBOMB" if behavior.car_bomb_converter.is_some() => CommandAction::CarBomb,
@@ -688,6 +746,7 @@ fn command_action(
             "GUARD_FLYING_UNITS_ONLY" => CommandAction::GuardFlying,
             "SET_RALLY_POINT"
                 if behavior.production_exit.is_some()
+                    || unit.parking.is_some()
                     || unit
                         .contain
                         .as_ref()
@@ -714,7 +773,7 @@ fn fire_weapon_action(
     {
         return Ok(Some(CommandAction::DetonateFake));
     }
-    if unit.location_weapons != 0 || command_option(button, "USES_MINE_CLEARING_WEAPONSET") {
+    if command_option(button, "NEED_TARGET_POS") {
         return location_weapon_action(button, unit).map(Some);
     }
     let action = match button.name.as_str() {
@@ -741,11 +800,37 @@ fn fire_weapon_action(
             }
             CommandAction::BombTruckDetonate
         }
-        _ if unit.name == "GLAInfantryJarmenKell"
-            || unit.combat_bike.is_some()
-                && button.name == "Command_GLAInfantryJarmenKellSnipeVehicleAttack" =>
+        "Command_GLAInfantryJarmenKellSnipeVehicleAttack" => pilot_weapon_action(button, unit)?,
+        _ if command_option(button, "NEED_TARGET_ENEMY_OBJECT")
+            && !command_option(button, "NEED_TARGET_ALLY_OBJECT")
+            && !command_option(button, "NEED_TARGET_NEUTRAL_OBJECT") =>
         {
-            pilot_weapon_action(button, unit)?
+            let slot = match value(&button.lines, 0, "WeaponSlot")? {
+                "PRIMARY" => 0,
+                "SECONDARY" => 1,
+                "TERTIARY" => 2,
+                _ => return Err("unsupported object weapon slot".into()),
+            };
+            CommandAction::FireWeaponAtObject(slot)
+        }
+        _ if ![
+            "NEED_TARGET_ENEMY_OBJECT",
+            "NEED_TARGET_NEUTRAL_OBJECT",
+            "NEED_TARGET_ALLY_OBJECT",
+            "NEED_TARGET_POS",
+        ]
+        .iter()
+        .any(|option| command_option(button, option)) =>
+        {
+            let slot = match value(&button.lines, 0, "WeaponSlot")? {
+                "PRIMARY" => 0,
+                "SECONDARY" => 1,
+                "TERTIARY" => 2,
+                _ => return Err("unsupported self-position weapon slot".into()),
+            };
+            // ControlBarCommand::getCommandAvailability keeps the command but
+            // grays it out when this object has no weapon in the authored slot.
+            CommandAction::FireWeaponAtSelf(slot)
         }
         _ => return Ok(None),
     };
@@ -757,7 +842,7 @@ fn special_power_action(
     unit: &UnitType,
     catalog: &[UnitType],
 ) -> Result<Option<CommandAction>, Box<dyn Error>> {
-    use generals_sim::skirmish::special_ability::BurtonCharge;
+    use generals_sim::skirmish::special_ability::{BurtonCharge, PowerType};
     let behavior = &unit.behavior;
     if let Some(action) = native_power_action(button, catalog)?
         && action.power().is_some_and(|name| {
@@ -768,16 +853,35 @@ fn special_power_action(
     {
         return Ok(Some(action));
     }
-    let action = match promotions::special_power(&button.lines)? {
+    let name = promotions::special_power(&button.lines)?;
+    if let Some(power) = behavior.special_abilities.iter().find_map(|ability| {
+        ability
+            .power
+            .as_ref()
+            .filter(|power| Some(power.name.as_str()) == name)
+    }) {
+        let action = match power.kind {
+            PowerType::SpecialTimedCharges => {
+                Some(CommandAction::BurtonCharge(BurtonCharge::Timed))
+            }
+            PowerType::SpecialRemoteCharges if command_option(button, "CONTEXTMODE_COMMAND") => {
+                Some(CommandAction::BurtonCharge(BurtonCharge::Remote))
+            }
+            PowerType::SpecialRemoteCharges => Some(CommandAction::BurtonDetonate),
+            PowerType::SpecialHelixNapalmBomb => Some(CommandAction::HelixBomb),
+            _ => None,
+        };
+        if action.is_some() {
+            return Ok(action);
+        }
+    }
+    let action = match name {
         Some(
             "SpecialAbilityRangerCaptureBuilding"
             | "SpecialAbilityRedGuardCaptureBuilding"
             | "SpecialAbilityRebelCaptureBuilding"
             | "SpecialAbilityBlackLotusCaptureBuilding",
         ) => CommandAction::Capture,
-        Some("SpecialAbilityColonelBurtonTimedCharges") => {
-            CommandAction::BurtonCharge(BurtonCharge::Timed)
-        }
         Some("SpecialAbilityDisguiseAsVehicle") => {
             if !["NEED_TARGET_ENEMY_OBJECT", "NEED_TARGET_NEUTRAL_OBJECT", "NEED_TARGET_ALLY_OBJECT"]
                 .iter().all(|option| command_option(button, option))
@@ -786,26 +890,11 @@ fn special_power_action(
             }
             CommandAction::BombTruckDisguise
         }
-        Some("SpecialAbilityColonelBurtonRemoteCharges") => {
-            if command_option(button, "CONTEXTMODE_COMMAND") {
-                CommandAction::BurtonCharge(BurtonCharge::Remote)
-            } else {
-                CommandAction::BurtonDetonate
-            }
-        }
         Some("SpecialAbilityBlackLotusDisableVehicleHack") => CommandAction::Hack(1),
         Some("SpecialAbilityBlackLotusStealCashHack") => CommandAction::Hack(2),
         Some("SpecialAbilityMissileDefenderLaserGuidedMissiles") => CommandAction::LaserLock,
         Some("SpecialAbilityHackerDisableBuilding") if behavior.special_abilities.iter().any(|rules| rules.power.as_ref().is_some_and(|power| power.kind == generals_sim::skirmish::special_ability::PowerType::SpecialHackerDisableBuilding)) => {
             CommandAction::DisableBuilding
-        }
-        Some("SpecialAbilityHelixNapalmBomb")
-            if unit
-                .special_powers
-                .iter()
-                .any(|power| power.power_type == "SPECIAL_HELIX_NAPALM_BOMB") =>
-        {
-            CommandAction::HelixBomb
         }
         Some("SpecialAbilityAmbulanceCleanupArea") if !behavior.cleanup.is_empty() => {
             CommandAction::Cleanup
@@ -898,7 +987,8 @@ fn object_ui(
     let buttons = content::scan(assets.read("data/ini/commandbutton.ini")?)?;
     let sets = content::scan(assets.read("data/ini/commandset.ini")?)?;
     let upgrades = content::scan(assets.read("data/ini/upgrade.ini")?)?;
-    let objects = object_files(assets)?;
+    let selected: Vec<_> = catalog.iter().map(|unit| unit.name.as_str()).collect();
+    let (objects, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut units = Vec::new();
     for unit in catalog {
         let object = objects
@@ -945,7 +1035,10 @@ fn object_ui(
         }
         let mut upgraded_commands = Vec::new();
         for upgrade in &unit.behavior.attachments {
-            let set = find(&sets, "CommandSet", &upgrade.command_set)?;
+            let Some(command_set) = &upgrade.command_set else {
+                continue;
+            };
+            let set = find(&sets, "CommandSet", command_set)?;
             let mut commands = Vec::new();
             let mut inventory = 0;
             for (slot, name) in garrison::command_slots(Some(set), false)? {
@@ -1019,11 +1112,19 @@ fn read_command(
     labels: &BTreeMap<String, String>,
     upgrades: &ContentFile,
 ) -> Result<Option<Command>, Box<dyn Error>> {
+    // ControlBar::populateBuildList hides script-only entries before binding art.
+    if command_option(button, "SCRIPT_ONLY") {
+        return Ok(None);
+    }
     let command = value(&button.lines, 0, "Command")?;
-    let Some(action) = command_action(command, button, unit, catalog)? else {
+    let Some(action) = command_action(command, button, unit, catalog)
+        .map_err(|error| format!("{} / {}: {error}", unit.name, button.name))?
+    else {
         return Ok(None);
     };
-    command_details(slot, button, action, labels, upgrades).map(Some)
+    command_details(slot, button, action, labels, upgrades)
+        .map(Some)
+        .map_err(|error| format!("{} / {}: {error}", unit.name, button.name).into())
 }
 
 fn command_details(
@@ -1053,52 +1154,12 @@ fn command_details(
             .split_once('&')
             .and_then(|(_, suffix)| suffix.chars().next()),
         multi_select: command_option(button, "OK_FOR_MULTI_SELECT"),
-        image: value(&button.lines, 0, "ButtonImage")?.to_owned(),
+        image: optional_value(&button.lines, "ButtonImage")?
+            .unwrap_or_default()
+            .to_owned(),
         label: translate(labels, label_key)?,
         description: translate(labels, value(&button.lines, 0, "DescriptLabel")?)?,
     })
-}
-
-fn object_files(assets: &VirtualAssets) -> Result<Vec<content::ContentFile>, Box<dyn Error>> {
-    let mut files = [
-        "factionbuilding",
-        "civilianbuilding",
-        "civilianprop",
-        "natureprop",
-        "techbuildings",
-        "civilianunit",
-        "americaair",
-        "americamiscunit",
-        "chinaair",
-        "chinamiscunit",
-        "glaair",
-        "glamiscunit",
-        "system",
-        "specialpowerobjects",
-        "gc_chem_glasystem",
-        "hulk",
-        "weaponobjects",
-        "americainfantry",
-        "americavehicle",
-        "chinainfantry",
-        "chinavehicle",
-        "glainfantry",
-        "glavehicle",
-    ]
-    .into_iter()
-    .map(|file| {
-        Ok(content::scan(
-            assets.read(&format!("data/ini/object/{file}.ini"))?,
-        )?)
-    })
-    .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-    files.insert(
-        0,
-        content::scan(assets.read("data/ini/default/object.ini")?)?,
-    );
-    files.push(content::scan(assets.read("data/ini/crate.ini")?)?);
-    crate::skirmish_data::resolve_reskins(&mut files)?;
-    Ok(files)
 }
 
 fn mapped_images(assets: &VirtualAssets) -> Result<BTreeMap<String, Picture>, Box<dyn Error>> {
@@ -1204,7 +1265,11 @@ fn textures<'a>(
     {
         textures.insert(picture.texture.clone(), image);
     }
-    Ok(textures)
+    image_sampling::cache(assets, &mut textures, pictures)?;
+    Ok(textures
+        .into_iter()
+        .map(|(name, image)| (name, crate::source_ui::encoded_image(image)))
+        .collect())
 }
 
 fn power_rules(assets: &VirtualAssets) -> Result<(f32, f32, i16), Box<dyn Error>> {
@@ -1343,7 +1408,8 @@ fn states(lines: &[ContentLine], name: &str) -> Result<[String; 3], Box<dyn Erro
 
 fn scheme(declaration: &Declaration) -> Result<Scheme, Box<dyn Error>> {
     let lines = &declaration.lines;
-    if point(field(lines, 0, "ScreenCreationRes")?)? != Vec2::new(800.0, 600.0) {
+    if point(field(lines, 0, "ScreenCreationRes")?)? != Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT)
+    {
         return Err("unsupported control bar source resolution".into());
     }
     let position = point(field(lines, 1, "Position")?)?;
@@ -1455,9 +1521,14 @@ fn window_area(block: &str) -> Result<Rect, Box<dyn Error>> {
         .filter(|part| !part.is_empty())
         .map(str::parse)
         .collect::<Result<_, _>>()?;
-    let [x1, y1, x2, y2, 800, 600] = numbers.as_slice() else {
+    let [x1, y1, x2, y2, width, height] = numbers.as_slice() else {
         return Err("unsupported WND creation resolution".into());
     };
+    if Vec2::new(f32::from(*width), f32::from(*height))
+        != Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT)
+    {
+        return Err("unsupported WND creation resolution".into());
+    }
     Ok(Rect::from_corners(
         Vec2::new(f32::from(*x1), f32::from(*y1)),
         Vec2::new(f32::from(*x2), f32::from(*y2)),
@@ -1489,7 +1560,7 @@ pub fn strings(mut bytes: &[u8]) -> Result<BTreeMap<String, String>, Box<dyn Err
         return Err("unsupported CSF header".into());
     }
     let count = integer(&mut bytes)?;
-    if count > 100_000 {
+    if count > MAX_CSF_LABELS {
         return Err("excessive CSF labels".into());
     }
     take(&mut bytes, 12)?;
@@ -1499,7 +1570,7 @@ pub fn strings(mut bytes: &[u8]) -> Result<BTreeMap<String, String>, Box<dyn Err
             return Err("invalid CSF label".into());
         }
         let variants = integer(&mut bytes)?;
-        if variants > 64 {
+        if variants > MAX_CSF_VARIANTS {
             return Err("excessive CSF variants".into());
         }
         let length = integer(&mut bytes)?;
@@ -1568,6 +1639,7 @@ fn menu_images() -> impl Iterator<Item = &'static str> {
         "TextEntryDisabledLeftEnd",
         "TextEntryDisabledRightEnd",
         "TextEntryDisabledRepeatingCenter",
+        "TextEntryDisabledSmallRepeatingCenter",
         "Cash",
         "TecBuilding",
         "ScrollBarThumbEnabled",
@@ -1592,26 +1664,30 @@ fn menu_images() -> impl Iterator<Item = &'static str> {
         "ListBoxHiliteItemLeftEnd",
         "ListBoxHiliteItemRightEnd",
         "ListBoxHiliteItemRepeatingCenter",
+        "ListBoxHiliteItemSmallRepeatingCenter",
         "ListBoxHiliteSelectedItemLeftEnd",
         "ListBoxHiliteSelectedItemRightEnd",
         "ListBoxHiliteSelectedItemRepeatingCenter",
+        "ListBoxHiliteSelectedItemSmallRepeatingCenter",
     ]
     .into_iter()
 }
 
+const MENU_WINDOW_FILES: &[&str] = &[
+    "window/controlbar.wnd",
+    "window/generalsexppoints.wnd",
+    "window/controlbarpopupdescription.wnd",
+    "window/menus/mainmenu.wnd",
+    "window/menus/skirmishgameoptionsmenu.wnd",
+    "window/menus/skirmishmapselectmenu.wnd",
+    "window/menus/quitmenu.wnd",
+    "window/menus/messagebox.wnd",
+    "window/menus/quitmessagebox.wnd",
+];
+
 fn menu_windows(assets: &VirtualAssets) -> Result<BTreeMap<String, Rect>, Box<dyn Error>> {
     let mut windows = BTreeMap::new();
-    for path in [
-        "window/controlbar.wnd",
-        "window/generalsexppoints.wnd",
-        "window/controlbarpopupdescription.wnd",
-        "window/menus/mainmenu.wnd",
-        "window/menus/skirmishgameoptionsmenu.wnd",
-        "window/menus/skirmishmapselectmenu.wnd",
-        "window/menus/quitmenu.wnd",
-        "window/menus/messagebox.wnd",
-        "window/menus/quitmessagebox.wnd",
-    ] {
+    for path in MENU_WINDOW_FILES {
         windows.extend(
             window_rects(&assets.read(path)?.bytes).map_err(|error| format!("{path}: {error}"))?,
         );

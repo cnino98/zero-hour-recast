@@ -1,4 +1,11 @@
 //! Locomotor constructor and `TWO_LEGS` side-to-side wandering.
+// Locomotor constructor and two-leg wandering angular bounds and step variation.
+const INITIAL_WANDER_ANGLE: f32 = PI / 6.0;
+const WANDER_STEP_ANGLE: f32 = PI / 40.0;
+const WANDER_STEP_MIN_FACTOR: f32 = 0.8;
+const WANDER_STEP_MAX_FACTOR: f32 = 1.2;
+const WANDER_LIMIT_ANGLE: f32 = PI / 8.0;
+
 use crate::skirmish::startup;
 use std::f32::consts::PI;
 
@@ -10,8 +17,10 @@ pub(in crate::skirmish) struct State {
 
 impl State {
     pub(in crate::skirmish) fn new(random: &mut [u32; 6], length: f32) -> Self {
-        let offset = startup::random_real(random, -PI / 6.0, PI / 6.0);
-        let increment = (PI / 40.0) * (startup::random_real(random, 0.8, 1.2) / length);
+        let offset = startup::random_real(random, -INITIAL_WANDER_ANGLE, INITIAL_WANDER_ANGLE);
+        let increment = WANDER_STEP_ANGLE
+            * (startup::random_real(random, WANDER_STEP_MIN_FACTOR, WANDER_STEP_MAX_FACTOR)
+                / length);
         let increasing = startup::random_between(random, 1) != 0;
         Self {
             offset,
@@ -21,7 +30,7 @@ impl State {
     }
 
     pub(super) fn angle(&mut self, desired: f32, speed: f32, width: f32) -> f32 {
-        let limit = PI / 8.0 * width;
+        let limit = WANDER_LIMIT_ANGLE * width;
         let change = self.increment * speed;
         if self.increasing {
             self.offset += change;

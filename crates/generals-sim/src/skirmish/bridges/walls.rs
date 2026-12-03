@@ -1,5 +1,6 @@
 //! `GameLogic` map walls and `Pathfinder::classifyObjectFootprint(false)`.
 use crate::skirmish::{DamageType, DeathType, Footprint, Skirmish};
+use crate::terrain::WALL_LAYER;
 
 impl Skirmish {
     fn wall_footprints(&self) -> Vec<Footprint> {
@@ -22,7 +23,7 @@ impl Skirmish {
 
     pub(in crate::skirmish) fn remove_wall_footprint(&mut self, id: usize) {
         if !self.attack_kind(id, "WALK_ON_TOP_OF_WALL")
-            || !self.movement_terrain.bridge_layer_active(15)
+            || !self.movement_terrain.bridge_layer_active(WALL_LAYER)
         {
             return;
         }
@@ -32,7 +33,7 @@ impl Skirmish {
         // later victims; test each live layer/position at its turn in that order.
         for victim in (0..self.entities.len()).rev() {
             if !self.entities[victim].maintenance.deleted
-                && self.entities[victim].layer == 15
+                && self.entities[victim].layer == WALL_LAYER
                 && crate::terrain::walls::contains(&footprint, self.entities[victim].position)
             {
                 self.apply_weapon_hit(

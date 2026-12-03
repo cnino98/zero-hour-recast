@@ -1,14 +1,30 @@
 use super::{Emitter, Lifecycle, Particles, Pose, Template};
+use std::collections::HashSet;
+
+#[cfg(test)]
+mod tests;
 
 impl Particles {
+    pub(super) fn clear_emitters(&mut self) {
+        self.emitters.clear();
+        self.emitter_indices.clear();
+    }
+
+    // ParticleSystemManager::findParticleSystem uses its ID map; the separate
+    // ordered vector retains the native list's update and constructor order.
+    pub(super) fn emitter_index(&self, id: u64) -> Option<usize> {
+        self.emitter_indices.get(&id).copied()
+    }
+
     pub(super) fn destroy(&mut self, id: u64) {
         // ParticleSystem::destroy marks the whole slave chain immediately;
         // existing particles remain until their normal lifetime ends.
         let mut next = Some(id);
         while let Some(id) = next {
-            let Some(emitter) = self.emitters.iter_mut().find(|emitter| emitter.id == id) else {
+            let Some(index) = self.emitter_index(id) else {
                 break;
             };
+            let emitter = &mut self.emitters[index];
             emitter.lifecycle.destroyed = true;
             next = emitter.slave;
         }
@@ -42,6 +58,10 @@ impl Particles {
             drawable_attachment: None,
             drawable_offset: None,
             fire_attachment: None,
+            #[cfg(local_validation)]
+            weapon_event: None,
+            #[cfg(local_validation)]
+            actor_event: None,
             control_particle: None,
             slave: None,
             master: false,
@@ -69,13 +89,14 @@ impl Particles {
                 .master = true;
             emitter.slave = Some(slave_id);
         }
+        self.emitter_indices.insert(id, self.emitters.len());
         self.emitters.push(emitter);
         id
     }
 
     pub(super) fn begin(&mut self, generation: u32, frame: u64) {
         if self.generation != generation {
-            self.emitters.clear();
+            self.clear_emitters();
             self.bone_systems.clear();
             self.bodies.clear();
             self.smudges.clear();
@@ -204,12 +225,11 @@ impl Particles {
             keep
         });
         emitter.remaining = (emitter.remaining - 1.0).max(0.0);
-        if !retired_children.is_empty() {
-            for emitter in &mut self.emitters {
-                if retired_children.contains(&emitter.id) {
-                    emitter.control_particle = None;
-                    emitter.lifecycle.destroyed = true;
-                }
+        for id in retired_children {
+            if let Some(index) = self.emitter_index(id) {
+                let emitter = &mut self.emitters[index];
+                emitter.control_particle = None;
+                emitter.lifecycle.destroyed = true;
             }
         }
     }
@@ -219,10 +239,9 @@ impl Particles {
             return;
         };
         let position = self
-            .emitters
-            .iter()
-            .find(|emitter| emitter.id == system)
-            .and_then(|emitter| {
+            .emitter_index(system)
+            .and_then(|index| {
+                let emitter = &self.emitters[index];
                 emitter
                     .particles
                     .iter()
@@ -283,11 +302,8 @@ impl Particles {
                 let rules = &self.templates[self.emitters[index].template];
                 let mut info =
                     self.emitters[index].generate(rules, self.scale, 1, 1, frame, random);
-                let slave = self
-                    .emitters
-                    .iter_mut()
-                    .find(|other| other.id == slave_id)
-                    .expect("live particle slave");
+                let slave_index = self.emitter_index(slave_id).expect("live particle slave");
+                let slave = &mut self.emitters[slave_index];
                 let slave_rules = &self.templates[slave.template];
                 let slave_info = slave.generate(slave_rules, self.scale, 1, 1, frame, random);
                 info.merge(&slave_info, slave_rules.slave_offset);
@@ -301,7 +317,7 @@ impl Particles {
     pub(super) fn retire(&mut self) {
         // Destroying the parent marks its forever slave destroyed; finite slaves
         // retain the source's fixed lifetime relationship until they finish.
-        let retired: Vec<u64> = self
+        let retired: HashSet<u64> = self
             .emitters
             .iter()
             .filter(|emitter| {
@@ -310,9 +326,8 @@ impl Particles {
                     && (emitter.lifecycle.destroyed
                         || (rules.system_lifetime != 0.0 && emitter.remaining == 0.0))
                     && emitter.slave.is_none_or(|slave| {
-                        self.emitters.iter().all(|other| {
-                            other.id != slave
-                                || self.templates[other.template].system_lifetime == 0.0
+                        self.emitter_index(slave).is_none_or(|index| {
+                            self.templates[self.emitters[index].template].system_lifetime == 0.0
                         })
                     })
             })
@@ -321,7 +336,7 @@ impl Particles {
         if retired.is_empty() {
             return;
         }
-        let slaves: Vec<u64> = self
+        let slaves: HashSet<u64> = self
             .emitters
             .iter()
             .filter(|e| retired.contains(&e.id))
@@ -342,6 +357,13 @@ impl Particles {
             }
         }
         self.emitters.retain(|e| !retired.contains(&e.id));
+        self.emitter_indices.clear();
+        self.emitter_indices.extend(
+            self.emitters
+                .iter()
+                .enumerate()
+                .map(|(index, emitter)| (emitter.id, index)),
+        );
     }
 
     pub(super) fn draw(&mut self, step: f32) {

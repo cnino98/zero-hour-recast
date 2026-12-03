@@ -393,6 +393,7 @@ pub fn units(
             detectors: super::lotus::detector_bindings(unit),
             contain: super::contain::bindings(unit.contain.is_some(), &object.lines)?,
             strategy: super::strategy::bindings(&object.lines)?,
+            #[cfg(local_validation)]
             name: unit.name.clone(),
             voices: voice_bindings(&objects, unit, &object.lines, &per_unit)?,
             rapid_fire: per_unit
@@ -509,7 +510,7 @@ fn voice_bindings(
                 | "VoiceModeBombTruckHighExplosive"
                 | "VoiceModeBoobyTrap"
         ) {
-            let button = mode_button(unit, key);
+            let button = mode_button(objects, unit, key)?;
             if let Some(button) = button {
                 value(
                     &definition(objects, "CommandButton", button)?.lines,
@@ -573,57 +574,55 @@ fn voice_bindings(
     Ok(voices)
 }
 
-fn mode_button(unit: &UnitType, key: &str) -> Option<&'static str> {
-    if unit.name == "AmericaInfantryColonelBurton" {
-        return match key {
-            "VoiceModeBurtonKnife" => Some("Command_ColonelBurtonKnifeAttack"),
-            "VoiceModeBurtonTimed" => Some("Command_ColonelBurtonTimedDemoCharge"),
-            "VoiceModeBurtonRemote" => Some("Command_ColonelBurtonRemoteDemoCharge"),
-            _ => None,
-        };
+fn mode_button(
+    files: &[ContentFile],
+    unit: &UnitType,
+    key: &str,
+) -> Result<Option<&'static str>, Box<dyn Error>> {
+    let button = match key {
+        "VoiceModeBurtonKnife" => "Command_ColonelBurtonKnifeAttack",
+        "VoiceModeBurtonTimed" => "Command_ColonelBurtonTimedDemoCharge",
+        "VoiceModeBurtonRemote" => "Command_ColonelBurtonRemoteDemoCharge",
+        "VoiceModeBombTruckDisguise" => "Command_DisguiseAsVehicle",
+        "VoiceModeBombTruckBioBomb" => "Command_UpgradeGLABombTruckBioBomb",
+        "VoiceModeBombTruckHighExplosive" => "Command_UpgradeGLABombTruckHighExplosiveBomb",
+        "VoiceModeBoobyTrap" => "Command_GLAInfantryRebelBoobyTrapAttack",
+        "VoiceModeSnipe" => "Command_GLAInfantryJarmenKellSnipeVehicleAttack",
+        "VoiceModeContam" => "Command_GLAToxinTractorContaminateGround",
+        "VoiceModeFireStorm" => "Command_ChinaDragonTankFireWall",
+        "VoiceModeRocketPods" => "Command_AmericaVehicleComancheFireRocketPods",
+        "VoiceModeLotusCapture" => "Command_ChinaInfantryBlackLotusCaptureHack",
+        "VoiceModeLotusVehicle" => "Command_ChinaInfantryBlackLotusVehicleHack",
+        "VoiceModeLotusCash" => "Command_ChinaInfantryBlackLotusCashHack",
+        _ => return Ok(None),
+    };
+    // ControlBar plays the actual button's UnitSpecificSound. General variants
+    // reuse these commands without sharing their base unit's template identity.
+    for set in std::iter::once(unit.command_set.as_str()).chain(
+        unit.maintenance.command_sets.iter().flat_map(|upgrade| {
+            std::iter::once(upgrade.command_set.as_str())
+                .chain(upgrade.alternate.as_ref().map(|(_, set)| set.as_str()))
+        }),
+    ) {
+        if set.is_empty() || set.eq_ignore_ascii_case("NONE") {
+            continue;
+        }
+        if definition(files, "CommandSet", set)?
+            .lines
+            .iter()
+            .any(|line| {
+                line.depth == Some(0)
+                    && line
+                        .tokens
+                        .first()
+                        .is_some_and(|slot| slot.parse::<u32>().is_ok())
+                    && line.tokens.get(1).is_some_and(|name| name == button)
+            })
+        {
+            return Ok(Some(button));
+        }
     }
-    if unit
-        .behavior
-        .stealth
-        .as_ref()
-        .is_some_and(|rules| rules.disguise.is_some())
-    {
-        return match key {
-            "VoiceModeBombTruckDisguise" => Some("Command_DisguiseAsVehicle"),
-            "VoiceModeBombTruckBioBomb" => Some("Command_UpgradeGLABombTruckBioBomb"),
-            "VoiceModeBombTruckHighExplosive" => {
-                Some("Command_UpgradeGLABombTruckHighExplosiveBomb")
-            }
-            _ => None,
-        };
-    }
-    match key {
-        "VoiceModeBoobyTrap" if unit.name == "GLAInfantryRebel" => {
-            Some("Command_GLAInfantryRebelBoobyTrapAttack")
-        }
-        "VoiceModeSnipe" if unit.name == "GLAInfantryJarmenKell" => {
-            Some("Command_GLAInfantryJarmenKellSnipeVehicleAttack")
-        }
-        "VoiceModeContam" if !unit.behavior.contamination.is_empty() => {
-            Some("Command_GLAToxinTractorContaminateGround")
-        }
-        "VoiceModeFireStorm" if unit.name == "ChinaTankDragon" => {
-            Some("Command_ChinaDragonTankFireWall")
-        }
-        "VoiceModeRocketPods" if unit.name == "AmericaVehicleComanche" => {
-            Some("Command_AmericaVehicleComancheFireRocketPods")
-        }
-        "VoiceModeLotusCapture" if unit.behavior.special_abilities.iter().any(|rules| rules.power.as_ref().is_some_and(|power| power.kind == generals_sim::skirmish::special_ability::PowerType::SpecialBlacklotusCaptureBuilding)) => {
-            Some("Command_ChinaInfantryBlackLotusCaptureHack")
-        }
-        "VoiceModeLotusVehicle" if unit.behavior.special_abilities.iter().any(|rules| rules.power.as_ref().is_some_and(|power| power.kind == generals_sim::skirmish::special_ability::PowerType::SpecialBlacklotusCaptureBuilding)) => {
-            Some("Command_ChinaInfantryBlackLotusVehicleHack")
-        }
-        "VoiceModeLotusCash" if unit.behavior.special_abilities.iter().any(|rules| rules.power.as_ref().is_some_and(|power| power.kind == generals_sim::skirmish::special_ability::PowerType::SpecialBlacklotusCaptureBuilding)) => {
-            Some("Command_ChinaInfantryBlackLotusCashHack")
-        }
-        _ => None,
-    }
+    Ok(None)
 }
 
 fn cleanup_voice<'a>(
@@ -836,73 +835,15 @@ pub(super) fn signed_number(value: &str) -> Result<f32, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_rebel_mode_voice_is_loaded_from_the_original_command_button() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = super::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let data = crate::skirmish_data::load(&assets, &[]).unwrap();
-        let rebel = data
-            .types
-            .iter()
-            .find(|unit| unit.name == "GLAInfantryRebel")
-            .unwrap();
-        let audio = super::units(&assets, std::slice::from_ref(rebel)).unwrap();
-        assert_eq!(
-            audio[0].voices[super::super::Voice::BoobyTrapMode.index()].name,
-            "RebelVoiceModeBoobyTrap"
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_zero_primary_sprayers_keep_original_fire_loop_and_both_command_voices() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = super::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let data = crate::skirmish_data::load(&assets, &[]).unwrap();
-        let unit = data
-            .types
-            .into_iter()
-            .find(|unit| unit.name == "GLAVehicleToxinTruck")
-            .unwrap();
-        let audio = super::units(&assets, std::slice::from_ref(&unit)).unwrap();
-        let sound = &audio[0];
-        let mut sprayers = 0;
-        for index in 0..unit.weapon_template_count() {
-            if unit
-                .weapon_template(index)
-                .is_some_and(|weapon| weapon.name.starts_with("ToxinTruckSprayer"))
-            {
-                sprayers += 1;
-                assert_eq!(sound.weapon[index], "ToxinTractorContaminate");
-                assert_eq!(sound.weapon_loops[index], 3);
-                assert_eq!(
-                    unit.weapon_template(index).unwrap().fire_sound_loop_frames,
-                    3
-                );
-            }
-        }
-        assert_eq!(sprayers, 6);
-        assert_eq!(
-            sound.voices[super::super::Voice::ContaminateMode.index()].name,
-            "ToxinTractorVoiceModeContam"
-        );
-        assert_eq!(
-            sound.voices[super::super::Voice::PoisonLocation.index()].name,
-            "ToxinTractorVoiceAttackContam"
-        );
-    }
 
     use super::{decode, fire_sound, pair, percent, read_event};
     use generals_assets::{content, virtual_assets::Asset};
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/data/remaining_installed.rs"
+    ));
 
     #[test]
     fn dialog_inherits_its_own_defaults_and_keeps_filename_extension() {

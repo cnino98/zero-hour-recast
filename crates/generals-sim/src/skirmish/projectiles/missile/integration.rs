@@ -96,13 +96,6 @@ impl Skirmish {
                         .expect("firing weapon")
                         .projectile
                         .calls_on_die;
-                    self.create_weapon_hazard(
-                        snapshot.source,
-                        snapshot.weapon_index,
-                        snapshot.owner,
-                        position,
-                        self.tick,
-                    );
                     self.record_projectile_event(
                         &snapshot,
                         position,

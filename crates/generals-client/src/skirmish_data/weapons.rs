@@ -1,9 +1,10 @@
-//! Original primary and represented secondary `WeaponSet` templates.
+//! Original ordered `WeaponSet` templates and their command-source masks.
 use super::{
     blocks, damage_type, definition, duration_frames, field, normal_set, optional_number, scalar,
     selected_pair, support, text, unsigned, weapon_aim_delta,
 };
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{ContinuousFire, UnitType, WeaponRules};
 use std::error::Error;
 
@@ -16,83 +17,37 @@ pub(super) fn load(
     let Some(normal) = normal_set(&object.lines, "WeaponSet")? else {
         return Ok(());
     };
-    let auto_choose = sources(normal, "PRIMARY")?;
-    if (auto_choose != 0
-        || unit.name == "GLAScudStorm"
-        || unit.battle_plan.is_some()
-        || !unit.behavior.cleanup.is_empty()
-        || !unit.demo_trap.is_empty())
-        && let Some(name) = selected_pair(normal, 1, "Weapon", "PRIMARY")?
-        && !name.eq_ignore_ascii_case("None")
-    {
-        name.clone_into(&mut unit.weapon.name);
-        parse(&mut unit.weapon, &definition(files, "Weapon", name)?.lines)?;
+    // WeaponTemplateSet parses every slot. AutoChooseSources controls selection,
+    // not whether a template exists (special abilities can use an excluded slot).
+    let sets = blocks(&object.lines, 0, "WeaponSet")?;
+    let conditional = sets.iter().any(|set| {
+        field(set, 1, "Conditions").is_some_and(|line| {
+            line.tokens[1..]
+                .iter()
+                .any(|condition| !condition.eq_ignore_ascii_case("None") && condition != "CARBOMB")
+        })
+    });
+    if conditional {
+        return load_conditional_sets(files, object, unit);
     }
-    unit.weapon.auto_choose = auto_choose;
-    unit.weapon.preferred_against = preferred(normal, "PRIMARY");
-    if unit.combat_bike.is_some()
-        || !unit.demo_trap.is_empty()
-        || unit.kind == generals_sim::skirmish::Kind::Builder
-        || !unit.behavior.mobs.is_empty()
-        || unit
-            .contain
-            .as_ref()
-            .is_some_and(|rules| rules.weapons.upgrade_transport)
-        || matches!(
-            unit.name.as_str(),
-            "GLATankScorpion"
-                | "AmericaVehicleComanche"
-                | "AmericaVehicleHumvee"
-                | "AmericaVehicleSentryDrone"
-                | "GLAVehicleRocketBuggy"
-                | "GLAVehicleScudLauncher"
-                | "GLAVehicleToxinTruck"
-                | "ChinaTankDragon"
-                | "ChinaVehicleInfernoCannon"
-                | "ChinaJetMIG"
-                | "GLAVehicleBattleBus"
-        )
-    {
-        return load_research_sets(files, object, unit);
-    }
-    if !matches!(
-        unit.name.as_str(),
-        "AmericaInfantryRanger"
-            | "AmericaInfantryColonelBurton"
-            | "AmericaTankMicrowave"
-            | "GLADemoTrap"
-            | "AmericaInfantryMissileDefender"
-            | "AmericaTankAvenger"
-            | "AmericaTankAvengerLaserTurret"
-            | "AmericaPatriotBattery"
-            | "ChinaVehicleNukeLauncher"
-            | "ChinaTankGattling"
-            | "ChinaGattlingCannon"
-            | "ChinaTankOverlord"
-            | "ChinaTankOverlordGattlingCannon"
-            | "GLAVehicleQuadCannon"
-            | "GLAInfantryJarmenKell"
-            | "GLAInfantryAngryMobNexus"
-    ) {
-        return Ok(());
-    }
-    let set = alternate_set(object, unit, normal)?;
-    unit.weapon.auto_choose = sources(set, "PRIMARY")?;
-    for (slot, destination) in [
-        ("SECONDARY", &mut unit.secondary_weapon),
-        ("TERTIARY", &mut unit.tertiary_weapon),
-    ] {
-        let Some(name) = selected_pair(set, 1, "Weapon", slot)? else {
+    for (slot, name) in ["PRIMARY", "SECONDARY", "TERTIARY"].into_iter().enumerate() {
+        let Some(weapon) = selected_pair(normal, 1, "Weapon", name)?
+            .filter(|weapon| !weapon.eq_ignore_ascii_case("None"))
+        else {
             continue;
         };
-        let mut weapon = WeaponRules::unarmed();
-        name.clone_into(&mut weapon.name);
-        parse(&mut weapon, &definition(files, "Weapon", name)?.lines)?;
-        weapon.auto_choose = sources(set, slot)?;
-        weapon.preferred_against = preferred(set, slot);
-        *destination = Some(weapon);
+        let mut rules = WeaponRules::unarmed();
+        weapon.clone_into(&mut rules.name);
+        parse(&mut rules, &definition(files, "Weapon", weapon)?.lines)?;
+        rules.auto_choose = sources(normal, name)?;
+        rules.preferred_against = preferred(normal, name);
+        match slot {
+            0 => unit.weapon = rules,
+            1 => unit.secondary_weapon = Some(rules),
+            _ => unit.tertiary_weapon = Some(rules),
+        }
     }
-    unit.weapon_set_rules.share_reload = field(set, 1, "ShareWeaponReloadTime")
+    unit.weapon_set_rules.share_reload = field(normal, 1, "ShareWeaponReloadTime")
         .map(scalar)
         .transpose()?
         .is_some_and(|value| value.eq_ignore_ascii_case("Yes"));
@@ -120,7 +75,7 @@ fn load_creation_rules(object: &Declaration, unit: &mut UnitType) -> Result<(), 
     Ok(())
 }
 
-fn load_research_sets(
+fn load_conditional_sets(
     files: &[ContentFile],
     object: &Declaration,
     unit: &mut UnitType,
@@ -135,19 +90,13 @@ fn load_research_sets(
         });
     if let Some(module) = module {
         unit.weapon_upgrade_triggers = super::salvage::words(module, 1, "TriggeredBy");
-    } else if unit.demo_trap.is_empty()
-        && unit.kind != generals_sim::skirmish::Kind::Builder
-        && unit
-            .contain
-            .as_ref()
-            .is_none_or(|rules| !rules.weapons.upgrade_transport)
-    {
-        return Err("researched weapons lack WeaponSetUpgrade".into());
     }
     for set in blocks(&object.lines, 0, "WeaponSet")? {
-        let conditions = field(set, 1, "Conditions").ok_or("weapon set lacks conditions")?;
         let mut flags = 0;
-        for name in &conditions.tokens[1..] {
+        for name in field(set, 1, "Conditions")
+            .into_iter()
+            .flat_map(|line| &line.tokens[1..])
+        {
             flags |= match name.as_str() {
                 "None" | "NONE" => 0,
                 "PLAYER_UPGRADE" => 1,
@@ -190,7 +139,7 @@ fn load_research_sets(
                     1 => unit.secondary_weapon = Some(rules),
                     _ => unit.tertiary_weapon = Some(rules),
                 }
-            } else if flags == 2 || flags == 4 {
+            } else if slot < 2 && (flags == 2 || flags == 4) {
                 let index = 2 + slot * 2 + usize::from(flags / 2);
                 let original = unit
                     .weapon_template_mut(index)
@@ -218,36 +167,6 @@ fn load_research_sets(
             });
     }
     Ok(())
-}
-
-fn alternate_set<'a>(
-    object: &'a Declaration,
-    unit: &mut UnitType,
-    normal: &'a [ContentLine],
-) -> Result<&'a [ContentLine], Box<dyn Error>> {
-    if !matches!(
-        unit.name.as_str(),
-        "AmericaInfantryRanger" | "ChinaTankOverlord"
-    ) {
-        return Ok(normal);
-    }
-    let upgraded = blocks(&object.lines, 0, "WeaponSet")?
-        .into_iter()
-        .find(|set| {
-            field(set, 1, "Conditions").is_some_and(|line| line.tokens[1..] == ["PLAYER_UPGRADE"])
-        })
-        .ok_or("Ranger lacks upgraded weapon set")?;
-    let module = blocks(&object.lines, 0, "Behavior")?
-        .into_iter()
-        .find(|module| {
-            module[0]
-                .tokens
-                .get(1)
-                .is_some_and(|v| v == "WeaponSetUpgrade")
-        })
-        .ok_or("Ranger lacks source weapon-set upgrade")?;
-    unit.weapon_upgrade_triggers = super::salvage::words(module, 1, "TriggeredBy");
-    Ok(upgraded)
 }
 
 fn preferred(set: &[ContentLine], slot: &str) -> Vec<String> {
@@ -381,7 +300,8 @@ pub(super) fn parse(stats: &mut WeaponRules, lines: &[ContentLine]) -> Result<()
         .map(shot_delay)
         .transpose()?;
     stats.delay = stats.delay_frames.map_or(0.0, |[minimum, _]| {
-        num_traits::ToPrimitive::to_f32(&minimum).expect("native frame count") / 30.0
+        num_traits::ToPrimitive::to_f32(&minimum).expect("native frame count")
+            / LOGIC_FRAMES_PER_SECOND_REAL
     });
     stats.projectile.stream = field(lines, 0, "ProjectileStreamName")
         .map(scalar)
@@ -412,9 +332,14 @@ pub(super) fn parse(stats: &mut WeaponRules, lines: &[ContentLine]) -> Result<()
     let reload = field(lines, 0, "ClipReloadTime").map_or(Ok(0.0), |line| {
         super::finite_number(line.tokens.get(1).ok_or("missing ClipReloadTime value")?)
     })?;
-    stats.reload_seconds = (reload * 30.0 / 1000.0).ceil() / 30.0;
+    stats.reload_seconds =
+        (reload * LOGIC_FRAMES_PER_SECOND_REAL / 1000.0).ceil() / LOGIC_FRAMES_PER_SECOND_REAL;
     // WeaponTemplate constructor stores 999999 distance/frame; rules use distance/second.
-    stats.speed = optional_number(lines, "WeaponSpeed", 999_999.0 * 30.0)?;
+    stats.speed = optional_number(
+        lines,
+        "WeaponSpeed",
+        999_999.0 * LOGIC_FRAMES_PER_SECOND_REAL,
+    )?;
     let damage = field(lines, 0, "DamageType")
         .map(scalar)
         .transpose()?
@@ -517,11 +442,29 @@ pub(super) fn global_bonuses(
     Ok(())
 }
 
-#[cfg(test)]
-mod transport_tests;
+#[cfg(all(test, local_validation))]
+mod transport_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/weapons/transport_tests.rs"
+    ));
+}
 
-#[cfg(test)]
-mod builder_tests;
+#[cfg(all(test, local_validation))]
+mod builder_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/weapons/builder_tests.rs"
+    ));
+}
+
+#[cfg(all(test, local_validation))]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/weapons/general_tests.rs"
+    ));
+}
 
 #[cfg(test)]
 mod tests {
@@ -602,34 +545,6 @@ mod tests {
             assert_eq!(weapon.range.to_bits(), 0.0_f32.to_bits());
             assert_eq!(weapon.delay.to_bits(), 0.0_f32.to_bits());
         }
-    }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_gattling_keeps_ground_and_air_weapons_for_native_target_admission() {
-        use generals_assets::virtual_assets::VirtualAssets;
-        use generals_sim::skirmish::{Faction, Kind};
-
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let object = super::definition(&files, "Object", "ChinaTankGattling").unwrap();
-        let unit = super::super::unit_type(&files, object, Faction::China, Kind::Tank)
-            .and_then(|unit| super::super::finish_type(&files, object, unit))
-            .unwrap();
-        assert_eq!(unit.weapon.name, "GattlingTankGun");
-        assert_eq!(unit.weapon.anti_mask, 0x02);
-        let air = unit.secondary_weapon.as_ref().expect("native AA slot");
-        assert_eq!(air.name, "GattlingTankGunAir");
-        assert_eq!(air.anti_mask, 0x01 | 0x20);
-        assert_eq!(air.range.to_bits(), 350.0_f32.to_bits());
-        assert_eq!(air.damage.to_bits(), 12.0_f32.to_bits());
-        assert_eq!(air.auto_choose, u8::MAX);
-        assert!(unit.tertiary_weapon.is_none());
-        assert_eq!(unit.turret.as_ref().unwrap().controlled_slots, 0x01 | 0x02);
     }
 
     #[test]
@@ -830,6 +745,12 @@ mod tests {
         assert_eq!(super::anti_mask(&file.declarations[1].lines).unwrap(), 0x01);
         assert!(super::anti_mask(&file.declarations[2].lines).is_err());
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/weapons/tests/installed_tests.rs"
+    ));
 }
 
 #[cfg(test)]

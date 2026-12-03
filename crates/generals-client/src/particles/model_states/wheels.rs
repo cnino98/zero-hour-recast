@@ -5,6 +5,9 @@ use generals_assets::content::ContentLine;
 use generals_sim::skirmish::combat_bike::DrawMotion;
 use std::error::Error;
 
+// Existing wheel acceleration classification; do not merge with other numeric tolerances.
+const ACCELERATION_EPSILON: f32 = 0.01;
+
 pub(super) struct Names {
     pub effects: [Option<String>; 3],
     left_tire: bool,
@@ -208,7 +211,8 @@ impl Particles {
         let acceleration_squared = [ax * ax, ay * ay];
         let acceleration = (acceleration_squared[0] + acceleration_squared[1]).sqrt();
         let acceleration_dot = [ax * vx, ay * vy];
-        let accelerating = acceleration > 0.01 && acceleration_dot[0] + acceleration_dot[1] >= 0.0;
+        let accelerating =
+            acceleration > ACCELERATION_EPSILON && acceleration_dot[0] + acceleration_dot[1] >= 0.0;
         let active = [
             moving,
             moving && accelerating,

@@ -1,3 +1,15 @@
+// Locomotor ground retreat braking and slowdown-release distance thresholds.
+const RETREAT_BRAKING_DISTANCE_FACTOR: f32 = 2.0;
+const SLOWDOWN_RELEASE_DISTANCE_FACTOR: f32 = 2.0;
+
+// Locomotor close-turn threshold retains the native unsuffixed double comparison.
+const CLOSE_TURN_COEFFICIENT_THRESHOLD: f64 = 0.05;
+
+// Locomotor tread/leg close-turn speed adjustment.
+const CLOSE_TURN_SPEED_FACTOR: f32 = 0.6;
+
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::physical_ocl::{MAX_FRICTION, MIN_NON_AERO_FRICTION};
 use std::f32::consts::FRAC_PI_4;
 
 use super::{
@@ -121,6 +133,33 @@ pub struct GroundMotion {
 }
 
 impl GroundMotion {
+    pub(in crate::skirmish) fn diagnostic(&self) -> String {
+        let request = match &self.pending {
+            Some(GroundRequest::Path(goal)) => format!(
+                "path(position={:?},height={},distance={},desired_speed={},no_slow_down={},ultra_accurate={})",
+                goal.position,
+                goal.height,
+                goal.distance,
+                goal.desired_speed,
+                goal.no_slow_down,
+                goal.ultra_accurate,
+            ),
+            Some(GroundRequest::Angle(angle)) => format!("angle({angle})"),
+            None => "none".into(),
+        };
+        format!(
+            "motion(request={request},flags={},braking_factor={},command_frame={:?},motive_until={},acceleration={:?},active={},moving={},complete={})",
+            self.flags,
+            self.braking_factor,
+            self.command_frame,
+            self.motive_until,
+            self.acceleration,
+            self.movement_active,
+            self.is_moving,
+            self.movement_complete,
+        )
+    }
+
     pub(in crate::skirmish) const fn climb_goal(&self) -> Option<[f32; 3]> {
         match &self.pending {
             Some(GroundRequest::Path(goal)) => {
@@ -398,7 +437,7 @@ pub(in crate::skirmish) fn move_ground(
     let y_squared = delta[1] * delta[1];
     let direct_distance = (x_squared + y_squared).sqrt();
     if direct_distance > distance {
-        if direct_distance > 2.0 * distance {
+        if direct_distance > RETREAT_BRAKING_DISTANCE_FACTOR * distance {
             actor.ai.motion.set(BRAKING, true);
         }
         distance = direct_distance;
@@ -415,7 +454,7 @@ pub(in crate::skirmish) fn move_ground(
     if blocked {
         scrub_velocity(actor, desired_speed);
         if rules.wander.is_none() {
-            let (_, turned) = rotate_actor(
+            let (finished, _) = rotate_actor(
                 actor,
                 unit,
                 goal.position,
@@ -423,7 +462,8 @@ pub(in crate::skirmish) fn move_ground(
                 None,
                 terrain,
             );
-            blocked = turned != 0.0;
+            // Native TURN_NONE includes a nonzero final turn within this frame.
+            blocked = !finished;
         }
         actor.ai.blocking.finish_locomotor(blocked);
         return;
@@ -460,7 +500,7 @@ fn braking_displacement(actor: &mut Entity, delta: [f32; 2], direct_distance: f3
     // Source uses the pre-turn delta and PREVIOUS object BRAKING state.
     let velocity = forward_speed(actor)
         .abs()
-        .max(CELL_SIZE / 30.0)
+        .max(CELL_SIZE / LOGIC_FRAMES_PER_SECOND_REAL)
         .min(direct_distance);
     let inverse = 1.0 / direct_distance;
     let direction = [delta[0] * inverse, delta[1] * inverse];
@@ -557,14 +597,16 @@ fn move_treads(
     let dy = actor.position[1] - goal.position[1];
     let x_squared = dx * dx;
     let y_squared = dy * dy;
-    if x_squared + y_squared < (2.0 * CELL_SIZE).powi(2) && f64::from(coefficient) > 0.05 {
-        goal_speed = actual_speed * 0.6;
+    if x_squared + y_squared < (2.0 * CELL_SIZE).powi(2)
+        && f64::from(coefficient) > CLOSE_TURN_COEFFICIENT_THRESHOLD
+    {
+        goal_speed = actual_speed * CLOSE_TURN_SPEED_FACTOR;
     }
     if distance < slowdown && !actor.ai.motion.braking() && !goal.no_slow_down {
         actor.ai.motion.set(BRAKING, true);
         actor.ai.motion.braking_factor = 1.1;
     }
-    if distance > CELL_SIZE && distance > 2.0 * slowdown {
+    if distance > CELL_SIZE && distance > SLOWDOWN_RELEASE_DISTANCE_FACTOR * slowdown {
         actor.ai.motion.set(BRAKING, false);
     }
     if actor.ai.motion.braking() {
@@ -682,7 +724,12 @@ pub(in crate::skirmish) fn integrate_ground(actor: &mut Entity, unit: &UnitType,
         .ground
         .as_ref()
         .expect("Ground rules were selected");
-    if unit.combat_bike.is_some() || unit.name == "GLAVehicleBombTruck" {
+    if unit.combat_bike.is_some()
+        || unit
+            .live_physics
+            .as_ref()
+            .is_some_and(|rules| rules.truck_suspension)
+    {
         actor.physics_control.wheel_acceleration = actor.ai.motion.acceleration;
     }
     friction(actor, rules, frame);
@@ -714,7 +761,8 @@ fn friction(actor: &mut Entity, rules: &GroundRules, frame: u64) {
         0.0
     };
     let extra = rules.extra_friction + ultra_friction;
-    let lateral_friction = rules.mass * (rules.lateral_friction + extra).clamp(0.01, 0.99);
+    let lateral_friction =
+        rules.mass * (rules.lateral_friction + extra).clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
     let mut force = [
         -(lateral_friction * lateral_velocity[0]),
         -(lateral_friction * lateral_velocity[1]),
@@ -724,7 +772,8 @@ fn friction(actor: &mut Entity, rules: &GroundRules, frame: u64) {
         let y = velocity[1] * direction[1];
         let forward_dot = x + y;
         let forward_velocity = [forward_dot * direction[0], forward_dot * direction[1]];
-        let forward_friction = rules.mass * (rules.forward_friction + extra).clamp(0.01, 0.99);
+        let forward_friction = rules.mass
+            * (rules.forward_friction + extra).clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
         let x = -(forward_friction * forward_velocity[0]);
         let y = -(forward_friction * forward_velocity[1]);
         force[0] += x;

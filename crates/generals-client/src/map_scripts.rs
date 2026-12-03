@@ -5,6 +5,7 @@ use generals_assets::{
     scripts::{MapScripts, ScriptCall},
     virtual_assets::VirtualAssets,
 };
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND_REAL, LOGIC_FRAMES_PER_SECOND_SIGNED};
 use generals_sim::skirmish::{
     MapLayout, UnitType,
     map_scripts::{Action, Condition, Group, Script},
@@ -49,10 +50,20 @@ fn dynamic_water_action(call: &ScriptCall) -> Result<Action, BoxError> {
     ))
 }
 
-#[cfg(test)]
-mod startup_tests;
-#[cfg(test)]
-mod warehouse_tests;
+#[cfg(all(test, local_validation))]
+mod startup_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/map_scripts/startup_tests.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod warehouse_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/map_scripts/warehouse_tests.rs"
+    ));
+}
 
 type BoxError = Box<dyn Error>;
 
@@ -231,7 +242,7 @@ fn delay_frames(seconds: i32) -> Result<u32, BoxError> {
         return Ok(0);
     }
     let frames = seconds
-        .checked_mul(30)
+        .checked_mul(LOGIC_FRAMES_PER_SECOND_SIGNED)
         .ok_or("Map script period overflows native frame arithmetic")?;
     Ok(u32::try_from(frames)?)
 }
@@ -512,7 +523,7 @@ fn translate_action(
             let maximum = call.parameters[2].real;
             if [minimum, maximum].iter().any(|value| {
                 !value.is_finite()
-                    || ((value * 1000.0) * (30.0 / 1000.0))
+                    || ((value * 1000.0) * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0))
                         .ceil()
                         .to_i32()
                         .is_none()
@@ -673,108 +684,14 @@ fn world_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(local_validation)]
     use generals_assets::{map::MapData, scripts::map_scripts};
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_tournament_desert_supply_callbacks_apply_once_and_after_restart() {
-        let (assets, _) = crate::cleanup_verification::tests::installed();
-        let bytes = assets
-            .read("maps/tournament desert/tournament desert.map")
-            .unwrap()
-            .bytes;
-        let mut metadata = map_scripts(&bytes).unwrap();
-        let map = MapData::parse(&bytes).unwrap();
-        let root = &generals_assets::game_root().unwrap();
-        let settings = crate::world_data::camera_settings(&assets, root).unwrap();
-        let graph = crate::opponent_data::map_data(&map).unwrap();
-        let terrain = crate::terrain::Terrain::new(
-            map.heightmap,
-            map.tiles,
-            settings.adjust_cliffs,
-            settings.three_way_blends,
-        )
-        .unwrap();
-        let mut data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-        let (layout, _) = crate::world_data::load(
-            &assets,
-            &map.objects,
-            &terrain,
-            &data.types,
-            &mut data.models,
-            map.lighting.as_ref().map(|lighting| lighting.time_of_day),
-        )
-        .unwrap();
-        let scripts = load(
-            &assets,
-            &metadata,
-            &map.objects,
-            &layout,
-            &data.types,
-            &graph,
-        )
-        .unwrap();
-        metadata.script_lists[1].groups[0].scripts[0].delay_seconds = 1;
-        let delayed = load(
-            &assets,
-            &metadata,
-            &map.objects,
-            &layout,
-            &data.types,
-            &graph,
-        )
-        .unwrap();
-        assert!(delayed.iter().any(|script| script.delay_frames == 30));
-        metadata.script_lists[1].groups[0].scripts[0].active = false;
-        metadata.script_lists[1].groups[0].scripts[0].subroutine = true;
-        let dormant = load(
-            &assets,
-            &metadata,
-            &map.objects,
-            &layout,
-            &data.types,
-            &graph,
-        )
-        .unwrap();
-        assert!(
-            dormant
-                .iter()
-                .any(|script| script.delay_frames == 30 && !script.active)
-        );
-        assert_eq!(scripts.iter().filter(|script| script.active).count(), 4);
-        let expected: Vec<_> = scripts
-            .iter()
-            .flat_map(|script| &script.actions)
-            .map(|action| {
-                let Action::WarehouseValue(index, cash) = action else {
-                    panic!("installed supply action differs");
-                };
-                (*index, cash.div_ceil(data.economy.supply_value))
-            })
-            .collect();
-        assert_eq!(expected.len(), 4);
-        let movement = terrain
-            .classify_movement(&map.triggers, &map.objects)
-            .unwrap();
-        let mut game = data.into_simulation(movement, layout).unwrap();
-        game.install_map_scripts(scripts);
-        game.step();
-        for &(index, boxes) in &expected {
-            assert_eq!(game.supplies[index].boxes, boxes);
-        }
-        game.supplies[expected[0].0].boxes -= 1;
-        game.step();
-        assert_eq!(game.supplies[expected[0].0].boxes, expected[0].1 - 1);
-        game.reset(
-            generals_sim::skirmish::Faction::Usa,
-            generals_sim::skirmish::Faction::Gla,
-        )
-        .unwrap();
-        game.step();
-        for &(index, boxes) in &expected {
-            assert_eq!(game.supplies[index].boxes, boxes);
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/map_scripts/tests/installed_items.rs"
+    ));
 
     #[test]
     fn admitted_player_aliases_preserve_dynamic_context_and_reject_unrepresented_enemy_selection() {

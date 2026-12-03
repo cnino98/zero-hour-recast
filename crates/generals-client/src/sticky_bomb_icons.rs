@@ -10,6 +10,7 @@ use crate::{
 };
 use bevy::{prelude::*, ui::FocusPolicy};
 use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::visibility::Status;
 use num_traits::ToPrimitive;
 use std::{collections::BTreeSet, error::Error};
@@ -124,7 +125,7 @@ fn timed_start(deadline: u32, now: u32, frames: usize) -> usize {
         .wrapping_sub(now)
         .to_f32()
         .expect("native frame count");
-    let seconds = (remaining * (1.0 / 30.0))
+    let seconds = (remaining * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL))
         .ceil()
         .to_usize()
         .unwrap_or(usize::MAX);
@@ -171,7 +172,7 @@ pub fn update(
     let view = projection.into_view();
     let game = &battle.simulation;
     let now = u32::try_from(game.tick & u64::from(u32::MAX)).expect("native frame");
-    let viewer = battle.observer_player.unwrap_or(0);
+    let viewer = battle.viewed_player();
     let world_icons = battle.started && game.draw_icon_ui && game.map_script_fade().is_none();
     let callback_ran = |id: usize| {
         let bomb = game.entities.get(id)?;

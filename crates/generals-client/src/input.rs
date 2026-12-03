@@ -1,3 +1,4 @@
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     playtest::Match,
     playtest_ui,
@@ -13,8 +14,13 @@ use generals_sim::skirmish::Kind;
 use std::{error::Error, path::Path, time::Instant};
 
 pub mod attack;
-#[cfg(test)]
-mod attack_tests;
+#[cfg(all(test, local_validation))]
+mod attack_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/attack_tests.rs"
+    ));
+}
 pub mod bomb_truck;
 pub mod burton;
 pub mod capture;
@@ -23,6 +29,13 @@ pub mod cleanup;
 pub mod commands;
 pub mod contamination;
 pub mod hacker;
+#[cfg(all(test, local_validation))]
+mod hud_command_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/hud_command_tests.rs"
+    ));
+}
 mod idle_workers;
 mod matching;
 pub mod picking;
@@ -37,6 +50,9 @@ pub use timing::system_interval as system_double_click_interval;
 pub mod hijacker;
 use picking::View;
 pub use selection::keyboard;
+
+// Native numbered selection teams, mapped to keyboard digits 0 through 9.
+pub const CONTROL_GROUP_COUNT: usize = 10;
 
 #[derive(Resource)]
 pub struct Mouse {
@@ -138,6 +154,7 @@ pub enum CommandMode {
     Hack(usize),
     Cleanup,
     FireWeapon(usize),
+    FireWeaponAtObject(usize),
     ClearMines(usize),
     SnipeVehicle(usize),
     Burton(burton::TargetCommand),
@@ -242,7 +259,7 @@ pub fn load(
         anchor: None,
         right: None,
         drag_tolerance: f32::from(number("DragTolerance")?),
-        drag_tolerance_3d: f32::from(number("DragTolerance3D")?) * 0.1,
+        drag_tolerance_3d: f32::from(number("DragTolerance3D")?) * SOURCE_TO_RENDER,
         drag_seconds: f64::from(number("DragToleranceMS")?) / 1000.0,
         preferences: ControlPreferences {
             alternate,
@@ -304,7 +321,11 @@ impl View<'_, '_> {
         battle: &mut Match,
     ) {
         mouse.reset_generation(battle.generation);
-        if !battle.started || battle.paused || battle.simulation.end_game_at.is_some() {
+        if !battle.started
+            || battle.paused
+            || battle.observing_from_start()
+            || battle.simulation.end_game_at.is_some()
+        {
             mouse.anchor = None;
             mouse.right = None;
             mouse.dragging = false;
@@ -599,6 +620,7 @@ fn left_click(
     }
 }
 
+#[cfg(any(test, local_validation))]
 pub fn targeted_order(battle: &mut Match, mouse: &mut Mouse, point: Vec2, nearest: Option<usize>) {
     let point = point.extend(battle.simulation.ground_height(point.to_array()));
     targeted_order_world(battle, mouse, point, nearest);
@@ -656,6 +678,12 @@ fn targeted_order_world(
             context_order(battle, Some(point), nearest.map(PickTarget::Unit), mouse);
         } else if let Some(target) = nearest {
             car_bomb::issue(battle, mouse, target, false);
+        }
+        return;
+    }
+    if let CommandMode::FireWeaponAtObject(slot) = mouse.pending_command {
+        if let Some(target) = nearest {
+            attack::issue_object_weapon(battle, mouse, target, slot);
         }
         return;
     }
@@ -928,6 +956,14 @@ pub fn cast_command_power(
 /// prepends the ship without clearing other selected drawables or playing a voice.
 pub fn apply_spectre_selections(battle: &mut Match) {
     if battle.commands.executing {
+        return;
+    }
+    // GameLogic::selectObject's affectClient is false for another player's army.
+    // Consume client notifications without changing the AI's authoritative squad.
+    if battle.observing_from_start() {
+        battle.simulation.spawn_selection_events.clear();
+        battle.simulation.deselected_objects.clear();
+        battle.simulation.spectre_selections.clear();
         return;
     }
     for added in std::mem::take(&mut battle.simulation.spawn_selection_events) {
@@ -1345,11 +1381,12 @@ fn board_context(battle: &mut Match, mouse: &mut Mouse, carrier: usize) -> bool 
 }
 
 pub fn locally_controlled(battle: &Match, id: usize) -> bool {
-    battle
-        .simulation
-        .entities
-        .get(id)
-        .is_some_and(|actor| actor.owner == 0)
+    !battle.observing_from_start()
+        && battle
+            .simulation
+            .entities
+            .get(id)
+            .is_some_and(|actor| actor.owner == 0)
 }
 
 fn move_group(battle: &mut Match, destination: Vec3, waypoints: bool) -> bool {
@@ -1468,117 +1505,9 @@ mod tests {
             Rect::from_corners(low, low)
         );
     }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn double_click_issues_guard_and_hint_expires_in_client_updates() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let root = &generals_assets::game_root().unwrap();
-        let mut mouse = super::load(
-            &assets,
-            &root.join("UserData/Options.ini"),
-            &battle.simulation.catalog,
-        )
-        .unwrap();
-        let id = battle
-            .simulation
-            .entities
-            .iter()
-            .position(|actor| {
-                actor.owner == 0 && battle.simulation.catalog[actor.type_index].speed > 0.0
-            })
-            .unwrap();
-        battle.select_objects(&[id], true);
-        let position = Vec2::from_array(battle.simulation.entities[id].position);
-        let world = position.extend(battle.simulation.ground_height(position.to_array()));
-        mouse.set_double_click_attack_move(true);
-        super::double_click_guard(
-            &mut battle,
-            &mut mouse,
-            Some(world),
-            Some(position + Vec2::ONE),
-        );
-        super::commands::step(&mut battle, &mut mouse);
-        assert!(
-            matches!(battle.simulation.entities[id].ai.order, generals_sim::skirmish::Order::Guard(point) if point.map(f32::to_bits) == position.to_array().map(f32::to_bits))
-        );
-        for remaining in (1..=10).rev() {
-            mouse.advance_guard_hint();
-            assert_eq!(mouse.guard_hint(), Some((position + Vec2::ONE, remaining)));
-        }
-        super::double_click_guard(&mut battle, &mut mouse, Some(world), None);
-        assert_eq!(mouse.guard_hint(), Some((position + Vec2::ONE, 1)));
-        mouse.advance_guard_hint();
-        assert!(mouse.guard_hint().is_none());
-        super::double_click_guard(
-            &mut battle,
-            &mut mouse,
-            Some(world),
-            Some(position + Vec2::ONE),
-        );
-        mouse.set_double_click_attack_move(false);
-        assert!(mouse.guard_hint().is_none());
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn native_spectre_selection_replaces_logic_and_prepends_only_local_drawable() {
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        let local: Vec<_> = battle
-            .simulation
-            .entities
-            .iter()
-            .enumerate()
-            .filter(|(_, object)| object.owner == 0 && object.alive())
-            .map(|(id, _)| id)
-            .take(2)
-            .collect();
-        let foreign = battle
-            .simulation
-            .entities
-            .iter()
-            .position(|object| object.owner == 1 && object.alive())
-            .unwrap();
-        battle.selected = vec![local[0]];
-        battle.logic_selection = vec![local[0]];
-        battle
-            .simulation
-            .create_selection(0, &[], &[local[1]], true);
-        battle
-            .simulation
-            .spectre_selections
-            .extend([local[1], foreign]);
-        super::apply_spectre_selections(&mut battle);
-        assert_eq!(battle.logic_selection, [local[1]]);
-        assert_eq!(battle.selected, [local[1], local[0]]);
-        assert!(battle.simulation.spectre_selections.is_empty());
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn ui_only_deselection_preserves_authoritative_member_and_pending_selection_preview() {
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        let local: Vec<_> = battle
-            .simulation
-            .entities
-            .iter()
-            .enumerate()
-            .filter(|(_, object)| object.owner == 0 && object.alive())
-            .map(|(id, _)| id)
-            .take(2)
-            .collect();
-        battle
-            .simulation
-            .create_selection(0, &[], &[local[0]], true);
-        battle.selected = vec![local[0]];
-        battle.logic_selection = vec![local[0]];
-        battle.select_objects(&[local[1]], false);
-        // Deliver the UI-only notification produced by set_object_selectable.
-        // Its simulation setter has separate actual-Squad/group coverage.
-        battle.simulation.deselected_objects.push(local[0]);
-        super::apply_spectre_selections(&mut battle);
-        assert_eq!(battle.selected, [local[1]]);
-        assert_eq!(battle.simulation.selected_objects(0), &[local[0]]);
-        assert_eq!(battle.logic_selection, local);
-        assert!(battle.simulation.deselected_objects.is_empty());
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/tests/installed_items.rs"
+    ));
 }

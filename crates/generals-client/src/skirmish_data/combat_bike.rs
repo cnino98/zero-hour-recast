@@ -98,88 +98,56 @@ pub(super) fn load(
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use crate::{
-        cleanup_verification::tests::installed,
-        skirmish_verification::{advance_until, construct, friendly_entity, produce_type},
-    };
-    use generals_sim::skirmish::{DeathType, Faction, Kind, Skirmish};
-
-    fn paid_unit(game: &mut Skirmish, producer: usize, name: &str) -> usize {
-        let index = game
-            .catalog
-            .iter()
-            .position(|unit| unit.name == name)
-            .unwrap();
-        let cost = game.catalog[index].cost;
-        advance_until(game, 18_000, "Combat Bike production funds", |game| {
-            game.players[0].cash >= cost
-        })
-        .unwrap();
-        produce_type(game, producer, index, 0).unwrap()
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn paid_combat_bike_replaces_rider_and_scuttles_into_original_hulk() {
-        let (_, mut battle) = installed();
-        let game = &mut battle.simulation;
-        game.reset(Faction::Gla, Faction::Usa).unwrap();
-        let worker = friendly_entity(game, Kind::Builder, 0).unwrap();
-        construct(game, worker, Kind::SupplyCenter, 0).unwrap();
-        let barracks = construct(game, worker, Kind::Barracks, 0).unwrap();
-        let factory = construct(game, worker, Kind::Factory, 0).unwrap();
-        let bike = paid_unit(game, factory, "GLAVehicleCombatBike");
-        let [rebel] = game.passengers(bike) else {
-            panic!("Combat Bike requires its original Rebel payload");
-        };
-        let rebel = *rebel;
-        let actor = &game.entities[bike];
-        let unit = &game.catalog[actor.type_index];
-        assert_eq!(
-            game.catalog[game.entities[rebel].type_index].name,
-            "GLAInfantryRebel"
-        );
-        assert_eq!(actor.active_weapon(unit).name, "GLARebelBikerMachineGun");
-        assert!(game.model_flags(actor, [0.5, 0.1]).contains("RIDER2"));
-        let terrorist = paid_unit(game, barracks, "GLAInfantryTerrorist");
-        game.enter(terrorist, bike).unwrap();
-        advance_until(game, 6000, "Terrorist replaces Combat Bike rider", |game| {
-            game.passengers(bike) == [terrorist]
-        })
-        .unwrap();
-        assert!(game.entities[rebel].alive());
-        assert!(game.entities[rebel].contained_by().is_none());
-        let actor = &game.entities[bike];
-        assert_eq!(
-            actor.active_weapon(&game.catalog[actor.type_index]).name,
-            "TerroristSuicideWeapon"
-        );
-        assert!(game.model_flags(actor, [0.5, 0.1]).contains("RIDER5"));
-        game.stop(bike).unwrap();
-        assert!(game.can_scuttle_combat_bike(bike));
-        game.evacuate(bike).unwrap();
-        advance_until(game, 300, "Combat Bike scuttle dismount", |game| {
-            game.entities[terrorist].contained_by().is_none()
-        })
-        .unwrap();
-        assert!(game.entities[bike].alive());
-        assert!(game.entities[terrorist].alive());
-        assert!(!game.can_enter(terrorist, bike));
-        assert!(
-            game.model_flags(&game.entities[bike], [0.5, 0.1])
-                .contains("TOPPLED")
-        );
-        advance_until(game, 90, "original toppled Combat Bike hulk", |game| {
-            game.entities.iter().any(|actor| {
-                actor.exists() && game.catalog[actor.type_index].name == "GLACombatBikeToppledHulk"
-            })
-        })
-        .unwrap();
-        assert!(matches!(
-            game.entities[bike].death_type(),
-            DeathType::Toppled
-        ));
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/combat_bike/tests.rs"
+    ));
 }
+
+// W3DTruckDraw::doDrawModule requires Physics; Drawable::calcPhysicsXform
+// chooses four-wheel/motorcycle suspension from the current locomotor appearance.
+pub(super) fn truck_suspension(
+    files: &[ContentFile],
+    object: &Declaration,
+) -> Result<bool, Box<dyn Error>> {
+    if !blocks(&object.lines, 0, "Draw")?.iter().any(|draw| {
+        draw[0]
+            .tokens
+            .get(1)
+            .is_some_and(|name| name == "W3DTruckDraw")
+    }) || !blocks(&object.lines, 0, "Behavior")?.iter().any(|module| {
+        module[0]
+            .tokens
+            .get(1)
+            .is_some_and(|name| matches!(name.as_str(), "PhysicsBehavior" | "RailroadBehavior"))
+    }) {
+        return Ok(false);
+    }
+    let normal = locomotor::normal_set(&object.lines)?;
+    if normal.is_empty() {
+        return Ok(false);
+    }
+    let sluggish = locomotor::named_set(&object.lines, "SET_SLUGGISH")?;
+    for name in normal.into_iter().chain(sluggish) {
+        let rules = &definition(files, "Locomotor", name)?.lines;
+        if !matches!(
+            field(rules, 0, "Appearance").map(scalar).transpose()?,
+            Some("FOUR_WHEELS" | "MOTORCYCLE")
+        ) || field(rules, 0, "HasSuspension")
+            .map(scalar)
+            .transpose()?
+            .is_none_or(|value| !value.eq_ignore_ascii_case("yes"))
+            || locomotor::signed_real(rules, 0, "BounceAmount", 0.0)? != 0.0
+        {
+            // Other source truck consumers retain their existing wheels-only path.
+            // Nonzero bounce suspension is not translated by the current adapter.
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod truck_tests;

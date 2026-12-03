@@ -100,6 +100,7 @@ pub(in crate::skirmish) fn missile_template(
     };
     projectile.geometry_bounds = missile_bounds(&rules.geometry);
     projectile.live_physics = Some(crate::skirmish::physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: crate::skirmish::physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: rules.physics.mass,

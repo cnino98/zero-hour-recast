@@ -64,7 +64,7 @@ pub fn record(mut battle: ResMut<Match>, mut audio: ResMut<SourceAudio>) {
         let clear = matches!(
             battle
                 .simulation
-                .visibility_cell(battle.observer_player.unwrap_or(0), [x, y]),
+                .visibility_cell(battle.viewed_player(), [x, y]),
             Status::Clear
         );
         play(&mut audio, &name, &event, clear);

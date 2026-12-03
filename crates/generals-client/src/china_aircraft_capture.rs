@@ -1,4 +1,5 @@
 //! Paid China hangars, original `MiG` attack input and visible Black Napalm storm.
+#[cfg(local_validation)]
 pub mod crash;
 use crate::{
     capture_framing::{self, AircraftFrame},
@@ -26,25 +27,6 @@ struct Check {
     sounds: [bool; 4],
     began: u64,
     captured_camera: Option<(Vec2, f32)>,
-}
-
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = china_aircraft_verification::prepare(&mut battle.simulation)?;
-    china_aircraft_verification::upgrade(&mut battle.simulation, &setup)?;
-    china_aircraft_verification::scout(&mut battle.simulation, &setup)?;
-    battle.select_objects(&[setup.airfield], true);
-    app.insert_resource(Check {
-        setup,
-        phase: 0,
-        attack_pending: false,
-        ready: [false; 4],
-        shots: [0; 4],
-        sounds: [false; 4],
-        began: battle.simulation.tick,
-        captured_camera: None,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
 }
 
 pub fn register(app: &mut App) {
@@ -375,3 +357,9 @@ fn inspect(mut check: ResMut<Check>, mut view: View) {
         view.exit.write(AppExit::error());
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/china_aircraft_capture/installed.rs"
+));

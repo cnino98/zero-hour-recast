@@ -38,6 +38,7 @@ pub struct Storm {
 }
 
 pub struct Weapon {
+    pub firing: Option<Creation>,
     pub impact: Option<Creation>,
     pub death: Option<Creation>,
     pub historic: Option<Historic>,

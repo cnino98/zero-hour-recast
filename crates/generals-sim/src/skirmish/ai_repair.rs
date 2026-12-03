@@ -1,4 +1,8 @@
 //! `AIPlayer::repairStructure`, `updateBridgeRepair` and `findDozer`.
+// AIPlayer.h MAX_STRUCTURES_TO_REPAIR and updateBridgeRepair's one-second poll.
+const MAX_STRUCTURES_TO_REPAIR: usize = 2;
+const BRIDGE_REPAIR_INTERVAL: i32 = 30;
+
 use super::{Skirmish, ai_goals::COMMAND_FROM_AI, movement::distance_squared};
 
 pub(super) struct State {
@@ -28,7 +32,7 @@ impl State {
     }
 
     pub(super) fn enqueue(&mut self, game: &Skirmish, target: usize) {
-        if self.queue.len() < 2
+        if self.queue.len() < MAX_STRUCTURES_TO_REPAIR
             && !self.queue.contains(&target)
             && game.entities[target].exists()
             && game.body_damage_state(target) != 0
@@ -51,7 +55,7 @@ impl State {
         if self.timer > 0 {
             return false;
         }
-        self.timer = 30;
+        self.timer = BRIDGE_REPAIR_INTERVAL;
         while self
             .queue
             .first()

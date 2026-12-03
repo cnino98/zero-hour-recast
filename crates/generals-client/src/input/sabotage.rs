@@ -6,8 +6,13 @@ use crate::{
 };
 use bevy::prelude::Vec2;
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/sabotage/tests.rs"
+    ));
+}
 
 pub fn targeted(battle: &mut Match, mouse: &mut Mouse, point: Vec2, nearest: Option<usize>) {
     if mouse.waypoint_mode {
@@ -61,4 +66,12 @@ pub fn issue(battle: &mut Match, mouse: &mut Mouse, target: usize) -> bool {
         mouse.pending_command = CommandMode::Normal;
     }
     issued
+}
+
+#[cfg(all(test, local_validation))]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/sabotage/general_tests.rs"
+    ));
 }

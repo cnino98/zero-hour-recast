@@ -1,12 +1,8 @@
 //! Asset/runtime checks, separate from an original-engine numeric comparison.
-use super::{Particles, Pose, data};
-use generals_assets::virtual_assets::VirtualAssets;
-use generals_sim::skirmish::UnitType;
-use std::error::Error;
 
-pub fn verify(assets: &VirtualAssets, types: &[UnitType]) -> Result<(), Box<dyn Error>> {
-    verify_runtime(data::load(assets, types)?)
-}
+use super::{Particles, Pose};
+
+use std::error::Error;
 
 fn verify_runtime(mut particles: Particles) -> Result<(), Box<dyn Error>> {
     let mut random = |low: f32, high: f32| {
@@ -148,6 +144,12 @@ fn retained_indefinite(particles: &Particles) -> Result<usize, Box<dyn Error>> {
     Ok(count)
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/verification/installed_tests.rs"
+));
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -159,20 +161,9 @@ mod tests {
         super::verify_runtime(particles).unwrap();
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_catalog_particle_dependencies_preserve_authored_runtime() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let map = generals_assets::map::MapData::parse(
-            &assets.read(crate::playtest::MAP_NAME).unwrap().bytes,
-        )
-        .unwrap();
-        let data = crate::skirmish_data::load(&assets, &map.objects).unwrap();
-        super::verify(&assets, &data.types).unwrap();
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/verification/tests/installed_tests.rs"
+    ));
 }

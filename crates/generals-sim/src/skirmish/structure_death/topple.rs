@@ -1,4 +1,8 @@
 //! `StructureToppleUpdate.cpp` 134–457: authoritative rotation and crushing.
+// StructureToppleUpdate initial toppling angular jitter and collision radius inset.
+const MAX_INITIAL_ANGLE_OFFSET: f32 = PI / 8.0;
+const TOPPLE_RADIUS_FACTOR: f32 = 0.90;
+
 use super::{Module, Skirmish, VisualAction, physical_ocl, startup};
 use crate::skirmish::DamageType;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
@@ -74,13 +78,18 @@ impl Skirmish {
                 actor.position[0] - attacker.position[0],
                 actor.position[1] - attacker.position[1],
             ];
-            offset[1].atan2(offset[0]) + startup::random_real(&mut self.random, -PI / 8.0, PI / 8.0)
+            offset[1].atan2(offset[0])
+                + startup::random_real(
+                    &mut self.random,
+                    -MAX_INITIAL_ANGLE_OFFSET,
+                    MAX_INITIAL_ANGLE_OFFSET,
+                )
         } else {
             startup::random_angle(&mut self.random)
         };
         let geometry = &self.catalog[actor.type_index].geometry;
         let diameter_sum = geometry.major + geometry.minor;
-        let radius = (diameter_sum / 2.0) * 0.90;
+        let radius = (diameter_sum / 2.0) * TOPPLE_RADIUS_FACTOR;
         let direction = self.adjust_topple_direction(id, [angle.cos(), angle.sin(), 0.0]);
         state.direction = [direction[0], direction[1]];
         state.basis = actor.object_basis();

@@ -1,13 +1,14 @@
 //! Native `MissileAIUpdate`, THRUST and `PhysicsBehavior` values and frame units.
 use super::{blocks, definition, field, number, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
 use generals_sim::{
     collision_geometry::{Geometry, Shape},
     skirmish::{MissileRules, ProjectilePhysics, ThrustRules},
 };
 use std::error::Error;
 
-const SECONDS_PER_FRAME: f32 = 1.0 / 30.0;
+const SECONDS_PER_FRAME: f32 = 1.0 / LOGIC_FRAMES_PER_SECOND_REAL;
 const ACCELERATION_SCALE: f32 = SECONDS_PER_FRAME * SECONDS_PER_FRAME;
 
 pub(super) fn module_rules(
@@ -188,7 +189,7 @@ fn duration(lines: &[ContentLine], name: &str, fallback: u32) -> Result<u32, Box
     field(lines, 1, name).map_or(Ok(fallback), |line| {
         let milliseconds = scalar(line)?.parse::<u32>()?;
         Ok(u32::try_from(
-            (u64::from(milliseconds) * 30).div_ceil(1000),
+            (u64::from(milliseconds) * u64::from(LOGIC_FRAMES_PER_SECOND)).div_ceil(1000),
         )?)
     })
 }

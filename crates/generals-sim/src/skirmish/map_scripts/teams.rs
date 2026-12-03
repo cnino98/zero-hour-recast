@@ -112,6 +112,13 @@ impl Skirmish {
         actor: usize,
         target: usize,
     ) -> Option<u8> {
+        let player_relation =
+            self.map_side_relationship(self.entities[actor].owner, self.entities[target].owner);
+        // Team::getRelationship skips empty override maps. Ordinary playable
+        // teams need no authored-name lookup when both override levels are absent.
+        if player_relation.is_none() && self.map_side_state.team_relations.is_empty() {
+            return None;
+        }
         if !self.map_side_state.members.contains_key(&actor)
             && !self.map_side_state.members.contains_key(&target)
         {
@@ -127,7 +134,7 @@ impl Skirmish {
         {
             return Some(*relation);
         }
-        self.map_side_relationship(self.entities[actor].owner, self.entities[target].owner)
+        player_relation
     }
 }
 
@@ -147,6 +154,26 @@ mod tests {
             owner_enemies: Vec::new(),
             owner_human: false,
         }
+    }
+
+    #[test]
+    fn playable_team_override_can_be_added_and_removed_after_default_relations() {
+        let mut game = crate::skirmish::tests::game();
+        let first = game.spawn(6, 0, [150.0, 150.0], true);
+        let second = game.spawn(6, 1, [250.0, 150.0], true);
+        game.register_map_member(first, "teamplayer0".into());
+        game.register_map_member(second, "teamplayer1".into());
+        assert_eq!(game.map_team_relationship(first, second), None);
+        assert_eq!(game.object_relationship(first, second), 0);
+        assert_eq!(game.object_relationship(first, first), 2);
+        game.map_side_state.team_relations.insert(
+            "teamplayer0".into(),
+            std::collections::BTreeMap::from([("teamplayer1".into(), 2)]),
+        );
+        assert_eq!(game.object_relationship(first, second), 2);
+        assert_eq!(game.object_relationship(second, first), 0);
+        game.map_side_state.team_relations.clear();
+        assert_eq!(game.object_relationship(first, second), 0);
     }
 
     #[test]

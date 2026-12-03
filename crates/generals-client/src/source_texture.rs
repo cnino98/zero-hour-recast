@@ -16,47 +16,27 @@ pub fn load(assets: &VirtualAssets, name: &str) -> Result<Image, Box<dyn Error>>
     })
 }
 
-/// WW3D mesh materials bind the native missing surface when both files are absent.
+/// WW3D materials and particles bind the native missing surface when both files are absent.
 /// # Errors
 /// Preserves I/O and texture decoding errors; only absent files use the surface.
-pub fn load_mesh(assets: &VirtualAssets, name: &str) -> Result<Image, Box<dyn Error>> {
+pub fn load_w3d(assets: &VirtualAssets, name: &str) -> Result<Image, Box<dyn Error>> {
     if let Some(image) = read(assets, name)? {
         return Ok(image);
     }
-    eprintln!("Original W3D mesh texture absent: {name}; binding native MissingTexture");
+    eprintln!("Original W3D texture absent: {name}; binding native MissingTexture");
     Ok(missing_mesh_texture())
 }
 
 fn read(assets: &VirtualAssets, name: &str) -> Result<Option<Image>, Box<dyn Error>> {
-    let path = if name.contains('/') || name.contains('\\') {
-        name.to_owned()
-    } else {
-        format!("art/textures/{name}")
-    };
-    let stem = path
-        .rsplit_once('.')
-        .map_or(path.as_str(), |(stem, _)| stem);
     let mut failures = Vec::new();
     for extension in ["dds", "tga"] {
-        let path = format!("{stem}.{extension}");
-        let localized = (!name.contains('/') && !name.contains('\\')).then(|| {
-            format!(
-                "data/english/art/textures/{stem}.{extension}",
-                stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem)
-            )
-        });
-        let asset = localized.as_ref().map_or_else(
-            || assets.read(&path),
-            |localized| match assets.read(localized) {
-                Err(AssetError::Missing(_)) => assets.read(&path),
-                result => result,
-            },
-        );
-        let bytes = match asset {
-            Ok(asset) => asset.bytes,
+        let asset = match texture_asset(assets, name, extension) {
+            Ok(asset) => asset,
             Err(AssetError::Missing(_)) => continue,
             Err(error) => return Err(error.into()),
         };
+        let path = asset.path;
+        let bytes = asset.bytes;
         match Image::from_buffer(
             &bytes,
             ImageType::Extension(extension),
@@ -80,6 +60,48 @@ fn read(assets: &VirtualAssets, name: &str) -> Result<Option<Image>, Box<dyn Err
     }
 }
 
+fn texture_asset(
+    assets: &VirtualAssets,
+    name: &str,
+    extension: &str,
+) -> Result<generals_assets::virtual_assets::Asset, AssetError> {
+    let path = if name.contains('/') || name.contains('\\') {
+        name.to_owned()
+    } else {
+        format!("art/textures/{name}")
+    };
+    let stem = path
+        .rsplit_once('.')
+        .map_or(path.as_str(), |(stem, _)| stem);
+    let path = format!("{stem}.{extension}");
+    if name.contains('/') || name.contains('\\') {
+        return assets.read(&path);
+    }
+    let localized = format!(
+        "data/english/art/textures/{stem}.{extension}",
+        stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+    );
+    match assets.read(&localized) {
+        Err(AssetError::Missing(_)) => assets.read(&path),
+        result => result,
+    }
+}
+
+mod ui_decode;
+
+/// Decode a compressed mapped-image atlas for exact region sampling boundaries.
+/// The original GPU atlas remains intact for native UV/rotated icon consumers.
+/// # Errors
+/// Preserves original lookup and DDS decode errors, without substituting TGA data.
+pub fn ui_pixels(
+    assets: &VirtualAssets,
+    name: &str,
+    source: &Image,
+) -> Result<Image, Box<dyn Error>> {
+    let bytes = texture_asset(assets, name, "dds")?.bytes;
+    ui_decode::decode(source, &bytes)
+}
+
 fn sampler() -> ImageSampler {
     ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
@@ -96,10 +118,12 @@ fn missing_mesh_texture() -> Image {
     // MissingTexture::_Init declares A8R8G8B8 0x7FFF00FF and MIP_LEVELS_ALL.
     // Its last row is uninitialized due to the native row-pointer reset. Fill
     // every row with the declared color instead of reproducing undefined memory.
+    const TEXTURE_EXTENT: u32 = 128;
+    const MIP_LEVELS: u32 = 8;
     let mut image = Image::new_uninit(
         Extent3d {
-            width: 128,
-            height: 128,
+            width: TEXTURE_EXTENT,
+            height: TEXTURE_EXTENT,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -107,13 +131,13 @@ fn missing_mesh_texture() -> Image {
         RenderAssetUsages::default(),
     );
     let mut bytes = Vec::with_capacity(87_380);
-    for level in 0..8 {
-        let extent = 128 >> level;
+    for level in 0..MIP_LEVELS {
+        let extent = TEXTURE_EXTENT >> level;
         for _ in 0..extent * extent {
             bytes.extend_from_slice(&[255, 0, 255, 127]);
         }
     }
-    image.texture_descriptor.mip_level_count = 8;
+    image.texture_descriptor.mip_level_count = MIP_LEVELS;
     image.sampler = sampler();
     image.data = Some(bytes);
     image
@@ -234,7 +258,7 @@ pub fn recolor(
 
 #[cfg(test)]
 mod tests {
-    use super::{load_mesh, read, recolor};
+    use super::{load, load_w3d, read, recolor};
     use bevy::{
         asset::RenderAssetUsages,
         prelude::Image,
@@ -242,7 +266,7 @@ mod tests {
     };
 
     #[test]
-    fn mesh_texture_fallback_is_only_for_absent_dds_and_tga() {
+    fn w3d_texture_fallback_is_only_for_absent_dds_and_tga() {
         use generals_assets::virtual_assets::{Layer, VirtualAssets};
         use std::{
             fs,
@@ -261,11 +285,31 @@ mod tests {
         let assets = VirtualAssets::from_layers(vec![Layer::Loose(path.clone())]);
 
         assert!(read(&assets, "missing").unwrap().is_none());
+        assert!(load(&assets, "missing").is_err());
+        let missing = load_w3d(&assets, "missing").unwrap();
+        assert_eq!(
+            missing.texture_descriptor.size,
+            Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1
+            }
+        );
+        assert_eq!(missing.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(missing.texture_descriptor.mip_level_count, 8);
+        let bytes = missing.data.unwrap();
+        assert_eq!(bytes.len(), 87_380);
+        assert!(
+            bytes
+                .chunks_exact(4)
+                .all(|pixel| pixel == [255, 0, 255, 127])
+        );
+
         for extension in ["dds", "tga"] {
             let file = path.join(format!("art/textures/corrupt.{extension}"));
             fs::write(&file, [0_u8; 4]).unwrap();
             assert!(read(&assets, "corrupt").is_err());
-            assert!(load_mesh(&assets, "corrupt").is_err());
+            assert!(load_w3d(&assets, "corrupt").is_err());
             fs::remove_file(file).unwrap();
         }
         fs::remove_dir_all(path).unwrap();

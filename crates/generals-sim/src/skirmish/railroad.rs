@@ -1,4 +1,13 @@
 //! RailroadGuideAIUpdate.cpp, SH 2bfaea60; native first-link track and conductor clocks.
+// RailroadGuideAIUpdate sounds the station whistle with one-quarter wait remaining.
+const STATION_WHISTLE_REMAINING_DIVISOR: u32 = 4;
+
+// RailroadGuideAIUpdate collision vertical-velocity randomization.
+const COLLISION_MIN_UPWARD_SPEED: f32 = 0.05;
+const COLLISION_UPWARD_SPEED_DIVISOR: f32 = 10.0;
+
+// RailroadGuideAIUpdate constructor's invalid waypoint handle.
+const INVALID_WAYPOINT_HANDLE: i32 = 0xfa_cade;
 use super::{AiWaypoint, Skirmish, object_sounds::Action};
 use num_traits::ToPrimitive;
 use std::sync::Arc;
@@ -73,7 +82,7 @@ impl Pull {
         Self {
             speed: 0.0,
             direction: 1.0,
-            recent_special: 0xfa_cade,
+            recent_special: INVALID_WAYPOINT_HANDLE,
             hitch: [0.0; 3],
             distance: 0.0,
         }
@@ -115,7 +124,7 @@ impl State {
             },
             pull: Pull::new(),
             own: Pull::new(),
-            current_point: 0xfa_cade,
+            current_point: INVALID_WAYPOINT_HANDLE,
             wait: 0,
             clack_volume: None,
             flags: WAITING | if rules.locomotive { LEAD } else { 0 },
@@ -364,7 +373,10 @@ impl Skirmish {
                     state.pull.speed = 0.05 * state.pull.direction;
                     state.set(WALL, false);
                     self.railroad_wall_chain(state.trailer, false);
-                } else if state.wait == i32::from_ne_bytes((rules.station_frames / 4).to_ne_bytes())
+                } else if state.wait
+                    == i32::from_ne_bytes(
+                        (rules.station_frames / STATION_WHISTLE_REMAINING_DIVISOR).to_ne_bytes(),
+                    )
                 {
                     self.object_sound(id, rules.whistle_sound.clone(), Action::Play);
                 }
@@ -523,7 +535,11 @@ impl Skirmish {
         let mut heft = self.object_position(other);
         heft[2] = heft[2].max(self.ground_height([heft[0], heft[1]]) + 2.0);
         self.set_object_position(other, heft);
-        delta[2] = super::startup::random_real(&mut self.random, 0.05, speed / 10.0);
+        delta[2] = super::startup::random_real(
+            &mut self.random,
+            COLLISION_MIN_UPWARD_SPEED,
+            speed / COLLISION_UPWARD_SPEED_DIVISOR,
+        );
         delta = delta.map(|value| value * dot);
         if !(infantry && length(self.entities[other].physics_velocity()) > 5.0) {
             self.entities[other].add_physics_velocity(delta);

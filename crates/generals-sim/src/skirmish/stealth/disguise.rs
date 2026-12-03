@@ -1,6 +1,7 @@
 //! Native `StealthUpdate` team disguise. Logic ownership and the drawable identity
 //! remain separate even while the copied vehicle is being faded in or out.
 use super::{DETECTED, Event, STEALTHED, Skirmish};
+use crate::skirmish::object_state::OBJECT_STATUS_DISGUISED;
 use crate::skirmish::{
     Entity, ai_goals::COMMAND_FROM_PLAYER, combat::attack::Goal, object_sounds::Action,
     progression::integer_real, special_ability::PowerType, weapons::Lock,
@@ -247,10 +248,10 @@ impl Skirmish {
             .and_then(|rules| rules.disguise.as_ref())
             .expect("disguise rules");
         let (sound, fx) = if disguised {
-            actor.object_status |= 1 << 43;
+            actor.object_status |= OBJECT_STATUS_DISGUISED;
             (rules.sounds[0].clone(), rules.effect.clone())
         } else {
-            actor.object_status &= !(1 << 43);
+            actor.object_status &= !OBJECT_STATUS_DISGUISED;
             let sound = if actor.ai.current_victim.is_some() {
                 1
             } else {

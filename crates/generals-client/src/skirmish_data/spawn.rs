@@ -227,55 +227,19 @@ mod tests {
         assert!(rules.has(Rules::EXIT_BY_BUDDING) && rules.has(Rules::AGGREGATE_HEALTH));
         assert!(!rules.has(Rules::REQUIRE_SPAWNER));
     }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_member_zero_build_time_retains_authored_value_and_rejects_paid_zero() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let fixture = generals_assets::content::scan(generals_assets::virtual_assets::Asset {
-            path: "mob.ini".into(), origin: "native Mob data defaults and Int parsing".into(),
-            bytes: b"Object MobDefaults\nLocomotor=SET_WANDER AngryMobWanderLocomotor\nLocomotor=SET_PANIC AngryMobPanicLocomotor\nBehavior=PhysicsBehavior TestPhysics\nMass=5.0\nEnd\nBehavior=MobMemberSlavedUpdate First\nEnd\nBehavior=MobMemberSlavedUpdate Second\nMustCatchUpRadius=-40units\nNoNeedToCatchUpRadius=-15\nSquirrelliness=2\nCatchUpCrisisBailTime=4294967296\nEnd\nEnd\n".to_vec(),
-        }).unwrap();
-        let parsed = mob_rules(&files, &fixture.declarations[0]).unwrap();
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(
-            (
-                parsed[0].catch_up,
-                parsed[0].no_catch_up,
-                parsed[0].crisis_calls
-            ),
-            (50, 25, 999_999)
-        );
-        assert_eq!(
-            (
-                parsed[1].catch_up,
-                parsed[1].no_catch_up,
-                parsed[1].crisis_calls
-            ),
-            (-40, -15, 0)
-        );
-        assert_eq!(
-            parsed[1].squirrelliness.to_bits(),
-            2.0_f32.to_bits(),
-            "clamp belongs to onObjectCreated"
-        );
-        let object =
-            super::super::definition(&files, "Object", "GLAInfantryAngryMobPistol01").unwrap();
-        let mut unit = super::super::unit_type(
-            &files,
-            object,
-            generals_sim::skirmish::Faction::Gla,
-            generals_sim::skirmish::Kind::Infantry,
-        )
-        .unwrap();
-        assert_eq!(unit.build_seconds.to_bits(), 0.0_f32.to_bits());
-        assert!(super::super::validate_health(&unit).is_ok());
-        unit.behavior.mobs.clear();
-        assert!(super::super::validate_health(&unit).is_err());
-    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/spawn/tests/installed_tests.rs"
+    ));
+}
+
+#[cfg(test)]
+#[cfg(local_validation)]
+mod collector_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/spawn/collector_tests.rs"
+    ));
 }

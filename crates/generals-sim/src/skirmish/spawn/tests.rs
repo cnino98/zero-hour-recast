@@ -331,6 +331,7 @@ fn mob_with_count(count: i32) -> (crate::skirmish::Skirmish, usize) {
         initial_burst: 5,
     };
     game.catalog[index].behavior.production_exit = Some(crate::skirmish::ProductionExit {
+        temporary_stealth_frames: 0,
         use_spawn_rally_point: false,
         create: [0.0; 3],
         rally: [0.0; 3],

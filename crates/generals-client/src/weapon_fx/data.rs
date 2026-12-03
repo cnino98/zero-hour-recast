@@ -2,78 +2,27 @@
 use super::{Rifle, TracerRules, WeaponFx};
 use crate::skirmish_data::{blocks, definition, field, finite_number, fx_definition, scalar};
 use generals_assets::{
-    content::{self, ContentFile, ContentLine},
+    content::{ContentFile, ContentLine},
     virtual_assets::VirtualAssets,
 };
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::UnitType;
 use std::error::Error;
 
 pub fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<WeaponFx, Box<dyn Error>> {
-    let mut files = Vec::new();
-    for stem in [
-        "weapon",
-        "fxlist",
-        "object/system",
-        "object/americainfantry",
-        "object/chinainfantry",
-        "object/glainfantry",
-    ] {
-        files.push(content::scan(
-            assets.read(&format!("data/ini/{stem}.ini"))?,
-        )?);
-    }
+    let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+    let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut rifles = Vec::new();
     for unit in types {
-        let mut slots = (0..unit.weapon_template_count())
-            .map(|_| None)
-            .collect::<Vec<_>>();
-        if matches!(
-            unit.name.as_str(),
-            "AmericaVehicleHumvee"
-                | "AmericaVehicleSentryDrone"
-                | "AmericaInfantryRanger"
-                | "ChinaInfantryRedguard"
-                | "GLAInfantryRebel"
-                | "ChinaGattlingCannon"
-                | "ChinaTankOverlordGattlingCannon"
-                | "GLAVehicleQuadCannon"
-                | "GLAVehicleTechnicalChassisOne"
-                | "GLAVehicleTechnicalChassisTwo"
-                | "GLAVehicleTechnicalChassisThree"
-        ) {
-            for (slot, output) in slots.iter_mut().enumerate() {
-                let Some(rules) = unit
-                    .weapon_template(slot)
-                    .filter(|rules| !rules.name.is_empty())
-                else {
-                    continue;
-                };
-                if unit.name == "AmericaVehicleHumvee" && unit.weapon_context(slot).0 != 0 {
-                    continue;
-                }
-                if (unit.name == "AmericaInfantryRanger"
-                    || unit.name.starts_with("GLAVehicleTechnical"))
-                    && slot != 0
-                {
-                    continue;
-                }
-                let weapon = &definition(&files, "Weapon", &rules.name)?.lines;
-                let normal = scalar(field(weapon, 0, "FireFX").ok_or("rifle lacks FireFX")?)?;
-                let heroic = field(weapon, 0, "VeterancyFireFX")
-                    .map(|line| {
-                        if line.tokens.len() != 3 || line.tokens[1] != "HEROIC" {
-                            return Err("unsupported rifle VeterancyFireFX".into());
-                        }
-                        Ok::<_, Box<dyn Error>>(line.tokens[2].as_str())
-                    })
-                    .transpose()?
-                    .unwrap_or(normal);
-                *output = Some(Rifle {
-                    normal: tracer(&files, normal)?,
-                    heroic: tracer(&files, heroic)?,
-                    weapon_speed: rules.speed * (1.0 / 30.0),
-                });
-            }
+        let mut slots = Vec::new();
+        for slot in 0..unit.weapon_template_count() {
+            let rifle = unit
+                .weapon_template(slot)
+                .filter(|rules| !rules.name.is_empty())
+                .map(|rules| rifle(&files, rules))
+                .transpose()?
+                .flatten();
+            slots.push(rifle);
         }
         rifles.push(slots);
     }
@@ -85,9 +34,43 @@ pub fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<WeaponFx, Box<
     })
 }
 
-fn tracer(files: &[ContentFile], name: &str) -> Result<TracerRules, Box<dyn Error>> {
+// Weapon.cpp chooses the authored veterancy FX; FXList executes each Tracer nugget.
+fn rifle(
+    files: &[ContentFile],
+    rules: &generals_sim::skirmish::WeaponRules,
+) -> Result<Option<Rifle>, Box<dyn Error>> {
+    let weapon = &definition(files, "Weapon", &rules.name)?.lines;
+    let normal = field(weapon, 0, "FireFX")
+        .map(scalar)
+        .transpose()?
+        .unwrap_or("NONE");
+    let heroic = field(weapon, 0, "VeterancyFireFX")
+        .map(|line| {
+            if line.tokens.len() != 3 || line.tokens[1] != "HEROIC" {
+                return Err("unsupported rifle VeterancyFireFX".into());
+            }
+            Ok::<_, Box<dyn Error>>(line.tokens[2].as_str())
+        })
+        .transpose()?
+        .unwrap_or(normal);
+    let normal = tracer(files, normal)?;
+    let heroic = tracer(files, heroic)?;
+    Ok((normal.is_some() || heroic.is_some()).then_some(Rifle {
+        normal,
+        heroic,
+        weapon_speed: rules.speed * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
+    }))
+}
+
+fn tracer(files: &[ContentFile], name: &str) -> Result<Option<TracerRules>, Box<dyn Error>> {
+    if name.eq_ignore_ascii_case("NONE") {
+        return Ok(None);
+    }
     let fx = fx_definition(files, name)?.ok_or_else(|| format!("missing FXList {name}"))?;
     let tracers = blocks(&fx.lines, 0, "Tracer")?;
+    if tracers.is_empty() {
+        return Ok(None);
+    }
     if tracers.len() != 1 {
         return Err(format!("{name}: expected one authored tracer").into());
     }
@@ -106,12 +89,12 @@ fn tracer(files: &[ContentFile], name: &str) -> Result<TracerRules, Box<dyn Erro
     {
         return Err(format!("{template}: unsupported tracer draw module").into());
     }
-    rules(lines)
+    rules(lines).map(Some)
 }
 
 fn rules(lines: &[ContentLine]) -> Result<TracerRules, Box<dyn Error>> {
     let rules = TracerRules {
-        speed: number(lines, 1, "Speed", 0.0)? * (1.0 / 30.0),
+        speed: number(lines, 1, "Speed", 0.0)? * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
         decay_at: number(lines, 1, "DecayAt", 1.0)?,
         length: number(lines, 1, "Length", 10.0)?,
         width: number(lines, 1, "Width", 1.0)?,
@@ -200,36 +183,38 @@ mod tests {
         }
     }
 
-    #[ignore = "requires original game installation"]
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/weapon_fx/data/tests/installed_items.rs"
+    ));
+}
+
+#[cfg(test)]
+mod general_tests {
+    use super::*;
+    #[cfg(local_validation)]
+    use generals_sim::skirmish::Faction;
+
     #[test]
-    fn researched_sentry_keeps_authored_tracer_while_empty_weapon_has_none() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let game = &battle.simulation;
-        let index = game
-            .catalog
-            .iter()
-            .position(|unit| unit.name == "AmericaVehicleSentryDrone")
-            .unwrap();
-        let effects = super::load(&assets, &game.catalog).unwrap();
-        let unit = &game.catalog[index];
-        let mut found = false;
-        for (weapon, tracer) in effects.rifles[index].iter().enumerate() {
-            if unit
-                .weapon_template(weapon)
-                .is_some_and(|rules| rules.name == "SentryDroneGun")
-            {
-                let tracer = tracer.as_ref().expect("original researched gun tracer");
-                assert_eq!(tracer.normal.probability.to_bits(), 0.25_f32.to_bits());
-                assert_eq!(tracer.normal.width.to_bits(), 0.3_f32.to_bits());
-                assert_eq!(
-                    tracer.normal.speed.to_bits(),
-                    (300.0_f32 * (1.0 / 30.0)).to_bits()
-                );
-                found = true;
-            } else {
-                assert!(tracer.is_none(), "empty weapon must not emit a tracer");
-            }
-        }
-        assert!(found);
+    fn non_tracer_fx_and_explicit_none_remain_absent() {
+        let file = generals_assets::content::scan(generals_assets::virtual_assets::Asset {
+            path: "fxlist.ini".into(),
+            origin: "fixture".into(),
+            bytes: b"FXList NoTracer\nLightPulse\nRadius=10\nEnd\nEnd".to_vec(),
+        })
+        .unwrap();
+        assert!(
+            tracer(std::slice::from_ref(&file), "NoTracer")
+                .unwrap()
+                .is_none()
+        );
+        assert!(tracer(&[file], "NONE").unwrap().is_none());
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/weapon_fx/data/general_tests/installed_items.rs"
+    ));
 }

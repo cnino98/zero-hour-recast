@@ -56,6 +56,10 @@ pub struct ContentFile {
     pub unclassified: Vec<ContentLine>,
 }
 
+// INI::load physical line buffer in the pinned engine; this census diagnoses
+// that source boundary without emulating line truncation.
+const SOURCE_LINE_BUFFER_BYTES: usize = 1028;
+const ASCII_PRINTABLE_MIN: u8 = 32;
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 65_536;
 const MAX_LINES: usize = 500_000;
@@ -215,14 +219,20 @@ fn lex_line(bytes: &[u8], line: u32, diagnostics: &mut Vec<Diagnostic>) -> Conte
         .unwrap_or(bytes.len());
     let semantic: String = bytes[..end]
         .iter()
-        .map(|byte| if *byte < 32 { ' ' } else { char::from(*byte) })
+        .map(|byte| {
+            if *byte < ASCII_PRINTABLE_MIN {
+                ' '
+            } else {
+                char::from(*byte)
+            }
+        })
         .collect();
     let tokens: Vec<String> = semantic
         .split([' ', '='])
         .filter(|token| !token.is_empty())
         .map(str::to_owned)
         .collect();
-    if bytes.len() >= 1028 {
+    if bytes.len() >= SOURCE_LINE_BUFFER_BYTES {
         diagnostic(
             diagnostics,
             line,

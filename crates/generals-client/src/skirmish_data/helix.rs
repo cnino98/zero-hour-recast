@@ -1,6 +1,11 @@
 //! Installed Helix research dependencies. Native ability data uses the common parser.
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/helix/tests.rs"
+    ));
+}
 
 pub(super) fn supported(name: &str) -> bool {
     matches!(
@@ -8,6 +13,8 @@ pub(super) fn supported(name: &str) -> bool {
         "Upgrade_ChinaHelixGattlingCannon"
             | "Upgrade_ChinaHelixPropagandaTower"
             | "Upgrade_ChinaHelixBattleBunker"
+            | "Upgrade_Infa_ChinaHelixBattleBunker"
             | "Upgrade_HelixNapalmBomb"
+            | "Nuke_Upgrade_HelixNukeBomb"
     )
 }

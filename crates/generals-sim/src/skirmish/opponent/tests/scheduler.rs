@@ -181,3 +181,51 @@ fn all_player_globals_observe_enemy_entry_before_native_team_flags_reset() {
     );
     assert!(game.trigger_state.entered_teams.is_empty());
 }
+
+#[test]
+fn general_repeat_launch_idles_guard_before_chaining_existing_sequence() {
+    let (mut game, rules, mut state) = sequence_fixture();
+    let actor = state.teams[0].members[0];
+    game.set_order(actor, crate::skirmish::Order::Guard([500.0, 300.0]));
+    let pending = state.teams[0].sequence;
+    assert!(!game.entities[actor].ai_idle());
+    assert!(teams::sequence(&mut game, &rules, &mut state, 0));
+    assert_eq!(state.teams[0].sequence, pending);
+    assert!(!state.counters.contains_key("Order"));
+    // ScriptActions::doTeamStartSequentialScript idles before append, even
+    // when a previous sequential script is still waiting behind Guard.
+    assert!(
+        teams::action(
+            &mut game,
+            &rules,
+            &mut state,
+            &call(
+                "TEAM_EXECUTE_SEQUENTIAL_SCRIPT",
+                vec![parameter("<This Team>", 0), parameter("First", 0)]
+            ),
+            Some(0),
+        )
+        .is_some()
+    );
+    assert!(matches!(
+        game.entities[actor].ai.order,
+        crate::skirmish::Order::Idle
+    ));
+    assert_eq!(
+        state.teams[0].sequence, pending,
+        "append preserves current instruction"
+    );
+    assert_eq!(
+        state.teams[0]
+            .pending_sequences
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [1, 0]
+    );
+    assert!(!teams::sequence(&mut game, &rules, &mut state, 0));
+    assert_eq!(
+        state.counters["Order"].value, 1,
+        "the original waiting instruction can now execute"
+    );
+}

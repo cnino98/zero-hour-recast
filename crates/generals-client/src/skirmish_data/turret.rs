@@ -2,6 +2,7 @@
 use super::{blocks, field};
 use generals_assets::content::{ContentLine, Declaration};
 use generals_sim::skirmish::turret::Rules;
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
 use std::error::Error;
 
 pub(super) fn load(object: &Declaration) -> Result<Option<Rules>, Box<dyn Error>> {
@@ -38,12 +39,12 @@ fn load_named(object: &Declaration, name: &str) -> Result<Option<Rules>, Box<dyn
                 (
                     "TurretTurnRate",
                     &mut rules.turn_rate,
-                    (1.0 / 30.0) * (std::f32::consts::PI / 180.0),
+                    (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (std::f32::consts::PI / 180.0),
                 ),
                 (
                     "TurretPitchRate",
                     &mut rules.pitch_rate,
-                    (1.0 / 30.0) * (std::f32::consts::PI / 180.0),
+                    (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (std::f32::consts::PI / 180.0),
                 ),
                 (
                     "NaturalTurretAngle",
@@ -166,7 +167,7 @@ fn first_value(line: &ContentLine) -> Result<&str, Box<dyn Error>> {
 fn duration_frames(line: &ContentLine) -> Result<u32, Box<dyn Error>> {
     let milliseconds: u32 = first_value(line)?.parse()?;
     Ok(u32::try_from(
-        (u64::from(milliseconds) * 30).div_ceil(1000),
+        (u64::from(milliseconds) * u64::from(LOGIC_FRAMES_PER_SECOND)).div_ceil(1000),
     )?)
 }
 
@@ -215,36 +216,6 @@ mod tests {
             source.replace("NaturalTurretPitch=-15", "NaturalTurretPitch=inf"),
         ] {
             assert!(load(&parse(&invalid).declarations[0]).is_err());
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn all_ten_installed_base_faction_turret_blocks_parse_original_tokens() {
-        let file = content::scan(Asset {
-            path: "turret-fixtures.ini".into(),
-            origin: "installed INIZH.big original turret blocks".into(),
-            bytes: std::fs::read(
-                generals_assets::game_root()
-                    .unwrap()
-                    .join("test-fixtures/turret-fixtures.ini"),
-            )
-            .unwrap(),
-        })
-        .unwrap();
-        assert_eq!(file.declarations.len(), 10);
-        for object in &file.declarations {
-            let rules = load(object)
-                .unwrap_or_else(|error| panic!("{}: {error}", object.name))
-                .expect("represented primary turret");
-            assert!(rules.turn_rate >= 0.0 && rules.pitch_rate >= 0.0);
-            if object.name == "AmericaVehicleMedic" {
-                assert_eq!(
-                    rules.fire_sweep[0].to_bits(),
-                    (25.0_f32 * (std::f32::consts::PI / 180.0)).to_bits()
-                );
-                assert_eq!(rules.sweep_speed.map(f32::to_bits), [1.0_f32.to_bits(); 3]);
-            }
         }
     }
 
@@ -298,6 +269,12 @@ mod tests {
         assert!(rules.allows_pitch);
         assert!((rules.natural_pitch - std::f32::consts::FRAC_PI_4).abs() < 0.000_001);
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/turret/tests/installed_tests.rs"
+    ));
 }
 
 #[cfg(test)]

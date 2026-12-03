@@ -3,6 +3,10 @@ use bevy::prelude::*;
 use generals_assets::{content, virtual_assets::VirtualAssets};
 use std::{error::Error, path::Path, time::Instant};
 
+// W3DDisplay::updateAverageFPS keeps thirty rendered samples, independent of logic Hz.
+const FPS_HISTORY_SIZE: usize = 30;
+const FPS_HISTORY_DIVISOR: f32 = 30.0;
+
 struct Level {
     minimum_fps: i32,
     slow_death_scale: f32,
@@ -12,7 +16,7 @@ struct Level {
 pub struct DynamicLod {
     levels: [Level; 4],
     enabled: bool,
-    history: [f32; 30],
+    history: [f32; FPS_HISTORY_SIZE],
     offset: usize,
     last_frame: Option<Instant>,
     occluded: bool,
@@ -67,7 +71,7 @@ pub fn load(assets: &VirtualAssets, root: &Path) -> Result<DynamicLod, Box<dyn E
     Ok(DynamicLod {
         levels,
         enabled,
-        history: [0.0; 30],
+        history: [0.0; FPS_HISTORY_SIZE],
         offset: 0,
         last_frame: None,
         occluded: false,
@@ -107,9 +111,9 @@ pub fn update(
     data.last_frame = Some(now);
     let offset = data.offset;
     data.history[offset] = fps;
-    data.offset = (offset + 1) % 30;
+    data.offset = (offset + 1) % FPS_HISTORY_SIZE;
     let sum = data.history.iter().fold(0.0, |sum, &sample| sum + sample);
-    battle.simulation.slow_death_scale = data.scale(sum / 30.0);
+    battle.simulation.slow_death_scale = data.scale(sum / FPS_HISTORY_DIVISOR);
 }
 
 #[cfg(test)]

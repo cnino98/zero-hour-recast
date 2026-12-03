@@ -1,6 +1,7 @@
 //! Native Terrorist and toxin-corpse modules; unsupported death forms fail admission.
 use super::{blocks, definition, duration_frames, field, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
     WeaponRules,
     death_lifecycle::{Derived, DieAction, Fling, Physics, Rules, SlowDeath, Spawn},
@@ -11,7 +12,7 @@ pub(super) mod inherited;
 #[cfg(test)]
 mod tests;
 
-const FRAME_SECONDS: f32 = 1.0 / 30.0;
+const FRAME_SECONDS: f32 = 1.0 / LOGIC_FRAMES_PER_SECOND_REAL;
 
 pub(super) const TOXIC: [&str; 6] = [
     "ToxicInfantry_TerroristOnly",

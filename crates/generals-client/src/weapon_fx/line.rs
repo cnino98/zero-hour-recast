@@ -1,4 +1,5 @@
 //! Shared native `Line3DClass` closed prism, used by `TracerDraw` and `RopeDraw`.
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
@@ -21,7 +22,11 @@ pub(super) fn vertices(axes: [[f32; 3]; 3], length: f32, width: f32) -> Vec<[f32
             let z = axes[2][axis] * point[2];
             x + y + z
         });
-        [world[0] * 0.1, world[2] * 0.1, -world[1] * 0.1]
+        [
+            world[0] * SOURCE_TO_RENDER,
+            world[2] * SOURCE_TO_RENDER,
+            -world[1] * SOURCE_TO_RENDER,
+        ]
     })
     .to_vec()
 }

@@ -1,8 +1,10 @@
 use super::{Cell, LayerCell, Search, block};
+use crate::grid::hierarchy::zones::BLOCK_SIZE;
 use std::collections::BTreeSet;
 
 impl Search<'_> {
     pub(super) fn expand_sides(&mut self, parent: LayerCell, goal: LayerCell, parent_zone: u32) {
+        let block_edge_cells = i32::from(BLOCK_SIZE);
         let center = block(self.coordinate(parent));
         let extent = self.grid.block_extent();
         let present = [
@@ -16,18 +18,22 @@ impl Search<'_> {
                 continue;
             }
             let mut examined = BTreeSet::new();
-            for index in 1..=10 {
+            for index in 1..=block_edge_cells {
                 let offset = (index / 2) * if index & 1 != 0 { -1 } else { 1 };
-                let edge = if side % 2 == 0 { 0 } else { 9 };
+                let edge = if side % 2 == 0 {
+                    0
+                } else {
+                    block_edge_cells - 1
+                };
                 let [horizontal, vertical] = if side < 2 {
                     [
-                        i32::from(center.x) * 10 + edge,
-                        i32::from(center.y) * 10 + 5 + offset,
+                        i32::from(center.x) * block_edge_cells + edge,
+                        i32::from(center.y) * block_edge_cells + block_edge_cells / 2 + offset,
                     ]
                 } else {
                     [
-                        i32::from(center.x) * 10 + 5 + offset,
-                        i32::from(center.y) * 10 + edge,
+                        i32::from(center.x) * block_edge_cells + block_edge_cells / 2 + offset,
+                        i32::from(center.y) * block_edge_cells + edge,
                     ]
                 };
                 let Some(scan) = self.grid.signed_cell(horizontal, vertical) else {

@@ -37,6 +37,7 @@ fn pilot_physics(pilot: &mut UnitType) {
     // Original AmericaInfantryPilot has ground locomotion and Physics Mass=5.
     let gravity = -64.0 / 900.0;
     pilot.live_physics = Some(physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: 5.0,

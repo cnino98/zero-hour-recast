@@ -7,6 +7,7 @@ use super::{
     physical_ocl::transform,
     startup,
 };
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
 #[cfg(test)]
@@ -257,7 +258,7 @@ impl Skirmish {
         self.set_object_transform(id, point, basis);
         let rule = self.native_helicopter_rule(id, index);
         let spin_delay = rule.spin_delay;
-        let spin_step = rule.spin_step / 30.0;
+        let spin_step = rule.spin_step / LOGIC_FRAMES_PER_SECOND_REAL;
         let limits = rule.spin;
         let turn = rule.orbit_turn;
         let damping = rule.damping;

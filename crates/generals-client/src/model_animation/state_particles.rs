@@ -187,63 +187,9 @@ mod tests {
         }
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_usa_dozer_preattack_samples_animated_dirt_bone_and_excludes_root() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let mut models = Vec::new();
-        let mut animations =
-            super::super::load(&assets, &mut models, &battle.simulation.catalog).unwrap();
-        animations.retain_models(models, 0);
-        let unit = battle
-            .simulation
-            .entities
-            .iter()
-            .find(|actor| battle.simulation.catalog[actor.type_index].name == "AmericaVehicleDozer")
-            .unwrap();
-        let draw = &animations.draws[unit.type_index][0];
-        let selected = draw.select(&["PREATTACK_A".to_owned()].into());
-        let state = &draw.states[selected];
-        assert_eq!(state.name, "avconstdoz_a");
-        assert_eq!(state.mode, "ONCE");
-        let model = &animations.models[state.model.unwrap()];
-        let motion = &state.motions[0];
-        assert_eq!(motion.name, "avconstdoz_a.avconstdoz_a");
-        let clip = &animations.clips[&motion.name];
-        let mut player = super::super::Player::new(unit.position, battle.simulation.tick);
-        player.state = selected;
-        let mut players = Players(vec![player]);
-        let first = animations
-            .particle_bone(unit, &players, 0, "DIRTFX01")
-            .unwrap()
-            .unwrap();
-        players.0[0].frame = f32::from(clip.frame_count - 1) * 0.5;
-        let middle = animations
-            .particle_bone(unit, &players, 0, "DIRTFX01")
-            .unwrap()
-            .unwrap();
-        let bits = |bone: &generals_assets::w3d::BoneControl| {
-            [bone.translation, bone.axes[0], bone.axes[1], bone.axes[2]]
-                .map(|row| row.map(f32::to_bits))
-        };
-        assert_ne!(
-            bits(&first),
-            bits(&middle),
-            "original digging bone must animate"
-        );
-        assert!(
-            animations
-                .particle_bone(unit, &players, 0, "EXHAUSTFX01")
-                .unwrap()
-                .is_some()
-        );
-        for bone in ["NONE", "missing_source_bone", model.bone_names[0].as_str()] {
-            assert!(
-                animations
-                    .particle_bone(unit, &players, 0, bone)
-                    .unwrap()
-                    .is_none()
-            );
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/state_particles/tests/installed_items.rs"
+    ));
 }

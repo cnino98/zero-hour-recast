@@ -1,25 +1,31 @@
 //! Paid Lotus controls, cloak, three finite powers, source art and audible callbacks.
-use crate::{
-    control_bar::{CommandAction, UiData},
-    infiltrator_verification::{self, Setup},
-    input::{self, CommandMode, Mouse},
-    laser_beam::verification::HackerBeamInspection,
-    model_animation::{AnimatedPart, Animations, Players},
-    particles::ParticleInspection,
-    playtest::{CameraRig, Match},
-    playtest_ui::{Action, PromotionIcon, dispatch_command},
-    playtest_view::{Capture, UnitVisual},
-    skirmish_verification::require,
-    source_audio::LotusAudioInspection,
-    source_material::SourceMaterial,
-    stealth_view::Cloaks,
-};
+use crate::control_bar::CommandAction;
+use crate::control_bar::UiData;
+#[cfg(local_validation)]
+use crate::infiltrator_verification;
+use crate::infiltrator_verification::Setup;
+use crate::input;
+use crate::input::CommandMode;
+use crate::input::Mouse;
+use crate::laser_beam::verification::HackerBeamInspection;
+use crate::model_animation::AnimatedPart;
+use crate::model_animation::Animations;
+use crate::model_animation::Players;
+use crate::particles::ParticleInspection;
+use crate::playtest::CameraRig;
+use crate::playtest::Match;
+use crate::playtest_ui::Action;
+use crate::playtest_ui::PromotionIcon;
+use crate::playtest_ui::dispatch_command;
+use crate::playtest_view::Capture;
+use crate::playtest_view::UnitVisual;
+use crate::skirmish_verification::require;
+use crate::source_audio::LotusAudioInspection;
+use crate::source_material::SourceMaterial;
+use crate::stealth_view::Cloaks;
 use bevy::{ecs::system::SystemParam, prelude::*, ui_render::ui_material::MaterialNode};
 use generals_sim::skirmish::special_ability::FeedbackEffect;
 use std::error::Error;
-
-#[cfg(test)]
-mod tests;
 
 const ABILITIES: [usize; 3] = [1, 2, 0];
 
@@ -42,30 +48,7 @@ struct Check {
     stolen: Option<u32>,
 }
 
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = infiltrator_verification::prepare(&mut battle.simulation)?;
-    battle.select_objects(&[setup.actor], true);
-    // Start then cancel a genuine finite command so the client sees reveal and
-    // re-conceal. Lotus remains stealthed during ordinary movement in source.
-    battle.simulation.hack(setup.actor, setup.vehicle, 1)?;
-    app.insert_resource(Check {
-        setup,
-        stage: 0,
-        power: 0,
-        audio: Heard {
-            sounds: [false; 4],
-            mode_finished: false,
-        },
-        frame: None,
-        advanced: false,
-        cash: false,
-        shower: false,
-        triggered: None,
-        stolen: None,
-    });
-    Ok(())
-}
-
+#[cfg(local_validation)]
 pub fn register(app: &mut App) {
     let check = app.world().resource::<Check>();
     let game = &app.world().resource::<Match>().simulation;
@@ -511,6 +494,20 @@ impl View<'_, '_> {
         *previous = Some(sample.frame);
         Ok(advanced)
     }
+}
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/infiltrator_capture/installed.rs"
+));
+
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/infiltrator_capture/tests.rs"
+    ));
 }
 
 #[cfg(test)]

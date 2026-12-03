@@ -1,5 +1,8 @@
 //! Selected original `AISkirmishPlayer` and SCB-script execution branches.
 //! Source: pinned `GeneralsMD` `AIPlayer.cpp`, `AISkirmishPlayer.cpp` and `ScriptEngine.cpp`.
+// Scripted team queues cap consecutive immediate sequence steps at one index.
+const MAX_TEAM_SEQUENCE_SPINS: i32 = 20;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 mod bridge_repair;
 mod collectors;
 mod commands;
@@ -382,9 +385,14 @@ impl Skirmish {
         owner: usize,
         difficulty: OpponentDifficulty,
     ) -> Result<(), &'static str> {
-        if owner == 0
-            || owner >= self.slots.len()
-            || rules.factions.len() != 3
+        if owner >= self.slots.len()
+            || rules.factions.is_empty()
+            || rules.factions.iter().enumerate().any(|(index, faction)| {
+                faction.faction == Faction::Civilian
+                    || rules.factions[..index]
+                        .iter()
+                        .any(|previous| previous.faction == faction.faction)
+            })
             || [
                 rules.structure_seconds,
                 rules.team_seconds,
@@ -473,7 +481,7 @@ impl Skirmish {
         let Some(rules) = self.opponent_rules.as_ref().map(Arc::clone) else {
             return;
         };
-        for owner in 1..self.slots.len() {
+        for owner in 0..self.slots.len() {
             if !self.player_active(owner) {
                 continue;
             }
@@ -501,7 +509,7 @@ impl Skirmish {
         if self.end_game_at.is_some() {
             return;
         }
-        for owner in 1..self.opponents.len() {
+        for owner in 0..self.opponents.len() {
             if !self.player_active(owner) {
                 continue;
             }
@@ -533,7 +541,7 @@ impl Skirmish {
         let mut spins = 0;
         while index < self.opponent_sequences.len() {
             spins = if previous == index { spins + 1 } else { 0 };
-            if spins > 20 {
+            if spins > MAX_TEAM_SEQUENCE_SPINS {
                 index += 1;
                 continue;
             }
@@ -555,7 +563,7 @@ impl Skirmish {
     }
 
     pub(super) fn update_opponent(&mut self) {
-        for owner in 1..self.opponents.len() {
+        for owner in 0..self.opponents.len() {
             if !self.player_active(owner) {
                 continue;
             }
@@ -674,18 +682,20 @@ impl State {
                 prototype
             })
             .collect();
-        let scripts = data
-            .scripts
-            .iter()
-            .map(|s| ScriptState {
-                active: s.flags & 1 != 0,
-                next: if s.delay_frames > 0 {
-                    u64::from(game.random_between(60))
-                } else {
-                    0
-                },
-            })
-            .collect();
+        let scripts =
+            data.scripts
+                .iter()
+                .map(|s| ScriptState {
+                    active: s.flags & 1 != 0,
+                    next: if s.delay_frames > 0 {
+                        u64::from(game.random_between(
+                            super::map_scripts::MAX_INITIAL_EVALUATION_DELAY_FRAMES,
+                        ))
+                    } else {
+                        0
+                    },
+                })
+                .collect();
         let buildings = construction::initial_buildings(game, owner, data);
         let mut base_center = [0.0; 2];
         let mut count = 0_u16;
@@ -782,7 +792,7 @@ pub(super) fn adjusted_timer(
     rules: &OpponentRules,
     structure: bool,
 ) -> f32 {
-    let mut timer = (seconds * 30.0).trunc();
+    let mut timer = (seconds * LOGIC_FRAMES_PER_SECOND_REAL).trunc();
     if cash < rules.poor {
         timer = (timer
             / if structure {

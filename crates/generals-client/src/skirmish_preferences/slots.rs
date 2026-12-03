@@ -24,7 +24,7 @@ pub(super) fn parse(value: &str) -> Result<(Vec<Slot>, String), &'static str> {
         .split(':')
         .filter(|value| !value.is_empty())
         .collect();
-    if raw.len() != 8 {
+    if raw.len() != super::MAX_SKIRMISH_SLOTS {
         return Err("expected eight native slots");
     }
     let mut name = String::new();
@@ -40,7 +40,7 @@ pub(super) fn parse(value: &str) -> Result<(Vec<Slot>, String), &'static str> {
                     human[1..].clone_into(&mut name);
                     (OpponentSlot::Open, [*color, *faction, *start, *team])
                 }
-                [kind, color, faction, start, team] if owner != 0 => {
+                [kind, color, faction, start, team] => {
                     let opponent = match *kind {
                         "CE" => OpponentSlot::Easy,
                         "CM" => OpponentSlot::Medium,
@@ -57,7 +57,7 @@ pub(super) fn parse(value: &str) -> Result<(Vec<Slot>, String), &'static str> {
                 faction: faction(selection[1])?,
                 opponent,
                 color: index(selection[0], 8)?,
-                start: index(selection[2], 8)?,
+                start: index(selection[2], super::MAX_SKIRMISH_SLOTS)?,
                 team: index(selection[3], 4)?.map(|value| u8::try_from(value).expect("four teams")),
             })
         })
@@ -83,12 +83,12 @@ pub(super) fn encode(
         "M=03{directory};MC=0;MS=0;SD={seed};C=100;SR={};SC={starting_cash};O=Y;S=",
         u32::from(superweapon_restricted)
     );
-    for owner in 0..8 {
+    for owner in 0..super::MAX_SKIRMISH_SLOTS {
         let opponent = slots
             .get(owner)
             .map_or(OpponentSlot::Closed, |slot| slot.opponent);
         if owner == 0 || opponent.difficulty().is_some() {
-            if owner == 0 {
+            if owner == 0 && opponent.difficulty().is_none() {
                 write!(value, "H{name},0,0,TT,").expect("string write");
             } else {
                 value.push_str(match opponent {
@@ -107,7 +107,7 @@ pub(super) fn encode(
                 number(slots[owner].team.map(usize::from))
             )
             .expect("string write");
-            if owner == 0 {
+            if owner == 0 && opponent.difficulty().is_none() {
                 value.push_str(",0");
             }
             value.push(':');

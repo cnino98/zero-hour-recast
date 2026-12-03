@@ -1,4 +1,7 @@
 //! `SuperHackers` 2bfaea60 `ScoreKeeper`, `VictoryConditions` and `Player::killPlayer`.
+// ScoreKeeper object credits and ScriptActions terminal-screen delay.
+const SCORE_PER_OBJECT: u32 = 100;
+const END_GAME_DELAY_FRAMES: u64 = 120;
 
 use super::Skirmish;
 
@@ -42,7 +45,7 @@ impl ScoreKeeper {
         // Object::scoreTheKill credits destroyed objects only to an enemy;
         // destroyed objects do not include allied or neutral casualties.
         (self.units_built + self.buildings_built + self.units_destroyed + self.buildings_destroyed)
-            * 100
+            * SCORE_PER_OBJECT
             + self.money_earned
     }
 }
@@ -50,7 +53,7 @@ impl ScoreKeeper {
 impl Skirmish {
     /// `ScriptActions::doVictory`/`doDefeat` disable input and start 120 logic frames.
     pub const fn start_end_game_timer(&mut self) {
-        self.end_game_at = Some(self.tick + 120);
+        self.end_game_at = Some(self.tick + END_GAME_DELAY_FRAMES);
     }
 
     pub(super) fn record_built(&mut self, id: usize) {

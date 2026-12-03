@@ -1,23 +1,26 @@
 //! Process-static `WWMath` volume and WW3D particle-property random streams.
 use num_traits::ToPrimitive;
 
+// WWMath Random2Class property-state word count, fixed by its recurrence.
+const PROPERTY_STATE_WORDS: usize = 624;
+
 pub(super) struct Random {
     volume_index: i32,
-    property: [u32; 624],
+    property: [u32; PROPERTY_STATE_WORDS],
     property_index: usize,
 }
 
 impl Random {
     pub fn new() -> Self {
-        let mut property = [0_u32; 624];
+        let mut property = [0_u32; PROPERTY_STATE_WORDS];
         property[0] = 4357;
-        for index in 1..624 {
+        for index in 1..PROPERTY_STATE_WORDS {
             property[index] = property[index - 1].wrapping_mul(69069);
         }
         Self {
             volume_index: 0,
             property,
-            property_index: 624,
+            property_index: PROPERTY_STATE_WORDS,
         }
     }
 
@@ -56,12 +59,13 @@ impl Random {
     }
 
     pub fn property(&mut self) -> i32 {
-        if self.property_index == 624 {
-            for index in 0..624 {
+        if self.property_index == PROPERTY_STATE_WORDS {
+            for index in 0..PROPERTY_STATE_WORDS {
                 let pair = (self.property[index] & 0x8000_0000)
-                    | (self.property[(index + 1) % 624] & 0x7fff_ffff);
+                    | (self.property[(index + 1) % PROPERTY_STATE_WORDS] & 0x7fff_ffff);
                 let matrix = if pair & 1 == 0 { 0 } else { 0x9908_b0df };
-                self.property[index] = self.property[(index + 397) % 624] ^ (pair >> 1) ^ matrix;
+                self.property[index] =
+                    self.property[(index + 397) % PROPERTY_STATE_WORDS] ^ (pair >> 1) ^ matrix;
             }
             self.property_index = 0;
         }

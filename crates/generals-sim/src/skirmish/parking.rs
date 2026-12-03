@@ -1,5 +1,8 @@
 //! Source `ParkingPlaceBehavior` space, runway and healing ownership.
 //! SH 2bfaea60, CRC=0: upper-row takeoff reservations are postponed once.
+// ParkingPlaceBehavior batches repair every six logic frames.
+const HEAL_INTERVAL_FRAMES: u32 = 6;
+use crate::skirmish::module_updates::FOREVER;
 pub(super) mod doors;
 mod geometry;
 mod production;
@@ -82,7 +85,7 @@ impl State {
             spaces: Vec::new(),
             runways: Vec::new(),
             healing: Vec::new(),
-            next_heal: 0x3fff_ffff,
+            next_heal: FOREVER,
             got_info: false,
         }
     }
@@ -221,16 +224,16 @@ impl State {
 
     fn reset_heal(&mut self, now: u64) {
         self.next_heal = if self.healing.is_empty() {
-            0x3fff_ffff
+            FOREVER
         } else {
-            native_frame(now).wrapping_add(6)
+            native_frame(now).wrapping_add(HEAL_INTERVAL_FRAMES)
         };
     }
 
     pub(super) fn healing(&mut self, now: u64) -> &[usize] {
         let now = native_frame(now);
         if now >= self.next_heal {
-            self.next_heal = now.wrapping_add(6);
+            self.next_heal = now.wrapping_add(HEAL_INTERVAL_FRAMES);
             &self.healing
         } else {
             &[]

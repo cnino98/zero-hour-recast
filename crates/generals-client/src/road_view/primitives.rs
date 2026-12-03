@@ -5,11 +5,13 @@ use super::{
 };
 use bevy::prelude::*;
 
+const AXIS_COMPONENT_THRESHOLD: f32 = 0.25;
+
 pub(super) fn section(road: &Segment) -> Section {
     let origin = road.points[0].position;
     let raw = road.points[1].position - origin;
-    let (mut direction, mut normal) = if raw.x.abs() < 0.25
-        && raw.y.abs() < 0.25
+    let (mut direction, mut normal) = if raw.x.abs() < AXIS_COMPONENT_THRESHOLD
+        && raw.y.abs() < AXIS_COMPONENT_THRESHOLD
         && !matches!(
             road.kind,
             Kind::Segment | Kind::Curve | Kind::Tee | Kind::FourWay

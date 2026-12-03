@@ -4,6 +4,7 @@ use super::{DeathType, Entity, Skirmish, UnitType};
 #[derive(Clone, Copy)]
 pub enum Origin {
     Weapon(usize),
+    FiringWeapon(usize),
     Cooldown(usize),
 }
 
@@ -12,6 +13,7 @@ impl UnitType {
     pub fn hazard_rules(&self, origin: Origin) -> Option<&Rules> {
         match origin {
             Origin::Weapon(index) => self.weapon_template(index)?.hazard.as_ref(),
+            Origin::FiringWeapon(index) => self.weapon_template(index)?.firing_hazard.as_ref(),
             Origin::Cooldown(index) => self
                 .behavior
                 .contamination
@@ -22,7 +24,7 @@ impl UnitType {
 
     pub fn hazard_origins(&self) -> impl Iterator<Item = Origin> {
         (0..self.weapon_template_count())
-            .map(Origin::Weapon)
+            .flat_map(|index| [Origin::FiringWeapon(index), Origin::Weapon(index)])
             .chain((0..self.behavior.contamination.len()).map(Origin::Cooldown))
     }
 }
@@ -112,6 +114,7 @@ impl Entity {
 }
 
 impl Skirmish {
+    #[cfg(test)]
     pub(super) fn create_weapon_hazard(
         &mut self,
         source: usize,
@@ -149,15 +152,14 @@ impl Skirmish {
         binding: super::WeaponBinding,
         owner: usize,
         position: [f32; 3],
+        is_projectile_detonation: bool,
     ) {
-        self.create_hazard_from_template(
-            source,
-            binding.type_index,
-            Origin::Weapon(binding.weapon_index),
-            owner,
-            position,
-            None,
-        );
+        let origin = if is_projectile_detonation {
+            Origin::Weapon(binding.weapon_index)
+        } else {
+            Origin::FiringWeapon(binding.weapon_index)
+        };
+        self.create_hazard_from_template(source, binding.type_index, origin, owner, position, None);
     }
 
     fn create_hazard_from_template(

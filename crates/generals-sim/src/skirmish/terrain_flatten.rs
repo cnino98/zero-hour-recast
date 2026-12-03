@@ -1,6 +1,8 @@
 //! SH TerrainLogic.cpp2619, W3DTerrainVisual.cpp894 and `WWMath` tri.h101.
 use super::{Skirmish, TerrainHeights};
 use crate::collision_geometry::{Geometry, Shape};
+use crate::terrain::MAP_HEIGHT_SCALE;
+use crate::terrain::MAP_XY_FACTOR;
 use num_traits::ToPrimitive;
 
 #[cfg(test)]
@@ -40,18 +42,19 @@ impl Skirmish {
         }
         let mut total = 0.0;
         for &point in &points {
-            total += terrain.sample(
-                point.map(|value| value.to_f32().expect("native terrain coordinate") * 10.0),
-            );
+            total +=
+                terrain.sample(point.map(|value| {
+                    value.to_f32().expect("native terrain coordinate") * MAP_XY_FACTOR
+                }));
         }
         let count = i32::try_from(points.len()).expect("native terrain sample count");
         let average = total / count.to_f32().expect("Int sample count to Real");
-        let mut raw = (0.5 + average / 0.625)
+        let mut raw = (0.5 + average / MAP_HEIGHT_SCALE)
             .floor()
             .to_i32()
             .expect("native raw terrain height");
         if box_shape {
-            let center = (terrain.sample(position) / 0.625)
+            let center = (terrain.sample(position) / MAP_HEIGHT_SCALE)
                 .floor()
                 .to_i32()
                 .expect("native center height");
@@ -96,7 +99,7 @@ fn footprint(geometry: &Geometry, position: [f32; 2], angle: f32) -> Vec<[i32; 2
     };
     let bounds = bounds.map(|axis| {
         axis.map(|value| {
-            (value / 10.0)
+            (value / MAP_XY_FACTOR)
                 .floor()
                 .to_i32()
                 .expect("native footprint grid coordinate")
@@ -107,16 +110,17 @@ fn footprint(geometry: &Geometry, position: [f32; 2], angle: f32) -> Vec<[i32; 2
     // CRC=0 includes negative rows. Preserve the native X-outer/Y-inner sum order.
     for x in bounds[0][0]..=bounds[0][1] {
         for y in bounds[1][0]..=bounds[1][1] {
-            let point =
-                [x, y].map(|value| value.to_f32().expect("native terrain coordinate") * 10.0);
+            let point = [x, y]
+                .map(|value| value.to_f32().expect("native terrain coordinate") * MAP_XY_FACTOR);
             let covered = if matches!(geometry.shape, Shape::Box) {
                 triangle_contains([corners[0], corners[1], corners[3]], point)
                     || triangle_contains([corners[1], corners[2], corners[3]], point)
             } else {
                 let dx = point[0] - position[0];
                 let dy = point[1] - position[1];
+                let x_squared = dx * dx;
                 let y_squared = dy * dy;
-                dx * dx + y_squared < radius_squared
+                x_squared + y_squared < radius_squared
             };
             if covered {
                 points.push([x, y]);

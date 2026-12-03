@@ -1,4 +1,5 @@
 //! Paid aircraft controls, missiles, source exhaust, sound and rocket-pod barrage.
+#[cfg(local_validation)]
 pub mod countermeasures;
 mod rocket_pods;
 use crate::{
@@ -32,6 +33,24 @@ struct Check {
     original_view: Option<(f32, f32)>,
 }
 
+impl Check {
+    const fn new(began: u64, setup: aircraft_verification::Setup) -> Self {
+        Self {
+            began,
+            setup,
+            stage: Stage::Waiting,
+            real_began: None,
+            sounds: [false; 3],
+            shots: [0; 2],
+            seen: [false; 4],
+            reported: 0,
+            diagnostic_saved: [false; 2],
+            diagnostic_paused: false,
+            original_view: None,
+        }
+    }
+}
+
 enum Stage {
     Waiting,
     RaptorOrder,
@@ -42,28 +61,6 @@ enum Stage {
     Comanche,
     RocketPods,
     Done,
-}
-
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = aircraft_verification::prepare(&mut battle.simulation)?;
-    aircraft_verification::research_rocket_pods(&mut battle.simulation, &setup)?;
-    aircraft_verification::approach(&mut battle.simulation, setup.raptor, setup.target)?;
-    battle.select_objects(&[setup.raptor], true);
-    app.insert_resource(Check {
-        began: battle.simulation.tick,
-        setup,
-        stage: Stage::Waiting,
-        real_began: None,
-        sounds: [false; 3],
-        shots: [0; 2],
-        seen: [false; 4],
-        reported: 0,
-        diagnostic_saved: [false; 2],
-        diagnostic_paused: false,
-        original_view: None,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
 }
 
 pub fn register(app: &mut App) {
@@ -465,4 +462,30 @@ fn diagnostic(check: &Check, battle: &Match, focus: Vec2, ready: bool) -> String
         ),
         generals_sim::skirmish::diagnostics::movement_details(game, check.setup.target)
     )
+}
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/aircraft_capture/installed.rs"
+));
+
+#[cfg(test)]
+mod schedule_tests {
+    #[test]
+    fn initialized_capture_state_uses_the_actual_graph_after_current_tick_effects() {
+        crate::playtest::schedule_tests::assert_capture_graph(
+            |app| {
+                let setup = super::aircraft_verification::Setup {
+                    airfield: 0,
+                    raptor: 1,
+                    comanche: 2,
+                    target: 3,
+                };
+                app.insert_resource(super::Check::new(0, setup));
+                super::register(app);
+            },
+            "aircraft_capture::record_shots",
+        );
+    }
 }

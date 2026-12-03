@@ -51,7 +51,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, icons: &mut Assets<P
             font_size: FontSize::Px(description.font_size),
             ..default()
         },
-        super::FontSizeAt600(description.font_size),
+        super::FontPoints(description.font_size),
         TextColor(description.text_color),
         TextShadow {
             offset: Vec2::ONE,
@@ -106,7 +106,7 @@ fn selected(battle: &Match) -> Option<usize> {
         return None;
     };
     let actor = battle.simulation.entities.get(*id)?;
-    (battle.started && battle.simulation.player_active(0) && actor.complete() && !actor.masked())
+    (battle.started && battle.local_player_active() && actor.complete() && !actor.masked())
         .then_some(*id)
 }
 

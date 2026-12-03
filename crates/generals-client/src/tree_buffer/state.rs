@@ -10,6 +10,17 @@ use generals_sim::{
 use num_traits::ToPrimitive;
 use std::{f32::consts::PI, sync::Arc};
 
+// W3DTreeBuffer.h capacities and sway table length.
+pub(super) const MAX_TREES: usize = 4000;
+const MAX_TYPES: usize = 64;
+const SWAY_SAMPLE_COUNT: usize = 100;
+const SWAY_SAMPLE_COUNT_REAL: f32 = 100.0;
+const LAST_SWAY_SAMPLE_REAL: f32 = SWAY_SAMPLE_COUNT_REAL - 1.0;
+const LAST_SWAY_SAMPLE_INDEX: i32 = 99;
+// W3DTreeBuffer.cpp VELOCITY_BOUNCE_LIMIT / VELOCITY_BOUNCE_SOUND_LIMIT.
+const VELOCITY_BOUNCE_LIMIT: f32 = 0.01;
+const VELOCITY_BOUNCE_SOUND_LIMIT: f32 = 0.03;
+
 const LIMIT: f32 = PI / 2.0 - PI / 64.0;
 
 pub(super) enum Topple {
@@ -20,6 +31,7 @@ pub(super) enum Topple {
 }
 
 pub(super) struct Tree {
+    #[cfg(local_validation)]
     pub placement: Option<usize>,
     pub kind: Option<usize>,
     pub position: [f32; 3],
@@ -56,10 +68,10 @@ pub(super) struct Buffer {
     pub trees: Vec<Tree>,
     buckets: Vec<Option<usize>>,
     bounds: [f32; 2],
-    wave: [[f32; 3]; 100],
-    offsets: [f32; 10],
-    steps: [f32; 10],
-    factors: [f32; 10],
+    wave: [[f32; 3]; SWAY_SAMPLE_COUNT],
+    offsets: [f32; crate::tree_material::SWAY_SLOTS - 1],
+    steps: [f32; crate::tree_material::SWAY_SLOTS - 1],
+    factors: [f32; crate::tree_material::SWAY_SLOTS - 1],
     breeze_version: i16,
     pub effects: Vec<Effect>,
     pub changed: bool,
@@ -73,10 +85,10 @@ impl Buffer {
             trees: Vec::new(),
             buckets: vec![None; 10_000],
             bounds,
-            wave: [[0.0; 3]; 100],
-            offsets: [0.0; 10],
-            steps: [0.0; 10],
-            factors: [0.0; 10],
+            wave: [[0.0; 3]; SWAY_SAMPLE_COUNT],
+            offsets: [0.0; crate::tree_material::SWAY_SLOTS - 1],
+            steps: [0.0; crate::tree_material::SWAY_SLOTS - 1],
+            factors: [0.0; crate::tree_material::SWAY_SLOTS - 1],
             breeze_version: -1,
             effects: Vec::new(),
             changed: true,
@@ -95,14 +107,15 @@ impl Buffer {
 
     pub fn add(
         &mut self,
-        placement: Option<usize>,
+        #[cfg(local_validation)] placement: Option<usize>,
+        #[cfg(not(local_validation))] _: Option<usize>,
         data: Arc<Data>,
         position: [f32; 3],
         angle: f32,
         scale: f32,
         sway: usize,
     ) {
-        if self.trees.len() >= 4000 {
+        if self.trees.len() >= MAX_TREES {
             return;
         }
         let kind = self
@@ -113,7 +126,10 @@ impl Buffer {
                     && old.texture.eq_ignore_ascii_case(&data.texture)
             })
             .unwrap_or_else(|| {
-                assert!(self.types.len() < 64, "native tree type capacity exceeded");
+                assert!(
+                    self.types.len() < MAX_TYPES,
+                    "native tree type capacity exceeded"
+                );
                 self.types.push(data);
                 self.types.len() - 1
             });
@@ -128,6 +144,7 @@ impl Buffer {
             offset + position[axis]
         });
         self.trees.push(Tree {
+            #[cfg(local_validation)]
             placement,
             kind: Some(kind),
             position,
@@ -286,7 +303,9 @@ impl Buffer {
     ) -> [[f32; 3]; 11] {
         if breeze.version != self.breeze_version {
             for (index, wave) in self.wave.iter_mut().enumerate() {
-                let factor = (index.to_f32().expect("100 samples") * 2.0 * PI / 101.0).cos();
+                let factor = (index.to_f32().expect("100 samples") * 2.0 * PI
+                    / (SWAY_SAMPLE_COUNT_REAL + 1.0))
+                    .cos();
                 let lean = breeze.intensity * factor;
                 let angle = breeze.lean + lean;
                 let sine = angle.sin();
@@ -297,8 +316,8 @@ impl Buffer {
                 ];
             }
             let delta = breeze.randomness * 0.5;
-            for index in 0..10 {
-                self.steps[index] = 100.0 / f32::from(breeze.period);
+            for index in 0..crate::tree_material::SWAY_SLOTS - 1 {
+                self.steps[index] = SWAY_SAMPLE_COUNT_REAL / f32::from(breeze.period);
                 self.steps[index] *= random(1.0 - delta, 1.0 + delta);
                 self.steps[index] = self.steps[index].max(0.0);
                 self.offsets[index] = 0.0;
@@ -307,14 +326,14 @@ impl Buffer {
             self.breeze_version = breeze.version;
         }
         let mut sway = [[0.0; 3]; 11];
-        for index in 0..10 {
+        for index in 0..crate::tree_material::SWAY_SLOTS - 1 {
             let step = self.steps[index] * time;
             self.offsets[index] += step;
-            if self.offsets[index] > 99.0 {
-                self.offsets[index] -= 99.0;
+            if self.offsets[index] > LAST_SWAY_SAMPLE_REAL {
+                self.offsets[index] -= LAST_SWAY_SAMPLE_REAL;
             }
             let low = native_real::floor(self.offsets[index]);
-            if (0..99).contains(&low) {
+            if (0..LAST_SWAY_SAMPLE_INDEX).contains(&low) {
                 let low = usize::try_from(low).expect("native wave index");
                 let second = self.offsets[index] - low.to_f32().expect("100 samples");
                 let first = 1.0 - second;
@@ -396,13 +415,13 @@ fn update_topple(tree: &mut Tree, data: &Data, time: f32, fogged: bool, effects:
     tree.angle += velocity;
     if tree.angle >= LIMIT && tree.velocity > 0.0 {
         tree.velocity *= -data.bounce;
-        if tree.velocity.abs() < 0.01 {
+        if tree.velocity.abs() < VELOCITY_BOUNCE_LIMIT {
             tree.velocity = 0.0;
             tree.topple = Topple::Down;
             if data.kill {
                 tree.sink = data.sink_frames;
             }
-        } else if tree.velocity.abs() >= 0.03
+        } else if tree.velocity.abs() >= VELOCITY_BOUNCE_SOUND_LIMIT
             && !data.bounce_fx.is_empty()
             && !data.bounce_fx.eq_ignore_ascii_case("NONE")
         {

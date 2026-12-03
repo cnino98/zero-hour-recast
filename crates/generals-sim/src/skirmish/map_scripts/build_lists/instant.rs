@@ -1,4 +1,8 @@
 //! Native instant-construction collision query and friendly AI displacement.
+// AIPlayer immediate construction moves obstructing allies to a randomized clearance radius.
+const CLEARANCE_RADIUS_MIN_FACTOR: f32 = 0.5;
+const CLEARANCE_RADIUS_MAX_FACTOR: f32 = 1.5;
+
 use crate::{
     collision_geometry::{Body, Geometry, Shape, intersects},
     skirmish::{Skirmish, UnitAiUpdate, startup},
@@ -58,7 +62,11 @@ impl Skirmish {
                 any_unmovables = true;
                 continue;
             }
-            let varied = startup::random_real(&mut game.random, 0.5, 1.5) * radius;
+            let varied = startup::random_real(
+                &mut game.random,
+                CLEARANCE_RADIUS_MIN_FACTOR,
+                CLEARANCE_RADIUS_MAX_FACTOR,
+            ) * radius;
             let direction = startup::random_real(&mut game.random, -PI, PI);
             let (sin, cos) = direction.sin_cos();
             let left = varied * cos;

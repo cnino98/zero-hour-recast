@@ -1,4 +1,6 @@
 use super::{ALLOW_AIR, Rules, SPECIAL_RETURN};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::locomotor::LOCOMOTOR_NO_LIMIT;
 use crate::skirmish::{Entity, Skirmish, UnitType, locomotor};
 use locomotor::set;
 
@@ -125,7 +127,8 @@ impl Skirmish {
         point: [f32; 3],
     ) {
         let actor = &self.entities[id];
-        let speed = locomotor::speed(actor, &self.catalog[actor.type_index]) * (1.0 / 30.0);
+        let speed = locomotor::speed(actor, &self.catalog[actor.type_index])
+            * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL);
         self.set_explicit_flight_goal(id, point, speed);
     }
 }
@@ -154,12 +157,12 @@ impl Skirmish {
         if landing {
             self.set_flight_speed_limit(id, minimum_speed);
         }
-        self.set_flight_lift_limit(id, if landing { 99_999.0 } else { 0.0 });
+        self.set_flight_lift_limit(id, if landing { LOCOMOTOR_NO_LIMIT } else { 0.0 });
     }
 
     pub(in crate::skirmish::aircraft) fn reset_aircraft_flight_limits(&mut self, id: usize) {
         if !self.entities[id].is_effectively_dead() {
-            self.set_flight_lift_limit(id, 99_999.0);
+            self.set_flight_lift_limit(id, LOCOMOTOR_NO_LIMIT);
         }
     }
 

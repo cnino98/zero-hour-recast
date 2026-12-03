@@ -1,5 +1,6 @@
 //! AutoDepositUpdate.cpp130–196: player-colored text and client-only position RNG.
 use super::Floating;
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     control_bar::UiData, model_animation::Animations, playtest::Match, source_audio::SourceAudio,
 };
@@ -12,7 +13,7 @@ pub(super) fn record(
     ui: &UiData,
     animations: &mut Animations,
 ) {
-    let viewer = battle.observer_player.unwrap_or(0);
+    let viewer = battle.viewed_player();
     for event in std::mem::take(&mut battle.simulation.presentation.money_deposit_events) {
         audio.money_deposit(event.owner == viewer);
     }
@@ -27,7 +28,10 @@ pub(super) fn record(
         );
     }
     for event in std::mem::take(&mut battle.simulation.presentation.deposit_events) {
-        if event.visible_players & (1 << viewer) == 0 {
+        if !battle
+            .simulation
+            .presentation_visible(event.visible_players, viewer)
+        {
             continue;
         }
         let mut position = event.position;
@@ -65,7 +69,7 @@ fn show_cash(
             last_update: frame.saturating_sub(1),
             frames: 0,
             alpha,
-            position: Vec3::new(position[0], position[2], -position[1]) * 0.1,
+            position: Vec3::new(position[0], position[2], -position[1]) * SOURCE_TO_RENDER,
             map_position: [position[0], position[1]],
         },
         Text::new(

@@ -1,4 +1,6 @@
 use super::{Info, State};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::object_state::OBJECT_STATUS_DECK_HEIGHT_OFFSET;
 use crate::skirmish::{Skirmish, aircraft, setup};
 
 impl Skirmish {
@@ -125,7 +127,7 @@ impl Skirmish {
             .as_mut()?
             .reserve_space(id, self.tick, doors)?;
         if self.catalog[actor.type_index].parking.as_ref()?.deck_height != 0.0 {
-            self.entities[id].object_status |= 1 << 29;
+            self.entities[id].object_status |= OBJECT_STATUS_DECK_HEIGHT_OFFSET;
         }
         Some(index)
     }
@@ -141,7 +143,7 @@ impl Skirmish {
             state.release_space(id, doors);
         }
         if let Some(actor) = self.entities.get_mut(id).filter(|actor| actor.exists()) {
-            actor.object_status &= !(1 << 29);
+            actor.object_status &= !OBJECT_STATUS_DECK_HEIGHT_OFFSET;
         }
     }
 
@@ -235,7 +237,7 @@ impl Skirmish {
             .as_ref()
             .expect("parking rules");
         let interval_amount = 6.0 * rules.heal_per_second;
-        let amount = interval_amount * (1.0 / 30.0);
+        let amount = interval_amount * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL);
         let healees = state.healing(self.tick).to_vec();
         for target in healees {
             self.apply_healing(target, Some(id), amount);

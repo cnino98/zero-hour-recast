@@ -5,6 +5,9 @@ use super::{
     startup,
 };
 use crate::collision_geometry::{Body, Geometry, Shape};
+use crate::skirmish::startup::{
+    POSITION_SEARCH_ANGULAR_SECTORS, POSITION_SEARCH_PROBE_RADIUS, POSITION_SEARCH_RING_STEP,
+};
 use crate::terrain::CellType;
 use num_traits::ToPrimitive;
 use std::f32::consts::TAU;
@@ -60,6 +63,30 @@ pub const SPREAD_FORMATION: u16 = 32;
 pub const FADE_IN: u16 = 64;
 pub const FADE_OUT: u16 = 128;
 pub const DIES_ON_BAD_LAND: u16 = 256;
+
+pub(in crate::skirmish) fn validate_weapon_lists(
+    unit: &super::UnitType,
+    catalog: &[super::UnitType],
+) -> Result<(), &'static str> {
+    for list in (0..unit.weapon_template_count())
+        .filter_map(|index| unit.weapon_template(index))
+        .filter_map(|weapon| weapon.detonation_objects.as_ref())
+    {
+        for object in &list.objects {
+            for name in object
+                .names
+                .iter()
+                .chain(std::iter::once(&object.container))
+                .filter(|name| !name.is_empty())
+            {
+                if !catalog.iter().any(|target| &target.name == name) {
+                    return Err("Weapon detonation OCL requires its original object/container");
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 impl Entity {
     /// Drawable opacity from the OCL's independent, frame-based fade.
@@ -547,8 +574,9 @@ impl Skirmish {
                     }
                 }
             }
-            distance += 5.0;
-            spacing = (5.0 / (distance + 1.0)) * (TAU / 6.0);
+            distance += POSITION_SEARCH_RING_STEP;
+            spacing = (POSITION_SEARCH_RING_STEP / (distance + 1.0))
+                * (TAU / POSITION_SEARCH_ANGULAR_SECTORS);
         }
         center
     }
@@ -592,9 +620,9 @@ impl Skirmish {
             geometry: &Geometry {
                 shape: Shape::Sphere,
                 is_small: true,
-                major: 5.0,
-                minor: 5.0,
-                height: 5.0,
+                major: POSITION_SEARCH_PROBE_RADIUS,
+                minor: POSITION_SEARCH_PROBE_RADIUS,
+                height: POSITION_SEARCH_PROBE_RADIUS,
             },
             position,
             angle,
@@ -890,6 +918,7 @@ mod tests {
         };
         let (mut game, source, child_type) = setup(Vec::new(), false);
         game.catalog[child_type].live_physics = Some(physical_ocl::LiveRules {
+            truck_suspension: false,
             motion: physical_ocl::MotionRules {
                 center_of_mass_offset: 0.0,
                 mass: 2.0,

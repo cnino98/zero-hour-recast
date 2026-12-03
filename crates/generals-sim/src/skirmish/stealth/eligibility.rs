@@ -1,7 +1,11 @@
+// StealthUpdate staggers stealth eligibility by zero through ten frames.
+const MAX_STEALTH_JITTER_FRAMES: u32 = 10;
+
 use super::{
     ATTACKING, FIRING_PRIMARY, FIRING_SECONDARY, FIRING_TERTIARY, MOVING, NO_BLACK_MARKET,
     RIDERS_ATTACKING, Skirmish, TAKING_DAMAGE, USING_ABILITY,
 };
+use crate::skirmish::object_state::OBJECT_STATUS_IS_USING_ABILITY;
 
 impl Skirmish {
     pub(super) fn allowed_to_stealth(&mut self, id: usize) -> bool {
@@ -117,7 +121,7 @@ impl Skirmish {
             < self.tick
         {
             let duration = rules.black_market_frames;
-            let jitter = self.random_between(10);
+            let jitter = self.random_between(MAX_STEALTH_JITTER_FRAMES);
             self.entities[id]
                 .stealth
                 .as_mut()
@@ -169,7 +173,9 @@ impl Skirmish {
             "STEALTHED" => actor.stealthed(),
             "DETECTED" => actor.detected(),
             "IS_FIRING_WEAPON" => actor.attacking(),
-            "USING_ABILITY" | "IS_USING_ABILITY" => actor.object_status & (1 << 24) != 0,
+            "USING_ABILITY" | "IS_USING_ABILITY" => {
+                actor.object_status & OBJECT_STATUS_IS_USING_ABILITY != 0
+            }
             "UNDER_CONSTRUCTION" => !actor.complete(),
             "SOLD" => actor.selling(),
             _ => false,

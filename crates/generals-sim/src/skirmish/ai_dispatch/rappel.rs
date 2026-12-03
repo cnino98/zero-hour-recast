@@ -1,4 +1,5 @@
 //! SH AIStates.cpp409–656: `AIRappelState`, including hostile garrison entry.
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{DeathType, ModelConditions, Order, Skirmish, ai_goals::MainState};
 use std::f32::consts::PI;
 
@@ -66,7 +67,7 @@ impl Skirmish {
         } else {
             self.entities[id].layer = layer;
         }
-        let maximum = (self.gravity.abs() * 30.0) * 2.5;
+        let maximum = (self.gravity.abs() * LOGIC_FRAMES_PER_SECOND_REAL) * 2.5;
         self.entities[id].ai.rappel = Some(State {
             rate: -self.entities[id].ai.command.desired_speed.min(maximum),
             destination,

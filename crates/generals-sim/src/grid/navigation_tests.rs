@@ -343,6 +343,13 @@ fn live_navigation_inherits_previous_cache_without_discarded_full_classification
             );
             same_grid(&formerly_classified, &inherited);
             assert_eq!(crossing(&formerly_classified, &inherited), phase != 1);
+            if cliff {
+                let (_, mut ground) = snapshots(&terrain, layer, false, phase, false);
+                ground.inherit_source_zones(&previous, &modifications);
+                let derived = ground.without_surface_barriers(terrain.cliff_cells());
+                same_grid(&inherited, &derived);
+                crossing(&inherited, &derived);
+            }
             formerly_classified.recalculate_source_zones();
             inherited.recalculate_source_zones();
             same_grid(&formerly_classified, &inherited);
@@ -409,4 +416,119 @@ fn obsolete_cache_removal_preserves_empty_and_low_bridge_states() {
             }
         }
     }
+}
+
+#[test]
+fn cliff_view_shares_native_zones_without_changing_cells_or_searches() {
+    use std::sync::Arc;
+    let (mut terrain, layer) = terrain();
+    terrain
+        .set_water_classification_heights(vec![0.0; 861], vec![0.0; 800])
+        .unwrap();
+    terrain.set_water_polygons(vec![
+        crate::terrain::WaterPolygon::named(
+            "Flood".into(),
+            vec![[150, 0, 0], [250, 0, 0], [250, 200, 0], [150, 200, 0]],
+        )
+        .unwrap(),
+    ]);
+    for phase in 0..6 {
+        terrain.set_bridge_destroyed(layer, phase == 1).unwrap();
+        if phase == 2 {
+            assert!(terrain.remove_path_rubble(Cell { x: 6, y: 5 }));
+        }
+        if phase == 3 {
+            terrain
+                .change_water_height("Flood", 10.0, 0.0, true)
+                .unwrap();
+            terrain.reclassify_water(&[]);
+        }
+        if phase == 4 {
+            terrain.reset_water();
+            terrain.reclassify_water(&[]);
+        }
+        let (mut ground, _) = snapshots(&terrain, layer, false, phase, true);
+        let (mut eager_cliff, _) = snapshots(&terrain, layer, true, phase, true);
+        if phase == 5 {
+            ground = ground.with_fence_cells([]);
+            eager_cliff = eager_cliff.with_fence_cells([]);
+        }
+        let mut derived = ground.without_surface_barriers(terrain.cliff_cells());
+        same_grid(&eager_cliff, &derived);
+        crossing(&eager_cliff, &derived);
+        assert!(Arc::ptr_eq(
+            ground.source_zones.as_ref().unwrap(),
+            derived.source_zones.as_ref().unwrap()
+        ));
+        // A deferred refresh replaces the table in both surface views. An old
+        // retained snapshot must continue to own its unchanged previous table.
+        let retained = derived.clone();
+        ground.recalculate_source_zones();
+        derived.share_source_zones(&ground);
+        eager_cliff.recalculate_source_zones();
+        same_grid(&eager_cliff, &derived);
+        crossing(&eager_cliff, &derived);
+        same_grid(&eager_cliff, &retained);
+        assert!(Arc::ptr_eq(
+            ground.source_zones.as_ref().unwrap(),
+            derived.source_zones.as_ref().unwrap()
+        ));
+        assert!(!Arc::ptr_eq(
+            retained.source_zones.as_ref().unwrap(),
+            derived.source_zones.as_ref().unwrap()
+        ));
+    }
+}
+
+#[test]
+fn derived_cliff_view_keeps_overlapping_building_obstacles_and_detours() {
+    // classify promotes the first pinched border around the authored cliffs
+    // to CLIFF. Keep both landing pads clear after that native expansion;
+    // quickPathExists rejects a cliff destination even for a climber.
+    let cliffs = (0..7).flat_map(|y| (4..7).map(move |x| Cell { x, y }));
+    let terrain = TerrainMap::classify(11, 7, cliffs, []).unwrap();
+    let start = Cell { x: 1, y: 3 };
+    let goal = Cell { x: 9, y: 3 };
+    for cell in [start, goal] {
+        assert!(matches!(terrain.cell(cell).unwrap().kind, CellType::Clear));
+    }
+    let building = Cell { x: 5, y: 3 };
+    let mut base = Grid::new(11, 7, terrain.blocked_ground_cells()).unwrap();
+    base.restore_ground_terrain(&terrain);
+    let mut former = base
+        .without_surface_barriers(terrain.cliff_cells())
+        .with_navigation_obstacles([building], &terrain, [], []);
+    former.recalculate_source_zones();
+    let mut normal = base.with_navigation_obstacles([building], &terrain, [], []);
+    normal.recalculate_source_zones();
+    let derived = normal.without_surface_barriers(terrain.cliff_cells());
+    same_grid(&former, &derived);
+    assert!(derived.is_blocked(building));
+    assert!(matches!(
+        derived.source_cell_kind(LayerCell {
+            cell: building,
+            layer: 1
+        }),
+        Some(CellType::Obstacle)
+    ));
+    let open_cliff = Cell { x: 4, y: 3 };
+    assert!(normal.is_blocked(open_cliff));
+    assert!(!derived.is_blocked(open_cliff));
+    assert!(former.quick_path_exists(1 | 4, start, goal));
+    assert!(derived.quick_path_exists(1 | 4, start, goal));
+    assert!(derived.destination_clear(goal, 0, true));
+    let units = super::RouteUnits::new();
+    let expected = former.path_for_counted(1 | 4, start, goal, 0, true, &units);
+    let actual = derived.path_for_counted(1 | 4, start, goal, 0, true, &units);
+    same_search(&expected, &actual);
+    let route = actual.route.unwrap();
+    assert!(route.raw.iter().all(|node| node.cell != building));
+    assert!(route.raw.iter().any(|node| node.cell.y != 3));
+    assert!(route.raw.iter().any(|node| (4..7).contains(&node.cell.x)));
+    assert!(
+        derived
+            .path_for_counted(1 | 4, start, building, 0, true, &units)
+            .route
+            .is_none()
+    );
 }

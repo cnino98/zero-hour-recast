@@ -48,4 +48,10 @@ fn extraction_tracks_missing_ranges_and_only_tagged_entities() {
     );
 }
 
-mod gpu;
+#[cfg(local_validation)]
+mod gpu {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/sorted_view/draw/tests/gpu.rs"
+    ));
+}

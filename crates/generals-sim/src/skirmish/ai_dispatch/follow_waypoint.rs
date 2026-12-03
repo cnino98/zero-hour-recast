@@ -1,4 +1,5 @@
 //! SH AIStates.cpp3789–4268: per-object follow and Team waypoint propagation.
+use crate::terrain::WALL_LAYER;
 use std::sync::Arc;
 
 use crate::skirmish::{
@@ -169,7 +170,7 @@ impl Skirmish {
         let actor = &mut self.entities[id];
         let state = actor.ai.follow_waypoint.as_mut().unwrap();
         state.append_goal = off_map;
-        state.layer = if wall { 15 } else { 1 };
+        state.layer = if wall { WALL_LAYER } else { 1 };
         actor.ai.command.move_to.position = [point[0], point[1], height];
         actor.ai.command.move_to.adjusts = terminal && !off_map;
         actor.ai.command.path_extra_distance = distance;

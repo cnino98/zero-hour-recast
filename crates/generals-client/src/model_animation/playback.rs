@@ -1,6 +1,7 @@
 //! EA `adjustAnimation`, `setModelState`, `Compute_Current_Frame`, client RNG.
 use super::{Player, State, clock::FrameTime, data::Draw};
 use generals_assets::w3d::animation::Clip;
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
@@ -256,7 +257,7 @@ fn apply_duration(player: &mut Player, draw: &Draw, clips: &BTreeMap<String, Cli
     else {
         return;
     };
-    let desired = (frames * (1000.0 / 30.0)).ceil();
+    let desired = (frames * (1000.0 / LOGIC_FRAMES_PER_SECOND_REAL)).ceil();
     let natural = f32::from(clip.frame_count) * 1000.0 / f32::from(clip.frame_rate);
     if desired > 0.0 && natural > 0.0 {
         player.speed = natural / desired;
@@ -395,7 +396,7 @@ fn adjust_movement_speed(
             .expect("represented logic tick interval");
     if motion.distance > 0.0 && speed > 0.0 {
         let natural_ms = f32::from(clip.frame_count) * 1000.0 / f32::from(clip.frame_rate);
-        let desired_ms = motion.distance / speed * (1000.0 / 30.0);
+        let desired_ms = motion.distance / speed * (1000.0 / LOGIC_FRAMES_PER_SECOND_REAL);
         player.speed = natural_ms / desired_ms;
     }
 }

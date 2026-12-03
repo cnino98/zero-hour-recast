@@ -75,7 +75,7 @@ fn setup() -> (Skirmish, usize) {
         trigger: "Bunker".into(),
         conflicts: vec!["Cannon".into()],
         object: "PortableBunker".into(),
-        command_set: "BunkerCommands".into(),
+        command_set: Some("BunkerCommands".into()),
     }];
     parent.maintenance.research = vec![
         Research {
@@ -133,6 +133,56 @@ fn paid_upgrade_has_one_queue_slot_and_creates_one_unselectable_portable_child()
     game.activate_upgrade_modules(host);
     assert_eq!(game.entities.len(), count);
     assert!(game.queue_upgrade(host, 0).is_err());
+}
+
+#[test]
+fn attachment_without_command_upgrade_preserves_an_existing_bomb_command_set() {
+    let (mut game, host) = setup();
+    let kind = game.entities[host].type_index;
+    game.destroy_maintenance_object(host);
+    game.process_update_destruction();
+    let unit = &mut game.catalog[kind];
+    unit.behavior.attachments[0].command_set = None;
+    unit.behavior.attachments[0].conflicts.clear();
+    unit.maintenance
+        .command_sets
+        .push(crate::skirmish::fake_buildings::CommandSet {
+            upgrade: "Bomb".into(),
+            command_set: "BombCommands".into(),
+            alternate: None,
+            removes: Vec::new(),
+        });
+    crate::skirmish::tests::register_behavior(unit, "CommandSetUpgrade", 0x80);
+    unit.behavior_modules.last_mut().unwrap().upgrade.triggers = vec!["Bomb".into()];
+    super::validate(&game.catalog[kind], &game.catalog).unwrap();
+    let host = game.spawn(kind, 0, [355.0, 255.0], true);
+    game.grant_native_object_upgrade(host, "Bomb");
+    assert_eq!(
+        game.entities[host].command_set_override(),
+        Some("BombCommands")
+    );
+    let child = upgrade(&mut game, host);
+    assert_eq!(game.entities[child].attachment_parent(), Some(host));
+    assert_eq!(
+        game.entities[host].command_set_override(),
+        Some("BombCommands")
+    );
+    game.activate_upgrade_modules(host);
+    assert_eq!(
+        game.entities[host].command_set_override(),
+        Some("BombCommands")
+    );
+}
+
+#[test]
+fn explicit_empty_attachment_command_set_is_rejected() {
+    let (mut game, host) = setup();
+    let kind = game.entities[host].type_index;
+    game.catalog[kind].behavior.attachments[0].command_set = Some(String::new());
+    assert_eq!(
+        super::validate(&game.catalog[kind], &game.catalog),
+        Err("Invalid attachment object or research binding")
+    );
 }
 
 #[test]

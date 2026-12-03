@@ -1,5 +1,6 @@
 //! SH 2bfaea60 ProneUpdate.cpp: signed damage accumulation and NORMAL countdown.
 use super::{ModelConditions, Skirmish};
+use crate::skirmish::object_state::OBJECT_STATUS_NO_ATTACK;
 use num_traits::ToPrimitive;
 
 impl Skirmish {
@@ -31,7 +32,7 @@ impl Skirmish {
                 .drawable
                 .model_conditions
                 .set_flag(ModelConditions::PRONE, true);
-            self.entities[id].object_status |= 1 << 6;
+            self.entities[id].object_status |= OBJECT_STATUS_NO_ATTACK;
         }
     }
 
@@ -44,7 +45,7 @@ impl Skirmish {
                     .drawable
                     .model_conditions
                     .set_flag(ModelConditions::PRONE, false);
-                self.entities[id].object_status &= !(1 << 6);
+                self.entities[id].object_status &= !OBJECT_STATUS_NO_ATTACK;
             }
         }
         1

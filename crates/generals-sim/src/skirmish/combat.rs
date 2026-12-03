@@ -1,3 +1,8 @@
+// ActiveBody fear voice: crossing one-quarter health gives a twenty-five percent chance.
+const FEAR_HEALTH_FRACTION: f32 = 0.25;
+const FEAR_VOICE_CHANCE_PERCENT: u32 = 25;
+const PERCENT_RANDOM_MAX: u32 = 99;
+
 #[cfg(test)]
 mod map_controls;
 #[cfg(test)]
@@ -496,10 +501,11 @@ impl Skirmish {
             self.object_sound(target, sound, super::object_sounds::Action::Play);
         }
         let actor = &self.entities[target];
-        if actor.damage_state.previous_health / actor.max_health > 0.25
-            && actor.health / actor.max_health < 0.25
+        if actor.damage_state.previous_health / actor.max_health > FEAR_HEALTH_FRACTION
+            && actor.health / actor.max_health < FEAR_HEALTH_FRACTION
             && actor.health > 0.0
-            && super::startup::random_between(&mut self.random, 99) < 25
+            && super::startup::random_between(&mut self.random, PERCENT_RANDOM_MAX)
+                < FEAR_VOICE_CHANCE_PERCENT
         {
             let voice = self.catalog[actor.type_index].fear_sound.clone();
             self.position_sound(target, voice, self.object_position(target));

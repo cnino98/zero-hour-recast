@@ -1,5 +1,8 @@
 use super::{Emitter, Particle, Template, Velocity, Volume, normalize};
 
+// ParticleSystem size-bonus accumulation ceiling.
+const MAX_SIZE_BONUS: f32 = 50.0;
+
 fn sphere(random: &mut impl FnMut(f32, f32) -> f32) -> [f32; 3] {
     // computePointOnUnitSphere retries only the zero vector, then normalizes.
     loop {
@@ -144,7 +147,7 @@ impl Emitter {
         let size_damping = template.size_rate_damping.sample(random);
         let size = base_size + self.size_bonus;
         self.size_bonus += template.start_size_rate.sample(random);
-        self.size_bonus = self.size_bonus.min(50.0);
+        self.size_bonus = self.size_bonus.min(MAX_SIZE_BONUS);
         let alpha_keys = std::array::from_fn(|i| {
             (
                 template.alpha[i].value.sample(random),

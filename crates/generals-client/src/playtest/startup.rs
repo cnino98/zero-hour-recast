@@ -1,5 +1,5 @@
 //! Shell.cpp keeps the original menu independent of a `GAME_SHELL` or skirmish world.
-use super::{CameraRig, Match, ScreenCapture, load_map, maps};
+use super::{CameraRig, LoadConfiguration, Match, load_map_configured, maps};
 use crate::{
     control_bar::UiData, map_selection::MapSelection, playtest_ui, world_data::CameraSettings,
 };
@@ -23,6 +23,7 @@ pub(super) struct Progress {
 
 pub struct Configuration {
     pub(crate) slots: Vec<generals_sim::skirmish::PlayerSlot>,
+    pub(crate) faction_choices: Vec<generals_sim::skirmish::Faction>,
     pub(crate) seed: u32,
     pub(crate) starting_cash: u32,
     pub(crate) superweapon_restriction: u32,
@@ -31,6 +32,9 @@ pub struct Configuration {
 
 impl Configuration {
     pub(crate) fn start(self, battle: &mut Match) -> Result<(), Box<dyn Error>> {
+        battle
+            .simulation
+            .configure_faction_choices(self.faction_choices)?;
         battle.simulation.set_random_seed(self.seed);
         battle
             .simulation
@@ -152,13 +156,13 @@ pub fn interactive(world: &World) -> bool {
             .is_none_or(|shell| !shell.loading())
 }
 
-pub(super) fn run(
+fn prepare(
     mut app: App,
     root: &Path,
-    capture: &ScreenCapture,
+    diagnostic: bool,
     map_path: &str,
     started: Instant,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<App, Box<dyn Error>> {
     let assets = crate::content_overlay::assets(
         root,
         app.world()
@@ -193,24 +197,21 @@ pub(super) fn run(
         "Startup shell assets ready: elapsed_ms={:.3}",
         started.elapsed().as_secs_f64() * 1000.0
     );
-    super::initialize_app(&mut app, false, !matches!(capture, ScreenCapture::None));
+    super::initialize_app(&mut app, false, diagnostic);
     super::configure_app(&mut app);
     app.add_systems(First, (window_created, window_closing));
     super::configure_frame_pacing(&mut app);
-    super::register_capture(&mut app, root, capture);
-    if matches!(capture, ScreenCapture::Options) {
-        playtest_ui::options::verification::register(&mut app);
-    }
-    if matches!(capture, ScreenCapture::Menu) {
-        playtest_ui::shell::verification::register_menu_probes(&mut app, root.join("output"));
-    }
-    if matches!(capture, ScreenCapture::ShellFlow) {
-        playtest_ui::shell::verification::register(&mut app);
-    }
-    let surface = app
-        .world()
-        .resource::<crate::playtest_view::CaptureSurface>()
-        .clone();
+    crate::playtest_view::register_capture(&mut app, false, root.join("output/playtest.png"));
+    Ok(app)
+}
+
+pub(super) fn run(
+    app: App,
+    root: &Path,
+    map_path: &str,
+    started: Instant,
+) -> Result<(), Box<dyn Error>> {
+    let mut app = prepare(app, root, false, map_path, started)?;
     eprintln!(
         "Startup shell event loop ready: elapsed_ms={:.3}",
         started.elapsed().as_secs_f64() * 1000.0
@@ -218,11 +219,14 @@ pub(super) fn run(
     if app.run().is_error() {
         return Err("Game exited with an error; see the launch log.".into());
     }
-    if !matches!(capture, ScreenCapture::None) && !surface.saved() {
-        return Err("Game window closed before the diagnostic saved a verified screenshot".into());
-    }
     Ok(())
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/playtest/startup_validation.rs"
+));
 
 fn window_created(
     mut events: MessageReader<bevy::window::WindowCreated>,
@@ -385,9 +389,10 @@ fn start_loading(world: &mut World) {
         return;
     }
     let path = map.path.clone();
-    let configuration = world
-        .resource::<playtest_ui::Menu>()
-        .configuration(world.resource::<Shell>().seed);
+    let configuration = world.resource::<playtest_ui::Menu>().configuration(
+        world.resource::<Shell>().seed,
+        world.resource::<UiData>().random_factions.clone(),
+    );
     if let Err(error) = prepare_loading_screen(world, &configuration) {
         reject(world, &error.to_string());
         return;
@@ -399,6 +404,16 @@ fn start_loading(world: &mut World) {
         .get_resource::<crate::content_overlay::ContentOverlay>()
         .cloned();
     let shell = world.resource::<Shell>();
+    let factions = shell
+        .loading_slots
+        .as_ref()
+        .expect("resolved loading players")
+        .factions
+        .iter()
+        .copied()
+        .zip(&configuration.slots)
+        .filter_map(|(faction, slot)| slot.occupied.then_some(faction))
+        .collect::<Vec<_>>();
     let root = shell.root.clone();
     let progress = Arc::clone(&shell.progress);
     let cancelled = Arc::clone(&shell.cancelled);
@@ -419,8 +434,14 @@ fn start_loading(world: &mut World) {
         if cancelled.load(Ordering::Relaxed) {
             return Err("Map loading cancelled".to_owned());
         }
-        let settings = load_map(&mut prepared, &root, &ScreenCapture::None, &path, false)
-            .map_err(|error| error.to_string())?;
+        let settings = load_map_configured(
+            &mut prepared,
+            &root,
+            &LoadConfiguration::normal(&factions),
+            &path,
+            false,
+        )
+        .map_err(|error| error.to_string())?;
         configuration
             .start(&mut prepared.resource_mut::<Match>())
             .map_err(|error| error.to_string())?;
@@ -439,11 +460,12 @@ fn prepare_loading_screen(
 ) -> Result<(), Box<dyn Error>> {
     let data = world.resource::<UiData>();
     let starts: Vec<_> = data.map_starts.iter().map(Vec2::to_array).collect();
-    let slots = generals_sim::skirmish::resolve_player_slots(
+    let slots = generals_sim::skirmish::resolve_player_slots_from_factions(
         &configuration.slots,
         configuration.seed,
         data.color_labels.len(),
         &starts,
+        &configuration.faction_choices,
     )?;
     let music = data.loading.music(slots.factions[0]).to_owned();
     let assets = crate::content_overlay::assets(
@@ -587,544 +609,10 @@ fn install_resources(world: &mut World, prepared: &mut World) {
     transfer::<crate::stealth_view::Cloaks>(world, prepared);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[ignore = "requires original game installation; bounded autonomous four-player continuation"]
-    #[test]
-    fn observer_quit_allied_battle_reaches_a_natural_final_outcome() -> Result<(), Box<dyn Error>> {
-        let root = generals_assets::game_root()?;
-        let capture = ScreenCapture::ObserverQuit;
-        let mut app = App::new();
-        load_map(app.world_mut(), &root, &capture, capture.map_name(), false)?;
-        let mut battle = app.world_mut().remove_resource::<Match>().unwrap();
-        // Use exactly the native case's loading, reset and paid preparation.
-        crate::results_verification::local::prepare(
-            &mut app,
-            &mut battle,
-            crate::results_verification::local::Target::Scores,
-        )?;
-        let game = &mut battle.simulation;
-        let personal_defeat = game.tick;
-        assert!(game.defeated[0] && game.ended_at.is_none());
-        assert_eq!(game.slots.len(), 4);
-        assert!(game.allied(0, 1) && game.allied(2, 3) && game.enemies(1, 2));
-        crate::opponent_verification::require_supported(game)?;
-        let mut fired = [false; 4];
-        // The existing allied scenario allowance, now measured after local defeat.
-        // No commands, outcome writes, forced deaths or extra resources follow.
-        for elapsed in 0..54_000 {
-            if game.ended_at.is_some() {
-                break;
-            }
-            game.step();
-            crate::opponent_verification::require_supported(game)?;
-            for shot in &game.presentation.shots {
-                if let Some(value) = fired.get_mut(shot.owner) {
-                    *value = true;
-                }
-            }
-            if elapsed % 6000 == 5999 {
-                println!(
-                    "Observer continuation: personal_defeat={personal_defeat} frame={} active={:?} winner={:?}",
-                    game.tick,
-                    (0..4)
-                        .map(|owner| game.player_active(owner))
-                        .collect::<Vec<_>>(),
-                    game.outcome
-                );
-            }
-        }
-        println!(
-            "Observer continuation outcome: personal_defeat={personal_defeat} frame={} ended_at={:?} winner={:?} fired={fired:?}",
-            game.tick, game.ended_at, game.outcome
-        );
-        for owner in 0..4 {
-            let stats = &game.players[owner].statistics;
-            println!(
-                "Observer final statistics: owner={owner} active={} cash={} units=[built:{},lost:{},destroyed:{}] buildings=[built:{},lost:{},destroyed:{}] money=[earned:{},spent:{}] score={}",
-                game.player_active(owner),
-                game.players[owner].cash,
-                stats.units_built,
-                stats.units_lost,
-                stats.units_destroyed,
-                stats.buildings_built,
-                stats.buildings_lost,
-                stats.buildings_destroyed,
-                stats.money_earned,
-                stats.money_spent,
-                stats.calculate_score()
-            );
-        }
-        assert!(
-            game.ended_at.is_some(),
-            "ordinary allied battle did not finish within54000 further frames"
-        );
-        let winner = game
-            .outcome
-            .expect("ordinary allied battle must produce a winner");
-        assert!(game.player_active(winner));
-        assert!((0..4).all(|owner| !game.player_active(owner) || game.allied(owner, winner)));
-        assert!(game.defeated[0] && game.tick > personal_defeat);
-        assert!(
-            fired[1] && (fired[2] || fired[3]),
-            "surviving enemy alliances must continue actual combat"
-        );
-        // The native Observer Quit window and score transition keep stepping
-        // after victory; pending projectile callbacks must survive that boundary.
-        let ended = game.ended_at.unwrap();
-        for _ in 0..120 {
-            game.step();
-            crate::opponent_verification::require_supported(game)?;
-        }
-        assert_eq!(game.tick, ended + 120);
-        assert_eq!(game.ended_at, Some(ended));
-        assert_eq!(game.outcome, Some(winner));
-        Ok(())
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn native_two_player_scenarios_keep_original_map_capacity_and_paid_factions()
-    -> Result<(), Box<dyn Error>> {
-        use generals_sim::skirmish::Faction;
-
-        let root = generals_assets::game_root()?;
-        for (capture, capacity, faction) in [
-            (ScreenCapture::CarBomb, 8, Faction::Gla),
-            (ScreenCapture::RadarInteraction, 4, Faction::Usa),
-        ] {
-            let mut app = App::new();
-            app.init_resource::<Time<Virtual>>();
-            load_map(app.world_mut(), &root, &capture, capture.map_name(), false)?;
-            let mut battle = app.world_mut().remove_resource::<Match>().unwrap();
-            assert_eq!(battle.simulation.slots.len(), capacity);
-            match capture {
-                ScreenCapture::CarBomb => crate::car_bomb_capture::prepare(&mut app, &mut battle)?,
-                ScreenCapture::RadarInteraction => {
-                    crate::radar::interaction_capture::prepare(&mut app, &mut battle)?;
-                }
-                _ => unreachable!(),
-            }
-            assert!(battle.started);
-            assert_eq!(battle.simulation.slots.len(), capacity);
-            for owner in 0..capacity {
-                assert_eq!(battle.simulation.slots[owner].occupied, owner < 2);
-                assert_eq!(battle.simulation.player_active(owner), owner < 2);
-                if owner < 2 {
-                    assert!(battle.simulation.players[owner].faction == faction);
-                    assert!(battle.simulation.players[owner].statistics.money_spent > 0);
-                    assert!(
-                        battle.simulation.players[owner].statistics.units_built
-                            + battle.simulation.players[owner].statistics.buildings_built
-                            > 2
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn observer_preferences_override_map_ini_and_survive_restart() -> Result<(), Box<dyn Error>> {
-        use crate::options_preferences::Preferences;
-        use generals_sim::skirmish::{Faction, PlayerSlot};
-
-        let root = generals_assets::game_root()?;
-        let directory = std::env::temp_dir()
-            .join("generals-client-tests")
-            .join(format!("observer-preferences-{}", std::process::id()));
-        std::fs::create_dir_all(directory.join("UserData"))?;
-        let original = directory.join("UserData/Options.ini");
-        for (capture, source, enabled) in [
-            (ScreenCapture::ObserverInfo, "", true),
-            (
-                ScreenCapture::ObserverMemory,
-                "PlayerObserverEnabled = No\n",
-                false,
-            ),
-        ] {
-            let mut app = App::new();
-            let (assets, _, _, _) =
-                crate::playtest::load_map_inputs(app.world(), &root, capture.map_name())?;
-            let game = generals_assets::content::scan(assets.read("data/ini/gamedata.ini")?)?;
-            let game = game
-                .declarations
-                .iter()
-                .find(|entry| entry.kind == "GameData")
-                .unwrap();
-            // Stock GameData defaults to false; the declared memory fixture authors Yes.
-            assert_eq!(
-                crate::visibility_data::rules(&assets, &game.lines)?.enable_player_observer,
-                !enabled
-            );
-            std::fs::write(&original, source)?;
-            app.insert_resource(Preferences::load(&assets, &original)?);
-            load_map(app.world_mut(), &root, &capture, capture.map_name(), false)?;
-            let mut battle = app.world_mut().remove_resource::<Match>().unwrap();
-            assert_eq!(battle.simulation.player_observer_enabled(), enabled);
-            battle.start_slots(
-                (0..battle.simulation.slots.len())
-                    .map(|owner| PlayerSlot {
-                        faction: (owner < 3).then_some(Faction::Usa),
-                        occupied: owner < 3,
-                        difficulty: None,
-                        team: None,
-                        start: (owner < 3).then_some(owner),
-                        color: (owner < 3).then_some(owner),
-                    })
-                    .collect(),
-            );
-            assert_eq!(battle.simulation.player_observer_enabled(), enabled);
-            battle.restart();
-            assert_eq!(battle.simulation.player_observer_enabled(), enabled);
-            assert_eq!(battle.resource_owner(), Some(0));
-            let structures: Vec<_> = battle
-                .simulation
-                .entities
-                .iter()
-                .enumerate()
-                .filter_map(|(id, _)| battle.simulation.can_sell(0, id).then_some(id))
-                .collect();
-            assert!(!structures.is_empty());
-            for id in structures {
-                battle.simulation.sell(0, id)?;
-            }
-            crate::skirmish_verification::advance_until(
-                &mut battle.simulation,
-                600,
-                "ordinary sale reaching local observer state",
-                |game| !game.player_active(0),
-            )?;
-            assert!(battle.simulation.end_game_at.is_none());
-            playtest_ui::observer::populate(&mut battle);
-            assert_eq!(battle.observer_players, [1, 2]);
-            assert_eq!(battle.resource_owner(), None);
-            assert!(playtest_ui::observer::activate(
-                &playtest_ui::Action::Observe(Some(0)),
-                &mut battle
-            ));
-            assert_eq!(battle.observer_look_at_player, Some(1));
-            assert_eq!(battle.observer_player, enabled.then_some(1));
-            assert_eq!(battle.resource_owner(), Some(1));
-            assert!(playtest_ui::observer::activate(
-                &playtest_ui::Action::Observe(None),
-                &mut battle
-            ));
-            assert_eq!(battle.observer_look_at_player, None);
-            assert_eq!(battle.observer_player, None);
-            assert_eq!(battle.resource_owner(), None);
-        }
-        std::fs::remove_dir_all(directory)?;
-        Ok(())
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn native_gla_power_setup_earns_rank_five_on_the_production_map() -> Result<(), Box<dyn Error>>
-    {
-        use crate::p03_gla_capture::Kind;
-
-        let root = generals_assets::game_root()?;
-        let capture = ScreenCapture::GlaPower(Kind::Gps);
-        let mut app = App::new();
-        app.init_resource::<Time<Virtual>>();
-        load_map(app.world_mut(), &root, &capture, capture.map_name(), false)?;
-        let mut battle = app.world_mut().remove_resource::<Match>().unwrap();
-        crate::p03_gla_capture::prepare(&mut app, &mut battle, Kind::Gps)?;
-        let player = &battle.simulation.players[0];
-        assert_eq!(player.rank, 5);
-        assert!(player.has_science("SCIENCE_GPSScrambler"));
-        assert!(battle.started && !battle.paused);
-        Ok(())
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn direct_match_radar_setup_uses_uploaded_original_attack_glow() -> Result<(), Box<dyn Error>> {
-        let root = generals_assets::game_root()?;
-        let mut app = App::new();
-        load_map(
-            app.world_mut(),
-            &root,
-            &ScreenCapture::None,
-            super::super::MAP_NAME,
-            false,
-        )?;
-        app.init_resource::<Assets<Image>>()
-            .init_resource::<Assets<Font>>()
-            .init_resource::<Assets<playtest_ui::PromotionIcon>>();
-        let data = app.world().resource::<UiData>();
-        assert!(data.handles.is_empty());
-        assert_eq!(data.schemes[0].attack[0], "SAUAttackI");
-        assert!(data.textures.contains_key("sacontrolbar512_001.tga"));
-        app.add_systems(
-            Startup,
-            (
-                playtest_ui::setup,
-                crate::radar::setup.after(playtest_ui::setup),
-            ),
-        );
-        app.world_mut().run_schedule(Startup);
-        let data = app.world().resource::<UiData>();
-        let glow = data.image(&data.schemes[0].attack[0]);
-        assert_eq!(
-            glow.rect,
-            Some(Rect::from_corners(
-                Vec2::new(136.0, 316.0),
-                Vec2::new(171.0, 334.0),
-            ))
-        );
-        assert!(
-            app.world()
-                .resource::<Assets<Image>>()
-                .contains(glow.image.id())
-        );
-        let mut nodes = app.world_mut().query::<(&ImageNode, &ZIndex)>();
-        assert!(nodes.iter(app.world()).any(|(image, layer)| {
-            layer.0 == 6 && image.image == glow.image && image.rect == glow.rect
-        }));
-        let mut display = app
-            .world_mut()
-            .query_filtered::<&ImageNode, With<crate::radar::Display>>();
-        assert_eq!(display.iter(app.world()).count(), 1);
-        let mut edges = app.world_mut().query::<&crate::radar::EventEdge>();
-        assert_eq!(edges.iter(app.world()).count(), 64 * 3);
-        Ok(())
-    }
-
-    fn shell_world() -> World {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = crate::content_overlay::assets(root, None).unwrap();
-        let options = root.join("UserData/Options.ini");
-        let mut world = World::new();
-        world.insert_resource(crate::control_bar::load_shell(&assets, &options).unwrap());
-        world.insert_resource(crate::source_audio::load_shell(&assets, &options).unwrap());
-        world.insert_resource(
-            crate::options_preferences::Preferences::load(&assets, &options).unwrap(),
-        );
-        world.insert_resource(Assets::<Image>::default());
-        world.insert_resource(Assets::<Font>::default());
-        world.insert_resource(Shell {
-            root: root.to_owned(),
-            path: super::super::MAP_NAME.to_owned(),
-            setup_requested: false,
-            start_requested: false,
-            seed: 37,
-            progress: Arc::new(AtomicUsize::new(0)),
-            cancelled: Arc::new(AtomicBool::new(false)),
-            task: None,
-            started: None,
-            startup_at: Instant::now(),
-            loading_slots: None,
-        });
-        world.run_system_once(playtest_ui::shell::setup).unwrap();
-        world
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn ordinary_startup_builds_original_main_menu_without_a_match() {
-        let mut world = shell_world();
-        let data = world.resource::<UiData>();
-        assert!(data.units.is_empty());
-        assert!(data.ocl_timer.is_none());
-        assert!(!world.resource::<Shell>().loading());
-        assert!(!world.contains_resource::<Match>());
-        assert!(!world.contains_resource::<MapSelection>());
-        assert!(!world.contains_resource::<crate::terrain::Terrain>());
-        assert!(!world.contains_resource::<crate::playtest_view::Models>());
-        let mut buttons =
-            world.query::<(&playtest_ui::Action, &playtest_ui::Layer, &Interaction)>();
-        for expected in [
-            playtest_ui::Action::SinglePlayer,
-            playtest_ui::Action::Options,
-        ] {
-            assert!(buttons.iter(&world).any(|(action, layer, interaction)| {
-                matches!(layer, playtest_ui::Layer::Menu)
-                    && *interaction == Interaction::None
-                    && matches!(
-                        (&expected, action),
-                        (
-                            playtest_ui::Action::SinglePlayer,
-                            playtest_ui::Action::SinglePlayer
-                        ) | (playtest_ui::Action::Options, playtest_ui::Action::Options)
-                    )
-            }));
-        }
-        let root = generals_assets::game_root().unwrap();
-        let assets = crate::content_overlay::assets(&root, None).unwrap();
-        let error = crate::control_bar::load(&assets, &[], &root.join("UserData/Options.ini"))
-            .err()
-            .expect("a match requires its object catalog");
-        assert_eq!(
-            error.to_string(),
-            "OCL timer command's original object template is absent"
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn shell_and_original_map_chooser_need_no_game_world_or_admission() {
-        let mut world = shell_world();
-        assert!(world.resource::<UiData>().units.is_empty());
-        assert!(!world.contains_resource::<Match>());
-        assert!(!world.contains_resource::<crate::terrain::Terrain>());
-        assert!(!world.contains_resource::<crate::playtest_view::Models>());
-        assert!(!world.contains_resource::<MapSelection>());
-        world.resource_mut::<Shell>().path = "maps/absent remembered map/absent.map".to_owned();
-        open_setup(&mut world).unwrap();
-        let maps = world.resource::<MapSelection>();
-        assert!(maps.maps.len() > 1);
-        assert_eq!(
-            &maps.maps[maps.current].path,
-            maps.maps.iter().map(|entry| &entry.path).min().unwrap()
-        );
-        assert!(
-            maps.maps
-                .iter()
-                .all(|entry| matches!(entry.admission, crate::map_selection::Admission::Unknown))
-        );
-        let next = (maps.current + 1) % maps.maps.len();
-        let expected = maps.maps[next].title.clone();
-        select_metadata(&mut world, next, false);
-        assert_eq!(world.resource::<UiData>().map_title, expected);
-        assert!(
-            !world.resource::<MapSelection>().maps[next]
-                .admission
-                .is_verified()
-        );
-        assert!(!world.contains_resource::<Match>());
-        assert!(world.contains_resource::<crate::source_audio::SourceAudio>());
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn cancelled_start_retires_its_worker_before_retry_and_keeps_options_snapshot() {
-        let mut world = shell_world();
-        open_setup(&mut world).unwrap();
-        let root = world.resource::<Shell>().root.clone();
-        let fixture = root.join(format!("output/shell-options-test-{}", std::process::id()));
-        let assets = crate::content_overlay::assets(&root, None).unwrap();
-        let mut preferences = crate::options_preferences::Preferences::load(
-            &assets,
-            &fixture.join("UserData/Options.ini"),
-        )
-        .unwrap();
-        let mut draft = preferences.draft();
-        draft.alternate_mouse = !world
-            .resource::<crate::options_preferences::Preferences>()
-            .applied()
-            .alternate_mouse;
-        draft.scroll = 137;
-        let values = preferences.save(&draft).unwrap();
-        world.insert_resource(preferences);
-        start_loading(&mut world);
-        world.resource_mut::<Shell>().cancel();
-        world.resource_mut::<Shell>().start();
-        assert!(!world.resource::<Shell>().start_requested);
-        assert!(world.resource::<Shell>().loading());
-        let task = world.resource_mut::<Shell>().task.take().unwrap();
-        assert!(task.join().unwrap().is_err());
-        assert!(!world.contains_resource::<Match>());
-        assert!(
-            !world.resource::<MapSelection>().maps[world.resource::<MapSelection>().current]
-                .admission
-                .is_verified()
-        );
-        start_loading(&mut world);
-        let task = world.resource_mut::<Shell>().task.take().unwrap();
-        let (mut prepared, settings) = task.join().unwrap().unwrap();
-        let battle = prepared.resource::<Match>();
-        let expected = world.resource::<playtest_ui::Menu>().configuration(37);
-        assert!(battle.started);
-        assert_eq!(battle.simulation.random_seed(), expected.seed);
-        assert_eq!(battle.game_speed, expected.game_speed);
-        assert_eq!(battle.simulation.players[0].cash, expected.starting_cash);
-        assert_eq!(battle.simulation.slots.len(), expected.slots.len());
-        assert_eq!(
-            settings.scroll_factor.to_bits(),
-            values.scroll_factor.to_bits()
-        );
-        assert_eq!(
-            prepared.resource::<crate::input::Mouse>().alternate_mouse(),
-            values.alternate_mouse
-        );
-        assert_eq!(
-            world
-                .resource::<crate::options_preferences::Preferences>()
-                .applied()
-                .scroll_factor
-                .to_bits(),
-            values.scroll_factor.to_bits()
-        );
-        assert!(!world.contains_resource::<Match>());
-        let mut installed = World::new();
-        install_resources(&mut installed, &mut prepared);
-        assert!(installed.contains_resource::<Match>());
-        assert!(installed.contains_resource::<crate::terrain::Terrain>());
-        assert!(installed.contains_resource::<crate::playtest_view::Models>());
-        let leftovers: Vec<_> = prepared
-            .iter_resources()
-            .filter(|(info, _)| {
-                ![
-                    std::any::TypeId::of::<crate::options_preferences::Preferences>(),
-                    std::any::TypeId::of::<Progress>(),
-                    std::any::TypeId::of::<bevy::ecs::entity_disabling::DefaultQueryFilters>(),
-                ]
-                .contains(&info.type_id().unwrap())
-            })
-            .map(|(info, _)| info.name().to_string())
-            .collect();
-        assert!(
-            leftovers.is_empty(),
-            "uninstalled map resources: {leftovers:?}"
-        );
-        std::fs::remove_dir_all(fixture).unwrap();
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn rejected_unknown_map_leaves_setup_available_for_another_choice() {
-        let mut world = shell_world();
-        open_setup(&mut world).unwrap();
-        let maps = world.resource::<MapSelection>();
-        let supported = maps.current;
-        let rejected = maps
-            .maps
-            .iter()
-            .position(|entry| entry.path == "maps/thefrontline/thefrontline.map")
-            .unwrap();
-        world.resource_mut::<MapSelection>().maps[rejected].path =
-            "user-maps/deleted/deleted.map".into();
-        select_metadata(&mut world, rejected, false);
-        let title = world.resource::<UiData>().map_title.clone();
-        start_loading(&mut world);
-        let task = world.resource_mut::<Shell>().task.take().unwrap();
-        let Err(reason) = task.join().unwrap() else {
-            panic!("unsupported map unexpectedly loaded");
-        };
-        assert!(reason.contains("deleted.map"));
-        reject(&mut world, &reason);
-        assert!(!world.contains_resource::<Match>());
-        assert_eq!(world.resource::<UiData>().map_title, title);
-        assert!(
-            world.resource::<MapSelection>().maps[rejected]
-                .admission
-                .rejection()
-                .is_some()
-        );
-        world
-            .resource_mut::<playtest_ui::Menu>()
-            .clear_confirmation();
-        select_metadata(&mut world, supported, false);
-        assert!(
-            !world.resource::<MapSelection>().maps[supported]
-                .admission
-                .is_verified()
-        );
-        assert!(interactive(&world));
-    }
+#[cfg(all(test, local_validation))]
+pub mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/startup_tests.rs"
+    ));
 }

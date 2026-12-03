@@ -1,5 +1,9 @@
 //! Ground order states from the pinned AIUpdate.cpp, AIStates.cpp and AIGuard.cpp.
 //! Stealth, terrain LOS, containers and repulsor/crate branches remain unported.
+// AIGuard updates its guarded-object destination after two cells of movement.
+const GUARDEE_MOVEMENT_THRESHOLD: f32 = 2.0 * super::CELL_SIZE;
+
+use crate::skirmish::object_state::OBJECT_STATUS_IS_USING_ABILITY;
 
 use super::movement::{bounding_radius, distance_squared};
 use super::{AiRules, Order, Skirmish, UnitType, startup};
@@ -472,7 +476,8 @@ impl Skirmish {
         force: bool,
     ) -> Option<usize> {
         let actor = &self.entities[id];
-        if actor.is_effectively_dead() || actor.object_status & (1 << 24) != 0 {
+        if actor.is_effectively_dead() || actor.object_status & OBJECT_STATUS_IS_USING_ABILITY != 0
+        {
             return None;
         }
         let unit = &self.catalog[actor.type_index];
@@ -731,7 +736,7 @@ impl Skirmish {
                     {
                         let guard = &mut self.entities[id].ai.guard;
                         let [x, y] = guard.guardee_position;
-                        let threshold = 2.0 * super::CELL_SIZE;
+                        let threshold = GUARDEE_MOVEMENT_THRESHOLD;
                         if (scan_center[0] - x).abs() > threshold
                             || (scan_center[1] - y).abs() > threshold
                         {

@@ -1,4 +1,8 @@
 //! Native `WanderAIUpdate` requests an ordinary AI move only while idle.
+// WanderAIUpdate uses inclusive random offsets of five through fifty world units.
+const WANDER_OFFSET_RANDOM_MAX: u32 = 45;
+const WANDER_OFFSET_MIN: u32 = 5;
+
 use crate::skirmish::{Skirmish, UnitAiUpdate};
 use num_traits::ToPrimitive;
 
@@ -19,7 +23,7 @@ impl Skirmish {
         }
         let mut destination = self.object_position(id);
         for coordinate in &mut destination[..2] {
-            *coordinate += (self.random_between(45) + 5)
+            *coordinate += (self.random_between(WANDER_OFFSET_RANDOM_MAX) + WANDER_OFFSET_MIN)
                 .to_f32()
                 .expect("wander offset");
         }

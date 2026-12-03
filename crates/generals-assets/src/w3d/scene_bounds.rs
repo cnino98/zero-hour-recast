@@ -1,5 +1,7 @@
 //! `HLodClass::Update_Obj_Space_Bounding_Volumes` (base pose, including PICKBOX).
-use super::{Bounds, Error, Mesh, Pivot, base_bound_transform, read_name, read_u32, read_vector};
+use super::{
+    Bounds, Error, Mesh, Pivot, base_bound_transform, chunk_ids, read_name, read_u32, read_vector,
+};
 
 pub(super) fn load(
     meshes: &[Mesh],
@@ -12,7 +14,7 @@ pub(super) fn load(
         volumes.push(transform(&mesh.bounds, mesh.bound_transform));
     }
     for data in boxes {
-        if data.len() != 68 {
+        if data.len() != super::BOX_RECORD_BYTES {
             return Err(Error::InvalidChunk("W3D box size"));
         }
         let name = read_name(&data[8..40])?;
@@ -159,7 +161,7 @@ pub(super) fn sphere(
             )
         } else {
             let data = boxes.iter().find(|data| {
-                data.len() == 68
+                data.len() == super::BOX_RECORD_BYTES
                     && read_name(&data[8..40]).is_ok_and(|bound| bound.eq_ignore_ascii_case(&name))
             })?;
             if read_u32(data, 4).ok()? & 1 != 0
@@ -235,11 +237,11 @@ pub(super) fn all_bindings(bytes: &[u8]) -> Result<Vec<(String, usize)>, Error> 
     for chunk in super::Chunks::new(bytes) {
         let chunk = chunk?;
         match chunk.id {
-            0x701 => expected_lods = Some(read_u32(chunk.body, 4)?),
-            0x702 | 0x705 => {
+            chunk_ids::HLOD_HEADER => expected_lods = Some(read_u32(chunk.body, 4)?),
+            chunk_ids::HLOD_LOD_ARRAY | chunk_ids::HLOD_AGGREGATE_ARRAY => {
                 chunk.require_container()?;
                 let bindings = binding_array(chunk.body)?;
-                if chunk.id == 0x702 {
+                if chunk.id == chunk_ids::HLOD_LOD_ARRAY {
                     lods.push(bindings);
                 } else {
                     aggregates.extend(bindings);
@@ -262,7 +264,7 @@ fn binding_array(bytes: &[u8]) -> Result<Vec<(String, usize)>, Error> {
     for chunk in super::Chunks::new(bytes) {
         let chunk = chunk?;
         match chunk.id {
-            0x703 => {
+            chunk_ids::HLOD_SUB_OBJECT_ARRAY_HEADER => {
                 expected = Some(super::read_count(
                     chunk.body,
                     0,
@@ -270,8 +272,8 @@ fn binding_array(bytes: &[u8]) -> Result<Vec<(String, usize)>, Error> {
                     "HLOD count",
                 )?);
             }
-            0x704 => {
-                if chunk.body.len() != 36 {
+            chunk_ids::HLOD_SUB_OBJECT => {
+                if chunk.body.len() != super::HLOD_SUB_OBJECT_BYTES {
                     return Err(Error::InvalidChunk("HLOD binding"));
                 }
                 if bindings.len() == super::MAX_MESHES {

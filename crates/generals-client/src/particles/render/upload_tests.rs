@@ -1,9 +1,8 @@
-use super::{ParticleVisual, equivalence, geometry, mesh};
-use crate::{particles::Particles, playtest_view::WorldCamera, source_material::SourceMaterial};
-use bevy::{mesh::VertexAttributeValues, prelude::*};
-use std::collections::{BTreeMap, BTreeSet};
+use super::geometry;
 
-type Drawn = BTreeMap<u64, (Entity, Handle<Mesh>, Handle<SourceMaterial>)>;
+use crate::source_material::SourceMaterial;
+
+use bevy::{mesh::VertexAttributeValues, prelude::*};
 
 #[test]
 fn alpha_test_sprite_has_original_depth_cutout_and_texture_only_gradient() {
@@ -64,112 +63,6 @@ fn alpha_test_sprite_has_original_depth_cutout_and_texture_only_gradient() {
     assert_eq!(materials.len(), 3);
 }
 
-fn drawn(app: &mut App) -> Drawn {
-    let mut query = app.world_mut().query::<(
-        Entity,
-        &ParticleVisual,
-        &Mesh3d,
-        &MeshMaterial3d<SourceMaterial>,
-    )>();
-    query
-        .iter(app.world())
-        .map(|(entity, visual, mesh, material)| {
-            (visual.system, (entity, mesh.0.clone(), material.0.clone()))
-        })
-        .collect()
-}
-
-fn modified(app: &mut App) -> BTreeSet<AssetId<Mesh>> {
-    app.world_mut()
-        .resource_mut::<Messages<AssetEvent<Mesh>>>()
-        .drain()
-        .filter_map(|event| match event {
-            AssetEvent::Modified { id } => Some(id),
-            _ => None,
-        })
-        .collect()
-}
-
-fn check_geometry(app: &mut App, visuals: &Drawn) {
-    let mut query = app
-        .world_mut()
-        .query_filtered::<&Transform, With<WorldCamera>>();
-    let camera = query.single(app.world()).unwrap().compute_affine();
-    let particles = app.world().resource::<Particles>();
-    let meshes = app.world().resource::<Assets<Mesh>>();
-    for emitter in &particles.emitters {
-        if emitter.particles.is_empty() {
-            continue;
-        }
-        let expected = mesh(
-            emitter,
-            &particles.templates[emitter.template],
-            camera.inverse(),
-            camera,
-        )
-        .unwrap();
-        assert!(geometry::matches(
-            meshes.get(&visuals[&emitter.id].1).unwrap(),
-            &expected
-        ));
-    }
-}
-
-#[ignore = "requires original game installation"]
-#[test]
-fn particle_uploads_follow_geometry_changes_and_preserve_visibility_and_materials() {
-    let mut app = equivalence::scene();
-    equivalence::emit(&mut app, 0);
-    app.update();
-    app.update();
-    let visuals = drawn(&mut app);
-    modified(&mut app);
-    for _ in 0..8 {
-        app.update();
-        assert!(modified(&mut app).is_empty());
-    }
-    app.world_mut()
-        .entity_mut(visuals[&0].0)
-        .insert(Visibility::Hidden);
-    app.update();
-    assert!(modified(&mut app).is_empty());
-    assert!(matches!(
-        app.world().get::<Visibility>(visuals[&0].0),
-        Some(Visibility::Hidden)
-    ));
-    {
-        let mut particles = app.world_mut().resource_mut::<Particles>();
-        particles.emitters[0].particles[0].size += 3.0;
-        particles.emitters[1].particles[0].color = [0.25, 0.5, 0.75];
-    }
-    app.update();
-    assert_eq!(
-        modified(&mut app),
-        BTreeSet::from([visuals[&0].1.id(), visuals[&1].1.id()])
-    );
-    check_geometry(&mut app, &visuals);
-    app.world_mut()
-        .entity_mut(visuals[&0].0)
-        .insert(Visibility::Inherited);
-    app.update();
-    assert!(modified(&mut app).is_empty());
-    assert!(matches!(
-        app.world().get::<Visibility>(visuals[&0].0),
-        Some(Visibility::Inherited)
-    ));
-    let mut camera = app
-        .world_mut()
-        .query_filtered::<&mut Transform, With<WorldCamera>>();
-    camera.single_mut(app.world_mut()).unwrap().rotation = Quat::from_rotation_y(0.5);
-    app.update();
-    assert_eq!(
-        modified(&mut app),
-        visuals.values().map(|(_, mesh, _)| mesh.id()).collect()
-    );
-    check_geometry(&mut app, &visuals);
-    assert_eq!(drawn(&mut app), visuals);
-}
-
 #[test]
 fn comparison_keeps_every_attribute_bit_and_index_representation() {
     use bevy::{
@@ -210,62 +103,8 @@ fn comparison_keeps_every_attribute_bit_and_index_representation() {
     assert!(!geometry::matches(&original, &changed));
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn original_firebase_missile_and_volume_emitters_skip_unchanged_uploads() {
-    let (assets, battle) = crate::cleanup_verification::tests::installed();
-    let mut particles = crate::particles::load(&assets, &battle.simulation.catalog).unwrap();
-    particles.begin(battle.generation, 0);
-    for name in [
-        "FireBaseHowitzerPillarArms",
-        "FireBaseShellExplosionCloud",
-        "MissileDefenderMissileExhaust",
-        "BombTruckDefaultLenzFlare",
-    ] {
-        let index = particles
-            .templates
-            .iter()
-            .position(|template| template.name == name)
-            .unwrap();
-        particles.create(
-            index,
-            crate::particles::Pose::at([100.0, 200.0, 30.0]),
-            None,
-            &mut |_, high| high,
-        );
-    }
-    for frame in 0..3 {
-        particles.logic(frame, &mut |_, high| high, &|_| 0.0);
-    }
-    let mut app = equivalence::render_app(battle, particles);
-    app.update();
-    app.update();
-    let visuals = drawn(&mut app);
-    assert!(
-        visuals.len() >= 4,
-        "original roots and attached systems must render"
-    );
-    check_geometry(&mut app, &visuals);
-    modified(&mut app);
-    for _ in 0..8 {
-        app.update();
-        assert!(modified(&mut app).is_empty());
-    }
-    let changed = {
-        let mut particles = app.world_mut().resource_mut::<Particles>();
-        let emitter = particles
-            .emitters
-            .iter_mut()
-            .find(|emitter| !emitter.particles.is_empty())
-            .unwrap();
-        emitter.particles[0].position[0] += 1.0;
-        emitter.id
-    };
-    app.update();
-    assert_eq!(
-        modified(&mut app),
-        BTreeSet::from([visuals[&changed].1.id()])
-    );
-    check_geometry(&mut app, &visuals);
-    assert_eq!(drawn(&mut app), visuals);
-}
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/render/upload_tests/installed_tests.rs"
+));

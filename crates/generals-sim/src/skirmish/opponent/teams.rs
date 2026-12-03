@@ -1,3 +1,6 @@
+// AIPlayer production retry cadence and accumulated team timer ceiling.
+const TEAM_RETRY_FRAMES: i32 = 60;
+const MAX_ACCUMULATED_TEAM_FRAMES: f32 = 90.0;
 use super::{
     AiCall, AiTeam, OpponentRules, State, Team, WorkOrder, adjusted_timer, collectors, garrisons,
     lifecycle, map, priorities, recruitment, scripts,
@@ -16,7 +19,7 @@ fn schedule(game: &mut Skirmish, rules: &OpponentRules, state: &mut State) {
         return;
     }
     if state.team_timer > 0.0 {
-        state.team_timer = (state.team_timer - 1.0).min(90.0);
+        state.team_timer = (state.team_timer - 1.0).min(MAX_ACCUMULATED_TEAM_FRAMES);
         if state.team_timer <= 0.0 {
             state.team_delay = 0;
         }
@@ -28,7 +31,7 @@ fn schedule(game: &mut Skirmish, rules: &OpponentRules, state: &mut State) {
     collectors::queue(game, rules, state);
     queue_units(game, rules, state);
     if state.team_timer > 0.0 {
-        state.team_delay = 60;
+        state.team_delay = TEAM_RETRY_FRAMES;
         return;
     }
     let data = &rules.factions[state.faction];
@@ -98,7 +101,7 @@ fn schedule(game: &mut Skirmish, rules: &OpponentRules, state: &mut State) {
         collectors::queue(game, rules, state);
         queue_units(game, rules, state);
     }
-    state.team_delay = 60;
+    state.team_delay = TEAM_RETRY_FRAMES;
 }
 fn possible(game: &Skirmish, state: &State, template: &AiTeam, rules: &OpponentRules) -> bool {
     let mut cost = 0.0;
@@ -263,7 +266,15 @@ fn queue_units(game: &mut Skirmish, rules: &OpponentRules, state: &mut State) {
     }
 }
 fn run_teams(game: &mut Skirmish, rules: &OpponentRules, state: &mut State) {
-    for index in 0..state.teams.len() {
+    // Player::update: source prototype order, newest instance first per prototype.
+    for native in game.team_membership.player_teams(state.owner) {
+        let Some(index) = state
+            .teams
+            .iter()
+            .position(|team| team.native_instance == Some(native))
+        else {
+            continue;
+        };
         let Some(template) = state.teams[index]
             .template
             .filter(|_| !state.teams[index].deleted)

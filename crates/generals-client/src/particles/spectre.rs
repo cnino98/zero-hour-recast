@@ -6,8 +6,8 @@ impl Particles {
     pub fn spectre_strafe(&mut self, battle: &Match, index: usize, animations: &mut Animations) {
         let game = &battle.simulation;
         let event = &game.presentation.spectre_strafes[index];
-        let viewer = battle.observer_player.unwrap_or(0);
-        if event.visible_players & (1 << viewer) == 0 {
+        let viewer = battle.viewed_player();
+        if !game.presentation_visible(event.visible_players, viewer) {
             return;
         }
         let Some(template) = self

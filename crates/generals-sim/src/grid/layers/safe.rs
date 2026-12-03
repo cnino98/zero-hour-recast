@@ -1,4 +1,6 @@
 //! SH AIPathfind.cpp11094–11298, findSafePath with no destination heuristic.
+// AIPathfind.cpp MAX_SAFE_PATH_CELL_COUNT.
+const MAX_SAFE_PATH_CELL_COUNT: u32 = 2000;
 use super::{BTreeMap, BTreeSet, Grid, LayerQuery, Reverse, RouteUnits, Search, SearchResult};
 use crate::grid::search::{cell_position, squared_distance};
 
@@ -33,7 +35,7 @@ impl Grid {
                 squared > safe_squared || search.open.is_empty() && allocations > 0;
             if squared > farthest_squared {
                 farthest_squared = squared;
-                if allocations > 2000 {
+                if allocations > MAX_SAFE_PATH_CELL_COUNT {
                     acceptable = true;
                 }
             }

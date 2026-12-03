@@ -1,5 +1,12 @@
 //! `GarrisonContain`'s objectless original barrel and muzzle-flash drawables.
-mod verification;
+use crate::world_data::SOURCE_TO_RENDER;
+#[cfg(local_validation)]
+mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/garrison/verification.rs"
+    ));
+}
 use super::{Frame, Model, data};
 use crate::{
     playtest::Match,
@@ -12,6 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
 };
+#[cfg(local_validation)]
 pub use verification::prepare;
 
 #[derive(Resource)]
@@ -35,6 +43,7 @@ pub fn load(assets: &VirtualAssets, models: &mut Vec<Model>) -> Result<Guns, Box
     let mut selected = [Vec::new(), Vec::new()];
     let mut clips = BTreeMap::new();
     for module in blocks(&object.lines, 0, "Draw")? {
+        let mut variants = data::ModelVariants::new();
         let mut draw = data::parse(module)?;
         for (firing, selected) in selected.iter_mut().enumerate() {
             let flags = if firing == 1 {
@@ -48,7 +57,7 @@ pub fn load(assets: &VirtualAssets, models: &mut Vec<Model>) -> Result<Guns, Box
                 return Err("animated GarrisonGun requires original playback integration".into());
             }
             if state.model.is_none() {
-                data::load_state(assets, state, models, &mut clips)?;
+                data::load_state(assets, state, models, &mut clips, &mut variants)?;
             }
             if let Some(model) = state.model {
                 selected.push(model);
@@ -127,7 +136,7 @@ pub fn update(
         // Objectless native drawables copy the host's obscuration at creation;
         // GameClient's later object-shroud update does not visit them.
         let clear = matches!(
-            game.visibility_status(battle.observer_player.unwrap_or(0), carrier),
+            game.visibility_status(battle.viewed_player(), carrier),
             generals_sim::skirmish::visibility::Status::Clear
                 | generals_sim::skirmish::visibility::Status::Partial
         );
@@ -183,7 +192,12 @@ fn gun_transform(
     rider: usize,
 ) -> Transform {
     let [x, y, z] = game.object_position(rider);
-    Transform::from_xyz(x * 0.1, z * 0.1, -y * 0.1).with_rotation(Quat::from_rotation_y(
+    Transform::from_xyz(
+        x * SOURCE_TO_RENDER,
+        z * SOURCE_TO_RENDER,
+        -y * SOURCE_TO_RENDER,
+    )
+    .with_rotation(Quat::from_rotation_y(
         game.garrison_effect_facing(carrier, point)
             .expect("occupied gun facing"),
     ))

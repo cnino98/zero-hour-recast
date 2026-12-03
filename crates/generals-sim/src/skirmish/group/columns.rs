@@ -1,6 +1,13 @@
 //! `AIGroup::friend_moveInfantryToPos` and `friend_moveVehicleToPos`.
 //! Native three/five infantry and two/three vehicle column assignment, priority
 //! sorting, corner offsets, final row spacing and directional waypoint trimming.
+// AIGroup.cpp expands infantry/vehicle columns at these native group sizes.
+const WIDE_INFANTRY_COLUMN_MINIMUM: u8 = 16;
+const WIDE_VEHICLE_COLUMN_MINIMUM: u8 = 5;
+const INFANTRY_COLUMN_OFFSET: f32 = 22.0;
+const NARROW_VEHICLE_COLUMN_OFFSET: f32 = 15.0;
+const WIDE_VEHICLE_COLUMN_OFFSET: f32 = 32.0;
+use super::FORMATION_ANCHOR_DISTANCE_SQUARED;
 
 use super::super::movement::distance_squared;
 use super::super::{CELL_SIZE, Skirmish};
@@ -23,7 +30,13 @@ impl Member {
             }
             self.wide = (1 - index / ((count + 1) / 3).max(1)).max(-1);
         }
-        if count < if infantry { 16 } else { 5 } {
+        if count
+            < if infantry {
+                i32::from(WIDE_INFANTRY_COLUMN_MINIMUM)
+            } else {
+                i32::from(WIDE_VEHICLE_COLUMN_MINIMUM)
+            }
+        {
             self.wide = self.narrow;
         }
     }
@@ -170,7 +183,13 @@ impl Skirmish {
                 } else {
                     balance(&mut wide_counts[..3], member.wide, 1, 1)
                 };
-                if count < if infantry { 16 } else { 5 } {
+                if count
+                    < if infantry {
+                        usize::from(WIDE_INFANTRY_COLUMN_MINIMUM)
+                    } else {
+                        usize::from(WIDE_VEHICLE_COLUMN_MINIMUM)
+                    }
+                {
                     member.wide = member.narrow;
                 }
             }
@@ -202,11 +221,11 @@ impl Skirmish {
                 infantry,
             );
             let offset = if infantry {
-                22.0
+                INFANTRY_COLUMN_OFFSET
             } else if members.len() < 5 {
-                15.0
+                NARROW_VEHICLE_COLUMN_OFFSET
             } else {
-                32.0
+                WIDE_VEHICLE_COLUMN_OFFSET
             };
             let side = offset * small_real(member.wide);
             let priority = if infantry {
@@ -263,9 +282,10 @@ impl Skirmish {
         let mut result = Vec::new();
         let mut previous = 0;
         for node in first..route.len() {
-            let Some(next) = (node + 1..route.len())
-                .find(|&index| distance_squared(xy(route[node]), xy(route[index])) > 3600.0)
-            else {
+            let Some(next) = (node + 1..route.len()).find(|&index| {
+                distance_squared(xy(route[node]), xy(route[index]))
+                    > FORMATION_ANCHOR_DISTANCE_SQUARED
+            }) else {
                 break;
             };
             let vector = [
@@ -297,7 +317,9 @@ impl Skirmish {
             }
             if node + 1 < route.len() {
                 for index in (previous + 1)..=node {
-                    if distance_squared(xy(route[index]), xy(route[node + 1])) > 3600.0 {
+                    if distance_squared(xy(route[index]), xy(route[node + 1]))
+                        > FORMATION_ANCHOR_DISTANCE_SQUARED
+                    {
                         previous = index;
                     }
                 }
@@ -310,12 +332,12 @@ impl Skirmish {
 fn column_anchors(route: &[[f32; 3]], infantry: bool) -> Option<(usize, usize)> {
     let start = *route.first()?;
     let end = *route.last()?;
-    let first = route
-        .iter()
-        .position(|&point| distance_squared(xy(start), xy(point)) > 3600.0)?;
-    let last = route
-        .iter()
-        .rposition(|&point| distance_squared(xy(end), xy(point)) > 3600.0)?;
+    let first = route.iter().position(|&point| {
+        distance_squared(xy(start), xy(point)) > FORMATION_ANCHOR_DISTANCE_SQUARED
+    })?;
+    let last = route.iter().rposition(|&point| {
+        distance_squared(xy(end), xy(point)) > FORMATION_ANCHOR_DISTANCE_SQUARED
+    })?;
     (infantry || last != 0).then_some((first, last))
 }
 

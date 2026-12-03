@@ -1,5 +1,6 @@
 //! `W3DWater::renderWater`, drawTrapezoidWater and drawRiverWater vertex order.
 use super::data::Settings;
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
@@ -61,8 +62,11 @@ impl Vertices {
         }
     }
     pub fn vertex(&mut self, point: Vec3, uv: [f32; 2], uv_b: [f32; 2], color: [f32; 4]) {
-        self.positions
-            .push([point.x * 0.1, point.z * 0.1, -point.y * 0.1]);
+        self.positions.push([
+            point.x * SOURCE_TO_RENDER,
+            point.z * SOURCE_TO_RENDER,
+            -point.y * SOURCE_TO_RENDER,
+        ]);
         self.uv.push(uv);
         self.uv_b.push(uv_b);
         self.colors.push(color);

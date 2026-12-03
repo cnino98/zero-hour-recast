@@ -1,3 +1,8 @@
+// Object sell/collapse timing and construction-progress thresholds.
+const SELL_ANIMATION_FRAMES: u32 = 45;
+const DEMOLITION_FRAMES: f32 = 90.0;
+const SELL_START_PERCENT: f32 = 99.9;
+const SELL_DESTROY_PERCENT: f32 = -50.0;
 use super::super::{ConstructionState, Order, Skirmish};
 
 impl Skirmish {
@@ -44,13 +49,14 @@ impl Skirmish {
             return;
         }
         let actor = &mut self.entities[id];
-        actor.construction_percent = 99.9;
+        actor.construction_percent = SELL_START_PERCENT;
         actor.build_progress = actor.construction_percent / 100.0;
         actor.maintenance.selling = Some(self.tick);
         actor.drawable.model_conditions.construction = ConstructionState::Active;
         self.deselect_dead_object(id);
         self.entities[id].maintenance.instance_flags |= super::INSTANCE_UNSELECTABLE;
-        self.entities[id].maintenance.animation_duration = Some((self.tick, 45, false));
+        self.entities[id].maintenance.animation_duration =
+            Some((self.tick, SELL_ANIMATION_FRAMES, false));
         self.refund_production_on_death(id);
         self.remove_garrison_contents(id);
         self.sell_tunnel(id);
@@ -91,20 +97,21 @@ impl Skirmish {
                 self.entities[id].maintenance.selling = None;
                 continue;
             }
-            if self.tick - frame < 45 {
+            if self.tick - frame < u64::from(SELL_ANIMATION_FRAMES) {
                 continue;
             }
             let entity = &mut self.entities[id];
             let previous = entity.construction_percent;
-            entity.construction_percent -= 100.0 / 90.0;
+            entity.construction_percent -= 100.0 / DEMOLITION_FRAMES;
             entity.build_progress = entity.construction_percent / 100.0;
             if entity.construction_percent <= 0.0 {
                 if previous > 0.0 {
-                    entity.maintenance.animation_duration = Some((self.tick, 45, false));
+                    entity.maintenance.animation_duration =
+                        Some((self.tick, SELL_ANIMATION_FRAMES, false));
                 }
                 entity.drawable.model_conditions.construction = ConstructionState::Complete;
             }
-            if entity.construction_percent > -50.0 {
+            if entity.construction_percent > SELL_DESTROY_PERCENT {
                 continue;
             }
             let owner = entity.owner;

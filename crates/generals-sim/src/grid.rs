@@ -2,10 +2,12 @@ use std::collections::{BTreeSet, VecDeque};
 
 use std::{fmt, sync::Arc};
 
-const MAX_GRID_CELLS: usize = 1_048_576;
+pub const MAX_GRID_CELLS: usize = 1_048_576;
 pub const CELL_INFO_CAPACITY: usize = 30_000;
 
 mod cache;
+mod cell_set;
+use cell_set::CellSet;
 pub mod construction;
 mod group;
 mod hierarchy;
@@ -43,14 +45,14 @@ pub struct LayerCell {
 pub struct Grid {
     width: u16,
     height: u16,
-    blocked: Arc<BTreeSet<Cell>>,
-    cliffs: Arc<BTreeSet<Cell>>,
+    blocked: Arc<CellSet>,
+    cliffs: Arc<CellSet>,
     ground_heights: Arc<Vec<f32>>,
     source_kinds: Arc<Vec<crate::terrain::CellType>>,
     source_zones: Option<Arc<hierarchy::zones::Zones>>,
     bridge_ends: Arc<std::collections::BTreeMap<u8, [Cell; 2]>>,
-    pinched: Arc<BTreeSet<Cell>>,
-    obstacles: Arc<BTreeSet<Cell>>,
+    pinched: Arc<CellSet>,
+    obstacles: Arc<CellSet>,
     ignored_obstacles: BTreeSet<LayerCell>,
     fences: Arc<BTreeSet<LayerCell>>,
     layers: Arc<std::collections::BTreeMap<u8, layers::Layer>>,
@@ -266,11 +268,18 @@ impl Grid {
         if width == 0 || height == 0 || usize::from(width) * usize::from(height) > MAX_GRID_CELLS {
             return Err(GridError::InvalidGrid);
         }
+        let blocked: Vec<_> = blocked.into_iter().collect();
+        if blocked
+            .iter()
+            .any(|cell| cell.x >= width || cell.y >= height)
+        {
+            return Err(GridError::OutsideBattlefield);
+        }
         let mut grid = Self {
             width,
             height,
-            blocked: Arc::new(blocked.into_iter().collect()),
-            cliffs: Arc::new(BTreeSet::new()),
+            blocked: Arc::new(CellSet::from_cells(width, height, blocked)),
+            cliffs: Arc::new(CellSet::new(width, height)),
             ground_heights: Arc::new(vec![0.0; usize::from(width) * usize::from(height)]),
             source_kinds: Arc::new(vec![
                 crate::terrain::CellType::Clear;
@@ -278,17 +287,14 @@ impl Grid {
             ]),
             source_zones: None,
             bridge_ends: Arc::new(std::collections::BTreeMap::new()),
-            pinched: Arc::new(BTreeSet::new()),
-            obstacles: Arc::new(BTreeSet::new()),
+            pinched: Arc::new(CellSet::new(width, height)),
+            obstacles: Arc::new(CellSet::new(width, height)),
             ignored_obstacles: BTreeSet::new(),
             fences: Arc::new(BTreeSet::new()),
             layers: Arc::new(std::collections::BTreeMap::new()),
             ground_connections: Arc::new(std::collections::BTreeMap::new()),
         };
-        if grid.blocked.iter().any(|&cell| !grid.contains(cell)) {
-            return Err(GridError::OutsideBattlefield);
-        }
-        for &cell in grid.blocked.iter() {
+        for cell in grid.blocked.iter() {
             let index = grid.source_index(cell);
             Arc::make_mut(&mut grid.source_kinds)[index] = crate::terrain::CellType::Impassable;
         }
@@ -304,13 +310,13 @@ impl Grid {
         if to.layer != 1 {
             return 0;
         }
-        if self.cliffs.contains(&to.cell) && !self.pinched.contains(&to.cell) {
+        if self.cliffs.contains(to.cell) && !self.pinched.contains(to.cell) {
             if (self.ground_height_at(from) - self.ground_height_at(to.cell)).abs() < 10.0 {
                 98
             } else {
                 0
             }
-        } else if self.pinched.contains(&to.cell) {
+        } else if self.pinched.contains(to.cell) {
             24
         } else {
             0
@@ -335,13 +341,21 @@ impl Grid {
             || (!self
                 .ignored_obstacles
                 .contains(&LayerCell { cell, layer: 1 })
-                && (self.blocked.contains(&cell) || self.obstacles.contains(&cell)))
+                && (self.blocked.contains(cell) || self.obstacles.contains(cell)))
     }
 
     pub(crate) fn restore_ground_terrain(&mut self, terrain: &crate::terrain::TerrainMap) {
-        self.blocked = Arc::new(terrain.blocked_ground_cells().collect());
-        self.cliffs = Arc::new(terrain.cliff_cells().collect());
-        self.pinched = Arc::new(BTreeSet::new());
+        self.blocked = Arc::new(CellSet::from_cells(
+            self.width,
+            self.height,
+            terrain.blocked_ground_cells(),
+        ));
+        self.cliffs = Arc::new(CellSet::from_cells(
+            self.width,
+            self.height,
+            terrain.cliff_cells(),
+        ));
+        self.pinched = Arc::new(CellSet::new(self.width, self.height));
         for y in 0..self.height {
             for x in 0..self.width {
                 let cell = Cell { x, y };
@@ -358,14 +372,14 @@ impl Grid {
 
     pub(crate) fn clear_ground_barriers(&mut self, cells: impl IntoIterator<Item = Cell>) {
         for cell in cells {
-            Arc::make_mut(&mut self.blocked).remove(&cell);
-            Arc::make_mut(&mut self.cliffs).remove(&cell);
+            Arc::make_mut(&mut self.blocked).remove(cell);
+            Arc::make_mut(&mut self.cliffs).remove(cell);
         }
     }
 
     fn set_obstacles(&mut self, obstacles: impl IntoIterator<Item = Cell>) {
-        self.obstacles = Arc::new(obstacles.into_iter().collect());
-        for &cell in self.obstacles.iter() {
+        self.obstacles = Arc::new(CellSet::from_cells(self.width, self.height, obstacles));
+        for cell in self.obstacles.iter() {
             let index = self.source_index(cell);
             Arc::make_mut(&mut self.source_kinds)[index] = crate::terrain::CellType::Obstacle;
         }
@@ -383,7 +397,7 @@ impl Grid {
     pub(crate) fn without_surface_barriers(&self, cells: impl IntoIterator<Item = Cell>) -> Self {
         let mut grid = self.clone();
         for cell in cells {
-            Arc::make_mut(&mut grid.blocked).remove(&cell);
+            Arc::make_mut(&mut grid.blocked).remove(cell);
             Arc::make_mut(&mut grid.cliffs).insert(cell);
         }
         grid
@@ -398,8 +412,8 @@ impl Grid {
     ) -> impl Iterator<Item = LayerCell> + 'a {
         raw.windows(2).filter_map(|pair| {
             match (
-                pair[0].layer == 1 && self.cliffs.contains(&pair[0].cell),
-                pair[1].layer == 1 && self.cliffs.contains(&pair[1].cell),
+                pair[0].layer == 1 && self.cliffs.contains(pair[0].cell),
+                pair[1].layer == 1 && self.cliffs.contains(pair[1].cell),
             ) {
                 (true, false) => Some(pair[1]),
                 (false, true) => Some(pair[0]),
@@ -415,7 +429,7 @@ impl Grid {
     }
 
     pub(crate) fn is_obstacle(&self, cell: Cell) -> bool {
-        self.obstacles.contains(&cell)
+        self.obstacles.contains(cell)
     }
 
     pub(crate) fn group_path_counted(

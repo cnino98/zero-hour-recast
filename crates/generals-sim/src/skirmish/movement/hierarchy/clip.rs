@@ -1,15 +1,16 @@
 //! `Line2D.cpp::ClipLine2D`, integer division truncates toward zero.
 use crate::grid::Cell;
+use crate::skirmish::CELL_SIZE;
 use num_traits::ToPrimitive;
 
 pub(super) fn world_line(from: [f32; 3], to: [f32; 3], extent: Cell) -> ([f32; 3], [f32; 3]) {
     let cell = |position: [f32; 3]| {
         [
-            (position[0] / 10.0)
+            (position[0] / CELL_SIZE)
                 .floor()
                 .to_i32()
                 .expect("admitted native world X"),
-            (position[1] / 10.0)
+            (position[1] / CELL_SIZE)
                 .floor()
                 .to_i32()
                 .expect("admitted native world Y"),
@@ -26,8 +27,8 @@ pub(super) fn world_line(from: [f32; 3], to: [f32; 3], extent: Cell) -> ([f32; 3
     };
     let world = |mut position: [f32; 3], original: [i32; 2], clipped: [i32; 2]| {
         if original != clipped {
-            let horizontal = clipped[0].to_f32().expect("bounded clip X") * 10.0;
-            let vertical = clipped[1].to_f32().expect("bounded clip Y") * 10.0;
+            let horizontal = clipped[0].to_f32().expect("bounded clip X") * CELL_SIZE;
+            let vertical = clipped[1].to_f32().expect("bounded clip Y") * CELL_SIZE;
             position[0] = horizontal + 0.05;
             position[1] = vertical + 0.05;
         }

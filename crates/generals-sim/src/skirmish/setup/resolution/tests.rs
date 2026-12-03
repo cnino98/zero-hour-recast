@@ -262,3 +262,295 @@ fn presentation_resolution_preserves_validation_order_before_any_selection() {
         Some("Invalid playable slot selection")
     );
 }
+
+#[test]
+fn sparse_eighth_lobby_slot_keeps_choices_and_exact_active_order_rng() {
+    for seed in [0, 1, 31, u32::MAX] {
+        let mut sparse = slots(8, 0);
+        for slot in &mut sparse[1..7] {
+            slot.occupied = false;
+        }
+        sparse[0].team = Some(2);
+        sparse[7].team = Some(2);
+        let compact = vec![sparse[0].clone(), sparse[7].clone()];
+        let actual = resolve_player_slots(&sparse, seed, 8, &STARTS[..2]).unwrap();
+        let expected = resolve_player_slots(&compact, seed, 8, &STARTS[..2]).unwrap();
+        assert!(actual.factions[0] == expected.factions[0]);
+        assert!(actual.factions[7] == expected.factions[1]);
+        assert_eq!(
+            [actual.colors[0], actual.colors[7]],
+            [expected.colors[0], expected.colors[1]]
+        );
+        assert_eq!(
+            [actual.start_positions[0], actual.start_positions[7]],
+            [expected.start_positions[0], expected.start_positions[1]]
+        );
+        assert_eq!(actual.random, expected.random);
+        assert_eq!(actual.start_positions.len(), 9);
+        assert!(actual.start_positions[1..7].iter().all(Option::is_none));
+        assert_eq!(actual.start_positions[8], None);
+        assert_ne!(actual.start_positions[0], actual.start_positions[7]);
+    }
+}
+
+#[test]
+fn sparse_lobby_validates_occupied_count_and_actual_start_domain() {
+    let mut sparse = slots(8, 0);
+    for slot in &mut sparse[1..7] {
+        slot.occupied = false;
+    }
+    sparse[0].start = Some(1);
+    sparse[7].start = Some(0);
+    sparse[0].color = Some(4);
+    sparse[7].color = Some(6);
+    let resolved = resolve_player_slots(&sparse, 31, 8, &STARTS[..2]).unwrap();
+    assert_eq!(
+        [resolved.start_positions[0], resolved.start_positions[7]],
+        [Some(1), Some(0)]
+    );
+    assert_eq!([resolved.colors[0], resolved.colors[7]], [Some(4), Some(6)]);
+    sparse[4].occupied = true;
+    assert_eq!(
+        resolve_player_slots(&sparse, 31, 8, &STARTS[..2]).err(),
+        Some("Player slots do not match map capacity")
+    );
+    sparse[4].occupied = false;
+    sparse[7].start = Some(7);
+    assert_eq!(
+        resolve_player_slots(&sparse, 31, 8, &STARTS[..2]).err(),
+        Some("Player starts overlap or exceed map capacity")
+    );
+}
+
+#[test]
+fn sparse_lobby_retains_inactive_color_reservations() {
+    let mut sparse = slots(8, 0);
+    for (owner, slot) in sparse.iter_mut().enumerate().take(7).skip(1) {
+        slot.occupied = false;
+        slot.color = Some(owner);
+    }
+    let resolved = resolve_player_slots(&sparse, 31, 8, &STARTS[..2]).unwrap();
+    let mut active = [resolved.colors[0].unwrap(), resolved.colors[7].unwrap()];
+    active.sort_unstable();
+    assert_eq!(active, [0, 7]);
+    assert_eq!(
+        &resolved.colors[1..7],
+        &[Some(1), Some(2), Some(3), Some(4), Some(5), Some(6)]
+    );
+}
+
+#[test]
+fn insufficient_or_empty_palette_rejects_before_random_color_retry() {
+    let mut sparse = slots(8, 0);
+    for slot in &mut sparse[1..] {
+        slot.occupied = false;
+    }
+    sparse[1].color = Some(0);
+    sparse[2].color = Some(1);
+    assert_eq!(
+        resolve_player_slots(&sparse, 31, 2, &STARTS[..2]).err(),
+        Some("Insufficient colors for occupied players and reserved lobby choices")
+    );
+    sparse[2].color = Some(0);
+    let resolved = resolve_player_slots(&sparse, 31, 2, &STARTS[..2]).unwrap();
+    assert_eq!(resolved.colors[0], Some(1));
+    for slot in &mut sparse {
+        slot.color = None;
+    }
+    assert_eq!(
+        resolve_player_slots(&sparse, 31, 0, &STARTS[..2]).err(),
+        Some("Insufficient colors for occupied players and reserved lobby choices")
+    );
+}
+
+// PlayerTemplate.ini indices 2..=13 after the native starting-building/persona filters.
+const SOURCE_TWELVE: [Faction; 12] = [
+    Faction::Usa,
+    Faction::China,
+    Faction::Gla,
+    Faction::UsaSuperweapon,
+    Faction::UsaLaser,
+    Faction::UsaAirForce,
+    Faction::ChinaTank,
+    Faction::ChinaInfantry,
+    Faction::ChinaNuke,
+    Faction::GlaToxin,
+    Faction::GlaDemolition,
+    Faction::GlaStealth,
+];
+
+#[test]
+fn twelve_source_factions_keep_interleaved_colors_and_skip_inactive_slots() {
+    let mut choices = slots(8, 0);
+    for slot in &mut choices {
+        slot.occupied = false;
+    }
+    for (owner, start) in [(0, 0), (2, 1), (3, 2), (7, 3)] {
+        choices[owner].occupied = true;
+        choices[owner].start = Some(start);
+    }
+    choices[1].color = Some(5);
+    choices[2].color = Some(6);
+    choices[2].faction = Some(Faction::UsaLaser);
+    choices[4].faction = Some(Faction::ChinaNuke);
+    for seed in [0, 1, 6, 7, 31, u32::MAX] {
+        let mut random = startup::seed_random(seed);
+        let mut expected_colors = vec![None, Some(5), Some(6), None, None, None, None, None];
+        let mut expected_factions = vec![Faction::Civilian; 8];
+        expected_factions[4] = Faction::ChinaNuke;
+        // Independent source oracle: only these occupied owners execute the loop.
+        // Fixed starts ensure the later start allocator consumes no random draws.
+        for owner in [0, 2, 3, 7] {
+            expected_factions[owner] = if owner == 2 {
+                Faction::UsaLaser
+            } else {
+                for _ in 0..seed % 7 {
+                    startup::random_value(&mut random);
+                }
+                let draw = startup::random_value(&mut random) % 1001;
+                SOURCE_TWELVE[usize::try_from(draw % 12).unwrap()]
+            };
+            if owner == 2 {
+                continue;
+            }
+            loop {
+                let color = usize::try_from(startup::random_value(&mut random) % 8).unwrap();
+                if !expected_colors.contains(&Some(color)) {
+                    expected_colors[owner] = Some(color);
+                    break;
+                }
+            }
+        }
+        let actual =
+            resolve_player_slots_from_factions(&choices, seed, 8, &STARTS[..4], &SOURCE_TWELVE)
+                .unwrap();
+        assert!(
+            actual.factions == expected_factions,
+            "source faction order, seed {seed}"
+        );
+        assert_eq!(
+            actual.colors, expected_colors,
+            "side/color interleave, seed {seed}"
+        );
+        assert_eq!(
+            actual.random, random,
+            "exact native draw count, seed {seed}"
+        );
+        assert_eq!(
+            actual.start_positions,
+            [
+                Some(0),
+                None,
+                Some(1),
+                Some(2),
+                None,
+                None,
+                None,
+                Some(3),
+                None
+            ]
+        );
+    }
+}
+
+#[test]
+fn random_pool_keeps_duplicate_templates_and_explicit_outside_selection() {
+    let pool = [Faction::Usa, Faction::China, Faction::Usa];
+    let mut choices = slots(2, 0);
+    for (owner, slot) in choices.iter_mut().enumerate() {
+        slot.start = Some(owner);
+        slot.color = Some(owner);
+    }
+    choices[1].faction = Some(Faction::GlaStealth);
+    let mut reached_duplicate = false;
+    for seed in 0..32 {
+        let mut random = startup::seed_random(seed);
+        for _ in 0..seed % 7 {
+            startup::random_value(&mut random);
+        }
+        let index = usize::try_from(startup::random_value(&mut random) % 1001 % 3).unwrap();
+        reached_duplicate |= index == 2;
+        let actual =
+            resolve_player_slots_from_factions(&choices, seed, 8, &STARTS[..2], &pool).unwrap();
+        assert!(actual.factions == [pool[index], Faction::GlaStealth]);
+        assert_eq!(actual.colors, [Some(0), Some(1)]);
+        assert_eq!(
+            actual.random, random,
+            "explicit faction must not draw, seed {seed}"
+        );
+    }
+    assert!(
+        reached_duplicate,
+        "exercise the separately weighted duplicate entry"
+    );
+}
+
+#[test]
+fn random_pool_rejects_empty_or_neutral_choices_before_resolution() {
+    let choices = slots(2, 0);
+    for pool in [
+        vec![],
+        vec![Faction::Civilian],
+        vec![Faction::Usa, Faction::Civilian],
+    ] {
+        assert_eq!(
+            resolve_player_slots_from_factions(&choices, 31, 8, &STARTS[..2], &pool).err(),
+            Some("Invalid playable faction choices"),
+        );
+    }
+}
+
+#[test]
+fn configured_random_pool_and_unresolved_lobby_choices_survive_restart() {
+    use crate::skirmish::{Kind, tests};
+    let mut game = tests::game();
+    for faction in [Faction::Usa, Faction::China] {
+        for kind in [Kind::CommandCenter, Kind::Builder] {
+            game.catalog.push(tests::fixture_type(faction, kind));
+        }
+    }
+    let pool = [Faction::China, Faction::Gla, Faction::Usa, Faction::Gla];
+    game.configure_faction_choices(pool.to_vec()).unwrap();
+    game.set_random_seed(31);
+    let mut choices = slots(8, 0);
+    for slot in &mut choices[1..7] {
+        slot.occupied = false;
+    }
+    choices[0].start = Some(0);
+    choices[7].start = Some(1);
+    choices[3].color = Some(5);
+    let mut random = startup::seed_random(31);
+    let mut expected = Vec::new();
+    let mut expected_colors = vec![None, None, None, Some(5), None, None, None, None];
+    for owner in [0, 7] {
+        for _ in 0..3 {
+            startup::random_value(&mut random);
+        }
+        let index = usize::try_from(startup::random_value(&mut random) % 1001 % 4).unwrap();
+        expected.push(pool[index]);
+        loop {
+            let color = usize::try_from(startup::random_value(&mut random) % 8).unwrap();
+            if !expected_colors.contains(&Some(color)) {
+                expected_colors[owner] = Some(color);
+                break;
+            }
+        }
+    }
+    game.reset_slots(choices).unwrap();
+    assert!(expected == [game.players[0].faction, game.players[7].faction]);
+    assert_eq!(game.player_colors, expected_colors);
+    assert!(game.faction_choices == pool);
+    let restart = game.original_lobby_slots().to_vec();
+    assert!(restart[0].faction.is_none() && restart[7].faction.is_none());
+    assert!(restart[0].color.is_none() && restart[7].color.is_none());
+    assert_eq!(restart[3].color, Some(5));
+    let after_creation = game.random;
+    for _ in 0..97 {
+        game.random_between(100);
+    }
+    game.reset_slots(restart).unwrap();
+    assert!(expected == [game.players[0].faction, game.players[7].faction]);
+    assert_eq!(game.player_colors, expected_colors);
+    assert_eq!(game.random, after_creation);
+    assert!(game.faction_choices == pool);
+}

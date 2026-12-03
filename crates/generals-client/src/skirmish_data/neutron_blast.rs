@@ -42,5 +42,10 @@ fn boolean(line: &ContentLine) -> Result<bool, Box<dyn Error>> {
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/neutron_blast/tests.rs"
+    ));
+}

@@ -117,86 +117,7 @@ fn boolean(module: &[ContentLine], key: &str, default: bool) -> Result<bool, Box
 mod tests {
     use super::*;
     use generals_assets::{content, virtual_assets::Asset};
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_family_keeps_fixed_money_and_original_feedback() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        for (name, amount) in OBJECTS
-            .into_iter()
-            .zip([100, 200, 1000, 1500, 2500, 100, 250])
-        {
-            let object = super::super::definition(&files, "Object", name).unwrap();
-            let rules = load(&object.lines).unwrap().unwrap();
-            assert_eq!(rules.forbidden, ["PROJECTILE"]);
-            assert_eq!(rules.animation, "MoneyPickUp");
-            assert_eq!(rules.animation_seconds.to_bits(), 4.0_f32.to_bits());
-            assert_eq!(rules.animation_rise.to_bits(), 15.0_f32.to_bits());
-            assert_eq!(rules.money, amount);
-            assert_eq!(
-                rules.building_pickup,
-                name == "100DollarCrateForBuildings" || name == "SupplyDropZoneCrate"
-            );
-            let unit = super::super::unit_type(
-                &files,
-                object,
-                generals_sim::skirmish::Faction::Civilian,
-                generals_sim::skirmish::Kind::Crate,
-            )
-            .unwrap();
-            let unit = super::super::finish_type(&files, object, unit).unwrap();
-            assert_eq!(unit.max_health.to_bits(), 0.0_f32.to_bits());
-            assert_eq!(unit.initial_health.to_bits(), 0.0_f32.to_bits());
-            assert_eq!(unit.behavior.money_crate.as_ref().unwrap().money, amount);
-            assert_eq!(unit.geometry.major.to_bits(), 12.0_f32.to_bits());
-            assert_eq!(unit.geometry.minor.to_bits(), 12.0_f32.to_bits());
-            assert_eq!(unit.geometry.height.to_bits(), 12.0_f32.to_bits());
-            assert_eq!(unit.live_physics.is_some(), name != "2500DollarCrate");
-            if name == "SupplyDropZoneCrate" {
-                assert_eq!(rules.boosts.len(), 1);
-                assert_eq!(rules.boosts[0].upgrade, "Upgrade_AmericaSupplyLines");
-                assert_eq!(rules.boosts[0].amount, 25);
-            } else {
-                assert!(rules.boosts.is_empty());
-            }
-        }
-    }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_cash_maps_still_reject_unrepresented_reinforcement_pad() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let definitions = crate::world_data::object_definitions(&assets).unwrap();
-        for path in [
-            "maps/hostile dawn/hostile dawn.map",
-            "maps/northamerica/northamerica.map",
-        ] {
-            let map =
-                generals_assets::map::MapData::parse(&assets.read(path).unwrap().bytes).unwrap();
-            let records = map
-                .objects
-                .into_iter()
-                .filter(|record| record.template == "TechReinforcementPad")
-                .collect::<Vec<_>>();
-            assert_eq!(records.len(), 1);
-            let error =
-                crate::world_data::validate_map_objects(&records, &definitions, &[]).unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                "Placed gameplay object TechReinforcementPad is not translated"
-            );
-        }
-    }
     #[test]
     fn unsupported_multipickup_and_science_are_rejected_before_admission() {
         for extra in ["AllowMultiPickup=Yes", "PickupScience=SCIENCE_Salvage"] {
@@ -212,4 +133,10 @@ mod tests {
             assert!(load(&file.declarations[0].lines).is_err());
         }
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/map_crates/tests/installed_tests.rs"
+    ));
 }

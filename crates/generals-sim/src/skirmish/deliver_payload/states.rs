@@ -1,3 +1,7 @@
+// DeliverPayloadAIUpdate reapproach and off-map travel distances.
+const REAPPROACH_TURN_RADIUS_FACTOR: f32 = 2.2;
+const OFF_MAP_DIAGONAL_FACTOR: f32 = 1.2;
+
 use super::{DiveState, Phase, Skirmish, VisiblePayload};
 use crate::skirmish::{
     Order, ai_goals::MainState, damage::WeaponTarget, locomotor, physical_ocl::transform, startup,
@@ -89,7 +93,7 @@ impl Skirmish {
         let (radius, _) = self.delivery_turn_radius(id);
         let point = self.object_position(id);
         let facing = self.entities[id].facing;
-        let distance = radius * 2.2;
+        let distance = radius * REAPPROACH_TURN_RADIUS_FACTOR;
         let x_offset = facing.cos() * distance;
         let y_offset = facing.sin() * distance;
         self.move_delivery(id, [point[0] + x_offset, point[1] + y_offset, 0.0]);
@@ -125,7 +129,7 @@ impl Skirmish {
         let height = self.playable_extent[1][1] - self.playable_extent[0][1];
         let width_squared = width * width;
         let height_squared = height * height;
-        let distance = 1.2 * (width_squared + height_squared).sqrt();
+        let distance = OFF_MAP_DIAGONAL_FACTOR * (width_squared + height_squared).sqrt();
         self.entities[id].ai.motion.set_allow_invalid_position(true);
         self.entities[id].ai.motion.set_ultra_accurate(true);
         self.set_flight_ultra_accurate(id);

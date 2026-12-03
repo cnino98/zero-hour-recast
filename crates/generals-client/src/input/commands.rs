@@ -98,6 +98,9 @@ impl Queue {
 }
 
 pub fn enqueue(battle: &mut Match, mouse: Option<&Mouse>, kind: Kind) {
+    if battle.observing_from_start() {
+        return;
+    }
     let snapshot = |ids: &[usize]| {
         ids.iter()
             .filter_map(|&id| {
@@ -111,7 +114,7 @@ pub fn enqueue(battle: &mut Match, mouse: Option<&Mouse>, kind: Kind) {
     };
     let message = Message {
         generation: battle.generation,
-        // The implemented local CommandXlat controls player zero; observer input is gated by the UI.
+        // Local CommandXlat controls player zero only for human setup.
         owner: 0,
         selected: snapshot(&battle.selected),
         waypoint: mouse.is_some_and(|mouse| mouse.waypoint_mode),
@@ -142,6 +145,10 @@ pub(super) fn target_admitted(
         }
         CommandMode::BombTruckDisguise => {
             return target.is_some_and(|target| super::bomb_truck::can_target(battle, target));
+        }
+        CommandMode::FireWeaponAtObject(slot) => {
+            return target
+                .is_some_and(|target| super::attack::object_weapon_target(battle, target, slot));
         }
         CommandMode::SnipeVehicle(slot) => {
             return target.is_some_and(|target| super::pilot::can_target(battle, target, slot));
@@ -219,6 +226,10 @@ pub fn step(battle: &mut Match, mouse: &mut Mouse) {
 
 fn drain(battle: &mut Match, mouse: &mut Mouse) {
     let messages = std::mem::take(&mut battle.commands.pending);
+    if battle.observing_from_start() {
+        battle.logic_selection.clear();
+        return;
+    }
     battle.commands.executing = true;
     for message in messages {
         if message.generation != battle.generation
@@ -491,5 +502,10 @@ fn execute_actor_order(battle: &mut Match, order: &ActorOrder) {
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/commands/tests.rs"
+    ));
+}

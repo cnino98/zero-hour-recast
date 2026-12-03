@@ -1,14 +1,49 @@
+use crate::world_data::SOURCE_TO_RENDER;
+use generals_assets::HeightMap;
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
+#[cfg(all(test, local_validation))]
+mod all_ai_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/all_ai_tests.rs"
+    ));
+}
 #[cfg(test)]
-pub mod map_fixture;
+mod camera_controls_tests;
+#[cfg(all(test, local_validation))]
+pub mod map_fixture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/map_fixture.rs"
+    ));
+}
 mod maps;
-#[cfg(test)]
-mod pad_descent_tests;
+#[cfg(all(test, local_validation))]
+mod observer_ui_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/observer_ui_tests.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod pad_descent_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/pad_descent_tests.rs"
+    ));
+}
 pub mod startup;
+#[cfg(local_validation)]
 pub use maps::verify as verify_maps;
 #[cfg(test)]
 pub mod schedule_tests;
-#[cfg(test)]
-mod world_route_tests;
+#[cfg(all(test, local_validation))]
+mod world_route_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/world_route_tests.rs"
+    ));
+}
 
 use crate::{
     control_bar, input, playtest_ui, playtest_view, selection_feedback, skirmish_data,
@@ -18,7 +53,9 @@ use crate::{
 };
 use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*, window::PrimaryWindow};
 use generals_assets::{map::MapData, virtual_assets::VirtualAssets};
-use generals_sim::skirmish::{Faction, Kind, OpponentDifficulty, PlayerSlot, Skirmish};
+#[cfg(local_validation)]
+use generals_sim::skirmish::Kind;
+use generals_sim::skirmish::{Faction, OpponentDifficulty, PlayerSlot, Skirmish};
 use std::{error::Error, path::Path, time::Instant};
 
 #[derive(Resource)]
@@ -42,7 +79,7 @@ pub struct Match {
 }
 
 impl Match {
-    fn new(simulation: Skirmish, capture: &ScreenCapture) -> Self {
+    fn new(simulation: Skirmish, start_match: bool) -> Self {
         let mut battle = Self {
             observer_player: None,
             observer_look_at_player: None,
@@ -60,7 +97,7 @@ impl Match {
             opponent_faction: Faction::China,
             game_speed: 30,
         };
-        if capture.starts_match() {
+        if start_match {
             battle.start(Faction::Usa);
         }
         battle
@@ -68,9 +105,15 @@ impl Match {
 
     pub fn start(&mut self, faction: Faction) {
         let opponent = match faction {
-            Faction::Usa => Faction::China,
-            Faction::China => Faction::Gla,
-            Faction::Gla => Faction::Usa,
+            Faction::Usa | Faction::UsaAirForce | Faction::UsaLaser | Faction::UsaSuperweapon => {
+                Faction::China
+            }
+            Faction::China | Faction::ChinaTank | Faction::ChinaInfantry | Faction::ChinaNuke => {
+                Faction::Gla
+            }
+            Faction::Gla | Faction::GlaToxin | Faction::GlaDemolition | Faction::GlaStealth => {
+                Faction::Usa
+            }
             Faction::Civilian => unreachable!("Neutral is not a local player faction"),
         };
         self.start_configured(faction, opponent, Some(OpponentDifficulty::Easy));
@@ -117,6 +160,7 @@ impl Match {
             if self.simulation.player_active(owner)
                 && let Some(center) = self.simulation.initialize_command_center_selection(owner)
                 && owner == 0
+                && !self.observing_from_start()
             {
                 self.selected.push(center);
                 self.logic_selection.push(center);
@@ -130,7 +174,7 @@ impl Match {
     }
 
     pub fn restart(&mut self) {
-        self.start_slots(self.simulation.slots.clone());
+        self.start_slots(self.simulation.original_lobby_slots().to_vec());
     }
 
     /// `CommandXlat` audio retains GUI drawables while logic uses its current Squad.
@@ -142,8 +186,31 @@ impl Match {
         }
     }
 
+    /// The requested all-AI setup keeps every map slot available to the AI.
+    pub fn observing_from_start(&self) -> bool {
+        self.simulation
+            .slots
+            .first()
+            .is_some_and(|slot| slot.difficulty.is_some())
+    }
+
+    pub fn local_player_active(&self) -> bool {
+        !self.observing_from_start() && self.simulation.player_active(0)
+    }
+
+    /// Native `ReplayObserver` view, separate from each occupied player's shroud.
+    pub fn viewed_player(&self) -> usize {
+        self.observer_player.unwrap_or_else(|| {
+            if self.observing_from_start() {
+                self.simulation.observer_viewer()
+            } else {
+                0
+            }
+        })
+    }
+
     pub fn resource_owner(&self) -> Option<usize> {
-        if self.simulation.player_active(0) {
+        if self.local_player_active() {
             Some(0)
         } else {
             // ControlBar::getCurrentlyViewedPlayer uses the selected information
@@ -161,376 +228,42 @@ pub struct CameraRig {
     pub settings: CameraSettings,
 }
 
-pub enum ScreenCapture {
-    None,
-    Match,
-    Menu,
-    ShellFlow,
-    Skirmish,
-    Controls,
-    Upgrades,
-    Hacker,
-    HackerDisable,
-    InfantryCapture,
-    Tunnel,
-    Crawler,
-    Strategy,
-    PointDefense(bool),
-    Paladin,
-    Drones,
-    Speaker,
-    FireBase,
-    Stinger,
-    Infiltrators,
-    Jarmen,
-    Outpost,
-    Sentry,
-    Disarm,
-    DemoTrap(bool),
-    Scout,
-    Pathfinder,
-    Aircraft,
-    AircraftCrash,
-    PilotEjection,
-    ParachuteTerrain,
-    MigCrash,
-    ComancheCountermeasures,
-    HijackerAirborne,
-    ChinaAircraft,
-    MapSelection(usize),
-    CustomMap,
-    Options,
-    Terrorist,
-    CarBomb,
-    Sabotage,
-    Hijacker,
-    Helix,
-    Ground(crate::p02_ground_capture::Kind),
-    Recon,
-    Powers(Faction),
-    AirPower(crate::p03_air_capture::Kind),
-    ChinaPower(crate::p03_china_capture::Kind),
-    GlaPower(crate::p03_gla_capture::Kind),
-    Aurora,
-    AngryMob,
-    BattleBus,
-    StealthFighter,
-    Microwave,
-    Ecm,
-    LightPulse,
-    Structure(bool),
-    World(bool),
-    P04World(crate::p04_world_capture::Mode),
-    ObserverMemory,
-    BridgeDestruction,
-    RadarInteraction,
-    ReinforcementPad(Faction),
-    SupplyDropZone,
-    NeutralExpanded,
-    NeutralDamage,
-    RepairBay,
-    RepairPad,
-    FakeBuildings,
-    Tractor,
-    Fire(bool),
-    Cleanup,
-    Artillery(u8),
-    Horde,
-    Technical,
-    Research,
-    InternetCenter,
-    Weapons,
-    Defenses,
-    Flashbang,
-    Transports,
-    BarracksHealing,
-    AnimationClock,
-    UsaResearch,
-    NeutralTech(bool),
-    Chinook,
-    Overlord,
-    Garrisons,
-    NeutralGarrison,
-    Placement,
-    Targeting,
-    Guard,
-    Infantry(Faction),
-    InfantryMoving(Faction),
-    Promotions,
-    Movement,
-    Waypoints,
-    Supplies(Faction),
-    SupplyLift,
-    Projectiles,
-    Missiles(Faction),
-    Results(bool),
-    ResultsFour,
-    LocalDefeat,
-    ObserverQuit,
-    ObserverInfo,
-    Audio,
+struct LoadConfiguration<'a> {
+    opponent: bool,
+    start_match: bool,
+    factions: &'a [Faction],
+    #[cfg(local_validation)]
+    capture: &'a ScreenCapture,
 }
 
-impl ScreenCapture {
-    const fn starts_match(&self) -> bool {
-        matches!(
-            self,
-            Self::Match
-                | Self::Controls
-                | Self::Upgrades
-                | Self::Hacker
-                | Self::HackerDisable
-                | Self::InfantryCapture
-                | Self::Tunnel
-                | Self::Crawler
-                | Self::Strategy
-                | Self::PointDefense(_)
-                | Self::Paladin
-                | Self::Drones
-                | Self::Speaker
-                | Self::FireBase
-                | Self::Stinger
-                | Self::Infiltrators
-                | Self::Jarmen
-                | Self::Outpost
-                | Self::Sentry
-                | Self::Disarm
-                | Self::DemoTrap(_)
-                | Self::Scout
-                | Self::Pathfinder
-                | Self::Aircraft
-                | Self::AircraftCrash
-                | Self::PilotEjection
-                | Self::ParachuteTerrain
-                | Self::MigCrash
-                | Self::ComancheCountermeasures
-                | Self::HijackerAirborne
-                | Self::ChinaAircraft
-                | Self::Terrorist
-                | Self::CarBomb
-                | Self::Sabotage
-                | Self::Hijacker
-                | Self::Helix
-                | Self::Ground(_)
-                | Self::Recon
-                | Self::Powers(_)
-                | Self::AirPower(_)
-                | Self::ChinaPower(_)
-                | Self::GlaPower(_)
-                | Self::Aurora
-                | Self::AngryMob
-                | Self::BattleBus
-                | Self::StealthFighter
-                | Self::Microwave
-                | Self::Ecm
-                | Self::LightPulse
-                | Self::Structure(_)
-                | Self::World(_)
-                | Self::P04World(_)
-                | Self::ObserverMemory
-                | Self::BridgeDestruction
-                | Self::RadarInteraction
-                | Self::ReinforcementPad(_)
-                | Self::SupplyDropZone
-                | Self::NeutralExpanded
-                | Self::NeutralDamage
-                | Self::RepairBay
-                | Self::RepairPad
-                | Self::FakeBuildings
-                | Self::Tractor
-                | Self::Fire(_)
-                | Self::Cleanup
-                | Self::Artillery(_)
-                | Self::Horde
-                | Self::Technical
-                | Self::Research
-                | Self::InternetCenter
-                | Self::Weapons
-                | Self::Defenses
-                | Self::Promotions
-                | Self::Transports
-                | Self::BarracksHealing
-                | Self::Chinook
-                | Self::Overlord
-                | Self::Garrisons
-                | Self::NeutralGarrison
-                | Self::Movement
-                | Self::Waypoints
-                | Self::Audio
-        )
+impl<'a> LoadConfiguration<'a> {
+    const fn normal(factions: &'a [Faction]) -> Self {
+        Self {
+            opponent: true,
+            start_match: false,
+            factions,
+            #[cfg(local_validation)]
+            capture: &ScreenCapture::None,
+        }
     }
 
-    fn load_world_scene(
+    fn prepare_battle(
         &self,
         world: &mut World,
-        objects: &[generals_assets::map::MapObject],
-        triggers: &[generals_assets::map::PolygonTrigger],
-        terrain: &Terrain,
-        movement: &generals_sim::terrain::TerrainMap,
-    ) -> Result<(), Box<dyn Error>> {
-        if let Self::P04World(mode) = self {
-            crate::p04_world_capture::load_scene(world, *mode, objects, terrain)?;
-        }
-        if matches!(self, Self::World(_)) {
-            world.insert_resource(crate::world_capture::Scene::load(
-                objects, triggers, terrain, movement,
-            )?);
-        }
-        Ok(())
-    }
-
-    fn load_opponent(
-        &self,
         assets: &VirtualAssets,
-        map: &MapData,
-    ) -> Result<Option<generals_sim::skirmish::OpponentRules>, Box<dyn Error>> {
-        matches!(
-            self,
-            Self::None
-                | Self::P04World(_)
-                | Self::ObserverMemory
-                | Self::MapSelection(_)
-                | Self::CustomMap
-                | Self::Results(true)
-                | Self::ResultsFour
-                | Self::LocalDefeat
-                | Self::ObserverQuit
-                | Self::ObserverInfo
-        )
-        .then(|| crate::opponent_data::load(assets, map))
-        .transpose()
-    }
-
-    const fn map_name(&self) -> &'static str {
-        if matches!(self, Self::CarBomb) {
-            return "Maps\\Whiteout\\Whiteout.map";
-        }
-        if matches!(self, Self::RadarInteraction) {
-            return crate::radar::interaction_capture::map_name();
-        }
-        if matches!(self, Self::BridgeDestruction | Self::ParachuteTerrain) {
-            return crate::radar::bridge_destruction_capture::map_name();
-        }
-        if matches!(self, Self::ReinforcementPad(_) | Self::SupplyDropZone) {
-            return "Maps\\Cairo Commandos\\Cairo Commandos.map";
-        }
-        if matches!(self, Self::ObserverMemory) {
-            return crate::observer_memory_capture::map_name();
-        }
-        if let Self::P04World(mode) = self {
-            return mode.map_name();
-        }
-        if let Self::World(bridge) = self {
-            return crate::world_capture::map_name(*bridge);
-        }
-        if let Self::Structure(topple) = self {
-            return crate::structure_capture::map_name(*topple);
-        }
-        if matches!(self, Self::RepairBay) {
-            return crate::neutral_expanded_verification::repair_bay_map_name();
-        }
-        if matches!(self, Self::RepairPad) {
-            return crate::neutral_expanded_verification::repair_pad_map_name();
-        }
-        if matches!(self, Self::NeutralExpanded | Self::NeutralDamage) {
-            return crate::neutral_expanded_verification::map_name();
-        }
-        if let Self::NeutralTech(refinery) = self {
-            return crate::neutral_tech_verification::map_name(*refinery);
-        }
-        if matches!(
-            self,
-            Self::None
-                | Self::MapSelection(_)
-                | Self::CustomMap
-                | Self::Match
-                | Self::Skirmish
-                | Self::Menu
-                | Self::ResultsFour
-                | Self::LocalDefeat
-                | Self::ObserverQuit
-                | Self::ObserverInfo
-        ) {
-            FOUR_PLAYER_MAP
-        } else {
-            MAP_NAME
-        }
+        simulation: Skirmish,
+        audio: &mut crate::source_audio::SourceAudio,
+    ) -> Result<Match, Box<dyn Error>> {
+        audio.load_map_ambient(assets, &simulation)?;
+        load_feedback(world, assets, &simulation)?;
+        Ok(Match::new(simulation, self.start_match))
     }
 }
 
-pub enum Profile {
-    None,
-    Startup,
-    Skirmish,
-    Defenses,
-}
-
-pub fn run(
-    root: &Path,
-    capture: &ScreenCapture,
-    profile: &Profile,
-    overlay: Option<&Path>,
-) -> Result<(), Box<dyn Error>> {
-    let started = Instant::now();
-    let mut app = App::new();
-    if let Some(path) = overlay {
-        app.insert_resource(crate::content_overlay::ContentOverlay::load(root, path)?);
-    }
-    let preferences =
-        crate::skirmish_preferences::Preferences::load(&root.join("UserData/Options.ini"), 30)?;
-    let map_path = if matches!(profile, Profile::Defenses) {
-        "Maps\\Dark Mountain\\Dark Mountain.map"
-    } else if matches!(capture, ScreenCapture::None) && matches!(profile, Profile::None) {
-        preferences.map_path().unwrap_or_else(|| capture.map_name())
-    } else {
-        capture.map_name()
-    };
-    if matches!(profile, Profile::None)
-        && matches!(
-            capture,
-            ScreenCapture::None
-                | ScreenCapture::Menu
-                | ScreenCapture::Options
-                | ScreenCapture::ShellFlow
-        )
-    {
-        return startup::run(app, root, capture, map_path, started);
-    }
-    let allow_preview = matches!(profile, Profile::None)
-        && matches!(
-            capture,
-            ScreenCapture::None
-                | ScreenCapture::Menu
-                | ScreenCapture::Skirmish
-                | ScreenCapture::MapSelection(_)
-                | ScreenCapture::CustomMap
-        );
-    let settings = load_map(app.world_mut(), root, capture, map_path, allow_preview)?;
-    eprintln!(
-        "Startup map ready: elapsed_ms={:.3}",
-        started.elapsed().as_secs_f64() * 1000.0
-    );
-    maps::initialize(app.world_mut(), root, map_path)?;
-    eprintln!(
-        "Startup catalog ready: elapsed_ms={:.3}",
-        started.elapsed().as_secs_f64() * 1000.0
-    );
-    if let Some(interval) = input::system_double_click_interval() {
-        app.insert_resource(crate::map_selection::DoubleClickInterval(interval));
-    }
-    if !matches!(profile, Profile::None) {
-        let maps = app.world().resource::<crate::map_selection::MapSelection>();
-        if let Some(reason) = maps.maps[maps.current].admission.rejection() {
-            return Err(format!("Cannot profile unavailable map {map_path}: {reason}").into());
-        }
-    }
-    run_app(app, root, capture, profile, settings, started)
-}
-
-fn load_map(
+fn load_map_configured(
     world: &mut World,
     root: &Path,
-    capture: &ScreenCapture,
+    config: &LoadConfiguration<'_>,
     map_name: &str,
     allow_preview: bool,
 ) -> Result<CameraSettings, Box<dyn Error>> {
@@ -540,12 +273,11 @@ fn load_map(
     let objects = &map.objects;
     let triggers = &map.triggers;
     let time_of_day = map.lighting.as_ref().map(|lighting| lighting.time_of_day);
-    let mut data = skirmish_data::load(&assets, objects)?;
+    let mut data = skirmish_data::load_for_factions(&assets, objects, config.factions)?;
     report("catalog")?;
     let (settings, preferences, values) = map_settings(world, &assets, root, &mut data.visibility)?;
 
-    let opponent = capture.load_opponent(&assets, &map)?;
-    let script_map = crate::opponent_data::map_data(&map)?;
+    let (opponent, script_map) = load_opponent_map(&assets, &map, config)?;
     let terrain = Terrain::new(
         map.heightmap,
         map.tiles,
@@ -594,7 +326,7 @@ fn load_map(
     let effects = load_unit_effects(&assets, &mut data)?;
     let (models, water, fog, mut radar) = load_world_models(
         &assets,
-        &data.models,
+        (&data.models, &animations.logical_only_models()),
         &settings,
         &terrain,
         map.lighting.as_ref(),
@@ -606,12 +338,13 @@ fn load_map(
     particles.scorches.load_placed(objects)?;
     tracks.set_color(models.track_color());
     animations.retain_models(std::mem::take(&mut data.models), layout.random_seed);
-    capture.load_world_scene(world, objects, triggers, &terrain, &movement_terrain)?;
+    #[cfg(local_validation)]
+    config
+        .capture
+        .load_world_scene(world, objects, triggers, &terrain, &movement_terrain)?;
     let mut simulation = prepare_simulation(world, data, movement_terrain, layout, opponent)?;
     terrain.configure_projectiles(&mut simulation, projectiles.partition_cell_size)?;
-    audio.load_map_ambient(&assets, &simulation)?;
-    load_feedback(world, &assets, &simulation)?;
-    let battle = Match::new(simulation, capture);
+    let battle = config.prepare_battle(world, &assets, simulation, &mut audio)?;
     radar.configure_bridges(&assets, &terrain, &battle.simulation, battle.generation)?;
     // Prepare every fallible resource before replacing the current map.
     if let Some(preferences) = preferences {
@@ -637,6 +370,25 @@ fn load_map(
     world.insert_resource(move_hints);
     report("complete")?;
     Ok(settings)
+}
+
+fn load_opponent_map(
+    assets: &VirtualAssets,
+    map: &MapData,
+    configuration: &LoadConfiguration<'_>,
+) -> Result<
+    (
+        Option<generals_sim::skirmish::OpponentRules>,
+        generals_sim::skirmish::OpponentMap,
+    ),
+    Box<dyn Error>,
+> {
+    let opponent = configuration
+        .opponent
+        .then(|| crate::opponent_data::load_for_factions(assets, map, configuration.factions))
+        .transpose()?;
+    let script_map = crate::opponent_data::map_data(map)?;
+    Ok((opponent, script_map))
 }
 
 fn load_mouse(
@@ -863,7 +615,10 @@ fn load_unit_effects(
 
 fn load_world_models(
     assets: &VirtualAssets,
-    names: &[generals_assets::w3d::Model],
+    source: (
+        &[generals_assets::w3d::Model],
+        &std::collections::BTreeSet<usize>,
+    ),
     settings: &CameraSettings,
     terrain: &Terrain,
     lighting: Option<&generals_assets::map::MapLighting>,
@@ -881,7 +636,7 @@ fn load_world_models(
     let fog = crate::visibility_view::Fog::load(assets)?;
     let radar = crate::radar::Radar::load(assets, terrain, triggers)?;
     let mut models =
-        playtest_view::Models::load(assets, names, &settings.time_of_day, terrain, lighting)
+        playtest_view::Models::load(assets, source, &settings.time_of_day, terrain, lighting)
             .map_err(|error| format!("Original world models: {error}"))?;
     models.load_roads(assets, objects, terrain)?;
     let water = crate::water_view::WaterView::load(
@@ -1037,49 +792,6 @@ fn load_scripts(
     }
 }
 
-fn start_profile(app: &mut App, profile: &Profile) -> Result<(), Box<dyn Error>> {
-    match profile {
-        Profile::Skirmish => crate::render_performance::start_skirmish(app)?,
-        Profile::Defenses => crate::defense_performance::start(app)?,
-        Profile::None | Profile::Startup => {}
-    }
-    Ok(())
-}
-
-fn run_app(
-    mut app: App,
-    root: &Path,
-    capture: &ScreenCapture,
-    profile: &Profile,
-    settings: CameraSettings,
-    started: Instant,
-) -> Result<(), Box<dyn Error>> {
-    initialize_app(
-        &mut app,
-        !matches!(profile, Profile::None),
-        !matches!(capture, ScreenCapture::None),
-    );
-    configure_app(&mut app);
-    configure_frame_pacing(&mut app);
-    prepare_scenario(&mut app, root, capture, settings)?;
-    start_profile(&mut app, profile)?;
-    let surface = app
-        .world()
-        .resource::<playtest_view::CaptureSurface>()
-        .clone();
-    eprintln!(
-        "Startup event loop ready: elapsed_ms={:.3}",
-        started.elapsed().as_secs_f64() * 1000.0
-    );
-    if app.run().is_error() {
-        return Err("Game exited with an error; see the launch log.".into());
-    }
-    if !matches!(capture, ScreenCapture::None | ScreenCapture::Audio) && !surface.saved() {
-        return Err("Game window closed before the diagnostic saved a verified screenshot".into());
-    }
-    Ok(())
-}
-
 fn configure_preview(
     ui: &mut control_bar::UiData,
     assets: &VirtualAssets,
@@ -1099,1017 +811,165 @@ fn configure_preview(
         .iter()
         .map(|start| Vec2::from_array(start.position))
         .collect();
-    ui.map_extent = Vec2::new(f32::from(terrain.width), f32::from(terrain.height)) * 10.0;
+    ui.map_extent =
+        Vec2::new(f32::from(terrain.width), f32::from(terrain.height)) * HeightMap::CELL_SIZE;
     // getMapPreviewImage leaves the original window blank if no preview loads.
     if let Ok(image) = crate::source_texture::load(assets, &ui.map_preview) {
-        ui.textures.insert(ui.map_preview.clone(), image);
+        ui.textures.insert(
+            ui.map_preview.clone(),
+            crate::source_ui::encoded_image(image),
+        );
+    }
+}
+
+#[derive(Resource, Default)]
+struct FramePacing {
+    context: Option<(u8, u32, bool, bool)>,
+    manual_step: bool,
+    previous_rate: Option<f64>,
+    previous_present: Option<bevy::window::PresentMode>,
+    previous_focused: Option<bevy::winit::UpdateMode>,
+}
+
+impl FramePacing {
+    fn configure(
+        &mut self,
+        speed: u8,
+        generation: u32,
+        running: bool,
+        fixed: &mut Time<Fixed>,
+        virtual_time: &mut Time<Virtual>,
+    ) {
+        let context = (speed, generation, running, virtual_time.is_paused());
+        if self.context != Some(context) {
+            fixed.discard_overstep(fixed.overstep());
+            self.context = Some(context);
+        }
+        set_game_speed(fixed, virtual_time, speed);
+        self.manual_step = running
+            && !virtual_time.is_paused()
+            && speed > crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED;
+        if self.manual_step {
+            self.previous_rate
+                .get_or_insert_with(|| virtual_time.relative_speed_f64());
+            // TimeSystems must not add wall elapsed before the deliberate logic
+            // step below. Time<Real> remains untouched for camera/input/audio.
+            virtual_time.set_relative_speed_f64(0.0);
+        } else if let Some(rate) = self.previous_rate.take() {
+            virtual_time.set_relative_speed_f64(rate);
+        }
+    }
+
+    fn presentation(
+        &mut self,
+        window: Option<&mut Window>,
+        winit: Option<&mut bevy::winit::WinitSettings>,
+    ) {
+        if let Some(window) = window {
+            let mode = if self.manual_step {
+                self.previous_present.get_or_insert(window.present_mode);
+                Some(bevy::window::PresentMode::AutoNoVsync)
+            } else {
+                self.previous_present.take()
+            };
+            if let Some(mode) = mode
+                && window.present_mode != mode
+            {
+                window.present_mode = mode;
+            }
+        }
+        if let Some(winit) = winit {
+            let mode = if self.manual_step {
+                self.previous_focused.get_or_insert(winit.focused_mode);
+                Some(bevy::winit::UpdateMode::Continuous)
+            } else {
+                self.previous_focused.take()
+            };
+            if let Some(mode) = mode
+                && winit.focused_mode != mode
+            {
+                winit.focused_mode = mode;
+            }
+        }
     }
 }
 
 fn configure_frame_pacing(app: &mut App) {
-    // GameEngine::canUpdateGameLogic adds min(updateTime, targetFrameTime)
-    // and executes at most one logic update per rendered engine iteration.
+    // GameEngine permits at most one logic update per outer iteration.
     let timestep = app.world().resource::<Time<Fixed>>().timestep();
     app.world_mut()
         .resource_mut::<Time<Virtual>>()
         .set_max_delta(timestep);
+    app.init_resource::<FramePacing>().add_systems(
+        RunFixedMainLoop,
+        uncapped_game_step.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+    );
 }
 
 fn game_speed_pacing(
-    battle: Res<Match>,
+    battle: Option<Res<Match>>,
+    mut pacing: ResMut<FramePacing>,
     mut fixed: ResMut<Time<Fixed>>,
     mut virtual_time: ResMut<Time<Virtual>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    winit: Option<ResMut<bevy::winit::WinitSettings>>,
 ) {
-    set_game_speed(
-        &mut fixed,
-        &mut virtual_time,
-        battle.into_inner().game_speed,
+    if let Some(battle) = battle {
+        let battle = battle.into_inner();
+        pacing.configure(
+            battle.game_speed,
+            battle.generation,
+            battle.started && !battle.paused,
+            &mut fixed,
+            &mut virtual_time,
+        );
+    } else {
+        pacing.manual_step = false;
+        pacing.context = None;
+        let overstep = fixed.overstep();
+        fixed.discard_overstep(overstep);
+        if let Some(rate) = pacing.previous_rate.take() {
+            virtual_time.set_relative_speed_f64(rate);
+        }
+    }
+    pacing.presentation(
+        windows.single_mut().ok().as_deref_mut(),
+        winit.map(ResMut::into_inner),
     );
+}
+
+fn uncapped_game_step(
+    pacing: Res<FramePacing>,
+    mut fixed: ResMut<Time<Fixed>>,
+    mut virtual_time: ResMut<Time<Virtual>>,
+    mut time: ResMut<Time>,
+) {
+    if !pacing.into_inner().manual_step || virtual_time.is_paused() {
+        return;
+    }
+    // Requested uncapped mode: exactly one native 1/30-second logic/render
+    // step per application iteration, without a wall-clock Hz ceiling.
+    let overstep = fixed.overstep();
+    fixed.discard_overstep(overstep);
+    virtual_time.advance_by(fixed.timestep());
+    *time = virtual_time.as_generic();
+    // Bevy's stock fixed runner consumes this one delta and restores Time.
 }
 
 fn set_game_speed(fixed: &mut Time<Fixed>, virtual_time: &mut Time<Virtual>, speed: u8) {
-    // SkirmishGameOptionsMenu::startPressed maps the 61 endpoint to 1000 FPS.
-    // The native logic frame remains 1/30 second; only its wall-clock pacing changes.
-    let fps = if speed > 60 {
-        1000.0
+    // The original 61 endpoint maps to 1000 FPS. The requested uncapped extension
+    // instead advances one native logic step for every application iteration.
+    let fps = if speed > crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED {
+        f64::from(LOGIC_FRAMES_PER_SECOND)
     } else {
-        f64::from(speed.max(15))
+        f64::from(speed.max(crate::skirmish_preferences::MIN_GAME_SPEED))
     };
+    let previous_timestep = fixed.timestep();
     fixed.set_timestep_hz(fps);
+    if fixed.timestep() != previous_timestep {
+        fixed.discard_overstep(fixed.overstep());
+    }
     virtual_time.set_max_delta(fixed.timestep());
-}
-
-fn prepare_scenario(
-    app: &mut App,
-    root: &Path,
-    capture: &ScreenCapture,
-    settings: CameraSettings,
-) -> Result<(), Box<dyn Error>> {
-    let mut battle = app
-        .world_mut()
-        .remove_resource::<Match>()
-        .ok_or("Missing scenario match")?;
-    let supplies = prepare_capture(&mut battle, capture)?;
-    prepare_abilities(app, &mut battle, capture)?;
-    let placement = matches!(capture, ScreenCapture::Placement)
-        .then(|| crate::placement_verification::prepare(&mut battle))
-        .transpose()?;
-    let projectile_capture = prepare_projectiles(&mut battle, capture)?;
-    let results = prepare_results(&mut battle, capture)?;
-    if matches!(
-        capture,
-        ScreenCapture::LocalDefeat | ScreenCapture::ObserverQuit | ScreenCapture::ObserverInfo
-    ) {
-        crate::results_verification::local::prepare(
-            app,
-            &mut battle,
-            match capture {
-                ScreenCapture::ObserverQuit => crate::results_verification::local::Target::Scores,
-                ScreenCapture::ObserverInfo => {
-                    crate::results_verification::local::Target::PlayerInfo
-                }
-                _ => crate::results_verification::local::Target::Defeat,
-            },
-        )?;
-    }
-    let targeting = matches!(capture, ScreenCapture::Targeting)
-        .then(|| crate::attack_cursor::verification::prepare(&mut battle))
-        .transpose()?;
-    let guard = matches!(capture, ScreenCapture::Guard)
-        .then(|| crate::radius_cursor::verification::prepare(&mut battle))
-        .transpose()?;
-    let camera = capture_camera(
-        &battle,
-        capture,
-        supplies.as_ref(),
-        projectile_capture.as_ref(),
-        placement.as_ref(),
-        settings,
-    );
-    app.insert_resource(battle).insert_resource(camera);
-    if matches!(capture, ScreenCapture::Overlord) {
-        playtest_ui::frame_overlord_camera(app);
-    }
-    if matches!(capture, ScreenCapture::Technical) {
-        crate::technical_verification::frame_camera(app);
-    }
-    crate::placement_verification::register(app, placement);
-    if let Some(targeting) = targeting {
-        crate::attack_cursor::verification::register(app, targeting);
-    }
-    register_diagnostics(app, root, capture, supplies, projectile_capture, results);
-    if let Some(guard) = guard {
-        crate::radius_cursor::verification::register(app, guard);
-    }
-    register_ability_captures(app, capture);
-    Ok(())
-}
-
-fn register_ability_captures(app: &mut App, capture: &ScreenCapture) {
-    match capture {
-        ScreenCapture::HackerDisable => crate::hacker_verification::register(app),
-        ScreenCapture::InfantryCapture => crate::capture_verification::register(app),
-        ScreenCapture::Tunnel => crate::tunnel_verification::register(app),
-        ScreenCapture::Crawler => crate::crawler_verification::register(app),
-        ScreenCapture::PointDefense(_) => crate::point_defense_capture::register(app),
-        ScreenCapture::Paladin => crate::paladin_capture::register(app),
-        ScreenCapture::Drones => crate::drone_capture::register(app),
-        ScreenCapture::Speaker => crate::speaker_capture::register(app),
-        ScreenCapture::FireBase => crate::firebase_capture::register(app),
-        ScreenCapture::Stinger => crate::stinger_capture::register(app),
-        ScreenCapture::Infiltrators => crate::infiltrator_capture::register(app),
-        ScreenCapture::Jarmen => crate::jarmen_capture::register(app),
-        ScreenCapture::Outpost => crate::outpost_capture::register(app),
-        ScreenCapture::Sentry => crate::sentry_capture::register(app),
-        ScreenCapture::Disarm => crate::disarm_capture::register(app),
-        ScreenCapture::DemoTrap(_) => crate::demo_trap_capture::register(app),
-        ScreenCapture::Scout | ScreenCapture::Pathfinder => {
-            crate::stealth_unit_capture::register(app);
-        }
-        ScreenCapture::Aircraft => crate::aircraft_capture::register(app),
-        ScreenCapture::NeutralDamage => crate::neutral_expanded_capture::damage::register(app),
-        ScreenCapture::AircraftCrash => crate::aircraft_crash_capture::register(app),
-        ScreenCapture::PilotEjection => crate::aircraft_crash_capture::pilot::register(app),
-        ScreenCapture::ParachuteTerrain => crate::aircraft_crash_capture::terrain::register(app),
-        ScreenCapture::MigCrash => crate::china_aircraft_capture::crash::register(app),
-        ScreenCapture::ComancheCountermeasures => {
-            crate::aircraft_capture::countermeasures::register(app);
-        }
-        ScreenCapture::HijackerAirborne => crate::hijacker_capture::airborne::register(app),
-        ScreenCapture::ChinaAircraft => crate::china_aircraft_capture::register(app),
-        ScreenCapture::Terrorist => crate::terrorist_capture::register(app),
-        ScreenCapture::CarBomb => crate::car_bomb_capture::register(app),
-        ScreenCapture::Hijacker => crate::hijacker_capture::register(app),
-        ScreenCapture::Helix => crate::helix_capture::register(app),
-        ScreenCapture::Aurora => crate::aurora_capture::register(app),
-        ScreenCapture::AngryMob => crate::angry_mob_capture::register(app),
-        ScreenCapture::BattleBus => crate::battle_bus_capture::register(app),
-        ScreenCapture::StealthFighter => crate::stealth_fighter_capture::register(app),
-        ScreenCapture::Microwave => crate::microwave_capture::register(app),
-        ScreenCapture::Ecm => crate::ecm_capture::register(app),
-        ScreenCapture::LightPulse => crate::lightpulse_capture::register(app),
-        ScreenCapture::Structure(_) => crate::structure_capture::register(app),
-        ScreenCapture::World(_) => crate::world_capture::register(app),
-        ScreenCapture::P04World(mode) => crate::p04_world_capture::register(app, *mode),
-        ScreenCapture::ObserverMemory => crate::observer_memory_capture::register(app),
-        ScreenCapture::BridgeDestruction => crate::radar::bridge_destruction_capture::register(app),
-        ScreenCapture::RadarInteraction => crate::radar::interaction_capture::register(app),
-        ScreenCapture::ReinforcementPad(_) => crate::reinforcement_pad_capture::register(app),
-        ScreenCapture::SupplyDropZone => {
-            crate::reinforcement_pad_capture::register_supply_drop_zone(app);
-        }
-        ScreenCapture::FakeBuildings => crate::fake_building_capture::register(app),
-        ScreenCapture::Options => crate::playtest_ui::options::verification::register(app),
-        ScreenCapture::Sabotage => crate::sabotage_verification::register(app),
-        ScreenCapture::Tractor => crate::tractor_capture::register(app),
-        ScreenCapture::Fire(_) => crate::fire_capture::register(app),
-        ScreenCapture::Cleanup => crate::radius_cursor::cleanup_verification::register(app),
-        ScreenCapture::Artillery(_) => crate::artillery_capture::register(app),
-        ScreenCapture::UsaResearch => crate::horde_decal::chem_verification::register(app),
-        ScreenCapture::Strategy => crate::strategy_capture::register(app),
-        ScreenCapture::Horde => crate::horde_verification::register(app),
-        ScreenCapture::Hacker => crate::income::verification::register(app),
-        ScreenCapture::InternetCenter => crate::income::internet::register(app),
-        _ => {}
-    }
-}
-
-fn prepare_abilities(
-    app: &mut App,
-    battle: &mut Match,
-    capture: &ScreenCapture,
-) -> Result<(), Box<dyn Error>> {
-    prepare_economy_captures(app, battle, capture)?;
-    prepare_stealth_captures(app, battle, capture)?;
-    prepare_aircraft_captures(app, battle, capture)?;
-    match capture {
-        ScreenCapture::HackerDisable => crate::hacker_verification::prepare(app, battle),
-        ScreenCapture::InfantryCapture => crate::capture_verification::prepare(app, battle),
-        ScreenCapture::Tunnel => crate::tunnel_verification::prepare(app, battle),
-        ScreenCapture::Crawler => crate::crawler_verification::prepare(app, battle),
-        ScreenCapture::PointDefense(air) => {
-            crate::point_defense_capture::prepare(app, battle, *air)
-        }
-        ScreenCapture::Paladin => crate::paladin_capture::prepare(app, battle),
-        ScreenCapture::Drones => crate::drone_capture::prepare(app, battle),
-        ScreenCapture::Speaker => crate::speaker_capture::prepare(app, battle),
-        ScreenCapture::FireBase => crate::firebase_capture::prepare(app, battle),
-        ScreenCapture::Stinger => crate::stinger_capture::prepare(app, battle),
-        ScreenCapture::Terrorist => crate::terrorist_capture::prepare(app, battle),
-        ScreenCapture::CarBomb => crate::car_bomb_capture::prepare(app, battle),
-        ScreenCapture::Hijacker => crate::hijacker_capture::prepare(app, battle),
-        ScreenCapture::AirPower(kind) => crate::p03_air_capture::prepare(app, battle, *kind),
-        ScreenCapture::GlaPower(kind) => crate::p03_gla_capture::prepare(app, battle, *kind),
-        ScreenCapture::ChinaPower(kind) => crate::p03_china_capture::prepare(app, battle, *kind),
-        ScreenCapture::Recon => crate::p03_recon_capture::prepare(app, battle),
-        ScreenCapture::Powers(faction) => crate::p03_capture::prepare(app, battle, *faction),
-        ScreenCapture::Ground(kind) => crate::p02_ground_capture::prepare(app, battle, *kind),
-        ScreenCapture::Sabotage => crate::sabotage_verification::prepare(app, battle),
-        ScreenCapture::Tractor => crate::tractor_capture::prepare(app, battle),
-        ScreenCapture::Fire(storm) => crate::fire_capture::prepare(app, battle, *storm),
-        ScreenCapture::Cleanup => crate::radius_cursor::cleanup_verification::prepare(app, battle),
-        ScreenCapture::Artillery(kind) => crate::artillery_capture::prepare(app, battle, *kind),
-        ScreenCapture::Strategy => crate::strategy_capture::prepare(app, battle),
-        ScreenCapture::Horde => crate::horde_verification::prepare(app, battle),
-        ScreenCapture::Technical => crate::technical_verification::prepare(app, battle),
-        ScreenCapture::Research => crate::research_capture::prepare(app, battle),
-        ScreenCapture::Weapons => crate::laser_beam::verification::prepare(app, battle),
-        ScreenCapture::Defenses => crate::laser_beam::verification::prepare_defenses(app, battle),
-        ScreenCapture::Garrisons | ScreenCapture::NeutralGarrison => {
-            crate::model_animation::garrison::prepare(
-                app,
-                battle,
-                matches!(capture, ScreenCapture::NeutralGarrison),
-            )
-        }
-        ScreenCapture::Overlord => playtest_ui::prepare_overlord(app, battle),
-        ScreenCapture::Chinook => playtest_ui::prepare_chinook(app, battle),
-        ScreenCapture::Transports => playtest_ui::prepare_transports(app, battle),
-        ScreenCapture::BarracksHealing => playtest_ui::prepare_barracks_healing(app, battle),
-        _ => Ok(()),
-    }
-}
-
-fn prepare_aircraft_captures(
-    app: &mut App,
-    battle: &mut Match,
-    capture: &ScreenCapture,
-) -> Result<(), Box<dyn Error>> {
-    if matches!(capture, ScreenCapture::Helix) {
-        crate::helix_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::AngryMob) {
-        crate::angry_mob_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::BattleBus) {
-        crate::battle_bus_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::Microwave) {
-        crate::microwave_capture::prepare(app, battle)?;
-    }
-    if let ScreenCapture::P04World(mode) = capture {
-        crate::p04_world_capture::prepare(app, battle, *mode)?;
-    }
-    if matches!(capture, ScreenCapture::ObserverMemory) {
-        crate::observer_memory_capture::prepare(app, battle)?;
-    }
-    if let ScreenCapture::World(bridge) = capture {
-        crate::world_capture::prepare(app, battle, *bridge)?;
-    }
-    if let ScreenCapture::Structure(topple) = capture {
-        crate::structure_capture::prepare(app, battle, *topple)?;
-    }
-    if matches!(capture, ScreenCapture::LightPulse) {
-        crate::lightpulse_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::Ecm) {
-        crate::ecm_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::StealthFighter) {
-        crate::stealth_fighter_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::Aurora) {
-        crate::aurora_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::Aircraft) {
-        crate::aircraft_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::ParachuteTerrain) {
-        crate::aircraft_crash_capture::terrain::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::PilotEjection) {
-        crate::aircraft_crash_capture::pilot::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::MigCrash) {
-        crate::china_aircraft_capture::crash::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::ComancheCountermeasures) {
-        crate::aircraft_capture::countermeasures::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::HijackerAirborne) {
-        crate::hijacker_capture::airborne::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::AircraftCrash) {
-        crate::aircraft_crash_capture::prepare(app, battle)?;
-    }
-    if matches!(capture, ScreenCapture::ChinaAircraft) {
-        crate::china_aircraft_capture::prepare(app, battle)?;
-    }
-    Ok(())
-}
-
-fn prepare_economy_captures(
-    app: &mut App,
-    battle: &mut Match,
-    capture: &ScreenCapture,
-) -> Result<(), Box<dyn Error>> {
-    match capture {
-        ScreenCapture::BridgeDestruction => {
-            crate::radar::bridge_destruction_capture::prepare(app, battle)
-        }
-        ScreenCapture::RadarInteraction => crate::radar::interaction_capture::prepare(app, battle),
-        ScreenCapture::ReinforcementPad(faction) => {
-            crate::reinforcement_pad_capture::prepare(app, battle, *faction)
-        }
-        ScreenCapture::FakeBuildings => crate::fake_building_capture::prepare(app, battle),
-        ScreenCapture::NeutralExpanded => crate::neutral_expanded_capture::prepare(app, battle),
-        ScreenCapture::NeutralDamage => {
-            crate::neutral_expanded_capture::damage::prepare(app, battle)
-        }
-        ScreenCapture::RepairPad => {
-            crate::neutral_expanded_capture::prepare_repair_pad(app, battle)
-        }
-        ScreenCapture::SupplyDropZone => {
-            crate::reinforcement_pad_capture::prepare_supply_drop_zone(app, battle)
-        }
-        ScreenCapture::RepairBay => {
-            crate::neutral_expanded_capture::prepare_repair_bay(app, battle)
-        }
-        ScreenCapture::UsaResearch => crate::horde_decal::chem_verification::prepare(app, battle),
-        ScreenCapture::NeutralTech(refinery) => {
-            crate::neutral_tech_capture::prepare(app, battle, *refinery)
-        }
-        ScreenCapture::Hacker => crate::income::verification::prepare(app, battle),
-        ScreenCapture::InternetCenter => crate::income::internet::prepare(app, battle),
-        _ => Ok(()),
-    }
-}
-
-fn prepare_stealth_captures(
-    app: &mut App,
-    battle: &mut Match,
-    capture: &ScreenCapture,
-) -> Result<(), Box<dyn Error>> {
-    match capture {
-        ScreenCapture::Infiltrators => crate::infiltrator_capture::prepare(app, battle),
-        ScreenCapture::Jarmen => crate::jarmen_capture::prepare(app, battle),
-        ScreenCapture::Outpost => crate::outpost_capture::prepare(app, battle),
-        ScreenCapture::Sentry => crate::sentry_capture::prepare(app, battle),
-        ScreenCapture::Disarm => crate::disarm_capture::prepare(app, battle),
-        ScreenCapture::DemoTrap(proximity) => {
-            crate::demo_trap_capture::prepare(app, battle, *proximity)
-        }
-        ScreenCapture::Scout | ScreenCapture::Pathfinder => crate::stealth_unit_capture::prepare(
-            app,
-            battle,
-            matches!(capture, ScreenCapture::Scout),
-        ),
-        _ => Ok(()),
-    }
-}
-
-fn capture_camera(
-    battle: &Match,
-    capture: &ScreenCapture,
-    supplies: Option<&crate::supply_verification::SupplyCapture>,
-    projectile_capture: Option<&crate::projectile_verification::ProjectileCapture>,
-    placement: Option<&crate::placement_verification::PlacementCapture>,
-    mut settings: CameraSettings,
-) -> CameraRig {
-    if matches!(
-        capture,
-        ScreenCapture::Garrisons | ScreenCapture::NeutralGarrison
-    ) {
-        settings.yaw += std::f32::consts::PI;
-    }
-    let focus = match (supplies, projectile_capture) {
-        _ if matches!(capture, ScreenCapture::Defenses) => {
-            let event = &battle.simulation.presentation.assistance_events[0];
-            (Vec2::from_array(battle.simulation.entities[event.assistant].position)
-                + Vec2::from_array(battle.simulation.entities[event.target].position))
-                * 0.05
-        }
-        _ if matches!(capture, ScreenCapture::Weapons) => {
-            let actor = &battle.simulation.entities[battle.selected[0]];
-            let target =
-                &battle.simulation.entities[actor.laser_target().expect("prepared laser target")];
-            (Vec2::from_array(actor.position) + Vec2::from_array(target.position)) * 0.05
-        }
-        (Some(scenario), _) => {
-            Vec2::from_array(battle.simulation.supply_position(scenario.source)) * 0.1
-        }
-        (None, Some(scenario)) => {
-            let shooter = Vec2::from_array(battle.simulation.entities[scenario.shooter].position);
-            let target = Vec2::from_array(battle.simulation.entities[scenario.target].position);
-            if matches!(capture, ScreenCapture::Flashbang) {
-                shooter * 0.1
-            } else {
-                (shooter + target) * 0.05
-            }
-        }
-        (None, None) if selection_focus(capture) => {
-            let first = battle.simulation.entities[battle.selected[0]].position;
-            let last = if matches!(capture, ScreenCapture::Targeting)
-                && let generals_sim::skirmish::Order::Attack(target) =
-                    battle.simulation.entities[battle.selected[0]].ai.order
-            {
-                battle.simulation.entities[target].position
-            } else {
-                battle.simulation.entities[*battle.selected.last().expect("capture selection")]
-                    .position
-            };
-            (Vec2::from_array(first) + Vec2::from_array(last)) * 0.05
-        }
-        _ => Vec2::ZERO,
-    };
-    let generation = if placement.is_some()
-        || supplies.is_some()
-        || projectile_capture.is_some()
-        || selection_focus(capture)
-        || matches!(capture, ScreenCapture::Weapons | ScreenCapture::Defenses)
-    {
-        battle.generation
-    } else {
-        u32::MAX
-    };
-    CameraRig {
-        focus: placement.map_or(focus, |scenario| scenario.focus),
-        distance: if matches!(
-            capture,
-            ScreenCapture::Infantry(_)
-                | ScreenCapture::InfantryMoving(_)
-                | ScreenCapture::AnimationClock
-                | ScreenCapture::UsaResearch
-                | ScreenCapture::Flashbang
-        ) {
-            settings.min_height
-        } else {
-            settings.max_height
-        },
-        generation,
-        settings,
-    }
-}
-
-const fn selection_focus(capture: &ScreenCapture) -> bool {
-    matches!(
-        capture,
-        ScreenCapture::Controls
-            | ScreenCapture::Upgrades
-            | ScreenCapture::Hacker
-            | ScreenCapture::InternetCenter
-            | ScreenCapture::Transports
-            | ScreenCapture::BarracksHealing
-            | ScreenCapture::Chinook
-            | ScreenCapture::Overlord
-            | ScreenCapture::Garrisons
-            | ScreenCapture::NeutralGarrison
-            | ScreenCapture::Targeting
-            | ScreenCapture::Guard
-            | ScreenCapture::HackerDisable
-            | ScreenCapture::InfantryCapture
-            | ScreenCapture::Tunnel
-            | ScreenCapture::Crawler
-            | ScreenCapture::Strategy
-            | ScreenCapture::PointDefense(_)
-            | ScreenCapture::Paladin
-            | ScreenCapture::Drones
-            | ScreenCapture::Speaker
-            | ScreenCapture::FireBase
-            | ScreenCapture::Stinger
-            | ScreenCapture::Infiltrators
-            | ScreenCapture::Jarmen
-            | ScreenCapture::Outpost
-            | ScreenCapture::Sentry
-            | ScreenCapture::Disarm
-            | ScreenCapture::DemoTrap(_)
-            | ScreenCapture::Scout
-            | ScreenCapture::Pathfinder
-            | ScreenCapture::Aircraft
-            | ScreenCapture::AircraftCrash
-            | ScreenCapture::PilotEjection
-            | ScreenCapture::ParachuteTerrain
-            | ScreenCapture::MigCrash
-            | ScreenCapture::ComancheCountermeasures
-            | ScreenCapture::HijackerAirborne
-            | ScreenCapture::ChinaAircraft
-            | ScreenCapture::Terrorist
-            | ScreenCapture::CarBomb
-            | ScreenCapture::Sabotage
-            | ScreenCapture::Hijacker
-            | ScreenCapture::Helix
-            | ScreenCapture::Ground(_)
-            | ScreenCapture::Recon
-            | ScreenCapture::Powers(_)
-            | ScreenCapture::AirPower(_)
-            | ScreenCapture::ChinaPower(_)
-            | ScreenCapture::GlaPower(_)
-            | ScreenCapture::Aurora
-            | ScreenCapture::AngryMob
-            | ScreenCapture::BattleBus
-            | ScreenCapture::StealthFighter
-            | ScreenCapture::Microwave
-            | ScreenCapture::Ecm
-            | ScreenCapture::LightPulse
-            | ScreenCapture::Structure(_)
-            | ScreenCapture::World(_)
-            | ScreenCapture::P04World(_)
-            | ScreenCapture::ObserverMemory
-            | ScreenCapture::BridgeDestruction
-            | ScreenCapture::RadarInteraction
-            | ScreenCapture::ReinforcementPad(_)
-            | ScreenCapture::SupplyDropZone
-            | ScreenCapture::NeutralExpanded
-            | ScreenCapture::NeutralDamage
-            | ScreenCapture::RepairBay
-            | ScreenCapture::RepairPad
-            | ScreenCapture::FakeBuildings
-            | ScreenCapture::Tractor
-            | ScreenCapture::Fire(_)
-            | ScreenCapture::Cleanup
-            | ScreenCapture::Artillery(_)
-            | ScreenCapture::Horde
-            | ScreenCapture::Technical
-            | ScreenCapture::Research
-            | ScreenCapture::Infantry(_)
-            | ScreenCapture::InfantryMoving(_)
-            | ScreenCapture::AnimationClock
-            | ScreenCapture::UsaResearch
-            | ScreenCapture::NeutralTech(_)
-    )
-}
-
-fn prepare_results(
-    battle: &mut Match,
-    capture: &ScreenCapture,
-) -> Result<Option<crate::results_verification::ResultsCapture>, Box<dyn Error>> {
-    Ok(if matches!(capture, ScreenCapture::ResultsFour) {
-        battle.start(Faction::Usa);
-        Some(crate::results_verification::prepare_four(
-            &mut battle.simulation,
-        )?)
-    } else if let ScreenCapture::Results(victorious) = capture {
-        battle.start(Faction::Usa);
-        Some(crate::results_verification::prepare(
-            &mut battle.simulation,
-            *victorious,
-        )?)
-    } else {
-        None
-    })
-}
-
-fn prepare_projectiles(
-    battle: &mut Match,
-    capture: &ScreenCapture,
-) -> Result<Option<crate::projectile_verification::ProjectileCapture>, Box<dyn Error>> {
-    if matches!(capture, ScreenCapture::Flashbang) {
-        battle.start(Faction::Usa);
-        let scenario = crate::projectile_verification::prepare_flashbang(&mut battle.simulation)?;
-        battle.select_objects(&[scenario.shooter], true);
-        return Ok(Some(scenario));
-    }
-    let (faction, kind) = match capture {
-        ScreenCapture::Projectiles => (Faction::Usa, Kind::Tank),
-        ScreenCapture::Missiles(faction) => (*faction, Kind::Infantry),
-        _ => return Ok(None),
-    };
-    battle.start(faction);
-    let scenario = crate::projectile_verification::prepare(&mut battle.simulation, kind)?;
-    battle.select_objects(&[scenario.shooter], true);
-    Ok(Some(scenario))
-}
-
-fn prepare_capture(
-    battle: &mut Match,
-    capture: &ScreenCapture,
-) -> Result<Option<crate::supply_verification::SupplyCapture>, Box<dyn Error>> {
-    battle.promotions_open = matches!(capture, ScreenCapture::Promotions);
-    if let ScreenCapture::Infantry(faction) = capture {
-        crate::infantry_verification::prepare(battle, *faction)?;
-    }
-    if matches!(capture, ScreenCapture::AnimationClock) {
-        crate::model_animation::native_clock::prepare(battle)?;
-    }
-    if let ScreenCapture::InfantryMoving(faction) = capture {
-        crate::infantry_verification::prepare_moving(battle, *faction)?;
-    }
-    if matches!(capture, ScreenCapture::Upgrades) {
-        let selected = crate::maintenance_verification::prepare(&mut battle.simulation)?;
-        battle.select_objects(&selected, true);
-    }
-    if matches!(capture, ScreenCapture::Controls) {
-        let selected = crate::skirmish_verification::prepare_controls(&mut battle.simulation)?;
-        battle.select_objects(&selected, true);
-    }
-    if matches!(
-        capture,
-        ScreenCapture::Supplies(_) | ScreenCapture::SupplyLift
-    ) {
-        let faction = if let ScreenCapture::Supplies(faction) = capture {
-            *faction
-        } else {
-            Faction::Usa
-        };
-        battle.start(faction);
-        let scenario = crate::supply_verification::prepare(&mut battle.simulation)?;
-        battle.select_objects(&[scenario.collector], true);
-        Ok(Some(scenario))
-    } else {
-        Ok(None)
-    }
-}
-
-fn register_diagnostics(
-    app: &mut App,
-    root: &Path,
-    capture: &ScreenCapture,
-    supplies: Option<crate::supply_verification::SupplyCapture>,
-    projectile_capture: Option<crate::projectile_verification::ProjectileCapture>,
-    results: Option<crate::results_verification::ResultsCapture>,
-) {
-    if matches!(capture, ScreenCapture::Infantry(_)) {
-        app.insert_resource(crate::infantry_verification::FiringShots::new())
-            .add_systems(
-                FixedUpdate,
-                crate::infantry_verification::record
-                    .after(crate::laser_beam::record)
-                    .before(crate::particles::step),
-            )
-            .add_systems(
-                PostUpdate,
-                crate::infantry_verification::update
-                    .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-            );
-    }
-    if matches!(capture, ScreenCapture::AnimationClock) {
-        app.add_systems(
-            PostUpdate,
-            crate::model_animation::native_clock::update
-                .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-        );
-    }
-    if matches!(capture, ScreenCapture::InfantryMoving(_)) {
-        app.add_systems(
-            PostUpdate,
-            crate::infantry_verification::update_moving
-                .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
-        );
-    }
-    if let Some(scenario) = projectile_capture {
-        app.insert_resource(scenario).add_systems(
-            PostUpdate,
-            crate::projectile_verification::update
-                .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-        );
-    }
-    if let Some(results) = results {
-        app.insert_resource(results).add_systems(
-            Update,
-            crate::results_verification::update
-                .after(playtest_ui::update)
-                .after(playtest_ui::result_update),
-        );
-    }
-
-    if let Some(supplies) = supplies {
-        if matches!(capture, ScreenCapture::SupplyLift) {
-            app.insert_resource(crate::supply_animation_verification::SupplyAnimation::new(
-                &supplies,
-            ))
-            .add_systems(
-                Update,
-                crate::supply_animation_verification::update.after(crate::model_animation::update),
-            );
-        } else {
-            app.insert_resource(supplies).add_systems(
-                Update,
-                crate::supply_verification::update
-                    .after(input::pointer)
-                    .before(playtest_view::render)
-                    .run_if(resource_exists::<Match>),
-            );
-        }
-    }
-    if matches!(capture, ScreenCapture::Audio) {
-        crate::source_audio::enable_verification(app);
-    }
-    if matches!(capture, ScreenCapture::BarracksHealing) {
-        playtest_ui::frame_barracks_healing(app);
-    }
-    if matches!(capture, ScreenCapture::Skirmish) {
-        playtest_ui::verify_setup(app);
-    }
-    if matches!(capture, ScreenCapture::Movement | ScreenCapture::Waypoints) {
-        app.insert_resource(crate::feedback_verification::FeedbackCapture {
-            waypoint: matches!(capture, ScreenCapture::Waypoints),
-            issued: false,
-        })
-        .add_systems(
-            Update,
-            crate::feedback_verification::update
-                .after(input::pointer)
-                .before(waypoint_display::update),
-        );
-    }
-    if let ScreenCapture::MapSelection(capacity) = capture {
-        crate::map_selection::verify_capacity(app, *capacity);
-    }
-    if matches!(capture, ScreenCapture::CustomMap) {
-        crate::map_selection::verify_custom(app, 2);
-    }
-    register_capture(app, root, capture);
-}
-
-fn register_capture(app: &mut App, root: &Path, capture: &ScreenCapture) {
-    playtest_view::register_capture(
-        app,
-        !matches!(capture, ScreenCapture::None | ScreenCapture::Audio),
-        root.join(capture_path(capture)),
-    );
-    if capture_waits_for_scenario(capture) {
-        app.world_mut()
-            .resource_mut::<playtest_view::Capture>()
-            .wait_for_scenario();
-    }
-}
-const fn capture_waits_for_scenario(capture: &ScreenCapture) -> bool {
-    matches!(
-        capture,
-        ScreenCapture::MapSelection(_)
-            | ScreenCapture::CustomMap
-            | ScreenCapture::Options
-            | ScreenCapture::SupplyLift
-            | ScreenCapture::Flashbang
-            | ScreenCapture::Projectiles
-            | ScreenCapture::Missiles(_)
-            | ScreenCapture::Placement
-            | ScreenCapture::ResultsFour
-            | ScreenCapture::LocalDefeat
-            | ScreenCapture::ObserverQuit
-            | ScreenCapture::ObserverInfo
-            | ScreenCapture::Results(_)
-            | ScreenCapture::Skirmish
-            | ScreenCapture::Infantry(_)
-            | ScreenCapture::InfantryMoving(_)
-            | ScreenCapture::AnimationClock
-            | ScreenCapture::UsaResearch
-            | ScreenCapture::NeutralTech(_)
-            | ScreenCapture::Targeting
-            | ScreenCapture::Guard
-            | ScreenCapture::HackerDisable
-            | ScreenCapture::InfantryCapture
-            | ScreenCapture::Tunnel
-            | ScreenCapture::Crawler
-            | ScreenCapture::Strategy
-            | ScreenCapture::PointDefense(_)
-            | ScreenCapture::Paladin
-            | ScreenCapture::Drones
-            | ScreenCapture::Speaker
-            | ScreenCapture::FireBase
-            | ScreenCapture::Stinger
-            | ScreenCapture::Infiltrators
-            | ScreenCapture::Jarmen
-            | ScreenCapture::Outpost
-            | ScreenCapture::Sentry
-            | ScreenCapture::Disarm
-            | ScreenCapture::DemoTrap(_)
-            | ScreenCapture::Scout
-            | ScreenCapture::Pathfinder
-            | ScreenCapture::Aircraft
-            | ScreenCapture::AircraftCrash
-            | ScreenCapture::PilotEjection
-            | ScreenCapture::ParachuteTerrain
-            | ScreenCapture::MigCrash
-            | ScreenCapture::ComancheCountermeasures
-            | ScreenCapture::HijackerAirborne
-            | ScreenCapture::ChinaAircraft
-            | ScreenCapture::Terrorist
-            | ScreenCapture::CarBomb
-            | ScreenCapture::Sabotage
-            | ScreenCapture::Hijacker
-            | ScreenCapture::Helix
-            | ScreenCapture::Ground(_)
-            | ScreenCapture::Recon
-            | ScreenCapture::Powers(_)
-            | ScreenCapture::AirPower(_)
-            | ScreenCapture::ChinaPower(_)
-            | ScreenCapture::GlaPower(_)
-            | ScreenCapture::Aurora
-            | ScreenCapture::AngryMob
-            | ScreenCapture::BattleBus
-            | ScreenCapture::StealthFighter
-            | ScreenCapture::Microwave
-            | ScreenCapture::Ecm
-            | ScreenCapture::LightPulse
-            | ScreenCapture::Structure(_)
-            | ScreenCapture::World(_)
-            | ScreenCapture::P04World(_)
-            | ScreenCapture::ObserverMemory
-            | ScreenCapture::BridgeDestruction
-            | ScreenCapture::RadarInteraction
-            | ScreenCapture::ReinforcementPad(_)
-            | ScreenCapture::SupplyDropZone
-            | ScreenCapture::NeutralExpanded
-            | ScreenCapture::NeutralDamage
-            | ScreenCapture::RepairBay
-            | ScreenCapture::RepairPad
-            | ScreenCapture::FakeBuildings
-            | ScreenCapture::Tractor
-            | ScreenCapture::Fire(_)
-            | ScreenCapture::Cleanup
-            | ScreenCapture::Artillery(_)
-            | ScreenCapture::Horde
-            | ScreenCapture::Technical
-            | ScreenCapture::Research
-            | ScreenCapture::Weapons
-            | ScreenCapture::Defenses
-            | ScreenCapture::Transports
-            | ScreenCapture::BarracksHealing
-            | ScreenCapture::Chinook
-            | ScreenCapture::Overlord
-            | ScreenCapture::Garrisons
-            | ScreenCapture::NeutralGarrison
-    )
-}
-
-const fn capture_path(capture: &ScreenCapture) -> &'static str {
-    if let Some(path) = flight_capture_path(capture) {
-        return path;
-    }
-    match capture {
-        ScreenCapture::Menu => "output/menu.png",
-        ScreenCapture::ShellFlow => "output/shell-flow.png",
-        ScreenCapture::Skirmish => "output/skirmish.png",
-        ScreenCapture::Controls => "output/controls.png",
-        ScreenCapture::Upgrades => "output/upgrades.png",
-        ScreenCapture::Hacker => "output/hacker.png",
-        ScreenCapture::HackerDisable => "output/hacker-disable.png",
-        ScreenCapture::InfantryCapture => "output/infantry-capture.png",
-        ScreenCapture::Tunnel => "output/tunnel.png",
-        ScreenCapture::Crawler => "output/crawler.png",
-        ScreenCapture::Strategy => "output/strategy.png",
-        ScreenCapture::PointDefense(false) => "output/point-defense.png",
-        ScreenCapture::PointDefense(true) => "output/avenger.png",
-        ScreenCapture::Paladin => "output/paladin.png",
-        ScreenCapture::Drones => "output/drones.png",
-        ScreenCapture::Speaker => "output/speaker.png",
-        ScreenCapture::FireBase => "output/firebase.png",
-        ScreenCapture::Stinger => "output/stinger.png",
-        ScreenCapture::Infiltrators => "output/infiltrators.png",
-        ScreenCapture::Jarmen => "output/jarmen.png",
-        ScreenCapture::Outpost => "output/outpost.png",
-        ScreenCapture::Sentry => "output/sentry.png",
-        ScreenCapture::Disarm => "output/disarm.png",
-        ScreenCapture::DemoTrap(false) => "output/demo-trap.png",
-        ScreenCapture::DemoTrap(true) => "output/demo-trap-proximity.png",
-        ScreenCapture::Scout => "output/scout.png",
-        ScreenCapture::Pathfinder => "output/pathfinder.png",
-        ScreenCapture::CustomMap => "output/custom-map.png",
-        ScreenCapture::MapSelection(2) => "output/map-selection-two.png",
-        ScreenCapture::MapSelection(4) => "output/map-selection-four.png",
-        ScreenCapture::MapSelection(6) => "output/map-selection-six.png",
-        ScreenCapture::MapSelection(_) => "output/map-selection-eight.png",
-        ScreenCapture::Terrorist => "output/terrorist.png",
-        ScreenCapture::CarBomb => "output/p04-car-bomb-debris-after.png",
-        ScreenCapture::Hijacker => "output/hijacker.png",
-        ScreenCapture::AngryMob => "output/angry-mob.png",
-        ScreenCapture::BattleBus => "output/battle-bus.png",
-        ScreenCapture::RepairBay => "output/repair-bay.png",
-        ScreenCapture::RepairPad => "output/repair-pad.png",
-        ScreenCapture::NeutralExpanded => "output/neutral-expanded.png",
-        ScreenCapture::NeutralDamage => "output/neutral-tech-death.png",
-        ScreenCapture::FakeBuildings => "output/fake-buildings.png",
-        ScreenCapture::Options => "output/options.png",
-        ScreenCapture::Sabotage => "output/sabotage.png",
-        ScreenCapture::Tractor => "output/tractor.png",
-        ScreenCapture::Fire(false) => "output/fire-wall.png",
-        ScreenCapture::Fire(true) => "output/firestorm.png",
-        ScreenCapture::Cleanup => "output/cleanup.png",
-        ScreenCapture::Artillery(0) => "output/artillery.png",
-        ScreenCapture::Artillery(1) => "output/buggy.png",
-        ScreenCapture::Artillery(_) => "output/scud.png",
-        ScreenCapture::Horde => "output/horde.png",
-        ScreenCapture::Technical => "output/technical.png",
-        ScreenCapture::Research => "output/research.png",
-        ScreenCapture::InternetCenter => "output/internet-center.png",
-        ScreenCapture::Weapons => "output/weapons.png",
-        ScreenCapture::Defenses => "output/defenses.png",
-        ScreenCapture::Flashbang => "output/flashbang.png",
-        ScreenCapture::Transports => "output/transports.png",
-        ScreenCapture::BarracksHealing => "output/barracks-healing.png",
-        ScreenCapture::Overlord => "output/overlord.png",
-        ScreenCapture::Garrisons => "output/garrisons.png",
-        ScreenCapture::NeutralGarrison => "output/neutral-garrison.png",
-        ScreenCapture::Placement => "output/placement.png",
-        ScreenCapture::Targeting => "output/targeting.png",
-        ScreenCapture::Guard => "output/guard-radius.png",
-        ScreenCapture::Infantry(Faction::Usa) => "output/infantry-usa.png",
-        ScreenCapture::Infantry(Faction::China) => "output/infantry-china.png",
-        ScreenCapture::Infantry(Faction::Gla) => "output/infantry-gla.png",
-        ScreenCapture::AnimationClock => "output/animation-clock.png",
-        ScreenCapture::UsaResearch => "output/usa-research.png",
-        ScreenCapture::NeutralTech(false) => "output/hospital.png",
-        ScreenCapture::NeutralTech(true) => "output/refinery.png",
-        ScreenCapture::InfantryMoving(Faction::Usa) => "output/infantry-moving-usa.png",
-        ScreenCapture::InfantryMoving(Faction::China) => "output/infantry-moving-china.png",
-        ScreenCapture::InfantryMoving(Faction::Gla) => "output/infantry-moving-gla.png",
-        ScreenCapture::Promotions => "output/promotions.png",
-        ScreenCapture::Movement => "output/movement.png",
-        ScreenCapture::Waypoints => "output/waypoints.png",
-        ScreenCapture::Supplies(Faction::Usa) => "output/supplies-usa.png",
-        ScreenCapture::Supplies(Faction::China) => "output/supplies-china.png",
-        ScreenCapture::Supplies(Faction::Gla) => "output/supplies-gla.png",
-        ScreenCapture::Projectiles => "output/projectiles.png",
-        ScreenCapture::Missiles(Faction::Usa) => "output/missiles-usa.png",
-        ScreenCapture::Missiles(Faction::China) => "output/missiles-china.png",
-        ScreenCapture::Missiles(Faction::Gla) => "output/missiles-gla.png",
-        ScreenCapture::LocalDefeat => "output/local-defeat.png",
-        ScreenCapture::ObserverQuit => "output/observer-results.png",
-        ScreenCapture::ObserverInfo => "output/observer-info.png",
-        ScreenCapture::ResultsFour => "output/results-four.png",
-        ScreenCapture::Results(true) => "output/results-victory.png",
-        ScreenCapture::Results(false) => "output/results-defeat.png",
-        _ => "output/playtest.png",
-    }
-}
-const fn flight_capture_path(capture: &ScreenCapture) -> Option<&'static str> {
-    Some(match capture {
-        ScreenCapture::AirPower(crate::p03_air_capture::Kind::A10) => "output/p03-a10-cleared.png",
-        ScreenCapture::AirPower(crate::p03_air_capture::Kind::Paradrop) => {
-            "output/p03-paradrop-cleared.png"
-        }
-        ScreenCapture::AirPower(crate::p03_air_capture::Kind::Daisy) => {
-            "output/p03-daisy-cleared.png"
-        }
-        ScreenCapture::AirPower(crate::p03_air_capture::Kind::Moab) => {
-            "output/p03-moab-cleared.png"
-        }
-        ScreenCapture::AirPower(crate::p03_air_capture::Kind::Leaflet) => {
-            "output/p03-leaflet-cleared.png"
-        }
-        ScreenCapture::AirPower(crate::p03_air_capture::Kind::Spectre) => {
-            "output/p03-spectre-cleared.png"
-        }
-        ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Artillery) => {
-            "output/p03-china-artillery.png"
-        }
-        ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Cluster) => {
-            "output/p03-china-cluster.png"
-        }
-        ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Carpet) => {
-            "output/p03-china-carpet.png"
-        }
-        ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Emp) => {
-            "output/p03-china-emp.png"
-        }
-        ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Frenzy) => {
-            "output/p03-china-frenzy.png"
-        }
-        ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Cannon) => {
-            "output/p03-china-cannon-neutron.png"
-        }
-        ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Ambush) => {
-            "output/p03-gla-ambush.png"
-        }
-        ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Gps) => "output/p03-gla-gps.png",
-        ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Sneak) => "output/p03-gla-sneak.png",
-        ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Anthrax) => {
-            "output/p03-gla-anthrax.png"
-        }
-        ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Radar) => "output/p03-gla-radar.png",
-        ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Booby) => "output/p03-gla-booby.png",
-        ScreenCapture::Recon => "output/p03-recon-cleared.png",
-        ScreenCapture::Powers(Faction::Usa) => "output/p03-particle-scorch.png",
-        ScreenCapture::Powers(Faction::China) => "output/p03-nuke-blast.png",
-        ScreenCapture::Powers(Faction::Gla) => "output/p03-scud-toxin.png",
-        ScreenCapture::Aircraft => "output/aircraft.png",
-        ScreenCapture::AircraftCrash => "output/aircraft-crash-hulk.png",
-        ScreenCapture::PilotEjection => "output/ejected-pilot-landed.png",
-        ScreenCapture::ParachuteTerrain => "output/parachute-water-destruction.png",
-        ScreenCapture::MigCrash => "output/mig-crash-hulk.png",
-        ScreenCapture::ComancheCountermeasures => "output/comanche-countermeasures.png",
-        ScreenCapture::HijackerAirborne => "output/hijacker-airborne-landed.png",
-        ScreenCapture::ChinaAircraft => "output/china-aircraft.png",
-        ScreenCapture::Helix => "output/helix.png",
-        ScreenCapture::Ground(crate::p02_ground_capture::Kind::Burton) => {
-            "output/burton-c4-detonation.png"
-        }
-        ScreenCapture::Ground(crate::p02_ground_capture::Kind::BombTruck) => {
-            "output/bomb-truck-detonation.png"
-        }
-        ScreenCapture::Ground(crate::p02_ground_capture::Kind::CombatBike) => {
-            "output/combat-bike-hulk.png"
-        }
-        ScreenCapture::Aurora => "output/aurora.png",
-        ScreenCapture::StealthFighter => "output/stealth-fighter.png",
-        ScreenCapture::Microwave => "output/microwave-emitter.png",
-        ScreenCapture::Ecm => "output/ecm.png",
-        ScreenCapture::LightPulse => "output/lightpulse.png",
-        ScreenCapture::Structure(false) => "output/structure-collapse.png",
-        ScreenCapture::Structure(true) => "output/structure-topple.png",
-        ScreenCapture::P04World(mode) => mode.output(),
-        ScreenCapture::ObserverMemory => "output/observer-memory-revealed.png",
-        ScreenCapture::World(false) => "output/world-tree-after.png",
-        ScreenCapture::World(true) => "output/world-bridge.png",
-        ScreenCapture::BridgeDestruction => "output/bridge-destroyed.png",
-        ScreenCapture::RadarInteraction => "output/p04-radar-power.png",
-        ScreenCapture::ReinforcementPad(_) => "output/reinforcement-pad.png",
-        ScreenCapture::SupplyDropZone => "output/supply-drop-zone.png",
-        ScreenCapture::Chinook => "output/chinook.png",
-        ScreenCapture::SupplyLift => "output/supply-lift.png",
-        _ => return None,
-    })
 }
 
 fn primary_window([width, height]: [u32; 2], diagnostic: bool) -> Window {
@@ -2131,17 +991,33 @@ fn primary_window([width, height]: [u32; 2], diagnostic: bool) -> Window {
 fn restore_monitor_scale(
     mut created: MessageReader<bevy::window::WindowCreated>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    preferences: Res<crate::options_preferences::Preferences>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
-    let [width, height] = preferences.into_inner().applied().resolution;
-    for event in created.read() {
-        if let Ok(mut window) = windows.get_mut(event.window) {
-            // Creation multiplies Bevy's cached size by the backend DPI even for a
-            // physical request. Restore those pixels and use native DPI for input/UI.
-            window.resolution.set_scale_factor_override(None);
-            window.resolution.set_physical_resolution(width, height);
+    bevy::winit::WINIT_WINDOWS.with_borrow(|backend_windows| {
+        for event in created.read() {
+            if let Some(backend) = backend_windows.get_window(event.window)
+                && let Ok(mut window) = windows.get_mut(event.window)
+            {
+                let actual = backend.inner_size();
+                restore_created_window(
+                    &mut window,
+                    UVec2::new(actual.width, actual.height),
+                    num_traits::ToPrimitive::to_f32(&backend.scale_factor())
+                        .expect("native display scale fits f32"),
+                );
+            }
         }
-    }
+    });
+}
+
+fn restore_created_window(window: &mut Window, physical: UVec2, scale_factor: f32) {
+    // The physical creation request can be clamped by the OS. Keep the actual
+    // client extent; repeating the request need not produce another resize event.
+    window.resolution.set_scale_factor(scale_factor);
+    window.resolution.set_scale_factor_override(None);
+    window
+        .resolution
+        .set_physical_resolution(physical.x, physical.y);
 }
 
 fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
@@ -2156,17 +1032,12 @@ fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
         PreUpdate,
         startup::update.run_if(resource_exists::<startup::Shell>),
     );
-    app.add_systems(
-        First,
-        game_speed_pacing
-            .before(bevy::time::TimeSystems)
-            .run_if(resource_exists::<Match>),
-    );
+    app.add_systems(First, game_speed_pacing.before(bevy::time::TimeSystems));
     app.add_systems(
         Last,
         crate::diagnostics::frame_time.run_if(resource_exists::<Match>),
     );
-    app.insert_resource(Time::<Fixed>::from_hz(30.0))
+    app.insert_resource(Time::<Fixed>::from_hz(f64::from(LOGIC_FRAMES_PER_SECOND)))
         .insert_resource(crate::model_animation::Clock::new())
         .insert_resource(ClearColor(Color::srgb(0.08, 0.10, 0.12)));
     if profile {
@@ -2176,6 +1047,7 @@ fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
         primary_window: Some(primary_window(size, profile || diagnostic)),
         ..default()
     }))
+    .add_plugins(crate::source_ui::SourceUiPlugin)
     .add_systems(First, restore_monitor_scale)
     .init_resource::<crate::light_environment::Frame>()
     .add_plugins(crate::source_material::SourceMaterialPlugin)
@@ -2354,7 +1226,41 @@ fn configure_app(app: &mut App) {
     app.add_systems(Update, playtest_view::capture);
 }
 
+fn configure_ui_geometry(app: &mut App) {
+    if cfg!(target_os = "macos") {
+        app.add_systems(
+            First,
+            playtest_ui::window_geometry::reconcile_requested_size,
+        );
+    }
+    app.add_systems(
+        PostUpdate,
+        (
+            (
+                playtest_ui::static_text::prepare,
+                playtest_ui::window_geometry::update,
+                playtest_ui::preview_border::update,
+            )
+                .chain()
+                .before(bevy::ui::UiSystems::Prepare),
+            playtest_ui::static_text::align.after(bevy::ui::UiSystems::PostLayout),
+            (
+                playtest_ui::align_art,
+                playtest_ui::artwork::align_entry_labels,
+            )
+                .chain()
+                .after(bevy::ui::UiSystems::Layout)
+                .before(bevy::ui::UiSystems::PostLayout),
+        ),
+    );
+}
+
 fn configure_presentation(app: &mut App) {
+    configure_ui_geometry(app);
+    app.add_systems(
+        PostUpdate,
+        crate::dynamic_lod::update.run_if(resource_exists::<Match>),
+    );
     app.add_systems(
         Update,
         (crate::world_hover::spawn, crate::world_hover::update)
@@ -2362,10 +1268,6 @@ fn configure_presentation(app: &mut App) {
             .after(input::pointer)
             .run_if(resource_exists::<Match>)
             .run_if(resource_exists::<crate::world_hover::Style>),
-    );
-    app.add_systems(
-        PostUpdate,
-        crate::dynamic_lod::update.run_if(resource_exists::<Match>),
     );
     app.add_systems(
         Update,
@@ -2597,12 +1499,13 @@ fn keyboard(
 pub fn camera_controls(
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mouse: Res<crate::input::Mouse>,
     battle: Res<Match>,
     mut rig: ResMut<CameraRig>,
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
+    const MIN_CAMERA_UPDATE_FPS: f32 = 5.0;
     let keys = keys.into_inner();
     let scroll = scroll.into_inner();
     let time = time.into_inner();
@@ -2629,7 +1532,7 @@ pub fn camera_controls(
             .iter()
             .find(|unit| unit.owner == 0)
         {
-            rig.focus = Vec2::from_array(base.position) * 0.1;
+            rig.focus = Vec2::from_array(base.position) * SOURCE_TO_RENDER;
         }
         if rig.generation != battle.generation {
             rig.generation = battle.generation;
@@ -2653,26 +1556,30 @@ pub fn camera_controls(
     if keys.pressed(KeyCode::ArrowRight) {
         direction.x += 1.0;
     }
-    if let Some(cursor) = window.cursor_position() {
+    let physical_size = window.physical_size().as_vec2();
+    if let Some(cursor) = window.physical_cursor_position() {
         if cursor.x < 3.0 {
             direction.x -= 1.0;
         }
-        if cursor.x >= window.width() - 3.0 {
+        if cursor.x >= physical_size.x - 3.0 {
             direction.x += 1.0;
         }
         if cursor.y < 3.0 {
             direction.y += 1.0;
         }
-        if cursor.y >= window.height() - 3.0 {
+        if cursor.y >= physical_size.y - 3.0 {
             direction.y -= 1.0;
         }
     }
     // LookAtTranslator's 200-unit key/edge amount and 30 Hz frame ratio,
     // followed by W3DView::scrollBy's 250-unit device-to-view conversion.
-    let frame_ratio = 30.0 * time.delta_secs();
+    // FramePacer::getBaseOverUpdateFpsRatio uses wall time and floors update
+    // FPS at five, independently of the game-speed-limited logic clock.
+    let frame_ratio =
+        LOGIC_FRAMES_PER_SECOND_REAL * time.delta_secs().min(1.0 / MIN_CAMERA_UPDATE_FPS);
     let device_scroll = 200.0 * rig.settings.scroll_factor * frame_ratio;
-    let view_scale = 2.0 * (50.0_f32.to_radians() * 0.5).tan() / window.width().max(1.0);
-    let speed = device_scroll * 250.0 * view_scale * 0.1;
+    let view_scale = 2.0 * (50.0_f32.to_radians() * 0.5).tan() / physical_size.x.max(1.0);
+    let speed = device_scroll * 250.0 * view_scale * SOURCE_TO_RENDER;
     let screen_delta =
         direction * Vec2::new(rig.settings.horizontal_scroll, rig.settings.vertical_scroll) * speed;
     let rotation = Mat2::from_angle(rig.settings.yaw);
@@ -2745,9 +1652,22 @@ pub fn update_camera(
     audio.set_listener(focus, transform.translation);
 }
 
+#[cfg(local_validation)]
 pub const MAP_NAME: &str = "Maps\\Tournament Desert\\Tournament Desert.map";
 
 pub const FOUR_PLAYER_MAP: &str = "Maps\\Fallen Empire\\Fallen Empire.map";
+
+pub fn run(root: &Path, overlay: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    let started = Instant::now();
+    let mut app = App::new();
+    if let Some(path) = overlay {
+        app.insert_resource(crate::content_overlay::ContentOverlay::load(root, path)?);
+    }
+    let preferences =
+        crate::skirmish_preferences::Preferences::load(&root.join("UserData/Options.ini"), 30)?;
+    let map_path = preferences.map_path().unwrap_or(FOUR_PLAYER_MAP);
+    startup::run(app, root, map_path, started)
+}
 
 #[cfg(test)]
 mod tests {
@@ -2755,55 +1675,33 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
-    #[ignore = "requires original game installation"]
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/installed_display_preference_uses_physical_pixels_and_native_cursor_scale.rs"
+    ));
+
     #[test]
-    fn display_preference_uses_physical_pixels_and_native_cursor_scale() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let preferences = crate::options_preferences::Preferences::load(
-            &assets,
-            &root.join("UserData/Options.ini"),
-        )
-        .unwrap();
-        let size = UVec2::from_array(preferences.applied().resolution);
-        for factor in [1.0, 2.0] {
-            let mut app = App::new();
-            app.insert_resource(preferences.clone())
-                .add_message::<bevy::window::WindowCreated>()
-                .add_systems(First, restore_monitor_scale);
-            let mut window = primary_window(size.to_array(), false);
-            // bevy_winit passes an explicit physical inner size only with an override.
-            assert_eq!(
-                window.resolution.scale_factor_override().map(f32::to_bits),
-                Some(1.0_f32.to_bits())
-            );
-            assert_eq!(window.physical_size(), size);
-            window
-                .resolution
-                .set_scale_factor_and_apply_to_physical_size(factor);
-            let id = app.world_mut().spawn((window, PrimaryWindow)).id();
-            app.world_mut()
-                .write_message(bevy::window::WindowCreated { window: id });
-            app.update();
-            let mut window = app.world_mut().get_mut::<Window>(id).unwrap();
-            assert_eq!(window.physical_size(), size);
-            assert!(window.resolution.scale_factor_override().is_none());
-            assert_eq!(window.scale_factor().to_bits(), factor.to_bits());
-            assert_eq!(window.size(), size.as_vec2() / factor);
-            let cursor = size.as_dvec2() * 0.5;
-            window.set_physical_cursor_position(Some(cursor));
-            assert_eq!(window.cursor_position(), Some(cursor.as_vec2() / factor));
-            // A later Options change or user resize survives subsequent updates.
-            window.resolution.set_physical_resolution(1024, 768);
-            app.update();
-            assert_eq!(
-                app.world().get::<Window>(id).unwrap().physical_size(),
-                UVec2::new(1024, 768)
-            );
+    fn native_window_creation_uses_observed_client_size_including_os_clamps() {
+        let requested = UVec2::new(3600, 2260);
+        for factor in [1.0, 1.25, 2.0] {
+            for actual in [requested, UVec2::new(3600, 2196), UVec2::new(1700, 1000)] {
+                let mut window = primary_window(requested.to_array(), false);
+                window
+                    .resolution
+                    .set_scale_factor_and_apply_to_physical_size(factor);
+                restore_created_window(&mut window, actual, factor);
+                assert_eq!(window.physical_size(), actual);
+                assert_eq!(window.size(), actual.as_vec2() / factor);
+                assert_eq!(window.scale_factor().to_bits(), factor.to_bits());
+                assert!(window.resolution.scale_factor_override().is_none());
+                // The bottom-right visible client pixel must remain the same pixel
+                // after the backend physical -> logical -> UI physical conversion.
+                let point = actual.as_vec2() - Vec2::splat(0.5);
+                window.set_physical_cursor_position(Some(point.as_dvec2()));
+                assert_eq!(window.physical_cursor_position(), Some(point));
+                assert_eq!(window.cursor_position().unwrap() * factor, point);
+            }
         }
     }
 
@@ -2818,31 +1716,271 @@ mod tests {
                 .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
                     8_333_334,
                 )));
-            let mut fixed = app.world_mut().remove_resource::<Time<Fixed>>().unwrap();
-            let mut virtual_time = app.world_mut().remove_resource::<Time<Virtual>>().unwrap();
-            set_game_speed(&mut fixed, &mut virtual_time, speed);
-            let timestep = fixed.timestep();
-            app.insert_resource(fixed).insert_resource(virtual_time);
+            install_test_pacing(&mut app, speed);
             app.update();
+            let timestep = app.world().resource::<Time<Fixed>>().timestep();
+            let initial = app.world().resource::<Time<Fixed>>().elapsed();
             for _ in 0..frames {
                 app.update();
             }
             assert_eq!(
                 app.world().resource::<Time<Fixed>>().elapsed(),
-                timestep * expected
+                initial + timestep * expected
             );
         }
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn aircraft_crash_capture_starts_the_match_before_preparing_paid_actors() {
-        let (_, battle) = crate::cleanup_verification::tests::installed();
-        let battle = Match::new(battle.simulation, &ScreenCapture::AircraftCrash);
-        assert!(battle.started);
-        assert_eq!(battle.generation, 1);
-        assert!(!battle.simulation.entities.is_empty());
+    #[derive(Resource)]
+    struct TestPacing {
+        speed: u8,
+        generation: u32,
+        running: bool,
     }
+
+    fn install_test_pacing(app: &mut App, speed: u8) {
+        configure_frame_pacing(app);
+        app.insert_resource(TestPacing {
+            speed,
+            generation: 0,
+            running: true,
+        });
+        app.add_systems(
+            First,
+            (|control: Res<TestPacing>,
+              mut pacing: ResMut<FramePacing>,
+              mut fixed: ResMut<Time<Fixed>>,
+              mut virtual_time: ResMut<Time<Virtual>>| {
+                let control = control.into_inner();
+                pacing.configure(
+                    control.speed,
+                    control.generation,
+                    control.running,
+                    &mut fixed,
+                    &mut virtual_time,
+                );
+            })
+            .before(bevy::time::TimeSystems),
+        );
+    }
+
+    fn app_game_speed(app: &mut App, speed: u8) {
+        if let Some(mut control) = app.world_mut().get_resource_mut::<TestPacing>() {
+            control.speed = speed;
+        } else {
+            install_test_pacing(app, speed);
+        }
+    }
+
+    #[test]
+    fn faster_game_speed_does_not_replay_shell_time_after_transition_or_pause() {
+        for speed in [15, 30] {
+            for paused in [false, true] {
+                let mut app = App::new();
+                app.add_plugins(MinimalPlugins).insert_resource(
+                    TimeUpdateStrategy::ManualDuration(Duration::from_millis(20)),
+                );
+                app_game_speed(&mut app, speed);
+                app.update();
+                app.update();
+                assert_eq!(
+                    app.world().resource::<Time<Fixed>>().overstep(),
+                    Duration::from_millis(20)
+                );
+                assert_eq!(
+                    app.world().resource::<Time<Fixed>>().elapsed(),
+                    Duration::ZERO
+                );
+                if paused {
+                    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+                    app.update();
+                }
+                app_game_speed(&mut app, 61);
+                if paused {
+                    app.update();
+                    assert_eq!(
+                        app.world().resource::<Time<Fixed>>().elapsed(),
+                        Duration::ZERO
+                    );
+                    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+                }
+                app.update();
+                assert_eq!(
+                    app.world().resource::<Time<Fixed>>().elapsed(),
+                    Duration::from_nanos(33_333_333),
+                    "old speed {speed}, paused {paused}: fastest must execute at most one new logic update"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unchanged_game_speed_preserves_fractional_clock_progress() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                20,
+            )));
+        app_game_speed(&mut app, 30);
+        app.update();
+        for _ in 0..5 {
+            app_game_speed(&mut app, 30);
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<Time<Fixed>>().elapsed(),
+            Duration::from_nanos(99_999_999)
+        );
+        assert_eq!(
+            app.world().resource::<Time<Fixed>>().overstep(),
+            Duration::from_nanos(1)
+        );
+    }
+
+    #[test]
+    fn uncapped_iterations_have_one_native_step_and_matching_presentation_time() {
+        for elapsed in [
+            Duration::ZERO,
+            Duration::from_nanos(100),
+            Duration::from_micros(500),
+            Duration::from_millis(16),
+            Duration::from_secs(10),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(TimeUpdateStrategy::ManualDuration(elapsed));
+            install_test_pacing(&mut app, 61);
+            app.update();
+            let began = app.world().resource::<Time<Fixed>>().elapsed();
+            let virtual_began = app.world().resource::<Time<Virtual>>().elapsed();
+            let real_began = app.world().resource::<Time<Real>>().elapsed();
+            for iteration in 1..=12 {
+                app.update();
+                let fixed = app.world().resource::<Time<Fixed>>();
+                let virtual_time = app.world().resource::<Time<Virtual>>();
+                assert_eq!(
+                    fixed.elapsed().checked_sub(began).unwrap(),
+                    Duration::from_nanos(33_333_333) * iteration
+                );
+                assert_eq!(
+                    virtual_time.elapsed().checked_sub(virtual_began).unwrap(),
+                    fixed.elapsed().checked_sub(began).unwrap()
+                );
+                assert_eq!(virtual_time.delta(), fixed.timestep());
+                assert_eq!(app.world().resource::<Time>().delta(), fixed.timestep());
+                assert_eq!(fixed.overstep(), Duration::ZERO);
+                assert_eq!(
+                    app.world()
+                        .resource::<Time<Real>>()
+                        .elapsed()
+                        .checked_sub(real_began)
+                        .unwrap(),
+                    elapsed * iteration
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn uncapped_restores_normal_rate_and_preserves_external_pause_and_reset() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(5)));
+        install_test_pacing(&mut app, 61);
+        app.update();
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let frozen = app.world().resource::<Time<Fixed>>().elapsed();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert_eq!(app.world().resource::<Time<Fixed>>().elapsed(), frozen);
+        app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Time<Fixed>>()
+                .elapsed()
+                .checked_sub(frozen)
+                .unwrap(),
+            Duration::from_nanos(33_333_333)
+        );
+        app_game_speed(&mut app, 30);
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Time<Virtual>>()
+                .relative_speed_f64()
+                .to_bits(),
+            1.0_f64.to_bits()
+        );
+        assert_eq!(
+            app.world().resource::<Time<Fixed>>().overstep(),
+            Duration::from_millis(5)
+        );
+        {
+            let mut control = app.world_mut().resource_mut::<TestPacing>();
+            control.generation += 1;
+            control.running = false;
+        }
+        app.update();
+        assert_eq!(
+            app.world().resource::<Time<Fixed>>().overstep(),
+            Duration::from_millis(5)
+        );
+        app.world_mut().resource_mut::<TestPacing>().running = true;
+        app_game_speed(&mut app, 61);
+        let before = app.world().resource::<Time<Fixed>>().elapsed();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Time<Fixed>>()
+                .elapsed()
+                .checked_sub(before)
+                .unwrap(),
+            Duration::from_nanos(33_333_333)
+        );
+    }
+
+    #[test]
+    fn uncapped_window_policy_restores_prior_modes_and_supports_headless() {
+        use bevy::{
+            window::PresentMode,
+            winit::{UpdateMode, WinitSettings},
+        };
+        let mut pacing = FramePacing {
+            manual_step: true,
+            ..default()
+        };
+        pacing.presentation(None, None);
+        let mut window = Window {
+            present_mode: PresentMode::Fifo,
+            ..default()
+        };
+        let mut winit = WinitSettings::desktop_app();
+        let prior = winit.focused_mode;
+        let background = winit.unfocused_mode;
+        pacing.presentation(Some(&mut window), Some(&mut winit));
+        assert_eq!(window.present_mode, PresentMode::AutoNoVsync);
+        assert_eq!(winit.focused_mode, UpdateMode::Continuous);
+        assert_eq!(winit.unfocused_mode, background);
+        pacing.presentation(Some(&mut window), Some(&mut winit));
+        pacing.manual_step = false;
+        pacing.presentation(Some(&mut window), Some(&mut winit));
+        assert_eq!(window.present_mode, PresentMode::Fifo);
+        assert_eq!(winit.focused_mode, prior);
+    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/installed_uncapped_installed_match_advances_actual_animation_clock_without_wall_time.rs"
+    ));
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/installed_aircraft_crash_capture_starts_the_match_before_preparing_paid_actors.rs"
+    ));
 
     #[test]
     fn slow_rendering_cannot_age_a_native_one_frame_effect_before_drawing() {
@@ -2871,5 +2009,16 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod crawler_tests;
+#[cfg(all(test, local_validation))]
+mod crawler_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/crawler_tests.rs"
+    ));
+}
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/playtest/validation.rs"
+));

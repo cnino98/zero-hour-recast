@@ -4,7 +4,13 @@ use crate::{
 };
 use bevy::prelude::*;
 use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
 use std::error::Error;
+
+// InGameUI.h MAX_UI_MESSAGES and InGameUI::updateMessages fade arithmetic.
+const MAX_UI_MESSAGES: usize = 6;
+const MESSAGE_FADE_PER_FRAME: f32 = 0.01;
+const MAX_RELEVANT_FADE_AGE: u16 = 25_600;
 
 struct Message {
     text: String,
@@ -67,7 +73,7 @@ pub fn load(assets: &VirtualAssets) -> Result<Notifications, Box<dyn Error>> {
         colors,
         point_size: f32::from(font.tokens[2].parse::<u16>()?),
         font_scale: crate::fonts::resolution_adjustment(language)?,
-        delay: (u64::from(delay) * 30).div_ceil(1000),
+        delay: (u64::from(delay) * u64::from(LOGIC_FRAMES_PER_SECOND)).div_ceil(1000),
         font: Some(crate::fonts::load(
             "Arial",
             font.tokens[3].eq_ignore_ascii_case("yes"),
@@ -99,7 +105,7 @@ impl Notifications {
                 timestamp,
             },
         );
-        self.messages.truncate(6);
+        self.messages.truncate(MAX_UI_MESSAGES);
     }
 
     fn fade(&mut self, tick: u64) {
@@ -108,8 +114,9 @@ impl Notifications {
             if elapsed > self.delay {
                 // Alpha is an exact integer in f32. Beyond 25600 frames the
                 // native integer amount already exceeds every possible alpha.
-                let age = u16::try_from(elapsed.min(25_600)).expect("bounded message age");
-                let amount = (f32::from(age) * 0.01).trunc();
+                let age = u16::try_from(elapsed.min(u64::from(MAX_RELEVANT_FADE_AGE)))
+                    .expect("bounded message age");
+                let amount = (f32::from(age) * MESSAGE_FADE_PER_FRAME).trunc();
                 message.color[3] = (message.color[3] - amount).max(0.0);
             }
         }
@@ -182,7 +189,7 @@ pub fn record(
     }
     record_dozer(&mut messages, battle, data, &mut audio, &mut radar);
     for event in std::mem::take(&mut battle.simulation.presentation.overcharge_events) {
-        if event.owner == battle.observer_player.unwrap_or(0) {
+        if event.owner == battle.viewed_player() {
             messages.add(
                 data.label("GUI:OverchargeExhausted").to_owned(),
                 event.frame,
@@ -214,7 +221,7 @@ fn record_dozer(
     radar: &mut crate::radar::Radar,
 ) {
     use generals_sim::skirmish::DozerFeedback;
-    let viewed = battle.observer_player.unwrap_or(0);
+    let viewed = battle.viewed_player();
     for event in std::mem::take(&mut battle.simulation.presentation.dozer_feedback) {
         match event {
             DozerFeedback::Construction {

@@ -1,5 +1,6 @@
 //! Bounded native Terrorist/ToxicInfantry `SlowDeath` and `LifetimeUpdate` callbacks.
 use super::{Entity, Skirmish, WeaponRules, startup};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use num_traits::ToPrimitive;
 
 pub(in crate::skirmish) mod native;
@@ -369,10 +370,9 @@ impl Skirmish {
             return;
         };
         if *skip_airborne
-            && rules
-                .physics
-                .as_ref()
-                .is_some_and(|physics| self.height_above_ground(id) > -9.0 * physics.gravity)
+            && rules.physics.as_ref().is_some_and(|physics| {
+                self.height_above_ground(id) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * physics.gravity
+            })
         {
             return;
         }
@@ -392,6 +392,11 @@ impl Skirmish {
         // constructor schedules its first update for the next logic frame.
         let mut id = 0;
         while id < self.entities.len() {
+            // Final deletion removes native modules; retained corpses still exist.
+            if !self.entities[id].exists() {
+                id += 1;
+                continue;
+            }
             self.update_dead_ground(id);
             if id >= physics_count && !self.registered_physics(id) {
                 self.integrate_death_body(id);

@@ -2,6 +2,8 @@
 use super::physical_ocl::transform;
 use super::{DeathType, Entity, Locomotor, ModelConditions, Skirmish, startup};
 use crate::collision_geometry::Shape;
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::object_state::{OBJECT_STATUS_NO_COLLISIONS, OBJECT_STATUS_PARACHUTING};
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -74,7 +76,7 @@ impl Skirmish {
             rider_sway_offset: [0.0; 3],
             rider_attach_offset: [0.0; 3],
         });
-        self.entities[id].object_status |= 1 << 8;
+        self.entities[id].object_status |= OBJECT_STATUS_PARACHUTING;
         self.parachute_transform_changed(id);
     }
 
@@ -135,9 +137,9 @@ impl Skirmish {
         self.parachute_transform_changed(id);
         for actor in std::iter::once(id).chain(rider) {
             if !opened || rider.is_none() {
-                self.entities[actor].object_status |= 1 << 5;
+                self.entities[actor].object_status |= OBJECT_STATUS_NO_COLLISIONS;
             } else {
-                self.entities[actor].object_status &= !(1 << 5);
+                self.entities[actor].object_status &= !OBJECT_STATUS_NO_COLLISIONS;
             }
         }
         self.update_parachute_sway(id, rider, opened);
@@ -275,7 +277,7 @@ impl Skirmish {
 
     pub(in crate::skirmish) fn parachute_on_containing(&mut self, carrier: usize, rider: usize) {
         self.set_disabled_held(rider);
-        self.entities[rider].object_status |= 1 << 8;
+        self.entities[rider].object_status |= OBJECT_STATUS_PARACHUTING;
         self.entities[rider].crew.parachuting = true;
         let conditions = &mut self.entities[rider].drawable.model_conditions;
         conditions.set_flag(ModelConditions::PARACHUTING, false);
@@ -390,9 +392,9 @@ impl Skirmish {
     }
 
     pub(super) fn parachute_remove(&mut self, rider: usize, carrier: usize) {
-        self.entities[rider].object_status &= !(1 << 8);
+        self.entities[rider].object_status &= !OBJECT_STATUS_PARACHUTING;
         self.entities[rider].crew.parachuting = false;
-        self.entities[carrier].object_status |= 1 << 5;
+        self.entities[carrier].object_status |= OBJECT_STATUS_NO_COLLISIONS;
         self.position_parachute_rider(rider, carrier);
         let conditions = &mut self.entities[rider].drawable.model_conditions;
         conditions.set_flag(ModelConditions::PARACHUTING, false);
@@ -477,7 +479,7 @@ impl Skirmish {
 
 impl Skirmish {
     pub(in crate::skirmish) fn parachute_die(&mut self, carrier: usize, source: Option<usize>) {
-        if self.height_above_ground(carrier) > -9.0 * self.gravity
+        if self.height_above_ground(carrier) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
             && let Some(rider) = self.passengers(carrier).first().copied()
         {
             for passenger in self.passengers(carrier).to_vec() {

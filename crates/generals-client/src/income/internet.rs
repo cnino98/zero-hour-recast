@@ -186,7 +186,7 @@ fn inspect(
                 check.phase = 1;
                 completion
                     .capture
-                    .intermediate("p03-internet-satellite-one-mines.png");
+                    .intermediate("power-internet-satellite-one-mines.png");
             } else {
                 check.phase = u8::MAX;
                 completion.capture.finish_scenario();

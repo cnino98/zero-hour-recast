@@ -130,57 +130,7 @@ fn parse_kind_mask(values: &[String], kinds: &mut Vec<String>) -> Result<(), Box
 
 #[cfg(test)]
 mod tests {
-    use generals_assets::virtual_assets::VirtualAssets;
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_demo_trap_keeps_mode_commands_stealth_and_delayed_weapon() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let object = super::super::definition(&files, "Object", "GLADemoTrap").unwrap();
-        let unit = super::super::unit_type(
-            &files,
-            object,
-            generals_sim::skirmish::Faction::Gla,
-            generals_sim::skirmish::Kind::Defense,
-        )
-        .and_then(|unit| super::super::finish_type(&files, object, unit))
-        .unwrap();
-        assert_eq!(unit.cost, 400);
-        assert_eq!(unit.build_seconds.to_bits(), 5.0_f32.to_bits());
-        let trap = unit.demo_trap.first().unwrap();
-        assert!(trap.proximity_default && trap.friendly_detonation && trap.detonate_when_killed);
-        assert_eq!(trap.slots, [0, 1, 2]);
-        assert_eq!(trap.range.to_bits(), 40.0_f32.to_bits());
-        assert_eq!(trap.scan_frames, 0);
-        for slot in 0..3 {
-            let weapon = unit.weapon_in_slot(slot).unwrap();
-            assert_eq!(weapon.name, "DummyWeapon");
-            assert_eq!(weapon.auto_choose, 0);
-        }
-        let stealth = unit.behavior.stealth.as_ref().unwrap();
-        assert_eq!(stealth.delay, 0);
-        assert_eq!(stealth.forbidden, 0);
-        let death = unit.death_lifecycle.as_ref().unwrap();
-        assert!(death.physics.is_none());
-        assert_eq!(death.slow[0].conditions.exempt_status, 1 << 3);
-        assert_eq!(death.slow[0].destruction_delay, [30, 0]);
-        assert_eq!(death.slow[0].weapons[2], [0]);
-        assert_eq!(death.weapons[0].name, "DemoTrapDetonationWeapon");
-        assert_eq!(death.weapons[0].damage.to_bits(), 600.0_f32.to_bits());
-        let commands =
-            super::super::definition(&files, "CommandSet", "GLADemoTrapCommandSet").unwrap();
-        assert!(commands.lines.iter().any(|line| {
-            line.tokens
-                .iter()
-                .any(|token| token == "Command_DetonateDemoTrap")
-        }));
-    }
     #[test]
     fn repeated_instances_nullable_weapons_masks_and_native_unsigned_scan_duration() {
         use generals_assets::{content, virtual_assets::Asset};
@@ -202,4 +152,10 @@ mod tests {
             30.0_f32.to_bits()
         );
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/demo_trap/tests/installed_tests.rs"
+    ));
 }

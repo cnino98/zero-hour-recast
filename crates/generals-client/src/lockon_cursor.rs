@@ -1,4 +1,5 @@
 //! `JetAIUpdate`'s independent original `LockonCursor` drawable, SH 2bfaea60.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     model_animation::Frame,
     playtest::Match,
@@ -147,9 +148,9 @@ pub fn update(
 
 fn pose(drawable: &Drawable, scale: f32) -> Transform {
     Transform::from_translation(Vec3::new(
-        drawable.position[0] * 0.1,
-        drawable.position[2] * 0.1,
-        -drawable.position[1] * 0.1,
+        drawable.position[0] * SOURCE_TO_RENDER,
+        drawable.position[2] * SOURCE_TO_RENDER,
+        -drawable.position[1] * SOURCE_TO_RENDER,
     ))
     .with_rotation(Quat::from_rotation_y(drawable.facing))
     .with_scale(Vec3::splat(scale))

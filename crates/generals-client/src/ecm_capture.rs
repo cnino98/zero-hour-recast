@@ -25,22 +25,6 @@ struct Check {
     evidence: Option<pulse::Evidence>,
 }
 
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = ecm_verification::prepare(&mut battle.simulation)?;
-    let health = battle.simulation.entities[setup.vehicle].health;
-    battle.select_objects(&[setup.tank], true);
-    app.insert_resource(Check {
-        setup,
-        phase: 0,
-        began: None,
-        health,
-        emission: None,
-        evidence: None,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
-}
-
 pub fn register(app: &mut App) {
     app.add_systems(PreUpdate, begin);
     app.add_systems(FixedUpdate, record.after(crate::laser_beam::record));
@@ -262,3 +246,9 @@ fn record(mut check: ResMut<Check>, battle: Res<Match>) {
         check.emission = Some((game.tick, shot.veterancy));
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/ecm_capture/installed.rs"
+));

@@ -13,6 +13,7 @@
 use std::fmt;
 
 pub mod animation;
+mod chunk_ids;
 mod compressed;
 pub mod emitter;
 mod load;
@@ -31,8 +32,29 @@ const MAX_PIVOTS: usize = 4096;
 const MAX_PARENT_DEPTH: usize = 128;
 const CHUNK_HEADER_BYTES: usize = 8;
 const CONTAINER_FLAG: u32 = 0x8000_0000;
-const GEOMETRY_TYPE_MASK: u32 = 0x00ff_0000;
-const GEOMETRY_TYPE_SKIN: u32 = 0x0002_0000;
+// W3D_MESH_FLAG_SKIN (obsolete flag) and W3D_MESH_FLAG_HIDDEN.
+const OBSOLETE_MESH_FLAG_SKIN: u32 = 2;
+pub const MESH_FLAG_HIDDEN: u32 = 0x1000;
+pub const GEOMETRY_TYPE_MASK: u32 = 0x00ff_0000;
+pub const GEOMETRY_TYPE_SKIN: u32 = 0x0002_0000;
+
+// Packed W3dMeshHeader3Struct, W3dTriangleStruct and W3dPivotStruct sizes.
+const MESH_HEADER3_BYTES: usize = 116;
+const TRIANGLE_RECORD_BYTES: usize = 32;
+const PIVOT_RECORD_BYTES: usize = 60;
+const HIERARCHY_HEADER_BYTES: usize = 36;
+const HLOD_HEADER_BYTES: usize = 40;
+const HLOD_SUB_OBJECT_BYTES: usize = 36;
+const BOX_RECORD_BYTES: usize = 68;
+const NULL_OBJECT_RECORD_BYTES: usize = 48;
+// Serialized W3dMeshHeader3Struct field byte offsets.
+const MESH_TRIANGLE_COUNT_OFFSET: usize = 40;
+const MESH_VERTEX_COUNT_OFFSET: usize = 44;
+const MESH_SORT_LEVEL_OFFSET: usize = 56;
+const MESH_AABB_MIN_OFFSET: usize = 76;
+const MESH_AABB_MAX_OFFSET: usize = 88;
+const MESH_SPHERE_CENTER_OFFSET: usize = 100;
+const MESH_SPHERE_RADIUS_OFFSET: usize = 112;
 
 /// A model's axis-aligned bounds in its original coordinate frame.
 #[derive(Clone)]
@@ -160,8 +182,8 @@ impl Model {
     /// # Errors
     /// Rejects oversized input and malformed or duplicate hierarchy/HLOD chunks.
     pub fn hierarchy_name(bytes: &[u8]) -> Result<Option<String>, Error> {
-        let embedded = top_level_chunk(bytes, 0x100)?;
-        let lod = top_level_chunk(bytes, 0x700)?;
+        let embedded = top_level_chunk(bytes, chunk_ids::HIERARCHY)?;
+        let lod = top_level_chunk(bytes, chunk_ids::HLOD)?;
         let name = lod.map(hlod_hierarchy_name).transpose()?;
         Ok(name.filter(|name| embedded.is_none() && !name.is_empty()))
     }
@@ -219,23 +241,23 @@ impl Model {
         for chunk in Chunks::new(bytes) {
             let chunk = chunk?;
             match chunk.id {
-                0 => {
+                chunk_ids::MESH => {
                     chunk.require_container()?;
                     if mesh_data.len() == MAX_MESHES {
                         return Err(Error::LimitExceeded("mesh count"));
                     }
                     mesh_data.push(chunk.body);
                 }
-                0x500 => {
+                chunk_ids::EMITTER => {
                     chunk.require_container()?;
                     set_once(&mut emitter_data, chunk.body)?;
                 }
-                0x740 => boxes.push(chunk.body),
-                0x100 => {
+                chunk_ids::BOX => boxes.push(chunk.body),
+                chunk_ids::HIERARCHY => {
                     chunk.require_container()?;
                     set_once(&mut hierarchy, chunk.body)?;
                 }
-                0x700 => {
+                chunk_ids::HLOD => {
                     chunk.require_container()?;
                     set_once(&mut lod, chunk.body)?;
                 }
@@ -256,7 +278,7 @@ impl Model {
         }
         if hierarchy.is_none() {
             hierarchy = external_hierarchy
-                .map(|data| top_level_chunk(data, 0x100))
+                .map(|data| top_level_chunk(data, chunk_ids::HIERARCHY))
                 .transpose()?
                 .flatten();
         }
@@ -331,12 +353,12 @@ fn hlod_hierarchy_name(bytes: &[u8]) -> Result<String, Error> {
     let mut header = None;
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
-        if chunk.id == 0x701 {
+        if chunk.id == chunk_ids::HLOD_HEADER {
             set_once(&mut header, chunk.body)?;
         }
     }
     let header = header.ok_or(Error::InvalidChunk("missing HLOD header"))?;
-    if header.len() != 40 {
+    if header.len() != HLOD_HEADER_BYTES {
         return Err(Error::Unsupported("HLOD header size"));
     }
     read_name(&header[24..40])
@@ -472,21 +494,22 @@ fn parse_mesh(bytes: &[u8], pivots: &[Pivot]) -> Result<Mesh, Error> {
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
         match chunk.id {
-            0x1f => set_once(&mut header, chunk.body)?,
-            2 => set_once(&mut positions, chunk.body)?,
-            3 => set_once(&mut normals, chunk.body)?,
-            0x0e => set_once(&mut influences, chunk.body)?,
-            0x20 => set_once(&mut triangles, chunk.body)?,
+            chunk_ids::MESH_HEADER3 => set_once(&mut header, chunk.body)?,
+            chunk_ids::VERTICES => set_once(&mut positions, chunk.body)?,
+            chunk_ids::VERTEX_NORMALS => set_once(&mut normals, chunk.body)?,
+            chunk_ids::VERTEX_INFLUENCES => set_once(&mut influences, chunk.body)?,
+            chunk_ids::TRIANGLES => set_once(&mut triangles, chunk.body)?,
             _ => {}
         }
     }
     let header = header.ok_or(Error::InvalidChunk("missing mesh header"))?;
-    if header.len() != 116 {
+    if header.len() != MESH_HEADER3_BYTES {
         return Err(Error::Unsupported("mesh header size"));
     }
     let attributes = read_u32(header, 4)?;
     let geometry_type = attributes & GEOMETRY_TYPE_MASK;
-    if !matches!(geometry_type, 0 | GEOMETRY_TYPE_SKIN) || attributes & 2 != 0 {
+    if !matches!(geometry_type, 0 | GEOMETRY_TYPE_SKIN) || attributes & OBSOLETE_MESH_FLAG_SKIN != 0
+    {
         return Err(Error::Unsupported("mesh geometry type"));
     }
     let short_name = read_name(&header[8..24])?;
@@ -496,8 +519,18 @@ fn parse_mesh(bytes: &[u8], pivots: &[Pivot]) -> Result<Mesh, Error> {
     } else {
         format!("{container}.{short_name}")
     };
-    let triangle_count = read_count(header, 40, MAX_TRIANGLES, "triangle count")?;
-    let vertex_count = read_count(header, 44, MAX_VERTICES, "vertex count")?;
+    let triangle_count = read_count(
+        header,
+        MESH_TRIANGLE_COUNT_OFFSET,
+        MAX_TRIANGLES,
+        "triangle count",
+    )?;
+    let vertex_count = read_count(
+        header,
+        MESH_VERTEX_COUNT_OFFSET,
+        MAX_VERTICES,
+        "vertex count",
+    )?;
     let positions = vectors(
         positions.ok_or(Error::InvalidChunk("missing vertices"))?,
         vertex_count,
@@ -506,11 +539,11 @@ fn parse_mesh(bytes: &[u8], pivots: &[Pivot]) -> Result<Mesh, Error> {
         .map(|data| vectors(data, vertex_count))
         .transpose()?;
     let triangles = triangles.ok_or(Error::InvalidChunk("missing triangles"))?;
-    if triangles.len() != triangle_count * 32 {
+    if triangles.len() != triangle_count * TRIANGLE_RECORD_BYTES {
         return Err(Error::InvalidChunk("triangle count does not match data"));
     }
     let mut indices = Vec::with_capacity(triangle_count * 3);
-    for triangle in triangles.chunks_exact(32) {
+    for triangle in triangles.chunks_exact(TRIANGLE_RECORD_BYTES) {
         for offset in [0, 4, 8] {
             let index = read_u32(triangle, offset)?;
             if usize::try_from(index).map_or(true, |value| value >= vertex_count) {
@@ -527,13 +560,13 @@ fn parse_mesh(bytes: &[u8], pivots: &[Pivot]) -> Result<Mesh, Error> {
         bone_name: None,
         attributes,
         subobject_order: 0,
-        sort_level: i32::from_le_bytes(read_u32(header, 56)?.to_le_bytes()),
+        sort_level: i32::from_le_bytes(read_u32(header, MESH_SORT_LEVEL_OFFSET)?.to_le_bytes()),
         bounds: Bounds {
-            min: read_vector(header, 76)?,
-            max: read_vector(header, 88)?,
+            min: read_vector(header, MESH_AABB_MIN_OFFSET)?,
+            max: read_vector(header, MESH_AABB_MAX_OFFSET)?,
         },
-        sphere_center: read_vector(header, 100)?,
-        sphere_radius: read_float(header, 112)?,
+        sphere_center: read_vector(header, MESH_SPHERE_CENTER_OFFSET)?,
+        sphere_radius: read_float(header, MESH_SPHERE_RADIUS_OFFSET)?,
         bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
         positions,
         indices,
@@ -566,12 +599,12 @@ fn hierarchy_header(bytes: &[u8]) -> Result<&[u8], Error> {
     let mut header = None;
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
-        if chunk.id == 0x101 {
+        if chunk.id == chunk_ids::HIERARCHY_HEADER {
             set_once(&mut header, chunk.body)?;
         }
     }
     let header = header.ok_or(Error::InvalidChunk("missing hierarchy header"))?;
-    if header.len() != 36 {
+    if header.len() != HIERARCHY_HEADER_BYTES {
         return Err(Error::Unsupported("hierarchy header size"));
     }
     Ok(header)
@@ -582,17 +615,17 @@ fn parse_hierarchy(bytes: &[u8]) -> Result<Vec<Pivot>, Error> {
     let mut pivots = None;
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
-        if chunk.id == 0x102 {
+        if chunk.id == chunk_ids::PIVOTS {
             set_once(&mut pivots, chunk.body)?;
         }
     }
     let count = read_count(header, 20, MAX_PIVOTS, "pivot count")?;
     let data = pivots.ok_or(Error::InvalidChunk("missing pivots"))?;
-    if data.len() != count * 60 {
+    if data.len() != count * PIVOT_RECORD_BYTES {
         return Err(Error::InvalidChunk("pivot count does not match data"));
     }
     let mut result = Vec::with_capacity(count);
-    for (pivot_index, entry) in data.chunks_exact(60).enumerate() {
+    for (pivot_index, entry) in data.chunks_exact(PIVOT_RECORD_BYTES).enumerate() {
         let parent = read_u32(entry, 16)?;
         let parent = if parent == u32::MAX {
             None
@@ -642,7 +675,7 @@ fn parse_bindings(bytes: &[u8]) -> Result<Vec<(String, usize)>, Error> {
     let mut first_lod = None;
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
-        if chunk.id == 0x702 && first_lod.is_none() {
+        if chunk.id == chunk_ids::HLOD_LOD_ARRAY && first_lod.is_none() {
             chunk.require_container()?;
             first_lod = Some(chunk.body);
         }
@@ -653,14 +686,14 @@ fn parse_bindings(bytes: &[u8]) -> Result<Vec<(String, usize)>, Error> {
     for chunk in Chunks::new(data) {
         let chunk = chunk?;
         match chunk.id {
-            0x703 => {
+            chunk_ids::HLOD_SUB_OBJECT_ARRAY_HEADER => {
                 if expected.is_some() {
                     return Err(Error::InvalidChunk("duplicate HLOD count"));
                 }
                 expected = Some(read_count(chunk.body, 0, MAX_MESHES, "HLOD count")?);
             }
-            0x704 => {
-                if chunk.body.len() != 36 {
+            chunk_ids::HLOD_SUB_OBJECT => {
+                if chunk.body.len() != HLOD_SUB_OBJECT_BYTES {
                     return Err(Error::InvalidChunk("invalid HLOD binding"));
                 }
                 if bindings.len() == MAX_MESHES {

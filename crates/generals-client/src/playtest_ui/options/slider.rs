@@ -60,31 +60,40 @@ fn real(value: i32) -> f32 {
 fn ticks(area: Rect, [min, max]: [i32; 2]) -> f32 {
     (area.width() - 13.0) / real(max - min)
 }
-pub(super) fn thumb(area: Rect, position: i32, bounds: [i32; 2]) -> Rect {
+pub fn drawable(area: Rect) -> bool {
+    area.min.is_finite() && area.max.is_finite() && area.width() > 13.0 && area.height() > 0.0
+}
+pub fn thumb(area: Rect, position: i32, bounds: [i32; 2]) -> Option<Rect> {
+    if !drawable(area) {
+        return None;
+    }
     let offset = real(integer(real(position - bounds[0]) * ticks(area, bounds)))
         .clamp(0.0, area.width() - 13.0);
     let top = area.min + Vec2::new(offset, 10.0);
-    Rect::from_corners(top, top + Vec2::new(13.0, 16.0))
+    Some(Rect::from_corners(top, top + Vec2::new(13.0, 16.0)))
 }
-pub(super) fn drag(area: Rect, left: f32, mouse: f32, bounds: [i32; 2]) -> i32 {
+pub fn drag(area: Rect, left: f32, mouse: f32, bounds: [i32; 2]) -> Option<i32> {
+    if !drawable(area) {
+        return None;
+    }
     if mouse > area.max.x - 6.0 {
-        return bounds[1];
+        return Some(bounds[1]);
     }
     if mouse < area.min.x + 6.0 {
-        return bounds[0];
+        return Some(bounds[0]);
     }
     let centre = left.trunc() + 6.0;
-    if centre < area.min.x + 6.0 {
+    Some(if centre < area.min.x + 6.0 {
         bounds[0]
     } else if centre >= area.max.x - 6.0 {
         bounds[1]
     } else {
         (integer((centre - area.min.x - 6.0) / ticks(area, bounds)) + bounds[0])
             .clamp(bounds[0], bounds[1])
-    }
+    })
 }
-pub(super) fn page(area: Rect, position: i32, mouse: f32, bounds: [i32; 2]) -> i32 {
-    let centre = thumb(area, position, bounds).min.x - area.min.x + 6.0;
+pub fn page(area: Rect, position: i32, mouse: f32, bounds: [i32; 2]) -> Option<i32> {
+    let centre = thumb(area, position, bounds)?.min.x - area.min.x + 6.0;
     let clicked = mouse.trunc() - area.min.x;
     let page = (area.width() / 5.0).trunc();
     let mut moved = if clicked >= centre {
@@ -100,19 +109,29 @@ pub(super) fn page(area: Rect, position: i32, mouse: f32, bounds: [i32; 2]) -> i
     drag(area, area.min.x + moved - 6.0, mouse, bounds)
 }
 
-pub(super) struct Boxes {
+pub struct Boxes {
+    drawable: bool,
     area: Rect,
     width: f32,
-    count: usize,
+    pub count: usize,
     pub selected: usize,
 }
-pub(super) fn boxes(
+pub fn boxes(
     area: Rect,
     scale: f32,
     image_width: f32,
     position: i32,
     [min, max]: [i32; 2],
 ) -> Boxes {
+    if !drawable(area) {
+        return Boxes {
+            drawable: false,
+            area,
+            width: 0.0,
+            count: 0,
+            selected: 0,
+        };
+    }
     let width = (image_width * scale).trunc();
     let percent = real(position - min) / real(max - min);
     let selected_x = area.min.x + real(integer(percent * area.width()));
@@ -136,6 +155,7 @@ pub(super) fn boxes(
     let mut area = area;
     area.min.x += (blank / 2.0).trunc();
     Boxes {
+        drawable: true,
         area,
         width,
         count,
@@ -155,7 +175,7 @@ impl Boxes {
         ))
     }
     pub fn highlight(&self, index: usize) -> Option<Rect> {
-        if index > self.count {
+        if !self.drawable || index > self.count {
             return None;
         }
         let step = self.width + 2.0;
@@ -182,14 +202,14 @@ mod tests {
         let area = Rect::new(100.0, 50.0, 308.0, 76.0);
         assert_eq!(
             thumb(area, 50, [0, 100]),
-            Rect::new(197.0, 60.0, 210.0, 76.0)
+            Some(Rect::new(197.0, 60.0, 210.0, 76.0))
         );
         assert_eq!(thumb(area, 250, [0, 100]), thumb(area, 100, [0, 100]));
-        assert_eq!(drag(area, 197.0, 203.0, [0, 100]), 49);
-        assert_eq!(drag(area, 197.0, 309.0, [0, 100]), 100);
-        assert_eq!(drag(area, 197.0, 99.0, [0, 100]), 0);
-        assert_eq!(page(area, 0, 180.0, [0, 100]), 21);
-        let scroll = thumb(area, 0, [10, 145]);
+        assert_eq!(drag(area, 197.0, 203.0, [0, 100]), Some(49));
+        assert_eq!(drag(area, 197.0, 309.0, [0, 100]), Some(100));
+        assert_eq!(drag(area, 197.0, 99.0, [0, 100]), Some(0));
+        assert_eq!(page(area, 0, 180.0, [0, 100]), Some(21));
+        let scroll = thumb(area, 0, [10, 145]).unwrap();
         assert_eq!(scroll.min.x.to_bits(), area.min.x.to_bits());
     }
     #[test]
@@ -222,5 +242,19 @@ mod tests {
             boxes(Rect::new(0.0, 0.0, 208.0, 26.0), 1.0, 20.0, 0, [0, 100]).selected,
             0
         );
+    }
+    #[test]
+    fn zero_or_narrow_travel_has_no_draw_or_input_result() {
+        for width in [0.0, 12.0, 13.0] {
+            let area = Rect::new(0.0, 0.0, width, 26.0);
+            assert!(thumb(area, 30, [15, 61]).is_none());
+            assert!(drag(area, 3.0, 9.0, [15, 61]).is_none());
+            assert!(page(area, 30, 9.0, [15, 61]).is_none());
+            let layout = boxes(area, 1.0, 11.0, 30, [15, 61]);
+            assert_eq!(layout.count, 0);
+            assert!(layout.box_rect(0).is_none());
+            assert!(layout.highlight(0).is_none());
+        }
+        assert!(thumb(Rect::new(0.0, 0.0, 14.0, 26.0), 30, [15, 61]).is_some());
     }
 }

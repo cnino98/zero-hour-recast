@@ -188,8 +188,10 @@ impl ToPrimitive for i32 {
 }
 struct Grid { width:u16,height:u16 }
 '''
+    cell_size = reference_support.rust_constant(
+        (PROJECT / "crates/generals-sim/src/skirmish.rs").read_text(), "CELL_SIZE")
     result = [native_real_reference.rust(), wrappers, cell, "impl Grid {", accessors, "}",
-              "mod collision_geometry {", shape, "}", "mod skirmish {", footprint,
+              "mod collision_geometry {", shape, "}", "mod skirmish {", cell_size, footprint,
               "mod movement {", coordinate,
               "pub(super) mod obstacles { use std::collections::BTreeSet; use crate::{Cell,Grid}; use super::super::Footprint;",
               "pub(in crate::skirmish) mod raster {", raster, "}\n}\n}", "pub fn run() {"]

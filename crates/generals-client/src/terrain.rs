@@ -7,6 +7,9 @@ use std::{collections::BTreeMap, error::Error};
 // WorldHeightMap.h: VERTEX_BUFFER_TILE_LENGTH, in full-resolution quads.
 const VERTEX_BUFFER_TILE_LENGTH: u16 = 32;
 
+// One raw height quantum in render units.
+const RENDER_HEIGHT_SCALE: f32 = HeightMap::HEIGHT_SCALE * crate::world_data::SOURCE_TO_RENDER;
+
 pub mod changes;
 mod decal;
 mod movement;
@@ -41,14 +44,16 @@ pub struct Terrain {
 
 impl Terrain {
     pub(crate) fn tree_bounds(&self) -> [f32; 2] {
-        [self.raw_width, self.raw_height].map(|extent| f32::from(extent - 2 * self.border) * 10.0)
+        [self.raw_width, self.raw_height]
+            .map(|extent| f32::from(extent - 2 * self.border) * HeightMap::CELL_SIZE)
     }
 
     pub(crate) fn draw_region(&self) -> [[f32; 2]; 2] {
         let border = f32::from(self.border);
         [
-            [-border * 10.0; 2],
-            [self.raw_width, self.raw_height].map(|size| (f32::from(size - 1) - border) * 10.0),
+            [-border * HeightMap::CELL_SIZE; 2],
+            [self.raw_width, self.raw_height]
+                .map(|size| (f32::from(size - 1) - border) * HeightMap::CELL_SIZE),
         ]
     }
 
@@ -88,10 +93,14 @@ impl Terrain {
         adjust_cliff_textures: bool,
         use_three_way_blends: bool,
     ) -> Result<Self, Box<dyn Error>> {
+        const MIN_SAMPLES: u16 = 2;
+        const MAX_SUPPORTED_SAMPLES: u16 = 2048;
         let raw_width = u16::try_from(map.width)?;
         let raw_height = u16::try_from(map.height)?;
         let border = u16::try_from(map.border)?;
-        if !(2..=2048).contains(&raw_width) || !(2..=2048).contains(&raw_height) {
+        if !(MIN_SAMPLES..=MAX_SUPPORTED_SAMPLES).contains(&raw_width)
+            || !(MIN_SAMPLES..=MAX_SUPPORTED_SAMPLES).contains(&raw_height)
+        {
             return Err("Supported map dimensions are 2 to 2048 samples per side.".into());
         }
         let [width, height] = *map
@@ -170,7 +179,7 @@ impl Terrain {
             || x > self.raw_width.saturating_sub(3)
             || y > self.raw_height.saturating_sub(3)
         {
-            return self.raw_height(x, y) * 0.0625;
+            return self.raw_height(x, y) * RENDER_HEIGHT_SCALE;
         }
         let near_left = self.raw_height(x, y);
         let far_right = self.raw_height(x + 1, y + 1);
@@ -185,7 +194,7 @@ impl Terrain {
             let horizontal = (1.0 - fraction.x) * (near_left - near_right);
             near_right + vertical + horizontal
         };
-        height * 0.0625
+        height * RENDER_HEIGHT_SCALE
     }
 
     /// Original smoothed `getHeightMapHeight` normal and heading-zero
@@ -249,7 +258,7 @@ impl Terrain {
         [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)].map(|(x, y)| {
             [
                 f32::from(x) - f32::from(self.border),
-                self.raw_height(x, y) * 0.0625,
+                self.raw_height(x, y) * RENDER_HEIGHT_SCALE,
                 f32::from(self.border) - f32::from(y),
             ]
         })
@@ -258,10 +267,10 @@ impl Terrain {
     fn normal(&self, x: u16, y: u16) -> [f32; 3] {
         let dx = (self.raw_height((x + 1).min(self.raw_width - 1), y)
             - self.raw_height(x.saturating_sub(1), y))
-            * 0.0625;
+            * RENDER_HEIGHT_SCALE;
         let dy = (self.raw_height(x, (y + 1).min(self.raw_height - 1))
             - self.raw_height(x, y.saturating_sub(1)))
-            * 0.0625;
+            * RENDER_HEIGHT_SCALE;
         Vec3::new(-dx, 2.0, dy).normalize().to_array()
     }
 
@@ -395,9 +404,13 @@ impl Terrain {
     }
 
     pub fn ray_point(&self, ray: Ray3d) -> Option<Vec2> {
+        // Bounded heightfield march: work and precision limits of this renderer.
+        const MARCH_STEPS: u16 = 4096;
+        const STEP_DISTANCE: f32 = 0.25;
+        const REFINEMENT_STEPS: u8 = 10;
         let mut previous = ray.origin;
-        for step in 1..=4096_u16 {
-            let point = ray.get_point(f32::from(step) * 0.25);
+        for step in 1..=MARCH_STEPS {
+            let point = ray.get_point(f32::from(step) * STEP_DISTANCE);
             let ground = Vec2::new(point.x, -point.z);
             if ground.x < 0.0
                 || ground.y < 0.0
@@ -410,7 +423,7 @@ impl Terrain {
             if point.y <= self.sample(ground) {
                 let mut above = previous;
                 let mut below = point;
-                for _ in 0..10 {
+                for _ in 0..REFINEMENT_STEPS {
                     let middle = (above + below) * 0.5;
                     if middle.y > self.sample(Vec2::new(middle.x, -middle.z)) {
                         above = middle;

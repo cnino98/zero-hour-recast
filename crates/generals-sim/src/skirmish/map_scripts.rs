@@ -1,4 +1,7 @@
 //! SH `ScriptEngine::executeScript` and the admitted civilian map operations.
+// ScriptEngine initial delayed-script evaluation is randomized over zero through sixty frames.
+pub(super) const MAX_INITIAL_EVALUATION_DELAY_FRAMES: u32 = 60;
+
 use super::{Skirmish, startup};
 
 mod actions;
@@ -234,7 +237,10 @@ impl State {
         {
             *active = script.active;
             *next = if script.delay_frames > 0 {
-                u64::from(startup::random_between(random, 60))
+                u64::from(startup::random_between(
+                    random,
+                    MAX_INITIAL_EVALUATION_DELAY_FRAMES,
+                ))
             } else {
                 0
             };
@@ -338,7 +344,8 @@ impl Skirmish {
 
     fn map_script_player(&self, state: &State, name: &str) -> Option<usize> {
         match name {
-            "<Local Player>" => Some(0),
+            // ReplayObserver has no army or simulation-owned player state.
+            "<Local Player>" => self.slots[0].difficulty.is_none().then_some(0),
             "<This Player>" => state.current_player,
             _ => self.map_side_state.owners.get(name).copied(),
         }
@@ -451,6 +458,31 @@ mod tests {
             actions,
             false_actions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn all_ai_local_map_conditions_do_not_consume_slot_zero_science() {
+        let mut game = crate::skirmish::tests::game();
+        game.slots[0].difficulty = Some(crate::skirmish::OpponentDifficulty::Hard);
+        game.install_map_scripts(vec![script(
+            vec![vec![Condition::ScienceAcquired(
+                "<Local Player>".into(),
+                "SCIENCE_MOAB".into(),
+            )]],
+            vec![Action::SetCounter("Local science".into(), 1)],
+        )]);
+        game.grant_native_science(0, "SCIENCE_MOAB");
+        game.update_map_scripts();
+        assert!(!game.map_scripts.counters.contains_key("Local science"));
+        assert!(!game.players[0].acquired_sciences.is_empty());
+        assert_eq!(
+            game.map_script_player(&game.map_scripts, "player0"),
+            Some(0)
+        );
+        game.slots[0].difficulty = None;
+        game.update_map_scripts();
+        assert_eq!(game.map_scripts.counters["Local science"].value, 1);
+        assert!(game.players[0].acquired_sciences.is_empty());
     }
 
     #[test]

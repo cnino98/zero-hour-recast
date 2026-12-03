@@ -1,6 +1,7 @@
 //! Native sixteen particle template slots and independent firestorm declarations.
 use crate::skirmish_data::{blocks, duration_frames, field, number, scalar};
 use generals_assets::content::{ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::fire::{firestorm::Rules, geometry};
 use std::error::Error;
 
@@ -51,7 +52,8 @@ pub(in crate::skirmish_data) fn load(object: &Declaration) -> Result<Vec<Rules>,
                 transition: field(module, 1, "TransitionTime").map_or(Ok(1), duration_frames)?,
                 reverse,
             },
-            interval: real(module, "DelayBetweenDamageFrames", 0.0)? * (30.0 / 1000.0),
+            interval: real(module, "DelayBetweenDamageFrames", 0.0)?
+                * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0),
             damage: real(module, "DamageAmount", 0.0)?,
             height: real(module, "MaxHeightForDamage", 20.0)?,
             particles,

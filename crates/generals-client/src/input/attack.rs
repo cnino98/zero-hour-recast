@@ -108,6 +108,7 @@ pub(super) const fn left_gui_command(command: &super::CommandMode) -> bool {
         command,
         super::CommandMode::Power { .. }
             | super::CommandMode::FireWeapon(_)
+            | super::CommandMode::FireWeaponAtObject(_)
             | super::CommandMode::ClearMines(_)
             | super::CommandMode::SnipeVehicle(_)
             | super::CommandMode::Burton(_)
@@ -121,4 +122,47 @@ pub(super) const fn left_gui_command(command: &super::CommandMode) -> bool {
             | super::CommandMode::Hack(_)
             | super::CommandMode::Cleanup
     )
+}
+
+/// `MSG_DO_WEAPON_AT_OBJECT` admission uses the authored slot and target rules.
+pub fn object_weapon_target(battle: &mut Match, target: usize, slot: usize) -> bool {
+    for index in 0..battle.selected.len() {
+        let id = battle.selected[index];
+        if locally_controlled(battle, id)
+            && battle
+                .simulation
+                .can_fire_object_weapon(0, id, target, slot)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn issue_object_weapon(
+    battle: &mut Match,
+    mouse: &mut Mouse,
+    target: usize,
+    slot: usize,
+) -> bool {
+    if !object_weapon_target(battle, target, slot) {
+        return false;
+    }
+    let response = VoiceRequest::new(
+        &battle.simulation,
+        battle.command_drawables(),
+        Voice::Attack,
+        false,
+    );
+    let members = battle.command_message_members();
+    if let Err(error) = battle
+        .simulation
+        .group_fire_weapon_at_object(0, &members, target, slot)
+    {
+        eprintln!("Object weapon command rejected: {error}");
+        return false;
+    }
+    mouse.voices.push(response);
+    mouse.pending_command = super::CommandMode::Normal;
+    true
 }

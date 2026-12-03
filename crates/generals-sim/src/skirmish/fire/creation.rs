@@ -1,6 +1,9 @@
-//! Original bounded `OCLCreateObject` dispositions used by incendiary weapons.
+//! Original projectile detonation OCL and incendiary creation callbacks.
 use super::{Creation, Disposition, frame};
 use crate::skirmish::{Entity, Projectile, Skirmish, startup};
+
+#[cfg(test)]
+mod tests;
 
 pub(in crate::skirmish) struct Impact {
     source: usize,
@@ -61,12 +64,20 @@ impl Skirmish {
         let weapon = self.catalog[impact.binding.type_index]
             .weapon_template(impact.binding.weapon_index)
             .expect("projectile weapon");
+        let ordinary = weapon.detonation_objects.clone();
         let creation = weapon
             .incendiary
             .as_ref()
             .and_then(|fire| fire.impact.clone());
         // WeaponTemplate::fireWeaponTemplate emits ProjectileDetonationOCL even
         // when a diverted missile suppresses damage and historic damage.
+        self.create_bound_weapon_hazard(
+            impact.object,
+            impact.binding,
+            impact.owner,
+            impact.position,
+            true,
+        );
         if let Some(creation) = creation {
             self.create_fire_objects(
                 &creation,
@@ -75,6 +86,11 @@ impl Skirmish {
                 impact.facing,
                 impact.velocity,
             );
+        }
+        if let Some(list) = ordinary {
+            // The native detonation weapon is fired by the projectile Object.
+            // Preserve its owner, layer and full source transform, not the launcher.
+            self.create_generic_objects(impact.object, None, &list);
         }
         if !impact.inflict_damage {
             return;

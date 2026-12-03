@@ -1,13 +1,10 @@
 //! Repeatable installed-content CPU workloads; no gameplay population or LOD changes.
-use crate::{
-    model_animation, particles, playtest::MAP_NAME, skirmish_data, terrain::Terrain, world_data,
-};
-use bevy::{mesh::VertexAttributeValues, prelude::*};
-use generals_assets::{map::MapData, virtual_assets::VirtualAssets};
+use crate::world_data::RENDER_TO_SOURCE;
+#[cfg(local_validation)]
+use bevy::mesh::VertexAttributeValues;
+use bevy::prelude::*;
 use std::{
     collections::BTreeMap,
-    error::Error,
-    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -187,7 +184,7 @@ impl LiveScene<'_, '_> {
                 game.tick,
                 window.physical_width(),
                 window.physical_height(),
-                self.camera.focus * 10.0,
+                self.camera.focus * RENDER_TO_SOURCE,
                 game.projectiles.len(),
             );
         }
@@ -349,87 +346,7 @@ fn report(
 }
 
 /// Original local setup used in the reported four-player match; no injected army.
-pub fn start_skirmish(app: &mut App) -> Result<(), Box<dyn Error>> {
-    use generals_sim::skirmish::{Faction, OpponentDifficulty, PlayerSlot};
-    let mut battle = app.world_mut().resource_mut::<crate::playtest::Match>();
-    if battle.simulation.slots.len() != 4 {
-        return Err("startup profile requires the original four-player map".into());
-    }
-    let slots = [Faction::Usa, Faction::China, Faction::Gla, Faction::Gla]
-        .into_iter()
-        .enumerate()
-        .map(|(index, faction)| PlayerSlot {
-            faction: Some(faction),
-            occupied: true,
-            difficulty: (index != 0).then_some(OpponentDifficulty::Hard),
-            team: Some(u8::from(index >= 2)),
-            start: Some(index),
-            color: Some(index),
-        })
-        .collect();
-    battle.start_slots(slots);
-    if !battle.started {
-        return Err("original four-player startup failed".into());
-    }
-    eprintln!(
-        "live-skirmish map=FallenEmpire players=4 local=USA ally=ChinaHard opponents=GLAHard,GLAHard"
-    );
-    // The profile releases this capture only after recording its last interval.
-    app.world_mut()
-        .resource_mut::<crate::playtest_view::Capture>()
-        .wait_for_scenario();
-    Ok(())
-}
-
-pub fn run(root: &Path) -> Result<(), Box<dyn Error>> {
-    let assets = VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )?;
-    let map = MapData::parse(&assets.read(MAP_NAME)?.bytes)?;
-    let mut data = skirmish_data::load(&assets, &map.objects)?;
-    let settings = world_data::camera_settings(&assets, root)?;
-    let terrain = Terrain::new(
-        map.heightmap,
-        map.tiles,
-        settings.adjust_cliffs,
-        settings.three_way_blends,
-    )?;
-    let (layout, world_objects) = world_data::load(
-        &assets,
-        &map.objects,
-        &terrain,
-        &data.types,
-        &mut data.models,
-        map.lighting.as_ref().map(|lighting| lighting.time_of_day),
-    )?;
-    let mut animations = model_animation::load(&assets, &mut data.models, &data.types)?;
-    animations.load_world(&assets, &mut data.models, &world_objects)?;
-    let mut particles = particles::load(&assets, &data.types)?;
-    animations.retain_models(std::mem::take(&mut data.models), layout.random_seed);
-    let terrain = terrain.classify_movement(&map.triggers, &map.objects)?;
-    let mut game = data.into_simulation(terrain, layout)?;
-    println!(
-        "render-workload-v1 profile={} counts=250,1000,4000 display_frames=20 logic_frames=10",
-        if cfg!(debug_assertions) {
-            "dev-opt1"
-        } else {
-            "release"
-        }
-    );
-    for count in [250, 1000, 4000] {
-        for moving in [false, true] {
-            animations.benchmark(&mut game.entities[0], &game.catalog, count, moving)?;
-        }
-        for mixed in [false, true] {
-            particles.benchmark(count, mixed)?;
-        }
-    }
-    animations.verify_pose_reuse(&mut game.entities[0])?;
-    animations.verify_world_pose_reuse()?;
-    Ok(())
-}
-
+#[cfg(local_validation)]
 pub struct Digest(u64);
 
 /// # Panics
@@ -448,11 +365,13 @@ pub fn frame_summary(samples: &mut [Duration]) -> String {
     )
 }
 
+#[cfg(local_validation)]
 impl Digest {
     pub const fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
     }
 
+    #[cfg(local_validation)]
     pub fn word(&mut self, value: u32) {
         for byte in value.to_le_bytes() {
             self.0 ^= u64::from(byte);
@@ -460,6 +379,7 @@ impl Digest {
         }
     }
 
+    #[cfg(local_validation)]
     pub fn mesh(&mut self, mesh: &Mesh, visible: bool) {
         // Vertex order remains meaningful; mesh boundaries do not. This also
         // compares contiguous native particle batches with separate systems.
@@ -493,10 +413,17 @@ impl Digest {
         }
     }
 
+    #[cfg(local_validation)]
     pub const fn value(&self) -> u64 {
         self.0
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/render_workloads.rs"
+));
 
 #[cfg(test)]
 mod tests {

@@ -4,6 +4,39 @@ use crate::skirmish::{
     tests::{self, game},
 };
 
+#[test]
+fn authored_ocl_timer_registration_depends_on_instance_data_not_template_name() {
+    let mut unit = tests::fixture_type(
+        crate::skirmish::Faction::Usa,
+        crate::skirmish::Kind::TechBuilding,
+    );
+    tests::register_update(&mut unit, "OCLUpdate");
+    for name in [
+        "AmericaSupplyDropZone",
+        "AirF_AmericaSupplyDropZone",
+        "Lazr_AmericaSupplyDropZone",
+        "SupW_AmericaSupplyDropZone",
+        "AuthoredTimedDelivery",
+    ] {
+        unit.name = name.into();
+        unit.behavior.ocl_update = Some(crate::skirmish::reinforcement_timer::Rules {
+            min_delay: 3600,
+            max_delay: 3600,
+            ocl: Some("OCL_AmericaSupplyDropZoneCrateDrop".into()),
+            faction_ocl: Vec::new(),
+            create_at_edge: true,
+            faction_triggered: false,
+        });
+        super::validate_registrations(&unit).unwrap();
+        unit.behavior.ocl_update = None;
+        assert!(
+            super::validate_registrations(&unit)
+                .unwrap_err()
+                .contains("OCLUpdate lacks")
+        );
+    }
+}
+
 fn regeneration(unit: &mut UnitType, tags: &[&str]) {
     unit.update_modules.clear();
     unit.behavior_modules.clear();

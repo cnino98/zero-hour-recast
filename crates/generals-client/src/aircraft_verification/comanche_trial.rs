@@ -1,4 +1,4 @@
-//! Paid `MiG` missile exposures use the original Comanche evasion and helipad repair.
+// Paid `MiG` missile exposures use the original Comanche evasion and helipad repair.
 use super::{construct, construct_type, details, friendly_entity, produce_type, template};
 use generals_sim::skirmish::{Kind, Skirmish};
 use std::error::Error;

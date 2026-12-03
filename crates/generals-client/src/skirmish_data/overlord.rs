@@ -1,8 +1,11 @@
-//! Concrete base Overlord OCL/command-upgrade bindings; no guessed child types.
+//! Source-authored Overlord/Helix OCL and optional command-upgrade bindings.
 use super::{blocks, definition, field, number, scalar, text};
 use generals_assets::content::{ContentFile, Declaration};
 use generals_sim::skirmish::overlord::{Propaganda, Upgrade};
 use std::error::Error;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn supported(name: &str) -> bool {
     matches!(
@@ -18,13 +21,15 @@ pub(super) fn upgrades(
     files: &[ContentFile],
     object: &Declaration,
 ) -> Result<Vec<Upgrade>, Box<dyn Error>> {
-    if !matches!(
-        object.name.as_str(),
-        "ChinaTankOverlord" | "ChinaVehicleHelix"
-    ) {
+    let modules = blocks(&object.lines, 0, "Behavior")?;
+    if !modules.iter().any(|module| {
+        module[0]
+            .tokens
+            .get(1)
+            .is_some_and(|family| matches!(family.as_str(), "OverlordContain" | "HelixContain"))
+    }) {
         return Ok(Vec::new());
     }
-    let modules = blocks(&object.lines, 0, "Behavior")?;
     let mut upgrades = Vec::new();
     for module in &modules {
         if module[0]
@@ -47,10 +52,11 @@ pub(super) fn upgrades(
         if creates.len() != 1
             || text(creates[0], 1, "Count")? != "1"
             || text(creates[0], 1, "ContainInsideSourceObject")? != "Yes"
+            || field(creates[0], 1, "ObjectNames").is_none_or(|line| line.tokens.len() != 2)
         {
             return Err("unsupported attachment creation list".into());
         }
-        let command = modules
+        let command_set = modules
             .iter()
             .find(|candidate| {
                 candidate[0]
@@ -61,15 +67,14 @@ pub(super) fn upgrades(
                         .and_then(|line| line.tokens.get(1))
                         .is_some_and(|name| name == trigger)
             })
-            .ok_or("attachment lacks command-set upgrade")?;
+            .map(|command| text(command, 1, "CommandSet").map(String::from))
+            .transpose()?;
         upgrades.push(Upgrade {
             trigger: trigger.into(),
             conflicts: field(module, 1, "ConflictsWith")
-                .ok_or("attachment lacks conflict list")?
-                .tokens[1..]
-                .to_vec(),
+                .map_or_else(Vec::new, |line| line.tokens[1..].to_vec()),
             object: text(creates[0], 1, "ObjectNames")?.into(),
-            command_set: text(command, 1, "CommandSet")?.into(),
+            command_set,
         });
     }
     Ok(upgrades)

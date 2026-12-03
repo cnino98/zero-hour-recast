@@ -14,6 +14,7 @@ pub(in crate::skirmish) fn shell_template(lifespan: u32, kill: bool) -> UnitType
     unit.max_health = 100.0;
     unit.initial_health = 100.0;
     unit.live_physics = Some(crate::skirmish::physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: crate::skirmish::physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: 1.0,

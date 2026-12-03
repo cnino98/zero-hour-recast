@@ -63,6 +63,7 @@ fn spawn_drone_with_gravity(repair: bool, gravity: f32) -> (Skirmish, usize, usi
     unit.movement_surface = super::super::MovementSurface::Air;
     unit.preferred_height = 100.0;
     unit.live_physics = Some(crate::skirmish::physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: crate::skirmish::physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: 1.0,

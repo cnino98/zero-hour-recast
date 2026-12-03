@@ -1,6 +1,5 @@
 //! SH `MultiPlayerLoadScreen::init`, the local `GAME_SKIRMISH` loading layout.
 use super::{find, results, translate, value};
-use bevy::prelude::*;
 use generals_assets::{content, virtual_assets::VirtualAssets};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,7 +9,6 @@ use std::{
 pub struct Window {
     pub name: String,
     pub layout: results::Window,
-    pub bold: bool,
     pub see_through: bool,
 }
 
@@ -28,8 +26,6 @@ pub struct Data {
     pub show_random_faction: bool,
     pub show_random_color: bool,
     pub show_random_start: bool,
-    pub bold_font: Option<Font>,
-    pub bold_handle: Handle<Font>,
     images: BTreeSet<String>,
 }
 
@@ -50,7 +46,6 @@ impl Data {
                 .strip_prefix("MultiplayerLoadScreen.wnd:")
                 .ok_or("unexpected loading window name")?
                 .to_owned();
-            let font = results::property(block, "FONT")?;
             let layout = results::window(block, labels)?;
             if let Some(image) = &layout.image {
                 images.insert(image.clone());
@@ -58,7 +53,6 @@ impl Data {
             windows.push(Window {
                 name,
                 layout,
-                bold: font.contains("BOLD: 1"),
                 see_through: results::property(block, "STATUS")?
                     .split('+')
                     .any(|flag| flag == "SEE_THRU"),
@@ -101,20 +95,15 @@ impl Data {
             show_random_faction: show_random("ShowRandomPlayerTemplate")?,
             show_random_color: show_random("ShowRandomColor")?,
             show_random_start: show_random("ShowRandomStartPos")?,
-            bold_font: Some(crate::fonts::load("Arial", true)?),
-            bold_handle: Handle::default(),
         })
     }
 
     pub fn music(&self, faction: generals_sim::skirmish::Faction) -> &str {
-        let template = match faction {
-            generals_sim::skirmish::Faction::Usa => "FactionAmerica",
-            generals_sim::skirmish::Faction::China => "FactionChina",
-            generals_sim::skirmish::Faction::Gla => "FactionGLA",
-            generals_sim::skirmish::Faction::Civilian => {
-                panic!("local loading requires a playable faction")
-            }
-        };
+        assert!(
+            faction != generals_sim::skirmish::Faction::Civilian,
+            "local loading requires a playable faction"
+        );
+        let template = faction.player_template();
         &self.generals[template].music
     }
 
@@ -188,73 +177,10 @@ fn load_generals(
     Ok(generals)
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use super::*;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_skirmish_loading_keeps_original_layout_labels_and_general_portraits() {
-        let root = generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let labels =
-            super::super::strings(&assets.read("data/english/generals.csf").unwrap().bytes)
-                .unwrap();
-        let data = Data::load(&assets, &labels).unwrap();
-        assert_eq!(
-            data.window("ParentMultiplayerLoadScreen")
-                .layout
-                .image
-                .as_deref(),
-            Some("MDSkirmishLoadB")
-        );
-        assert_eq!(
-            data.window("WinMapPreview").layout.area,
-            Rect::new(529.0, 120.0, 743.0, 320.0)
-        );
-        assert_eq!(
-            data.window("ProgressLoad0").layout.area,
-            Rect::new(596.0, 363.0, 744.0, 383.0)
-        );
-        assert_eq!(
-            data.window("StaticTextPlayer7").layout.area,
-            Rect::new(62.0, 531.0, 242.0, 551.0)
-        );
-        assert_eq!(
-            data.window("StaticTextProgressTitle").layout.text,
-            labels["gui:progress"]
-        );
-        assert_eq!(
-            data.generals["FactionAmerica"].portrait,
-            "SAFactionLogoLg_US"
-        );
-        assert_eq!(
-            data.generals["FactionChina"].portrait,
-            "SNFactionLogoLg_China"
-        );
-        assert_eq!(data.generals["FactionGLA"].portrait, "SUFactionLogoLg_GLA");
-        assert_eq!(
-            data.generals["FactionAmericaAirForceGeneral"].portrait,
-            "PAAirGen"
-        );
-        assert_eq!(
-            data.generals["FactionGLAToxinGeneral"].name,
-            labels["gui:bionameentry_pos1"]
-        );
-        assert_eq!(
-            data.generals["FactionChinaTankGeneral"].features,
-            labels["gui:biofeatures_pos4"]
-        );
-        assert!(data.show_random_faction && data.show_random_color && data.show_random_start);
-        assert!(
-            !data
-                .windows
-                .iter()
-                .any(|window| window.name.contains("Cancel"))
-        );
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/control_bar/loading/tests.rs"
+    ));
 }

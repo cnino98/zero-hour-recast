@@ -1,4 +1,16 @@
+// RadiusDamageAffects port encoding from skirmish_data/support.rs, not the
+// native WeaponTemplate enum's numeric representation.
+const AFFECTS_ALLIES: u8 = 1;
+const AFFECTS_ENEMIES: u8 = 2;
+const AFFECTS_NEUTRALS: u8 = 4;
+const AFFECTS_SELF: u8 = 8;
+const AFFECTS_NOT_SIMILAR: u8 = 16;
+const AFFECTS_SUICIDE: u8 = 32;
+const AFFECTS_NOT_AIRBORNE: u8 = 64;
+const AFFECTS_VALID_MASK: u8 = 127;
+
 use super::{Skirmish, projectiles};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use num_traits::ToPrimitive;
 
 pub(super) enum Source {
@@ -32,9 +44,10 @@ pub(super) fn validate(weapon: &super::WeaponRules) -> Result<(), &'static str> 
         ]
         .iter()
         .any(|value| !value.is_finite() || *value < 0.0)
-            || (area.primary_radius.max(area.secondary_radius) <= 0.0 && area.affects & 32 == 0)
+            || (area.primary_radius.max(area.secondary_radius) <= 0.0
+                && area.affects & AFFECTS_SUICIDE == 0)
             || (area.secondary_radius != 0.0 && area.secondary_radius < area.primary_radius)
-            || area.affects > 127
+            || area.affects > AFFECTS_VALID_MASK
     }) {
         return Err("Invalid weapon damage rings");
     }
@@ -394,7 +407,7 @@ impl Skirmish {
         let primary_radius = area.primary_radius * radius_bonus;
         let secondary_radius = area.secondary_radius * radius_bonus;
         let radius = primary_radius.max(secondary_radius);
-        if radius == 0.0 && area.affects & 32 != 0 {
+        if radius == 0.0 && area.affects & AFFECTS_SUICIDE != 0 {
             self.apply_weapon_hit_from(
                 damage_source,
                 (source, 0),
@@ -433,9 +446,9 @@ impl Skirmish {
             // The native iterator retains its objects/distances before damage, but
             // relationship and source-liveness checks occur after prior victims.
             if Some(target) != primary && self.entities[damage_source].exists() {
-                kill_self = target == damage_source && affects & 32 != 0;
+                kill_self = target == damage_source && affects & AFFECTS_SUICIDE != 0;
                 if !kill_self {
-                    if affects & 8 == 0
+                    if affects & AFFECTS_SELF == 0
                         && (target == damage_source
                             || self.entities[damage_source].producer == Some(target))
                     {
@@ -443,19 +456,22 @@ impl Skirmish {
                     }
                     let source_type = self.entities[damage_source].type_index;
                     let target_type = self.entities[target].type_index;
-                    if affects & 16 != 0
+                    if affects & AFFECTS_NOT_SIMILAR != 0
                         && self.catalog[source_type].equivalent_to(&self.catalog[target_type])
                         && self.object_relationship(damage_source, target) == 2
                     {
                         continue;
                     }
-                    if affects & 64 != 0 && self.height_above_ground(target) > -9.0 * self.gravity {
+                    if affects & AFFECTS_NOT_AIRBORNE != 0
+                        && self.height_above_ground(target)
+                            > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
+                    {
                         continue;
                     }
                     let relationship = match self.object_relationship(target, damage_source) {
-                        2 => 1,
-                        0 => 2,
-                        _ => 4,
+                        2 => AFFECTS_ALLIES,
+                        0 => AFFECTS_ENEMIES,
+                        _ => AFFECTS_NEUTRALS,
                     };
                     if affects & relationship == 0 {
                         continue;

@@ -7,6 +7,13 @@ use std::error::Error;
 mod additive;
 mod drain;
 mod smudge;
+#[cfg(local_validation)]
+mod weapon_phases {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/inspection/weapon_phases.rs"
+    ));
+}
 pub use additive::Quad as AdditiveQuad;
 pub use smudge::Fan as SmudgeFan;
 
@@ -41,64 +48,6 @@ pub struct ParticleInspection<'w, 's> {
 }
 
 impl ParticleInspection<'_, '_> {
-    pub fn drawable_sample(
-        &self,
-        actor: usize,
-        name: &str,
-        generation: u32,
-        view: ((&Camera, &GlobalTransform), Rect),
-    ) -> Result<Option<(u64, u64)>, Box<dyn Error>> {
-        for emitter in &self.particles.emitters {
-            let attached = emitter
-                .drawable_attachment
-                .is_some_and(|(object, _)| object == actor)
-                || emitter
-                    .object_attachment
-                    .as_ref()
-                    .is_some_and(|(object, _)| *object == actor);
-            if !attached
-                || self.particles.templates[emitter.template].name != name
-                || !self.visible_mesh(emitter, generation)?
-            {
-                continue;
-            }
-            let (_, handle, _, _, transform) = self
-                .visuals
-                .iter()
-                .find(|(visual, ..)| visual.system == emitter.id && visual.generation == generation)
-                .ok_or("visible native particle system lost its mesh")?;
-            let mesh = self
-                .meshes
-                .get(&handle.0)
-                .ok_or("native particle mesh missing")?;
-            let Some(VertexAttributeValues::Float32x3(points)) =
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            else {
-                return Err("native particle mesh lacks original vertices".into());
-            };
-            let ((camera, camera_transform), viewport) = view;
-            let world: Vec<_> = points
-                .iter()
-                .map(|point| transform.transform_point(Vec3::from_array(*point)))
-                .collect();
-            if world.iter().any(|point| {
-                !camera
-                    .world_to_viewport(camera_transform, *point)
-                    .is_ok_and(|screen| screen.is_finite() && viewport.contains(screen))
-            }) {
-                return Ok(None);
-            }
-            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-            for point in world {
-                for value in point.to_array() {
-                    hash = (hash ^ u64::from(value.to_bits())).wrapping_mul(0x100_0000_01b3);
-                }
-            }
-            return Ok(Some((emitter.id, hash)));
-        }
-        Ok(None)
-    }
-
     pub fn original_system_retired(&self, name: &str, generation: u32) -> bool {
         self.particles.generation == generation
             && self
@@ -115,14 +64,6 @@ impl ParticleInspection<'_, '_> {
         now: u64,
     ) -> Result<bool, Box<dyn Error>> {
         drain::collapse_complete(&self.particles, generation, final_frame, now)
-    }
-
-    pub fn actor_flash_finished(
-        &self,
-        name: &str,
-        generation: u32,
-    ) -> Result<bool, Box<dyn Error>> {
-        drain::complete(&self.particles, name, generation)
     }
 
     pub fn drawable_state(
@@ -234,27 +175,6 @@ impl ParticleInspection<'_, '_> {
         Ok(false)
     }
 
-    pub fn mature_incendiary_at(
-        &self,
-        name: &str,
-        generation: u32,
-        center: [f32; 2],
-    ) -> Result<bool, Box<dyn Error>> {
-        let Some(now) = self.particles.frame else {
-            return Ok(false);
-        };
-        for emitter in &self.particles.emitters {
-            let template = &self.particles.templates[emitter.template];
-            if template.name == name
-                && mature_color_at(emitter, template, center, now)
-                && self.visible_mesh(emitter, generation)?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub fn actor_fx(
         &self,
         name: &str,
@@ -348,126 +268,6 @@ impl ParticleInspection<'_, '_> {
             "effect={name} event_frame={frame} requested_generation={generation} particle_generation={} particle_frame={:?} processed={:?}; emitter_creation_frame=not_retained; newest_candidates_per_template_limit=8; {nuggets:?}",
             self.particles.generation, self.particles.frame, self.particles.processed
         ))
-    }
-
-    pub fn cleanup_systems(
-        &self,
-        game: &generals_sim::skirmish::Skirmish,
-        projectiles: &std::collections::BTreeSet<u64>,
-    ) -> Vec<(u64, u64)> {
-        self.particles
-            .emitters
-            .iter()
-            .filter(|emitter| self.particles.templates[emitter.template].name == "CleanupTrail01")
-            .filter_map(|emitter| {
-                let (object, _) = emitter.object_attachment.as_ref()?;
-                let projectile = game.entities[*object].projectile_id()?;
-                projectiles
-                    .contains(&projectile)
-                    .then_some((emitter.id, projectile))
-            })
-            .collect()
-    }
-
-    pub fn cleanup_trail(
-        &self,
-        systems: &std::collections::BTreeSet<u64>,
-        generation: u32,
-    ) -> Result<bool, Box<dyn Error>> {
-        for emitter in &self.particles.emitters {
-            if systems.contains(&emitter.id)
-                && self.particles.templates[emitter.template].name == "CleanupTrail01"
-                && self.visible_mesh(emitter, generation)?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    pub fn cleanup_details(
-        &self,
-        systems: &std::collections::BTreeSet<u64>,
-        generation: u32,
-    ) -> Option<String> {
-        let emitters: Vec<_> = self
-            .particles
-            .emitters
-            .iter()
-            .filter(|emitter| {
-                systems.contains(&emitter.id)
-                    && self.particles.templates[emitter.template].name == "CleanupTrail01"
-            })
-            .map(|emitter| {
-                let visuals: Vec<_> = self
-                    .visuals
-                    .iter()
-                    .filter(|(visual, ..)| {
-                        visual.system == emitter.id && visual.generation == generation
-                    })
-                    .map(|(_, mesh, _, visible, _)| {
-                        (
-                            visible.get(),
-                            self.meshes.get(&mesh.0).map(Mesh::count_vertices),
-                        )
-                    })
-                    .collect();
-                (
-                    emitter.id,
-                    emitter
-                        .object_attachment
-                        .as_ref()
-                        .map(|(object, _)| *object),
-                    emitter.particles.len(),
-                    emitter.lifecycle.destroyed,
-                    emitter.shrouded,
-                    emitter.particles.first().map(|particle| {
-                        (particle.born, particle.color, particle.alpha, particle.size)
-                    }),
-                    visuals,
-                )
-            })
-            .collect();
-        (!emitters.is_empty()).then(|| format!("tracked={systems:?}; emitter(id,object,particles,destroyed,shrouded,first_particle,visible/vertices)={emitters:?}"))
-    }
-
-    pub fn poison_field(&self, generation: u32) -> Result<bool, Box<dyn Error>> {
-        for emitter in &self.particles.emitters {
-            if self.particles.templates[emitter.template].name == "AnthraxFieldMedium"
-                && self.visible_mesh(emitter, generation)?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    pub fn contamination(&self, generation: u32, continuous: bool) -> Result<bool, Box<dyn Error>> {
-        let name = if continuous {
-            "ToxinPuddleContinuous"
-        } else {
-            "PoisonFieldMedium"
-        };
-        for emitter in &self.particles.emitters {
-            if self.particles.templates[emitter.template].name == name
-                && self.visible_mesh(emitter, generation)?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    pub fn drone_welding(self, generation: u32) -> Result<bool, Box<dyn Error>> {
-        for emitter in &self.particles.emitters {
-            if self.particles.templates[emitter.template].name == "BlueSparks"
-                && emitter.lifetime.is_some()
-                && self.visible_mesh(emitter, generation)?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     pub fn rifle(
@@ -695,29 +495,6 @@ impl ParticleInspection<'_, '_> {
         Ok(false)
     }
 
-    pub fn propaganda(&self, generation: u32) -> Result<bool, Box<dyn Error>> {
-        for emitter in &self.particles.emitters {
-            let template = &self.particles.templates[emitter.template];
-            if !matches!(template.name.as_str(), "SonicRange" | "SonicRangeUpgraded") {
-                continue;
-            }
-            if !template.drawing.ground_aligned {
-                return Err("speaker pulse lost its ground alignment".into());
-            }
-            // At birth the original ring has zero size and is hidden beneath
-            // the tank. Wait until its authored growth clears the chassis.
-            if emitter
-                .particles
-                .iter()
-                .any(|particle| particle.size >= 80.0)
-                && self.visible_mesh(emitter, generation)?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     fn smudge_mesh(&self, system: u64, generation: u32) -> Option<(&Mesh, std::ops::Range<usize>)> {
         self.smudges.iter().find_map(|(visual, mesh, visible)| {
             if visual.generation != generation || !visible.get() {
@@ -787,6 +564,70 @@ impl ParticleInspection<'_, '_> {
         }
         Ok(true)
     }
+}
+
+fn projected_points_visible(
+    points: &[[f32; 3]],
+    transform: &GlobalTransform,
+    ((camera, camera_transform), viewport): ((&Camera, &GlobalTransform), Rect),
+    uncovered: impl Fn(Vec2) -> bool,
+) -> bool {
+    !points.is_empty()
+        && points.iter().all(|point| {
+            camera
+                .world_to_viewport(
+                    camera_transform,
+                    transform.transform_point(Vec3::from_array(*point)),
+                )
+                .is_ok_and(|screen| {
+                    screen.is_finite() && viewport.contains(screen) && uncovered(screen)
+                })
+        })
+}
+
+fn transformed_missile_center(parts: [(&[[f32; 3]], &GlobalTransform); 2]) -> Option<Vec3> {
+    let mut minimum = Vec3::splat(f32::INFINITY);
+    let mut maximum = Vec3::splat(f32::NEG_INFINITY);
+    for (points, transform) in parts {
+        if points.is_empty() {
+            return None;
+        }
+        for point in points {
+            let world = transform.transform_point(Vec3::from_array(*point));
+            if !world.is_finite() {
+                return None;
+            }
+            minimum = minimum.min(world);
+            maximum = maximum.max(world);
+        }
+    }
+    Some((minimum + maximum) * 0.5)
+}
+
+// The source exhaust retains historical launch positions for its authored
+// lifetime. Only the moving flare/head must clear the complete aircraft body.
+fn projected_missile_visible(
+    [exhaust, head]: [(&[[f32; 3]], &GlobalTransform); 2],
+    view: ((&Camera, &GlobalTransform), Rect),
+    aircraft: Rect,
+    uncovered: impl Fn(Vec2) -> bool,
+) -> bool {
+    projected_points_visible(exhaust.0, exhaust.1, view, &uncovered)
+        && projected_points_visible(head.0, head.1, view, uncovered)
+        && projected_clear_of_body(head.0, head.1, view.0, aircraft)
+}
+
+fn projected_clear_of_body(
+    points: &[[f32; 3]],
+    transform: &GlobalTransform,
+    camera: (&Camera, &GlobalTransform),
+    aircraft: Rect,
+) -> bool {
+    // In-viewport particles can still be hidden beneath their firing aircraft.
+    // Use the real posed body's projected bounds, with no guessed delay or inset.
+    project_quad(points, transform, camera).is_some_and(|bounds| {
+        bounds.max.cmple(aircraft.min).any() || bounds.min.cmpge(aircraft.max).any()
+    })
 }
 
 fn project_quad(
@@ -892,13 +733,231 @@ fn check_mesh(mesh: &Mesh) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/inspection/installed_tests.rs"
+));
+
 #[cfg(test)]
 mod tests {
-    use super::{check_mesh, clear_quad, mature_color_at};
+    use super::{
+        check_mesh, clear_quad, mature_color_at, projected_clear_of_body, projected_points_visible,
+    };
     use bevy::{
         asset::RenderAssetUsages, mesh::Indices, prelude::*,
         render::render_resource::PrimitiveTopology,
     };
+
+    #[test]
+    fn missile_focus_uses_both_actual_transformed_mesh_extents() {
+        let trail = [
+            [-1.0, 24.0, -18.0],
+            [1.0, 24.0, -18.0],
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ];
+        let head = [
+            [-1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [-1.0, 2.0, 0.0],
+        ];
+        let tail_transform = GlobalTransform::from_translation(Vec3::new(0.0, -20.0, 18.0));
+        let head_transform = GlobalTransform::from_translation(Vec3::new(0.0, 4.0, 0.0));
+        assert_eq!(
+            super::transformed_missile_center([
+                (&trail, &tail_transform),
+                (&head, &head_transform)
+            ]),
+            Some(Vec3::new(0.0, -7.0, 9.0))
+        );
+        assert_eq!(
+            super::transformed_missile_center([(&[], &tail_transform), (&head, &head_transform)]),
+            None
+        );
+    }
+
+    #[test]
+    fn missile_geometry_must_project_inside_the_actual_uncovered_camera() {
+        use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
+        // Four f32 rounding steps below 1,000 pixels permit less than 0.0005 px.
+        // The independently specified pixel positions must still round exactly.
+        const PROJECTION_ROUNDING_PIXELS: f32 = 4.0 * f32::EPSILON * 1_000.0;
+        let projection = PerspectiveProjection {
+            aspect_ratio: 2.0,
+            fov: std::f32::consts::FRAC_PI_2,
+            ..default()
+        };
+        let camera = Camera {
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(800, 400),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        };
+        let transform = GlobalTransform::IDENTITY;
+        let viewport = camera.logical_viewport_rect().unwrap();
+        let points = [[-0.1, 0.1, -1.0], [0.1, 0.1, -1.0], [0.1, -0.1, -1.0]];
+        let view = ((&camera, &transform), viewport);
+        let expected = [
+            Vec2::new(380.0, 180.0),
+            Vec2::new(420.0, 180.0),
+            Vec2::new(420.0, 220.0),
+        ];
+        for (point, expected) in points.iter().zip(expected) {
+            let actual = camera
+                .world_to_viewport(&transform, Vec3::from_array(*point))
+                .unwrap();
+            assert!(actual.abs_diff_eq(expected, PROJECTION_ROUNDING_PIXELS));
+            assert_eq!(actual.round(), expected);
+        }
+        let aircraft = Rect::new(370.0, 170.0, 430.0, 230.0);
+        assert!(!projected_clear_of_body(
+            &points,
+            &transform,
+            (&camera, &transform),
+            aircraft
+        ));
+        let separated = GlobalTransform::from_translation(Vec3::new(0.5, 0.0, 0.0));
+        assert!(projected_clear_of_body(
+            &points,
+            &separated,
+            (&camera, &transform),
+            aircraft
+        ));
+        // Every vertex outside the body is insufficient: the strip can span it.
+        let crossing = [[-0.3, 0.0, -1.0], [0.3, 0.0, -1.0], [0.3, 0.1, -1.0]];
+        assert!(!projected_clear_of_body(
+            &crossing,
+            &transform,
+            (&camera, &transform),
+            aircraft
+        ));
+        assert!(projected_points_visible(&points, &transform, view, |_| {
+            true
+        }));
+        assert!(!projected_points_visible(
+            &points,
+            &GlobalTransform::from_translation(Vec3::new(3.0, 0.0, 0.0)),
+            view,
+            |_| true
+        ));
+        assert!(!projected_points_visible(
+            &points,
+            &transform,
+            view,
+            |point| point.y < 200.0
+        ));
+        assert!(!projected_points_visible(
+            &points,
+            &GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 2.0)),
+            view,
+            |_| true
+        ));
+        assert!(!projected_points_visible(&[], &transform, view, |_| true));
+    }
+
+    #[test]
+    fn missile_head_clears_aircraft_while_original_historical_trail_can_cross_it() {
+        use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
+        let projection = PerspectiveProjection {
+            aspect_ratio: 2.0,
+            fov: std::f32::consts::FRAC_PI_2,
+            ..default()
+        };
+        let camera = Camera {
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(800, 400),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        };
+        let transform = GlobalTransform::IDENTITY;
+        let view = (
+            (&camera, &transform),
+            camera.logical_viewport_rect().unwrap(),
+        );
+        let aircraft = Rect::new(370.0, 170.0, 430.0, 230.0);
+        let trail = [[-0.3, 0.0, -1.0], [0.6, 0.0, -1.0], [0.6, 0.1, -1.0]];
+        let inside = [[-0.1, 0.1, -1.0], [0.1, 0.1, -1.0], [0.1, -0.1, -1.0]];
+        let head_transform = GlobalTransform::from_translation(Vec3::new(0.5, 0.0, 0.0));
+        let bounds = super::project_quad(&inside, &head_transform, view.0).unwrap();
+        assert_eq!(bounds.min.round(), Vec2::new(480.0, 180.0));
+        assert_eq!(bounds.max.round(), Vec2::new(520.0, 220.0));
+        assert!(!projected_clear_of_body(
+            &trail, &transform, view.0, aircraft
+        ));
+        let accepts = |head_transform: &GlobalTransform, hud_top| {
+            super::projected_missile_visible(
+                [(&trail, &transform), (&inside, head_transform)],
+                view,
+                aircraft,
+                |point| point.y < hud_top,
+            )
+        };
+        assert!(!accepts(&transform, 400.0));
+        assert!(accepts(&head_transform, 400.0));
+        assert!(!accepts(&head_transform, 200.0));
+        assert!(!accepts(
+            &GlobalTransform::from_translation(Vec3::new(3.0, 0.0, 0.0)),
+            400.0
+        ));
+    }
+
+    #[test]
+    fn missile_projection_preserves_offset_viewport_at_double_density() {
+        use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
+        // The same subpixel f32 rounding bound as the ordinary viewport contract.
+        const PROJECTION_ROUNDING_PIXELS: f32 = 4.0 * f32::EPSILON * 1_000.0;
+        let projection = PerspectiveProjection {
+            aspect_ratio: 2.0,
+            fov: std::f32::consts::FRAC_PI_2,
+            ..default()
+        };
+        let transform = GlobalTransform::IDENTITY;
+        let points = [[-0.1, 0.1, -1.0], [0.1, 0.1, -1.0], [0.1, -0.1, -1.0]];
+        let scaled = Camera {
+            viewport: Some(bevy::camera::Viewport {
+                physical_position: UVec2::new(200, 100),
+                physical_size: UVec2::new(1600, 800),
+                ..default()
+            }),
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(2000, 1200),
+                    scale_factor: 2.0,
+                }),
+                ..default()
+            },
+            ..default()
+        };
+        assert_eq!(
+            scaled.logical_viewport_rect().unwrap(),
+            Rect::new(100.0, 50.0, 900.0, 450.0)
+        );
+        let expected = [
+            Vec2::new(480.0, 230.0),
+            Vec2::new(520.0, 230.0),
+            Vec2::new(520.0, 270.0),
+        ];
+        for (point, expected) in points.iter().zip(expected) {
+            let actual = scaled
+                .world_to_viewport(&transform, Vec3::from_array(*point))
+                .unwrap();
+            assert!(actual.abs_diff_eq(expected, PROJECTION_ROUNDING_PIXELS));
+            assert_eq!(actual.round(), expected);
+        }
+    }
 
     #[test]
     fn actual_paper_bounds_must_clear_the_bomber_and_the_uncovered_viewport() {
@@ -989,168 +1048,18 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod cleanup_tests;
+#[cfg(all(test, local_validation))]
+mod cleanup_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/inspection/cleanup_tests.rs"
+    ));
+}
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod collapse_delay_tests {
-    use crate::particles::{Pose, effects::Nugget, load_with_position_effects};
-    use generals_assets::virtual_assets::VirtualAssets;
-    use std::collections::BTreeSet;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_daisy_shockwave_mesh_has_lit_additive_rgb_with_zero_alpha() {
-        use crate::particles::{Shader, effects::rng, render};
-        use bevy::{math::Affine3A, mesh::VertexAttributeValues, prelude::Mesh};
-
-        let root = generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let name = "FX_DaisyCutterIgnite";
-        let mut particles =
-            load_with_position_effects(&assets, &[], &BTreeSet::from([name.into()])).unwrap();
-        let effect = particles.actor_fx[name];
-        let ground = |_: [f32; 2]| 0.0;
-        let mut random = |low: f32, high: f32| (high - low).mul_add(0.25, low);
-        particles.begin(1, 100);
-        particles.fire(
-            effect,
-            &Pose::at([0.0; 3]),
-            &[],
-            &ground,
-            0.0,
-            &mut rng::real_only(&mut random),
-        );
-        for frame in 100..=135 {
-            particles.begin(1, frame);
-            particles.logic(frame, &mut random, &ground);
-        }
-
-        let emitter = particles
-            .emitters
-            .iter()
-            .find(|emitter| particles.templates[emitter.template].name == "DaisyFlameShockwave")
-            .unwrap();
-        let template = &particles.templates[emitter.template];
-        assert!(matches!(template.drawing.shader, Shader::Additive));
-        assert_eq!(emitter.particles.len(), 100);
-        assert!(
-            emitter
-                .particles
-                .iter()
-                .all(|particle| particle.born == 130 && particle.size > 2.0)
-        );
-        let geometry =
-            render::mesh(emitter, template, Affine3A::IDENTITY, Affine3A::IDENTITY).unwrap();
-        let Some(VertexAttributeValues::Float32x4(colors)) =
-            geometry.attribute(Mesh::ATTRIBUTE_COLOR)
-        else {
-            panic!("authored shockwave lacks source vertex colors");
-        };
-        assert_eq!(colors.len(), 400);
-        assert!(
-            colors
-                .iter()
-                .all(|color| color[3].to_bits() == 0.0_f32.to_bits())
-        );
-        assert!(
-            colors
-                .iter()
-                .any(|color| color[..3].iter().any(|&channel| channel > 0.0))
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_collapse_flash_emits_after_event_frame_while_initial_effect_has_no_delay() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let mut particles = load_with_position_effects(
-            &assets,
-            &[],
-            &BTreeSet::from([
-                "FX_StructureCollapseInitial".into(),
-                "FX_StructureCollapseBurst".into(),
-            ]),
-        )
-        .unwrap();
-        let initial = particles.actor_fx["FX_StructureCollapseInitial"];
-        let templates: Vec<_> = particles.lists[initial]
-            .iter()
-            .filter_map(|nugget| {
-                if let Nugget::Particle { template, .. } = nugget {
-                    Some(*template)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(templates.len(), 2);
-        for &template in &templates {
-            let delay = &particles.templates[template].initial_delay;
-            assert_eq!(delay.low.to_bits(), 0.0_f32.to_bits());
-            assert_eq!(delay.high.to_bits(), 0.0_f32.to_bits());
-        }
-        let flash = particles
-            .templates
-            .iter()
-            .position(|template| template.name == "StructureCollapseBurstFlash")
-            .unwrap();
-        let burst = particles.actor_fx["FX_StructureCollapseBurst"];
-        assert!(particles.lists[burst].iter().any(
-            |nugget| matches!(nugget, Nugget::Particle { template, .. } if *template == flash)
-        ));
-        let delay = &particles.templates[flash].initial_delay;
-        assert_eq!(delay.low.to_bits(), 0.0_f32.to_bits());
-        assert_eq!(delay.high.to_bits(), 10.0_f32.to_bits());
-        let event_frame = 100;
-        particles.begin(1, event_frame);
-        let mut random = |low: f32, high: f32| (high - low).mul_add(0.25, low);
-        for &template in &templates {
-            particles.create(template, Pose::at([0.0; 3]), None, &mut random);
-        }
-        let flash_system = particles.create(flash, Pose::at([0.0; 3]), None, &mut random);
-        particles.logic(event_frame, &mut random, &|_| 0.0);
-        for template in templates {
-            assert!(particles.emitters.iter().any(|emitter| {
-                emitter.template == template
-                    && emitter
-                        .particles
-                        .iter()
-                        .any(|particle| particle.born == event_frame)
-            }));
-        }
-        let flash = particles
-            .emitters
-            .iter()
-            .find(|emitter| emitter.id == flash_system)
-            .unwrap();
-        assert!(
-            flash.particles.is_empty(),
-            "source InitialDelay must suppress event-frame emission"
-        );
-        for frame in event_frame + 1..=event_frame + 3 {
-            particles.logic(frame, &mut random, &|_| 0.0);
-        }
-        let flash = particles
-            .emitters
-            .iter()
-            .find(|emitter| emitter.id == flash_system)
-            .unwrap();
-        assert!(!flash.particles.is_empty());
-        assert!(
-            flash
-                .particles
-                .iter()
-                .all(|particle| particle.born > event_frame)
-        );
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/inspection/collapse_delay_tests.rs"
+    ));
 }

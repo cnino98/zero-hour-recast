@@ -1,5 +1,6 @@
 //! `InGameUI::placeBuildAvailable`/`destroyPlacementIcons`: only the active temporary draw.
 use super::{Geometry, Match, SourceMaterial, Terrain};
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 
 #[cfg(test)]
@@ -7,6 +8,7 @@ mod tests;
 
 #[derive(Component)]
 pub struct Placement {
+    #[cfg(local_validation)]
     pub model: usize,
     pub legal: bool,
 }
@@ -73,7 +75,15 @@ impl Previews {
         let roots = [true, false].map(|legal| {
             let (transform, visibility) = presentation(pose, legal);
             commands
-                .spawn((Placement { model, legal }, transform, visibility))
+                .spawn((
+                    Placement {
+                        #[cfg(local_validation)]
+                        model,
+                        legal,
+                    },
+                    transform,
+                    visibility,
+                ))
                 .with_children(|parent| {
                     for part in &geometry.models[model] {
                         let Some(source) = materials.get(&part.materials[1]) else {
@@ -163,7 +173,7 @@ pub fn update(
         .filter(|_| !battle.paused)
         .and_then(crate::input::placement::Placement::pose)
         .map(|(position, angle, legal)| {
-            let point = position * 0.1;
+            let point = position * SOURCE_TO_RENDER;
             (
                 Transform::from_xyz(point.x, terrain.sample(point), -point.y)
                     .with_rotation(Quat::from_rotation_y(angle)),

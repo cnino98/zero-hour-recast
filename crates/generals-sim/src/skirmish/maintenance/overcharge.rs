@@ -1,4 +1,5 @@
 //! `OverchargeBehavior`: source power influence, self penalty and exhaustion callback.
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{DamageType, DeathType, Entity, Skirmish, module_updates::FOREVER};
 
 pub struct Rules {
@@ -93,7 +94,7 @@ impl Skirmish {
         if self.entities[id].maintenance.overcharges[ordinal].active {
             let actor = &self.entities[id];
             let rules = &self.catalog[actor.type_index].maintenance.overcharges[ordinal];
-            let amount = (actor.max_health * rules.drain) / 30.0;
+            let amount = (actor.max_health * rules.drain) / LOGIC_FRAMES_PER_SECOND_REAL;
             let threshold = rules.threshold;
             self.apply_weapon_hit(id, id, amount, DamageType::Penalty, DeathType::Normal);
             let actor = &self.entities[id];

@@ -1,4 +1,8 @@
 //! SH `Object::isAbleToAttack` and `WeaponSet` target admission, 2bfaea60 / CRC=0.
+use crate::skirmish::object_state::{
+    OBJECT_STATUS_CAN_ATTACK, OBJECT_STATUS_IGNORING_STEALTH, OBJECT_STATUS_NO_ATTACK,
+    OBJECT_STATUS_NO_ATTACK_FROM_AI,
+};
 use crate::skirmish::{
     DamageType, DeathType, Skirmish, UnitAiUpdate,
     ai_dispatch::{WeaponStatus, native_frame},
@@ -21,7 +25,7 @@ impl Skirmish {
         let actor = &self.entities[id];
         let unit = &self.catalog[actor.type_index];
         let kind = |name: &str| unit.kind_of.iter().any(|kind| kind == name);
-        if actor.object_status & (1 << 6) != 0
+        if actor.object_status & OBJECT_STATUS_NO_ATTACK != 0
             || actor.contained_by().is_some() && !self.passenger_can_fire(id)
             || actor.under_construction()
             || actor.selling()
@@ -74,7 +78,7 @@ impl Skirmish {
             return false;
         }
         kind("CAN_ATTACK")
-            || actor.object_status & (1 << 2) != 0
+            || actor.object_status & OBJECT_STATUS_CAN_ATTACK != 0
             || self.container_fire_allowed(id, Some(id)) && !self.passengers(id).is_empty()
             || ai && any_weapon
             || self
@@ -117,6 +121,24 @@ impl Skirmish {
         forced: bool,
     ) -> Result {
         self.native_weapon_attack_result(id, target, position, forced, COMMAND_FROM_PLAYER)
+    }
+
+    pub(in crate::skirmish) fn player_object_weapon_attack_result(
+        &mut self,
+        id: usize,
+        target: usize,
+        specific_slot: Option<usize>,
+    ) -> Result {
+        if !self.native_target_legal_from(id, target, false, COMMAND_FROM_PLAYER) {
+            return Result::NotPossible;
+        }
+        self.weapon_target_result(
+            id,
+            Some(target),
+            self.object_position(target),
+            specific_slot,
+            false,
+        )
     }
 
     pub(in crate::skirmish) fn native_weapon_attack_result(
@@ -164,13 +186,13 @@ impl Skirmish {
         let kind = |name: &str| unit.kind_of.iter().any(|kind| kind == name);
         if victim.masked()
             || kind("UNATTACKABLE")
-            || victim.object_status & (1 << 26) != 0
+            || victim.object_status & OBJECT_STATUS_NO_ATTACK_FROM_AI != 0
                 && source == crate::skirmish::ai_goals::COMMAND_FROM_AI
         {
             return false;
         }
         let ignore_stealth = actor.ai.attack_context.ignoring_stealth
-            || actor.object_status & (1 << 27) != 0
+            || actor.object_status & OBJECT_STATUS_IGNORING_STEALTH != 0
             || forced
                 && (actor.owner == victim.owner
                     || kind("DISGUISER") && victim.has_native_disguise());

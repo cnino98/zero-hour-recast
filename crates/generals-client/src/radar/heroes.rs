@@ -21,7 +21,7 @@ pub fn update(
     let radar = radar.into_inner();
     let data = data.into_inner();
     let window = window.into_inner();
-    let viewer = battle.observer_player.unwrap_or(0);
+    let viewer = battle.viewed_player();
     let game = &battle.simulation;
     let bounds = area(data, window, radar.world);
     let size = data.image_size("HeroReticle");

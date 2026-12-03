@@ -47,6 +47,12 @@ fn simulation_scaling() {
     }
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/simulation/finalized_history.rs"
+));
+
 fn scenario(count: usize, workload: &Workload) -> (Skirmish, Vec<usize>) {
     let fixture = super::game();
     let mut game = Skirmish::new(

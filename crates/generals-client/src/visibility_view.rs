@@ -1,4 +1,5 @@
 //! Native W3D shroud intensity texture, applied before encoded-color conversion.
+use crate::world_data::SOURCE_TO_RENDER;
 
 use crate::{playtest::Match, source_material::SourceMaterial, terrain::Terrain};
 use bevy::{
@@ -75,10 +76,10 @@ impl Layout {
 
     fn source_extent(&self) -> Vec4 {
         Vec4::new(
-            self.texture[0].to_f32().expect("native shroud texture") * self.cell * 0.1,
-            self.texture[1].to_f32().expect("native shroud texture") * self.cell * 0.1,
-            self.cell * 0.1,
-            self.cell * 0.1,
+            self.texture[0].to_f32().expect("native shroud texture") * self.cell * SOURCE_TO_RENDER,
+            self.texture[1].to_f32().expect("native shroud texture") * self.cell * SOURCE_TO_RENDER,
+            self.cell * SOURCE_TO_RENDER,
+            self.cell * SOURCE_TO_RENDER,
         )
     }
 }
@@ -156,7 +157,7 @@ pub fn update(
     });
     let pixels = pixels(&layout, &fog, |[x, y]| {
         game.visibility_cell(
-            battle.observer_player.unwrap_or(0),
+            battle.viewed_player(),
             [
                 (x.to_f32().expect("native shroud cell") + 0.5) * layout.cell,
                 (y.to_f32().expect("native shroud cell") + 0.5) * layout.cell,

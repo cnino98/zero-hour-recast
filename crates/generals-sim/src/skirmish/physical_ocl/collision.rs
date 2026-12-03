@@ -1,5 +1,6 @@
 //! `PhysicsBehavior::onCollide`, including SH's direct collided-object weapon fixes.
 use super::Skirmish;
+use crate::skirmish::physical_ocl::{MAX_STIFFNESS, MIN_STIFFNESS};
 use crate::{
     collision_geometry::{Geometry, Shape},
     skirmish::{DamageType, DeathType, UnitType, partition::Identity},
@@ -147,7 +148,7 @@ impl Skirmish {
         let rules = self.catalog[self.entities[id].type_index]
             .collision_rules()
             .expect("collision rules");
-        let stiffness = rules.stiffness.clamp(0.01, 0.99);
+        let stiffness = rules.stiffness.clamp(MIN_STIFFNESS, MAX_STIFFNESS);
         let rubble_height = rules.rubble_height;
         let immobile = match other {
             Identity::Actor(other) => self.catalog[self.entities[other].type_index].immobile(),

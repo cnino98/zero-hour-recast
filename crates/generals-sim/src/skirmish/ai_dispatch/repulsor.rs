@@ -1,4 +1,5 @@
 //! SH `AIIdleState` -> `AIMoveAwayFromRepulsorsState` -> `AIWanderInPlaceState`.
+use crate::skirmish::object_state::OBJECT_STATUS_REPULSOR;
 use crate::skirmish::{
     CELL_SIZE, Skirmish, ai_goals::MainState, ground_movement::MoveResult, locomotor,
 };
@@ -57,7 +58,7 @@ impl Skirmish {
             if squared >= nearest_squared {
                 continue;
             }
-            if victim.object_status & (1 << 9) == 0
+            if victim.object_status & OBJECT_STATUS_REPULSOR == 0
                 && (victim.is_effectively_dead()
                     || self.object_relationship(id, other) != 0
                     || !self.attack_kind(other, "STRUCTURE") && self.attack_kind(other, "INERT")

@@ -1,4 +1,7 @@
 use crate::collision_geometry::{Body, Geometry, Shape, intersects};
+use crate::skirmish::startup::{
+    POSITION_SEARCH_ANGULAR_SECTORS, POSITION_SEARCH_PROBE_RADIUS, POSITION_SEARCH_RING_STEP,
+};
 use crate::skirmish::{Footprint, Skirmish, movement::footprints_overlap, startup};
 use std::f32::consts::TAU;
 
@@ -66,7 +69,8 @@ impl Skirmish {
             let spacing = if distance.to_bits() == minimum.to_bits() {
                 TAU
             } else {
-                (5.0 / (distance + 1.0)) * (TAU / 6.0)
+                (POSITION_SEARCH_RING_STEP / (distance + 1.0))
+                    * (TAU / POSITION_SEARCH_ANGULAR_SECTORS)
             };
             let samples = ((TAU / spacing) / 2.0).ceil();
             let mut sample = 0_u16;
@@ -88,7 +92,7 @@ impl Skirmish {
                 }
                 sample += 1;
             }
-            distance += 5.0;
+            distance += POSITION_SEARCH_RING_STEP;
         }
         None
     }
@@ -104,8 +108,8 @@ impl Skirmish {
         let probe = Footprint {
             position: point,
             angle,
-            major: 5.0,
-            minor: 5.0,
+            major: POSITION_SEARCH_PROBE_RADIUS,
+            minor: POSITION_SEARCH_PROBE_RADIUS,
             shape: crate::collision_geometry::Shape::Sphere,
         };
         if self
@@ -120,9 +124,9 @@ impl Skirmish {
         let geometry = Geometry {
             is_small: true,
             shape: Shape::Sphere,
-            major: 5.0,
-            minor: 5.0,
-            height: 5.0,
+            major: POSITION_SEARCH_PROBE_RADIUS,
+            minor: POSITION_SEARCH_PROBE_RADIUS,
+            height: POSITION_SEARCH_PROBE_RADIUS,
         };
         let probe = Body {
             geometry: &geometry,

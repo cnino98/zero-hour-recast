@@ -12,6 +12,9 @@ pub struct PolygonTrigger {
     pub points: Vec<[i32; 3]>,
 }
 
+const MAX_TRIGGER_POLYGONS: i32 = 100_000;
+const MAX_TRIGGER_POINTS: i32 = 100_000;
+
 pub(super) fn read(bytes: &[u8], version: u16) -> Result<Vec<PolygonTrigger>, AssetError> {
     // Version 1 synthesizes a water area from global water extents; that older
     // map dependency is not part of the current Zero Hour map profile.
@@ -20,7 +23,7 @@ pub(super) fn read(bytes: &[u8], version: u16) -> Result<Vec<PolygonTrigger>, As
     }
     let mut reader = Reader::new(bytes);
     let count = integer(&mut reader)?;
-    if !(0..=100_000).contains(&count) {
+    if !(0..=MAX_TRIGGER_POLYGONS).contains(&count) {
         return Err(AssetError::Invalid("invalid polygon trigger count"));
     }
     let mut triggers = Vec::new();
@@ -40,7 +43,7 @@ pub(super) fn read(bytes: &[u8], version: u16) -> Result<Vec<PolygonTrigger>, As
             0
         };
         let count = integer(&mut reader)?;
-        if !(0..=100_000).contains(&count) {
+        if !(0..=MAX_TRIGGER_POINTS).contains(&count) {
             return Err(AssetError::Invalid("invalid polygon point count"));
         }
         let mut points = Vec::new();

@@ -20,30 +20,8 @@ fn original_door_limit_and_module_boolean_defaults_are_explicit() {
     );
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn installed_airfields_bind_all_four_spaces_to_original_model_bones() {
-    let root = &generals_assets::game_root().unwrap();
-    let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let files = super::super::source_files(&assets).unwrap();
-    for (name, hangars) in [("AmericaAirfield", false), ("ChinaAirfield", true)] {
-        let object = super::super::definition(&files, "Object", name).unwrap();
-        let model = super::super::normal_model(&assets, object).unwrap();
-        let rules = load(object).unwrap().unwrap();
-        assert_eq!((rules.rows, rules.columns), (2, 2));
-        assert!(rules.has_runways);
-        assert_eq!(rules.park_in_hangars, hangars);
-        let doors = super::super::production::doors(object).unwrap();
-        assert_eq!(doors.opening, 60);
-        assert_eq!(doors.waiting, 90);
-        assert_eq!(doors.closing, 60);
-        assert_eq!(rules.heal_per_second.to_bits(), 10.0_f32.to_bits());
-        for name in ["Runway1Park1Han", "Runway2Parking2", "HeliPark01"] {
-            assert!(model.bone_position(name).is_some());
-        }
-    }
-}
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_data/parking/tests/installed_tests.rs"
+));

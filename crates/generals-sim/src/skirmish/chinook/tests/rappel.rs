@@ -43,6 +43,7 @@ fn fixture() -> (Skirmish, usize, usize) {
     unit.kind_of.push("CAN_RAPPEL".into());
     unit.locomotor.stick_to_ground = true;
     unit.live_physics = Some(LiveRules {
+        truck_suspension: false,
         motion: MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,

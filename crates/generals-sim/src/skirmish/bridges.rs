@@ -1,4 +1,6 @@
 //! `TerrainLogic::Bridge::updateDamageState` and `BridgeBehavior::onDie`.
+// Radar::update waits three seconds after queuing a terrain-image refresh.
+const RADAR_TERRAIN_REFRESH_DELAY_FRAMES: u32 = 90;
 use super::{DamageType, DeathType, NeutralObject, Skirmish};
 
 mod walls;
@@ -273,7 +275,9 @@ impl Skirmish {
     /// `Radar::update` consumes the real queued refresh after strictly more than 90 frames.
     pub fn take_radar_terrain_refresh(&mut self) -> bool {
         let queued = self.radar_terrain_refresh_frame;
-        if queued == 0 || self.update_frame().wrapping_sub(queued) <= 90 {
+        if queued == 0
+            || self.update_frame().wrapping_sub(queued) <= RADAR_TERRAIN_REFRESH_DELAY_FRAMES
+        {
             return false;
         }
         self.radar_terrain_refresh_frame = 0;
@@ -458,6 +462,7 @@ mod tests {
     fn isolated_bridge_on_die_releases_grounded_physics_without_shock_rng() {
         let (mut game, bridge, layer) = bridge_game();
         game.catalog[6].live_physics = Some(LiveRules {
+            truck_suspension: false,
             motion: MotionRules {
                 center_of_mass_offset: 0.0,
                 mass: 30.0,

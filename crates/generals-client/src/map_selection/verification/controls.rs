@@ -8,9 +8,10 @@ use bevy::{
         touch::TouchPhase,
     },
     prelude::*,
-    window::PrimaryWindow,
+    window::{CursorMoved, PrimaryWindow, WindowEvent},
 };
 
+#[cfg(any(test, local_validation))]
 pub(super) fn scroll(world: &mut World, check: &mut Check) -> Result<bool, &'static str> {
     if check.controls >= 15 {
         return Ok(true);
@@ -66,17 +67,7 @@ pub(super) fn scroll(world: &mut World, check: &mut Check) -> Result<bool, &'sta
                 .unwrap()
                 .set_cursor_position(Some(thumb.center() * scale));
         }
-        6 | 8 | 11 | 13 => {
-            world.write_message(MouseButtonInput {
-                button: MouseButton::Left,
-                state: if matches!(check.controls, 6 | 11) {
-                    ButtonState::Pressed
-                } else {
-                    ButtonState::Released
-                },
-                window: entity,
-            });
-        }
+        6 | 8 | 11 | 13 => button(world, entity, matches!(check.controls, 6 | 11))?,
         7 | 12 => {
             let point = Vec2::new(
                 track.center().x,
@@ -108,6 +99,7 @@ pub(super) fn scroll(world: &mut World, check: &mut Check) -> Result<bool, &'sta
     Ok(false)
 }
 
+#[cfg(any(test, local_validation))]
 pub(super) fn keyboard(
     world: &mut World,
     check: &mut Check,
@@ -159,4 +151,29 @@ pub(super) fn keyboard(
     }
     check.controls += 1;
     Ok(false)
+}
+
+#[cfg(any(test, local_validation))]
+fn button(world: &mut World, entity: Entity, pressed: bool) -> Result<(), &'static str> {
+    let input = MouseButtonInput {
+        button: MouseButton::Left,
+        state: if pressed {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        },
+        window: entity,
+    };
+    let position = world
+        .get::<Window>(input.window)
+        .and_then(Window::cursor_position)
+        .ok_or("native UI pointer is outside the window")?;
+    world.write_message(WindowEvent::CursorMoved(CursorMoved {
+        window: input.window,
+        position,
+        delta: None,
+    }));
+    world.write_message(WindowEvent::MouseButtonInput(input));
+    world.write_message(input);
+    Ok(())
 }

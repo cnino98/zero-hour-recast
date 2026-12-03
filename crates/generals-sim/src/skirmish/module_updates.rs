@@ -18,6 +18,8 @@ pub fn validate_registrations(unit: &super::UnitType) -> Result<(), String> {
 }
 
 pub(super) const FOREVER: u32 = 0x3fff_ffff;
+// UpdateSleepTime uses the same native sentinel in signed callback returns.
+pub(super) const SLEEP_FOREVER: i32 = 0x3fff_ffff;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Helper {

@@ -9,6 +9,212 @@ mod scheduler;
 mod tech;
 mod translated;
 
+#[test]
+fn scb_build_team_qualifies_same_faction_callers_and_never_captures_foreign_raw_names() {
+    let mut game = super::super::tests::game();
+    let infantry = game.type_for(1, Kind::Infantry).unwrap();
+    // The shared synthetic catalogue calls every kind "Fixture". Native team
+    // recipes resolve a unique ThingTemplate name, not its requested kind.
+    game.catalog[infantry].name = "QualifiedInfantryFixture".into();
+    let source = |foreign: bool| {
+        let mut source = rules(Vec::new());
+        for name in std::iter::once("SharedRecipe").chain(foreign.then_some("ForeignRecipe")) {
+            let mut template = recipe();
+            template.name = name.into();
+            template.units[0].name = game.catalog[infantry].name.clone();
+            source.factions[0].teams.push(template);
+        }
+        source
+    };
+    let first = source(true);
+    let second = source(false);
+    game.configure_opponent(first, 0, OpponentDifficulty::Hard)
+        .unwrap();
+    game.configure_opponent(second, 1, OpponentDifficulty::Easy)
+        .unwrap();
+    let population = game.entities.len();
+    // Execute the later same-faction AI exactly as the update loop does, with
+    // its retained state temporarily taken out of the game slot.
+    let mut caller = game.opponents[1].take().unwrap();
+    scripts::execute(
+        &mut game,
+        &caller.rules,
+        &mut caller.state,
+        &call("BUILD_TEAM", vec![parameter("SharedRecipe", 0)]),
+        None,
+    );
+    assert_eq!(caller.state.requests.len(), 1);
+    assert!(caller.state.requests[0].priority);
+    assert!(
+        caller.state.requests[0]
+            .orders
+            .iter()
+            .all(|order| order.type_index == infantry)
+    );
+    assert!(
+        game.opponents[0]
+            .as_ref()
+            .unwrap()
+            .state
+            .requests
+            .is_empty(),
+        "caller qualification must not build on first same-faction owner"
+    );
+    for name in ["ForeignRecipe", "InactiveBaseRecipe", "sharedrecipe"] {
+        scripts::execute(
+            &mut game,
+            &caller.rules,
+            &mut caller.state,
+            &call("BUILD_TEAM", vec![parameter(name, 0)]),
+            None,
+        );
+    }
+    assert_eq!(caller.state.requests.len(), 1);
+    assert!(
+        game.opponents[0]
+            .as_ref()
+            .unwrap()
+            .state
+            .requests
+            .is_empty(),
+        "foreign raw name receives caller qualifier, not foreign owner qualifier"
+    );
+    assert!(caller.state.unsupported.is_empty());
+    assert_eq!(
+        game.entities.len(),
+        population,
+        "queueing must not invent completed units"
+    );
+    // Existing unqualified map prototypes cannot be captured by a qualified SCB
+    // reference either; the distinct map-script dispatcher is unchanged.
+    game.team_membership.add_prototype(1, "RawMapRecipe".into());
+    scripts::execute(
+        &mut game,
+        &caller.rules,
+        &mut caller.state,
+        &call("BUILD_TEAM", vec![parameter("RawMapRecipe", 0)]),
+        None,
+    );
+    assert!(caller.state.unsupported.is_empty());
+    assert_eq!(caller.state.requests.len(), 1);
+    scripts::execute(
+        &mut game,
+        &caller.rules,
+        &mut caller.state,
+        &call("BUILD_TEAM", Vec::new()),
+        None,
+    );
+    assert_eq!(
+        caller.state.unsupported,
+        ["BUILD_TEAM"],
+        "missing native parameter is not an absent valid target"
+    );
+    game.opponents[1] = Some(caller);
+}
+
+#[test]
+fn skirmish_player_faction_compares_stored_side_case_and_native_missing_player_guard() {
+    let mut game = super::super::tests::game();
+    let source = rules(vec![script(
+        "Side",
+        vec![call(
+            "SKIRMISH_PLAYER_FACTION",
+            vec![
+                parameter("<This Player>", 0),
+                parameter("ChinaTankGeneral", 0),
+            ],
+        )],
+        Vec::new(),
+    )]);
+    let mut state = State::new(&mut game, &source, 1, OpponentDifficulty::Easy, 0);
+    game.players[1].faction = Faction::ChinaTank;
+    for (stored, requested, expected) in [
+        (Some("ChinaTankGeneral"), "ChinaTankGeneral", true),
+        (Some("ChinaTankGeneral"), "China", false),
+        (Some("ChinaTankGeneral"), "chinatankgeneral", false),
+        (Some("AuthoredTankSide"), "AuthoredTankSide", true),
+        (Some("AuthoredTankSide"), "ChinaTankGeneral", false),
+        (None, "ChinaTankGeneral", false),
+        (None, "", true),
+    ] {
+        game.players[1].side = stored.map(str::to_owned);
+        let mut check = rules(vec![script(
+            "Side",
+            vec![call(
+                "SKIRMISH_PLAYER_FACTION",
+                vec![parameter("<This Player>", 0), parameter(requested, 0)],
+            )],
+            Vec::new(),
+        )]);
+        assert_eq!(
+            scripts::conditions(&mut game, &check, &mut state, 0, None),
+            Some(expected)
+        );
+        check.factions[0].scripts[0].conditions[0][0].parameters[0].text = "MissingPlayer".into();
+        assert_eq!(
+            scripts::conditions(&mut game, &check, &mut state, 0, None),
+            Some(false)
+        );
+    }
+}
+
+#[test]
+fn opponent_registration_accepts_distinct_profiles_and_rejects_invalid_registries() {
+    let mut game = super::super::tests::game();
+    // This checks registry validation only. Installed client regressions supply
+    // the actual twelve source profiles and exercise paid General AI activity.
+    let mut source = rules(Vec::new());
+    for faction in [
+        Faction::Usa,
+        Faction::China,
+        Faction::UsaSuperweapon,
+        Faction::UsaLaser,
+        Faction::UsaAirForce,
+        Faction::ChinaTank,
+        Faction::ChinaInfantry,
+        Faction::ChinaNuke,
+        Faction::GlaToxin,
+        Faction::GlaDemolition,
+        Faction::GlaStealth,
+    ] {
+        let mut profile = rules(Vec::new()).factions.remove(0);
+        profile.faction = faction;
+        profile.default_team = format!("team{}", faction.player_template());
+        source.factions.push(profile);
+    }
+    game.configure_opponent(source, 1, OpponentDifficulty::Easy)
+        .unwrap();
+    assert_eq!(game.opponent_rules.as_ref().unwrap().factions.len(), 12);
+    assert!(
+        game.opponents[1].as_ref().unwrap().rules.factions
+            [game.opponents[1].as_ref().unwrap().state.faction]
+            .faction
+            == Faction::Gla
+    );
+    let mut empty = rules(Vec::new());
+    empty.factions.clear();
+    let mut duplicate = rules(Vec::new());
+    duplicate
+        .factions
+        .push(rules(Vec::new()).factions.remove(0));
+    let mut neutral = rules(Vec::new());
+    neutral.factions[0].faction = Faction::Civilian;
+    let mut zero_rate = rules(Vec::new());
+    zero_rate.teams_poor_rate = 0.0;
+    for invalid in [empty, duplicate, neutral, zero_rate] {
+        assert_eq!(
+            game.configure_opponent(invalid, 1, OpponentDifficulty::Easy),
+            Err("Invalid computer-player rules")
+        );
+    }
+    let mut missing = rules(Vec::new());
+    missing.factions[0].faction = Faction::Usa;
+    assert_eq!(
+        game.configure_opponent(missing, 1, OpponentDifficulty::Easy),
+        Err("Missing computer faction")
+    );
+}
+
 pub(super) fn parameter(text: &str, integer: i32) -> AiParameter {
     AiParameter {
         text: text.into(),
@@ -632,7 +838,6 @@ fn destroyed_threshold_fires_once_and_changes_shared_template_priority() {
 fn supply_entry(game: &mut Skirmish, state: &mut State, current: i32) -> usize {
     let kind = game.type_for(1, super::super::Kind::SupplyCenter).unwrap();
     let center = game.spawn(kind, 1, [615.0, 235.0], true);
-    game.entities[center].collector_pending = false;
     state.buildings.push(Building {
         name: "Supply".into(),
         position: [615.0, 235.0],
@@ -1342,4 +1547,128 @@ fn native_trigger_history_retains_old_coordinate_exit_and_five_area_capacity() {
     game.tick = 12;
     game.set_object_position(actor, [701.0, 300.0, 0.0]);
     assert!(!game.trigger_state.inside(actor, 0));
+}
+
+#[test]
+fn all_ai_slot_zero_runs_native_scripts_and_returns_to_human_on_reset() {
+    let mut game = super::super::tests::game();
+    let mut own_slot = script(
+        "OwnSlot",
+        vec![call("CONDITION_TRUE", vec![])],
+        vec![call(
+            "INCREMENT_COUNTER",
+            vec![parameter("", 1), parameter("Ran", 0)],
+        )],
+    );
+    // Native script difficulty flags: this callback applies to Easy, Normal and Hard.
+    own_slot.flags |= 8 | 16;
+    let mut source = rules(vec![own_slot]);
+    assert!(
+        game.players[..2]
+            .iter()
+            .all(|player| player.faction == Faction::Gla)
+    );
+    for faction in [Faction::Usa, Faction::China] {
+        let mut side = rules(Vec::new()).factions.remove(0);
+        side.faction = faction;
+        source.factions.push(side);
+    }
+    game.configure_opponent(source, 0, OpponentDifficulty::Hard)
+        .unwrap();
+    let mut slots = game.slots.clone();
+    slots[1].difficulty = Some(OpponentDifficulty::Easy);
+    game.reset_slots(slots.clone()).unwrap();
+    game.update_opponent_scripts();
+    for owner in 0..2 {
+        assert!(game.player_active(owner));
+        assert_eq!(
+            game.opponents[owner].as_ref().unwrap().state.counters["Ran"].value,
+            1
+        );
+    }
+    slots[0].difficulty = None;
+    game.reset_slots(slots).unwrap();
+    let random = game.random;
+    assert!(game.opponents[0].is_none());
+    assert!(game.ai_enemy(0).is_none());
+    assert_eq!(game.random, random);
+    game.update_opponent_scripts();
+    assert!(game.opponents[0].is_none());
+    assert_eq!(
+        game.opponents[1].as_ref().unwrap().state.counters["Ran"].value,
+        1
+    );
+}
+
+#[test]
+fn generic_team_scripts_follow_prototype_then_newest_instance_order() {
+    let mut game = crate::skirmish::tests::game();
+    let counter_is = |value| {
+        call(
+            "COUNTER",
+            vec![
+                parameter("Order", 0),
+                parameter("", 2),
+                parameter("", value),
+            ],
+        )
+    };
+    let set_counter = |value| {
+        call(
+            "SET_COUNTER",
+            vec![parameter("Order", 0), parameter("", value)],
+        )
+    };
+    let first = script(
+        "First",
+        vec![counter_is(0)],
+        vec![
+            call("TEAM_STOP", vec![parameter("<This Team>", 0)]),
+            set_counter(1),
+        ],
+    );
+    let second = script("Second", vec![counter_is(1)], vec![set_counter(2)]);
+    let mut rules = rules(vec![first, second]);
+    for name in ["First", "Second"] {
+        let mut template = recipe();
+        template.name = name.into();
+        template.generic_scripts = vec![name.into()];
+        rules.factions[0].teams.push(template);
+    }
+    let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Easy, 0);
+    state.enabled = 0;
+    let kind = game.type_for(1, Kind::Infantry).unwrap();
+    let mut actors = Vec::new();
+    // Creation order deliberately differs from native prototype/instance order:
+    // Second, older First, newest First. Only the first First hook can stop.
+    for (template, point) in [
+        (1, [300.0, 300.0]),
+        (0, [350.0, 300.0]),
+        (0, [400.0, 300.0]),
+    ] {
+        let actor = game.spawn(kind, 1, point, true);
+        game.set_order(actor, crate::skirmish::Order::Guard(point));
+        actors.push(actor);
+        let index = state.teams.len();
+        let mut team = Team::new(Some(template), 0, rules.factions[0].scripts.len());
+        team.members.push(actor);
+        state.teams.push(team);
+        bind_team(&mut game, &mut state, index);
+    }
+    teams::update(&mut game, &rules, &mut state);
+    assert_eq!(
+        state.counters["Order"].value, 2,
+        "Second prototype sees First's actual script side effect"
+    );
+    assert!(
+        matches!(
+            game.entities[actors[2]].ai.order,
+            crate::skirmish::Order::Idle
+        ),
+        "newest First instance executes before its older sibling"
+    );
+    assert!(matches!(
+        game.entities[actors[1]].ai.order,
+        crate::skirmish::Order::Guard(_)
+    ));
 }

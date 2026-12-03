@@ -115,6 +115,7 @@ impl SourceAudio {
     }
 }
 
+#[cfg(local_validation)]
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CaptureAudioInspection<'w, 's> {
     audio: bevy::prelude::Res<'w, SourceAudio>,
@@ -128,6 +129,7 @@ pub struct CaptureAudioInspection<'w, 's> {
     >,
 }
 
+#[cfg(local_validation)]
 impl CaptureAudioInspection<'_, '_> {
     pub fn tick_playing(&self, target: usize) -> bool {
         use bevy::audio::AudioSinkPlayback;
@@ -144,6 +146,12 @@ impl CaptureAudioInspection<'_, '_> {
 mod tests {
     use super::*;
     use generals_assets::virtual_assets::Asset;
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/capture/remaining_installed.rs"
+    ));
 
     #[test]
     fn original_omitted_ding_remains_silent_but_malformed_binding_is_rejected() {
@@ -166,96 +174,5 @@ mod tests {
             ["", "AuthoredDing"]
         );
         assert!(parse("MiscAudio\nDefectorTimerDingSound =\nEnd").is_err());
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn paid_neutral_capture_queues_the_original_tick_once_across_render_updates() {
-        let (assets, mut battle, _) =
-            crate::cleanup_verification::tests::installed_with_animations();
-        let (target, _) =
-            crate::neutral_expanded_verification::prepare(&mut battle.simulation, "TechOilDerrick")
-                .unwrap();
-        assert!(
-            battle
-                .simulation
-                .presentation
-                .capture_events
-                .iter()
-                .any(|event| {
-                    event.target == target && matches!(event.effect, CaptureEffect::Captured)
-                })
-        );
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let mut audio = super::super::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let tick = audio.capture.sounds[0].clone();
-        assert_eq!(tick, "DefectorTimerTick");
-        audio.update_capture(&battle);
-        audio.update_capture(&battle);
-        let requests: Vec<_> = audio
-            .requests
-            .iter()
-            .filter(|request| request.event == tick)
-            .collect();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].object, Some(target));
-        assert_eq!(battle.simulation.entities[target].owner, 0);
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn same_object_same_frame_capture_records_each_play_once_across_repeated_render_updates() {
-        let (assets, mut battle, _) =
-            crate::cleanup_verification::tests::installed_with_animations();
-        let (target, _) =
-            crate::neutral_expanded_verification::prepare(&mut battle.simulation, "TechOilDerrick")
-                .unwrap();
-        let event = battle
-            .simulation
-            .presentation
-            .capture_events
-            .iter()
-            .find(|event| event.target == target && matches!(event.effect, CaptureEffect::Captured))
-            .unwrap();
-        let (object, owner, frame) = (event.object, event.owner, event.frame);
-        let ordinal = battle
-            .simulation
-            .presentation
-            .capture_events
-            .last()
-            .unwrap()
-            .ordinal
-            + 1;
-        // The simulation's named-team regression proves both accepted transfers
-        // retain records; this exercises their actual client playback contract.
-        battle
-            .simulation
-            .presentation
-            .capture_events
-            .push(generals_sim::skirmish::CaptureEvent {
-                object,
-                target,
-                owner,
-                frame,
-                ordinal,
-                effect: CaptureEffect::Captured,
-            });
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let mut audio = super::super::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let tick = audio.capture.sounds[0].clone();
-        audio.update_capture(&battle);
-        audio.update_capture(&battle);
-        assert_eq!(
-            audio
-                .requests
-                .iter()
-                .filter(|request| request.event == tick && request.object == Some(target))
-                .count(),
-            2
-        );
     }
 }

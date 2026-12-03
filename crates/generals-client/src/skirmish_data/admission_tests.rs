@@ -1,69 +1,42 @@
 //! Aggregate original-roster parser admission; this does not prove runtime parity.
 use super::*;
 
-#[ignore = "requires original game installation"]
 #[test]
-fn installed_roster_collects_every_per_object_parser_admission_error() {
-    let root = &generals_assets::game_root().unwrap();
-    let assets = VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let mut roster: Vec<_> = ROSTER
-        .iter()
-        .map(|(name, faction, kind)| ((*name).to_owned(), *faction, *kind))
-        .collect();
-    // Original pad is a real map catalog consumer, and brings all three P01
-    // original delivery transport/payload closures into the same admission run.
-    let map = generals_assets::map::MapData::parse(
-        &assets
-            .read("maps/rocky rampage/rocky rampage.map")
-            .unwrap()
-            .bytes,
-    )
-    .unwrap();
-    let original = source_files(&assets).unwrap();
-    let pads: Vec<_> = map
-        .objects
-        .into_iter()
-        .filter(|record| record.template == "TechReinforcementPad")
-        .collect();
-    assert_eq!(pads.len(), 1);
-    roster.extend(
-        garrisons::templates(&original, &pads)
-            .unwrap()
-            .into_iter()
-            .map(|(name, kind)| (name.to_owned(), Faction::Civilian, kind)),
+fn repeated_object_creation_list_replaces_earlier_nuggets_in_source_order() {
+    let file = |text: &str| {
+        content::scan(generals_assets::virtual_assets::Asset {
+            path: "objectcreationlist.ini".into(),
+            origin: "ObjectCreationListStore replacement contract".into(),
+            bytes: text.as_bytes().to_vec(),
+        })
+        .unwrap()
+    };
+    let files = [file(concat!(
+        "ObjectCreationList Payload\nCreateObject\nObjectNames=Obsolete\nEnd\nEnd\n",
+        "ObjectCreationList Payload\nDeliverPayload\nTransport=Bomber\nPayload=CurrentBomb 10\nEnd\nEnd\n",
+    ))];
+    let list = definition(&files, "ObjectCreationList", "Payload").unwrap();
+    assert!(blocks(&list.lines, 0, "CreateObject").unwrap().is_empty());
+    let delivery = blocks(&list.lines, 0, "DeliverPayload").unwrap();
+    assert_eq!(delivery.len(), 1);
+    assert_eq!(
+        field(delivery[0], 1, "Payload").unwrap().tokens,
+        ["Payload", "CurrentBomb", "10"]
     );
-    let (files, metadata) = source_files::with_runtime_dependencies(&assets, &mut roster).unwrap();
-    let repulsors_enabled = module_repulsors_enabled(&assets).unwrap();
-    let mut errors = Vec::new();
-    for (name, faction, kind) in roster {
-        let admitted = (|| -> Result<(), Box<dyn Error>> {
-            let object = definition(&files, "Object", &name)?;
-            let unit = unit_type(&files, object, faction, kind)?;
-            let mut unit = finish_type(&files, object, unit)?;
-            veterancy::load(&files, object, &mut unit)?;
-            fake_buildings::load(&files, object, &mut unit)?;
-            let model = normal_model(&assets, object)?;
-            bind_authored_model(object, &model, &mut unit, &name)?;
-            let ordered = metadata
-                .get(&name)
-                .ok_or("missing ordered module metadata")?;
-            unit.update_modules = ordered.runtime_registrations(repulsors_enabled);
-            unit.behavior_modules = ordered.runtime_behaviors(&files)?;
-            generals_sim::skirmish::module_updates::validate_registrations(&unit)?;
-            Ok(())
-        })();
-        if let Err(error) = admitted {
-            errors.push(format!("{name}: {error}"));
-        }
-    }
-    assert!(
-        errors.is_empty(),
-        "original per-object admission failures ({}):\n{}",
-        errors.len(),
-        errors.join("\n")
-    );
+    let overlays = [
+        files.into_iter().next().unwrap(),
+        file("ObjectCreationList Payload\nCreateObject\nObjectNames=MapPayload\nEnd\nEnd\n"),
+    ];
+    let list = definition(&overlays, "ObjectCreationList", "Payload").unwrap();
+    assert!(blocks(&list.lines, 0, "DeliverPayload").unwrap().is_empty());
+    let creation = blocks(&list.lines, 0, "CreateObject").unwrap();
+    assert_eq!(text(creation[0], 1, "ObjectNames").unwrap(), "MapPayload");
+    let duplicate_object = [file("Object Duplicate\nEnd\nObject Duplicate\nEnd\n")];
+    assert!(definition(&duplicate_object, "Object", "Duplicate").is_err());
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_data/admission_tests/installed_tests.rs"
+));

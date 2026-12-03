@@ -154,6 +154,7 @@ void AIUpdateInterface::doPathfind(Pathfinder* path) {
 
 def rust_source():
     source = (PROJECT / 'crates/generals-sim/src/skirmish/path_service.rs').read_text()
+    budget = reference_support.rust_constant(source, 'PATHFIND_CELLS_PER_FRAME')
     service = extract(source, 'pub(super) struct Service') + '\n' + extract(source, 'impl Service')
     process = extract(source, '    pub(super) fn process_path_service(')
     stubs = r'''
@@ -166,7 +167,12 @@ struct ObjectAi { path_request: State }
 struct Entity { ai: ObjectAi, alive: bool, repeat: bool,type_index:usize }
 impl Entity { fn exists(&self) -> bool { self.alive } }
 struct Grid;
-impl Grid {fn recalculate_source_zones(&mut self) {}}
+// This queue fixture has no zone storage or cliff grid. Zone calculation and
+// sharing remain callback boundaries; real zone state is compared separately.
+impl Grid {
+    fn recalculate_source_zones(&mut self) {}
+    fn share_source_zones(&mut self, _terrain: &Self) {}
+}
 struct Skirmish { path_service: Service, entities: Vec<Entity>, served: Vec<usize>,catalog:Vec<Unit>,tick:u64,navigation:Grid,cliff_navigation:Option<Grid> }
 impl Skirmish {
     fn rebuild_rubble(&mut self) {}
@@ -185,7 +191,7 @@ impl Skirmish {
 '''
     # process_path_service's super::Entity resolves to this enclosing test fixture.
     types, impl = stubs.split('impl Skirmish {', 1)
-    text = 'mod fixture {\n' + types + '\nmod queue { use super::*;\n' + service + '\nimpl Skirmish {' + impl + '\nimpl Skirmish {\n' + process + '\n}\n'
+    text = 'mod fixture {\n' + types + '\nmod queue { use super::*;\n' + budget + '\n' + service + '\nimpl Skirmish {' + impl + '\nimpl Skirmish {\n' + process + '\n}\n'
     body = []
     for op in operations():
         if op[0] == 'queue':

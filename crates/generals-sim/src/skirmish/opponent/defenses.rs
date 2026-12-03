@@ -1,4 +1,7 @@
 //! `AISkirmishPlayer::buildAIBaseDefenseStructure` circle and priority placement.
+// AIPlayer::computeCenterAndRadiusOfBase uses forty percent of each building radius.
+const BASE_BUILDING_RADIUS_FACTOR: f32 = 0.4;
+
 use super::{Building, OpponentFaction, OpponentRules, State, enemies};
 use crate::skirmish::{
     Skirmish,
@@ -19,11 +22,12 @@ impl Placement {
             if building.name.is_empty() {
                 continue;
             }
-            let radius = source.bounding_radius * 0.4;
+            let radius = source.bounding_radius * BASE_BUILDING_RADIUS_FACTOR;
             let x = (building.position[0] - center[0]).abs() + radius;
             let y = (building.position[1] - center[1]).abs() + radius;
             let y_squared = y * y;
-            radius_squared = radius_squared.max(x * x + y_squared);
+            let x_squared = x * x;
+            radius_squared = radius_squared.max(x_squared + y_squared);
         }
         Self {
             radius: radius_squared.sqrt(),

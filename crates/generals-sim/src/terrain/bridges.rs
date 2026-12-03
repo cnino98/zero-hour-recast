@@ -1,5 +1,6 @@
 //! Zero Hour bridge geometry and `PathfindLayer::classifyLayerMapCell`.
 use super::{Cell, CellType};
+use crate::terrain::WALL_LAYER;
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
@@ -32,7 +33,7 @@ impl BridgeLayer {
         geometry.validate()?;
         // addBridge may use WALL=LAST=15, but newMap's normal-layer loop
         // excludes it. With no wall pieces this slot never allocates cells.
-        if layer == 15 {
+        if layer == WALL_LAYER {
             return Ok(Self {
                 geometry,
                 cells: BTreeMap::new(),

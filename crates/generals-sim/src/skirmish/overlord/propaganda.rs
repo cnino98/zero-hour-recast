@@ -1,4 +1,5 @@
 //! `PropagandaTowerBehavior` scan/list membership, per-frame sole-benefactor healing.
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{Skirmish, movement::distance_squared};
 #[cfg(test)]
 mod tests;
@@ -89,7 +90,7 @@ impl Skirmish {
             if u64::from(now) > actor.maintenance.healing_benefactor_until
                 || actor.maintenance.healing_benefactor == Some(source)
             {
-                let amount = heal / 30.0 * actor.max_health;
+                let amount = heal / LOGIC_FRAMES_PER_SECOND_REAL * actor.max_health;
                 actor.maintenance.healing_benefactor = Some(source);
                 actor.maintenance.healing_benefactor_until = deadline;
                 self.apply_healing(target, Some(source), amount);

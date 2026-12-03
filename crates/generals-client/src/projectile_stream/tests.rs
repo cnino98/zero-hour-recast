@@ -1,5 +1,11 @@
 use super::*;
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/projectile_stream/tests/installed_items.rs"
+));
+
 #[test]
 fn native_point_cap_precedes_holes_and_does_not_invent_nozzle_or_single_point_lines() {
     let points = [

@@ -1,4 +1,5 @@
 use super::{Line, Streams, Template, logic_milliseconds, runs};
+use crate::world_data::RENDER_TO_SOURCE;
 use crate::{playtest::Match, playtest_view::WorldCamera, source_material::SourceMaterial};
 use bevy::{
     asset::RenderAssetUsages,
@@ -75,7 +76,7 @@ pub fn update(
         let key = (stream.source, stream.weapon_index);
         let visible = matches!(
             battle.simulation.visibility_cell(
-                battle.observer_player.unwrap_or(0),
+                battle.viewed_player(),
                 [stream.position[0], stream.position[1]]
             ),
             Status::Clear | Status::Partial
@@ -217,7 +218,9 @@ fn geometry(
     let inverse = world.inverse();
     let mut points: Vec<_> = points
         .iter()
-        .map(|point| inverse.transform_point3(Vec3::new(point[0], point[2], -point[1]) / 10.0))
+        .map(|point| {
+            inverse.transform_point3(Vec3::new(point[0], point[2], -point[1]) / RENDER_TO_SOURCE)
+        })
         .collect();
     let strip = crate::particles::streak::segmented_geometry(
         &mut points,

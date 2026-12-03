@@ -146,6 +146,7 @@ pub fn update(
                 Faction::China => "China",
                 Faction::Gla => "GLA",
                 Faction::Civilian => "Civilian",
+                general => general.player_template(),
             };
             let controller = match slot.difficulty {
                 None => "human",

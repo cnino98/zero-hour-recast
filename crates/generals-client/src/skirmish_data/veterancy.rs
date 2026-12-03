@@ -150,89 +150,9 @@ mod tests {
         assert_eq!(modules[1].delay, 60);
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_trainable_healing_consumes_surviving_removed_and_replaced_modules() {
-        use generals_assets::virtual_assets::VirtualAssets;
-        use generals_sim::skirmish::{Faction, Kind};
-        let root = &generals_assets::game_root().unwrap();
-        for (override_text, expected, trainable) in [
-            ("", Some((10.0_f32, 30, 150, 0b1100)), true),
-            (
-                "Object AmericaTankCrusader\nIsTrainable=No\nEnd\n",
-                Some((10.0, 30, 150, 0b1100)),
-                false,
-            ),
-            (
-                "Object AmericaTankCrusader\nRemoveModule=ModuleTag_DefaultAutoHealBehavior\nEnd\n",
-                None,
-                true,
-            ),
-            (
-                "Object AmericaTankCrusader\nReplaceModule=ModuleTag_DefaultAutoHealBehavior\nBehavior=AutoHealBehavior MapVeterancyHeal\nHealingAmount=7\nHealingDelay=2000\nStartHealingDelay=3000\nTriggeredBy=Upgrade_Veterancy_ELITE\nEnd\nEnd\nEnd\n",
-                Some((7.0, 60, 90, 0b0100)),
-                true,
-            ),
-        ] {
-            let assets = VirtualAssets::for_zero_hour(
-                root.join("GameData/Command and Conquer Generals"),
-                root.join("GameData/Command and Conquer Generals Zero Hour"),
-            )
-            .unwrap();
-            let sources = if override_text.is_empty() {
-                Vec::new()
-            } else {
-                vec![Asset {
-                    path: "maps/healing/map.ini".into(),
-                    origin: "raw healing regression".into(),
-                    bytes: override_text.as_bytes().to_vec(),
-                }]
-            };
-            let assets = assets.with_map_ini_provenance(Vec::new(), sources).unwrap();
-            let (files, metadata) =
-                crate::skirmish_data::source_files::effective(&assets, &["AmericaTankCrusader"])
-                    .unwrap();
-            let object = definition(&files, "Object", "AmericaTankCrusader").unwrap();
-            let mut unit =
-                crate::skirmish_data::unit_type(&files, object, Faction::Usa, Kind::Vehicle)
-                    .unwrap();
-            load(&files, object, &mut unit).unwrap();
-            assert_eq!(unit.veterancy.trainable, trainable);
-            let actual = unit.maintenance.auto_heal.first().map(|rule| {
-                (
-                    rule.amount.to_bits(),
-                    rule.delay,
-                    rule.damage_delay,
-                    rule.triggers.iter().fold(0_u8, |mask, name| {
-                        mask | match name.as_str() {
-                            "Upgrade_Veterancy_ELITE" => 4,
-                            "Upgrade_Veterancy_HEROIC" => 8,
-                            _ => 0,
-                        }
-                    }),
-                )
-            });
-            assert_eq!(
-                actual,
-                expected.map(|(amount, delay, damage, levels)| (
-                    amount.to_bits(),
-                    delay,
-                    damage,
-                    levels
-                ))
-            );
-            let healers: Vec<_> = metadata["AmericaTankCrusader"].modules[0]
-                .iter()
-                .filter(|entry| entry.family == "AutoHealBehavior")
-                .collect();
-            assert_eq!(healers.len(), usize::from(expected.is_some()));
-            if !override_text.is_empty() && trainable && expected.is_some() {
-                assert_eq!(healers[0].tag, "MapVeterancyHeal");
-                assert_eq!(healers[0].source.path, "maps/healing/map.ini");
-                assert_eq!(healers[0].source.origin, "raw healing regression");
-                assert_eq!(healers[0].source.line, 3);
-                assert!(!healers[0].copied_from_default);
-            }
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/veterancy/tests/installed_tests.rs"
+    ));
 }

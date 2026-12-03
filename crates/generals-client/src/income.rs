@@ -1,4 +1,6 @@
 //! Original hacker sound callbacks and `InGameUI` floating income text.
+use crate::fonts::{POINTS_PER_INCH, SOURCE_FONT_DPI};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     control_bar::UiData,
     model_animation::Animations,
@@ -8,17 +10,30 @@ use crate::{
 };
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{income::Effect, visibility::Status};
 use std::error::Error;
-#[cfg(test)]
-mod color_tests;
+#[cfg(all(test, local_validation))]
+mod color_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/income/color_tests.rs"
+    ));
+}
 mod deposits;
+#[cfg(local_validation)]
 pub mod internet;
 mod lotus;
 pub use lotus::cash_theft;
 pub mod map_crates;
 mod salvage;
-pub mod verification;
+#[cfg(local_validation)]
+pub mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/income/verification.rs"
+    ));
+}
 
 #[derive(Resource)]
 pub struct FloatingRules {
@@ -42,8 +57,8 @@ pub fn load(assets: &VirtualAssets) -> Result<FloatingRules, Box<dyn Error>> {
     );
     Ok(FloatingRules {
         timeout: if timeout == 0 { 10 } else { timeout },
-        rise: number(lines, 0, "FloatingTextMoveUpSpeed")? / 30.0,
-        fade: number(lines, 0, "FloatingTextVanishRate")? / 30.0,
+        rise: number(lines, 0, "FloatingTextMoveUpSpeed")? / LOGIC_FRAMES_PER_SECOND_REAL,
+        fade: number(lines, 0, "FloatingTextVanishRate")? / LOGIC_FRAMES_PER_SECOND_REAL,
         font_size: font_pixels(font)?,
     })
 }
@@ -61,7 +76,9 @@ fn font_pixels(font: Option<&content::ContentLine>) -> Result<f32, Box<dyn Error
         {
             return Err("unrepresented original floating text font".into());
         }
-        font.tokens[end].parse::<u16>()?.min(512)
+        font.tokens[end]
+            .parse::<u16>()?
+            .min(crate::fonts::FONT_POINT_LIMIT_INTEGER)
     } else {
         12
     };
@@ -69,7 +86,7 @@ fn font_pixels(font: Option<&content::ContentLine>) -> Result<f32, Box<dyn Error
         return Err("original display font has zero point size".into());
     }
     // FontCharsClass::Create_GDI_Font always uses MulDiv(points, 96, 72).
-    Ok((f32::from(points) * 96.0 / 72.0).round())
+    Ok((f32::from(points) * SOURCE_FONT_DPI / POINTS_PER_INCH).round())
 }
 
 #[derive(Component)]
@@ -111,7 +128,9 @@ pub fn record(
         else {
             continue;
         };
-        if visible_players & 1 == 0 {
+        let viewer = battle.viewed_player();
+        if viewer != battle.simulation.observer_viewer() && visible_players & (1_u32 << viewer) == 0
+        {
             continue;
         }
         let (position, map_position) = cash_position(
@@ -175,7 +194,7 @@ fn cash_position(
         }
     }
     (
-        Vec3::new(source[0], source[2], -source[1]) * 0.1,
+        Vec3::new(source[0], source[2], -source[1]) * SOURCE_TO_RENDER,
         [source[0], source[1]],
     )
 }
@@ -235,7 +254,7 @@ pub fn update(
         let clear = matches!(
             battle
                 .simulation
-                .visibility_cell(battle.observer_player.unwrap_or(0), text.map_position),
+                .visibility_cell(battle.viewed_player(), text.map_position),
             Status::Clear
         );
         node.display = if point.is_some() && clear {

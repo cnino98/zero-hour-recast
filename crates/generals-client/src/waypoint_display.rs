@@ -1,6 +1,7 @@
 //! `W3DWaypointBuffer` (EA, GPL-3.0-or-later), pinned `SuperHackers` 2bfaea60.
 //! Original `SCMNode`/`EXLaser` assets and `SegLineRenderer` camera-space edge planes.
 //! Intersection merging remains unported.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     input::Mouse, model_render, playtest::Match, playtest_view::WorldCamera,
     source_material::SourceMaterial, source_texture,
@@ -12,8 +13,15 @@ use bevy::{
 use generals_assets::{virtual_assets::VirtualAssets, w3d::Model};
 use std::error::Error;
 
-mod inspection;
+#[cfg(local_validation)]
+mod inspection {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/waypoint_display/inspection.rs"
+    ));
+}
 mod revealed;
+#[cfg(local_validation)]
 pub use inspection::RouteInspection;
 
 #[derive(Resource)]
@@ -233,7 +241,13 @@ fn display_points(
         let (goals, current) = unit.waypoint_path()?;
         let nodes: Vec<_> = goals[current..]
             .iter()
-            .map(|point| Vec3::new(point[0] * 0.1, point[2] * 0.1, -point[1] * 0.1))
+            .map(|point| {
+                Vec3::new(
+                    point[0] * SOURCE_TO_RENDER,
+                    point[2] * SOURCE_TO_RENDER,
+                    -point[1] * SOURCE_TO_RENDER,
+                )
+            })
             .collect();
         let origin = crate::playtest_view::unit_position(&battle.simulation, index);
         let points = std::iter::once(origin)
@@ -249,8 +263,14 @@ fn display_points(
         let [create, natural, rally] = path.as_slice() else {
             return None;
         };
-        let base_height = battle.simulation.object_position(index)[2] * 0.1;
-        let source_point = |point: Vec2| Vec3::new(point.x * 0.1, base_height, -point.y * 0.1);
+        let base_height = battle.simulation.object_position(index)[2] * SOURCE_TO_RENDER;
+        let source_point = |point: Vec2| {
+            Vec3::new(
+                point.x * SOURCE_TO_RENDER,
+                base_height,
+                -point.y * SOURCE_TO_RENDER,
+            )
+        };
         let corners = rally_corners(
             Vec2::new(create[0], create[1]),
             Vec2::new(natural[0], natural[1]),
@@ -258,8 +278,13 @@ fn display_points(
             unit,
             stats,
         );
-        let world_point =
-            |point: &[f32; 3]| Vec3::new(point[0] * 0.1, point[2] * 0.1, -point[1] * 0.1);
+        let world_point = |point: &[f32; 3]| {
+            Vec3::new(
+                point[0] * SOURCE_TO_RENDER,
+                point[2] * SOURCE_TO_RENDER,
+                -point[1] * SOURCE_TO_RENDER,
+            )
+        };
         let mut points = vec![world_point(create)];
         if !create
             .iter()
@@ -270,7 +295,11 @@ fn display_points(
         }
         let mut nodes: Vec<_> = corners.into_iter().map(source_point).collect();
         points.extend(nodes.iter().copied());
-        points.push(Vec3::new(rally[0] * 0.1, rally[2] * 0.1, -rally[1] * 0.1));
+        points.push(Vec3::new(
+            rally[0] * SOURCE_TO_RENDER,
+            rally[2] * SOURCE_TO_RENDER,
+            -rally[1] * SOURCE_TO_RENDER,
+        ));
         nodes.push(world_point(natural));
         Some((points, nodes))
     }

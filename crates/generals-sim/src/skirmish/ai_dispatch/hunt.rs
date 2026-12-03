@@ -1,4 +1,8 @@
 //! SH AIUpdate.cpp3648 / AIStates.cpp5796,7146: Hunt owns `AttackThenIdle`.
+use super::primary::IDLE_COUNTDOWN_DELAY;
+// AIHuntState::ENEMY_SCAN_RATE, one simulation second.
+const ENEMY_SCAN_RATE: u32 = crate::skirmish::LOGIC_FRAMES_PER_SECOND;
+
 use crate::skirmish::{
     Order, Skirmish,
     ai_goals::{COMMAND_FROM_AI, MainState},
@@ -71,7 +75,7 @@ impl Skirmish {
         self.set_last_command_source(id, source);
         self.entities[id].ai.command.from_ai = source == COMMAND_FROM_AI;
         self.entities[id].ai.command.main_state = MainState::Hunt;
-        let offset = self.random_between(30);
+        let offset = self.random_between(ENEMY_SCAN_RATE);
         self.entities[id].ai.hunt = Some(State {
             next_scan: self.update_frame().wrapping_add(offset),
             goal: None,
@@ -161,7 +165,7 @@ impl Skirmish {
                 .hunt
                 .as_mut()
                 .expect("Hunt state")
-                .next_scan = now.wrapping_add(30);
+                .next_scan = now.wrapping_add(ENEMY_SCAN_RATE);
             let common = self.team_attacks_common_target(id);
             let info = self.entities[id].ai.attack_priority;
             let team_victim = if common {
@@ -263,7 +267,7 @@ impl Skirmish {
                     .expect("Hunt state")
                     .inner = Inner::Idle {
                     initialized: true,
-                    sleep_until: now.wrapping_add(60 + offset),
+                    sleep_until: now.wrapping_add(IDLE_COUNTDOWN_DELAY + offset),
                 };
             }
         }

@@ -1,6 +1,9 @@
 //! Original UTF-16 quoted-printable player names.
 use std::error::Error;
 
+// Native encoded UTF-16 payload capacity, reserving the terminator.
+const MAX_ENCODED_NAME_BYTES: usize = 2046;
+
 pub(super) fn encode(value: &str) -> String {
     let mut output = String::new();
     for unit in value.encode_utf16().take_while(|unit| *unit != 0) {
@@ -35,7 +38,7 @@ pub(super) fn decode_name(value: &str) -> Result<String, Box<dyn Error>> {
                 byte = (byte << 4) | hex(second);
             }
         }
-        if bytes.len() >= 2046 {
+        if bytes.len() >= MAX_ENCODED_NAME_BYTES {
             return Err("skirmish name exceeds native buffer".into());
         }
         bytes.push(byte);

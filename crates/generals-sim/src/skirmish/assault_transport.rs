@@ -1,4 +1,6 @@
 //! `AssaultTransportAIUpdate` at SH 2bfaea60; inactive centroid code is omitted.
+// AssaultTransportAIUpdate's fixed assault participant array.
+const MAX_ASSAULT_MEMBERS: usize = 10;
 use super::{
     Order, Skirmish,
     ai_goals::{COMMAND_FROM_AI, COMMAND_FROM_PLAYER},
@@ -137,7 +139,9 @@ impl Skirmish {
         }
         for index in 0..self.passengers(carrier).len() {
             let id = self.passengers(carrier)[index];
-            if state.members.len() < 10 && !state.members.iter().any(|member| member.id == id) {
+            if state.members.len() < MAX_ASSAULT_MEMBERS
+                && !state.members.iter().any(|member| member.id == id)
+            {
                 if self.entities[id].ai.registration.is_some() {
                     self.entities[id].ai.command.allowed_to_chase = true;
                 }

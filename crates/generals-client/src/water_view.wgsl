@@ -1,4 +1,7 @@
 #import bevy_pbr::{mesh_functions, forward_io::{Vertex, VertexOutput}, view_transformations::position_world_to_clip}
+// Native world units and renderer units retain their established ratio.
+const SOURCE_TO_RENDER: f32 = 0.1;
+const RENDER_TO_SOURCE: f32 = 10.0;
 struct Parameters { mode:u32, phase:f32, opacity:f32, padding:f32, extent:vec4<f32> }
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> parameters:Parameters;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var water:texture_2d<f32>;
@@ -31,13 +34,13 @@ struct Parameters { mode:u32, phase:f32, opacity:f32, padding:f32, extent:vec4<f
     let base=textureSample(water,water_sampler,input.uv);
     // Both original shaders bind stage1 to the same coordinates as stage0.
     let highlights=textureSample(sparkles,sparkles_sampler,input.uv);
-    let native=vec2<f32>(input.world_position.x,-input.world_position.z)*10.0;
+    let native=vec2<f32>(input.world_position.x,-input.world_position.z)*RENDER_TO_SOURCE;
     let detail=textureSample(noise,noise_sampler,native/16.0+vec2<f32>(parameters.phase));
     if(parameters.mode==3u){
         let bank=textureSample(edge,edge_sampler,input.uv_b);
         return vec4<f32>(base.rgb*input.color.rgb+(highlights.rgb*detail.rgb+bank.rgb)*input.color.a,base.a*bank.a);
     }
     var shade=vec3<f32>(1.0);
-    if(parameters.extent.x>0.0){shade=textureSample(shroud,shroud_sampler,native*0.1/parameters.extent.xy).rgb;}
+    if(parameters.extent.x>0.0){shade=textureSample(shroud,shroud_sampler,native*SOURCE_TO_RENDER/parameters.extent.xy).rgb;}
     return vec4<f32>((base.rgb*input.color.rgb+highlights.rgb*detail.rgb)*shade,base.a*input.color.a);
 }

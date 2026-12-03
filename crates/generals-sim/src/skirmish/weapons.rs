@@ -1,5 +1,8 @@
 //! Concrete source weapon slots, selection and lock ownership.
+// Existing catalog admission bound; authored damage below it remains unchanged.
+const MAX_ADMITTED_WEAPON_DAMAGE: f32 = 1_000_000.0;
 use super::{AreaDamage, ContinuousFire, DamageType, Entity, Skirmish, UnitType, WeaponMotion};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
 mod pitch;
 
@@ -52,9 +55,11 @@ pub struct WeaponRules {
     pub projectile: WeaponProjectile,
     pub bonuses: super::containment::bonuses::BonusSet,
     pub incendiary: Option<super::fire::Weapon>,
+    pub detonation_objects: Option<super::object_creation::List>,
     pub death_type: super::DeathType,
     pub reload: ClipReload,
     pub hazard: Option<super::hazards::Rules>,
+    pub firing_hazard: Option<super::hazards::Rules>,
     pub laser: bool,
     pub laser_lifetime: Option<[u32; 2]>,
     pub allow_attack_garrisoned: bool,
@@ -119,9 +124,11 @@ impl WeaponRules {
             },
             bonuses: super::containment::bonuses::BonusSet::none(),
             incendiary: None,
+            detonation_objects: None,
             death_type: super::DeathType::Normal,
             reload: ClipReload::Automatic,
             hazard: None,
+            firing_hazard: None,
             laser: false,
             laser_lifetime: None,
             allow_attack_garrisoned: false,
@@ -148,7 +155,7 @@ impl WeaponRules {
             clip_size: 0,
             reload_seconds: 0.0,
             // WeaponTemplate constructor: 999999 distance/frame, stored per second.
-            speed: 999_999.0 * 30.0,
+            speed: 999_999.0 * LOGIC_FRAMES_PER_SECOND_REAL,
             motion: None,
             damage_type: DamageType::ArmorPiercing,
             continuous_fire: None,
@@ -165,7 +172,7 @@ impl WeaponRules {
     /// frame range before applying the fire-time rate bonus and flooring.
     pub(in crate::skirmish) fn sample_shot_delay(&self, random: &mut [u32; 6], rate: f32) -> u32 {
         let base = self.delay_frames.map_or_else(
-            || (self.delay * 30.0).ceil(),
+            || (self.delay * LOGIC_FRAMES_PER_SECOND_REAL).ceil(),
             |[minimum, maximum]| {
                 let sampled = minimum + super::startup::random_between(random, maximum - minimum);
                 super::progression::integer_real(sampled)
@@ -923,7 +930,7 @@ pub(super) fn validate(unit: &UnitType) -> Result<(), &'static str> {
             .any(|value| !value.is_finite() || *value < 0.0)
             || !weapon.aim_delta.is_finite()
             || weapon.target_pitch.iter().any(|value| !value.is_finite())
-            || weapon.damage > 1_000_000.0
+            || weapon.damage > MAX_ADMITTED_WEAPON_DAMAGE
             || weapon
                 .delay_frames
                 .is_some_and(|[minimum, maximum]| minimum > maximum)

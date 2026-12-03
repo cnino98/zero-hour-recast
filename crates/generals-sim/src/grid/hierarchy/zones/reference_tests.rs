@@ -103,6 +103,12 @@ fn numbers(line: &str) -> Vec<u32> {
         .collect()
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/simulation/zone_scaling.rs"
+));
+
 #[test]
 fn pinned_native_raw_block_global_and_partial_zone_tables_match() {
     let fixture = include_str!(concat!(

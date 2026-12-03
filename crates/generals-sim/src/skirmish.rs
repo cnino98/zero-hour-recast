@@ -3,6 +3,14 @@
 //! Source baseline: `SuperHackers` 2bfaea60b3b9d5a798a0d0a1aff7ea61b6cee3ed.
 //! Grid routes and straight projectile travel remain incomplete translations.
 //! The represented computer player reads original skirmish scripts and `AIData`.
+// Existing map/catalog admission boundaries. These preserve port validation;
+// they are not replacements for parsed source gameplay rules.
+const MIN_SKIRMISH_STARTS: usize = 2;
+const MAX_SKIRMISH_STARTS: usize = 8;
+const MAX_ADMITTED_BUILD_SECONDS: f32 = 3600.0;
+const MAX_ADMITTED_UNIT_SPEED: f32 = 1000.0;
+const MAX_ADMITTED_SUPPLY_CAPACITY: u32 = 100;
+const MAX_ADMITTED_DOCK_APPROACHES: usize = 64;
 
 use std::collections::VecDeque;
 
@@ -192,7 +200,10 @@ pub mod spawn;
 mod startup;
 mod tunnel;
 pub use bridges::RegularBridge;
-pub use setup::{NeutralObject, PlayerSlot, ResolvedSlots, resolve_player_slots};
+pub use setup::{
+    NeutralObject, PlayerSlot, ResolvedSlots, resolve_player_slots,
+    resolve_player_slots_from_factions,
+};
 pub mod cleanup;
 pub mod combat_bike;
 pub mod containment;
@@ -215,7 +226,15 @@ mod tests;
 pub const DAMAGE_TYPE_COUNT: usize = 38;
 
 pub const CELL_SIZE: f32 = 10.0;
-const STEP_SECONDS: f32 = 1.0 / 30.0;
+// Core GameCommon.h: fixed simulation clock, independent of client rendering.
+pub const LOGIC_FRAMES_PER_SECOND: u32 = 30;
+pub const LOGIC_FRAMES_PER_SECOND_SIGNED: i32 = 30;
+pub const LOGIC_FRAMES_PER_SECOND_REAL: f32 = 30.0;
+const STEP_SECONDS: f32 = 1.0 / LOGIC_FRAMES_PER_SECOND_REAL;
+// Core GameCommon.h: includes neutral and retained authored civilian sides.
+pub const MAX_PLAYER_COUNT: usize = 16;
+// Thing::isSignificantlyAboveTerrain: more than three frames of gravity to land.
+const AIRBORNE_HEIGHT_GRAVITY_FACTOR: f32 = -9.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Faction {
@@ -223,6 +242,46 @@ pub enum Faction {
     China,
     Gla,
     Civilian,
+    UsaAirForce,
+    UsaLaser,
+    UsaSuperweapon,
+    ChinaTank,
+    ChinaInfantry,
+    ChinaNuke,
+    GlaToxin,
+    GlaDemolition,
+    GlaStealth,
+}
+
+impl Faction {
+    #[must_use]
+    pub const fn player_template(self) -> &'static str {
+        match self {
+            Self::Usa => "FactionAmerica",
+            Self::China => "FactionChina",
+            Self::Gla => "FactionGLA",
+            Self::Civilian => "FactionCivilian",
+            Self::UsaAirForce => "FactionAmericaAirForceGeneral",
+            Self::UsaLaser => "FactionAmericaLaserGeneral",
+            Self::UsaSuperweapon => "FactionAmericaSuperWeaponGeneral",
+            Self::ChinaTank => "FactionChinaTankGeneral",
+            Self::ChinaInfantry => "FactionChinaInfantryGeneral",
+            Self::ChinaNuke => "FactionChinaNukeGeneral",
+            Self::GlaToxin => "FactionGLAToxinGeneral",
+            Self::GlaDemolition => "FactionGLADemolitionGeneral",
+            Self::GlaStealth => "FactionGLAStealthGeneral",
+        }
+    }
+
+    #[must_use]
+    pub const fn base(self) -> Self {
+        match self {
+            Self::Usa | Self::UsaAirForce | Self::UsaLaser | Self::UsaSuperweapon => Self::Usa,
+            Self::China | Self::ChinaTank | Self::ChinaInfantry | Self::ChinaNuke => Self::China,
+            Self::Gla | Self::GlaToxin | Self::GlaDemolition | Self::GlaStealth => Self::Gla,
+            Self::Civilian => Self::Civilian,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -708,6 +767,7 @@ impl Default for AiRules {
 }
 
 pub struct ProductionExit {
+    pub temporary_stealth_frames: u32,
     pub use_spawn_rally_point: bool,
     pub create: [f32; 3],
     pub rally: [f32; 3],
@@ -902,7 +962,6 @@ pub struct Entity {
     firing: firing::FiringTracker,
     weapon_set: weapons::State,
     hacked_until: u64,
-    collector_pending: bool,
     production_doors: parking::doors::State,
     health_box_offset: [f32; 3],
     battle_bus: Option<battle_bus::State>,
@@ -1567,6 +1626,8 @@ pub struct Skirmish {
     pub defeated: Vec<bool>,
     pub occupied: Vec<bool>,
     pub slots: Vec<PlayerSlot>,
+    original_lobby_slots: Vec<PlayerSlot>,
+    faction_choices: Vec<Faction>,
     pub player_colors: Vec<Option<usize>>,
     pub start_positions: Vec<Option<usize>>,
     grid: Grid,
@@ -1688,6 +1749,8 @@ impl Skirmish {
             players: Vec::new(),
             retaliation_enabled: Vec::new(),
             slots: Vec::new(),
+            original_lobby_slots: Vec::new(),
+            faction_choices: vec![Faction::Usa, Faction::China, Faction::Gla],
             player_colors: Vec::new(),
             start_positions: vec![None; player_count],
             supplies: Vec::new(),
@@ -1872,7 +1935,6 @@ impl Skirmish {
         self.ended_at = None;
         self.end_game_at = None;
         self.defeated.fill(false);
-        self.rebuild_navigation();
     }
 
     fn reset_map_navigation(&mut self) {
@@ -1884,17 +1946,54 @@ impl Skirmish {
         self.grid.restore_ground_terrain(&self.movement_terrain);
     }
 
-    fn reset_players(&mut self, factions: Vec<Faction>) -> Result<(), &'static str> {
+    fn reset_players(
+        &mut self,
+        slots: Vec<PlayerSlot>,
+        mut resolved: ResolvedSlots,
+    ) -> Result<(), &'static str> {
         // Native map startup runs inside GameLogic::update, even though this
         // adapter constructs the initial scene outside an ordinary simulation step.
         self.map_loading = true;
-        let result = self.create_map_players(factions);
+        self.random = resolved.random;
+        // Retire the previous match while its lobby owners and neutral boundary
+        // still describe the live objects. A new lobby may have a different length.
+        self.clear_match_state();
+        let owner_span = self.layout.starts.len().max(
+            slots
+                .iter()
+                .rposition(|slot| slot.occupied)
+                .map_or(0, |last| last + 1),
+        );
+        self.original_lobby_slots = slots.clone();
+        self.slots = slots;
+        self.slots.resize_with(owner_span, || PlayerSlot {
+            faction: None,
+            occupied: false,
+            difficulty: None,
+            team: None,
+            start: None,
+            color: None,
+        });
+        resolved.factions.resize(owner_span, Faction::Civilian);
+        resolved.colors.resize(owner_span, None);
+        resolved.start_positions.truncate(owner_span);
+        resolved.start_positions.resize(owner_span + 1, None);
+        self.occupied = self
+            .slots
+            .iter()
+            .map(|slot| slot.occupied)
+            .chain([false])
+            .collect();
+        self.defeated = vec![false; self.occupied.len()];
+        self.player_colors = resolved.colors;
+        self.start_positions = resolved.start_positions;
+        let result = self.create_map_players(resolved.factions);
         self.map_loading = false;
         result
     }
 
     fn create_map_players(&mut self, factions: Vec<Faction>) -> Result<(), &'static str> {
-        self.clear_match_state();
+        self.rebuild_navigation();
         self.players = factions
             .into_iter()
             .map(|faction| new_player(faction, self.rules.starting_cash))
@@ -2535,14 +2634,9 @@ impl Skirmish {
         let physics_count = self.entities.len();
         self.update_physics(physics_count);
         self.update_attachments();
-        // AIUpdate runs PHASE_INITIAL; AutoHealBehavior uses PHASE_NORMAL.
-        let mut spawner = 0;
-        while spawner < self.entities.len() {
-            self.update_free_collector(spawner);
-            spawner += 1;
-        }
         self.update_projectile_streams();
         self.update_deaths(physics_count);
+        // AIUpdate runs PHASE_INITIAL; AutoHealBehavior uses PHASE_NORMAL.
         self.run_object_updates();
         self.update_ground_contacts();
         self.update_deaths(self.entities.len());
@@ -2567,14 +2661,20 @@ impl Skirmish {
         // Source update phases run every AI before any PhysicsBehavior.
         for id in 0..count {
             // Native projectile controls and Physics are owned by the shared heap.
-            if self.registered_physics(id) || self.entities[id].projectile_flight.is_some() {
+            if !self.entities[id].exists()
+                || self.registered_physics(id)
+                || self.entities[id].projectile_flight.is_some()
+            {
                 continue;
             }
             self.update_dead_ground(id);
         }
         for id in 0..count {
             // Native projectile controls and Physics are owned by the shared heap.
-            if self.registered_physics(id) || self.entities[id].projectile_flight.is_some() {
+            if !self.entities[id].exists()
+                || self.registered_physics(id)
+                || self.entities[id].projectile_flight.is_some()
+            {
                 continue;
             }
             let actor = &mut self.entities[id];
@@ -2592,7 +2692,10 @@ impl Skirmish {
         }
         for id in 0..count {
             // Native projectile controls and Physics are owned by the shared heap.
-            if self.registered_physics(id) || self.entities[id].projectile_flight.is_some() {
+            if !self.entities[id].exists()
+                || self.registered_physics(id)
+                || self.entities[id].projectile_flight.is_some()
+            {
                 continue;
             }
             if self.entities[id].complete() && self.entities[id].contained_by().is_none() {
@@ -2608,7 +2711,10 @@ impl Skirmish {
         }
         for id in 0..count {
             // Native projectile controls and Physics are owned by the shared heap.
-            if self.registered_physics(id) || self.entities[id].projectile_flight.is_some() {
+            if !self.entities[id].exists()
+                || self.registered_physics(id)
+                || self.entities[id].projectile_flight.is_some()
+            {
                 continue;
             }
             self.integrate_death_body(id);
@@ -3200,7 +3306,6 @@ impl Skirmish {
             firing: firing::FiringTracker::new(),
             weapon_set: weapons::State::new(unit),
             hacked_until: 0,
-            collector_pending: complete && unit.kind == Kind::SupplyCenter,
             production_doors: parking::doors::State::new(),
             health_box_offset: [0.0; 3],
             battle_bus: unit.battle_bus.as_ref().map(|_| battle_bus::State::new()),
@@ -3256,7 +3361,7 @@ fn validate_layout(layout: &MapLayout) -> Result<(), &'static str> {
     if !layout.partition_cell_size.is_finite() || layout.partition_cell_size < 1.0 {
         return Err("Invalid partition cell size");
     }
-    if !(2..=8).contains(&layout.starts.len()) {
+    if !(MIN_SKIRMISH_STARTS..=MAX_SKIRMISH_STARTS).contains(&layout.starts.len()) {
         return Err("Map requires between two and eight player starts");
     }
     Ok(())
@@ -3279,6 +3384,7 @@ fn validate_catalog(catalog: &[UnitType], rules: &EconomyRules) -> Result<(), &'
         horde::validate(unit)?;
         eject_pilot::validate(unit, catalog)?;
         create_object_die::validate(unit, catalog)?;
+        object_creation::validate_weapon_lists(unit, catalog)?;
         spy_vision::validate(&unit.behavior.spy_vision)?;
         microwave::validate(unit.maintenance.subdual.as_ref())?;
         point_defense::validate(unit)?;
@@ -3348,7 +3454,7 @@ fn validate_unit_values(unit: &UnitType) -> Result<(), &'static str> {
         .chain(&unit.armor)
         .any(|value| !value.is_finite() || *value < 0.0)
         || (unit.build_seconds <= 0.0 && unit.behavior.mobs.is_empty())
-        || unit.build_seconds > 3600.0
+        || unit.build_seconds > MAX_ADMITTED_BUILD_SECONDS
         || (unit.initial_health <= 0.0
             && unit.max_health > 0.0
             && !matches!(unit.body_kind, BodyKind::Inactive)
@@ -3357,7 +3463,7 @@ fn validate_unit_values(unit: &UnitType) -> Result<(), &'static str> {
             && unit.variations.is_empty())
         || unit.initial_health > unit.max_health
         || !unit.placement_angle.is_finite()
-        || unit.speed > 1000.0
+        || unit.speed > MAX_ADMITTED_UNIT_SPEED
         || !unit.locomotor.turn_pivot_offset.is_finite()
         || !unit.locomotor.damage_health_threshold.is_finite()
         || !(0.0..=1.0).contains(&unit.locomotor.damage_health_threshold)
@@ -3398,7 +3504,7 @@ fn validate_economy(rules: &EconomyRules) -> Result<(), &'static str> {
 }
 
 fn validate_supply(unit: &UnitType) -> Result<(), &'static str> {
-    if unit.supply.capacity > 100
+    if unit.supply.capacity > MAX_ADMITTED_SUPPLY_CAPACITY
         || (unit.supply.capacity > 0
             && (unit.supply.gather_seconds <= 0.0
                 || unit.supply.dropoff_seconds <= 0.0
@@ -3407,7 +3513,7 @@ fn validate_supply(unit: &UnitType) -> Result<(), &'static str> {
         return Err("Invalid supply collector source values");
     }
     if unit.supply.dock.as_ref().is_some_and(|dock| {
-        dock.approaches.len() > 64
+        dock.approaches.len() > MAX_ADMITTED_DOCK_APPROACHES
             || dock
                 .approaches
                 .iter()

@@ -3,6 +3,7 @@ use generals_sim::skirmish::drones::Weld;
 use std::collections::BTreeSet;
 
 impl Animations {
+    #[cfg(local_validation)]
     pub fn verify_drone_art(
         &self,
         models: &[generals_assets::w3d::Model],

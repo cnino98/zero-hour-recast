@@ -1,4 +1,5 @@
 //! `FireWeaponCollide.cpp`: one persistent PRIMARY weapon per authored COLLIDE interface.
+use crate::skirmish::firing::NO_MAX_SHOTS_LIMIT;
 use crate::skirmish::{
     Skirmish, WeaponBinding, WeaponRules, ai_dispatch::WeaponStatus, firing::WeaponState,
 };
@@ -27,7 +28,7 @@ impl Skirmish {
         let mut weapon = WeaponState::new(0);
         weapon.status = WeaponStatus::OutOfAmmo;
         weapon.clip_remaining = 0;
-        weapon.max_shots = Some(0x7fff_ffff);
+        weapon.max_shots = Some(NO_MAX_SHOTS_LIMIT);
         weapon.barrel_shots = rules
             .weapon
             .motion

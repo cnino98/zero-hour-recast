@@ -1,4 +1,5 @@
 //! `FireOCLAfterWeaponCooldownUpdate`: shot history, upgrade admission and OCL lifetime.
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 mod firing;
 
 use super::{
@@ -48,9 +49,11 @@ impl State {
                 || (!valid && can_fire && weapon.present))
         {
             let frames = now.wrapping_sub(self.start);
-            let mut seconds = integer_real(frames) * (1.0 / 30.0);
+            let mut seconds = integer_real(frames) * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL);
             seconds *= integer_real(rules.lifetime_per_second) * 0.001;
-            lifetime = Some(real_unsigned(seconds * 30.0).min(rules.maximum_lifetime));
+            lifetime = Some(
+                real_unsigned(seconds * LOGIC_FRAMES_PER_SECOND_REAL).min(rules.maximum_lifetime),
+            );
             self.reset();
         }
         // The first validity edge intentionally discards a shot counted above.

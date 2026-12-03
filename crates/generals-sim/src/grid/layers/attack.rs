@@ -1,10 +1,13 @@
 //! `findAttackPath` layer connectors, quick probes, range goals and INFO limits.
+// AIPathfind.cpp ATTACK_CELL_LIMIT.
+const ATTACK_CELL_LIMIT: u32 = 2500;
 use super::{
     BTreeMap, BTreeSet, Grid, LayerCell, LayerQuery, Reverse, Route, RouteUnits, Search,
     SearchResult,
 };
 use crate::grid::search::attack::{Attack, AttackPoint, truncate, world_cell};
 use crate::grid::search::{cell_position, squared_distance};
+use crate::skirmish::CELL_SIZE;
 
 impl Grid {
     pub(crate) fn attack_search_layers_counted(
@@ -46,8 +49,13 @@ impl Grid {
             return SearchResult::empty();
         };
         search.attack_cost = Some((
-            truncate(f64::from(attack.distance)) + 30,
-            if attack.vehicle { 30 } else { 10 },
+            truncate(f64::from(attack.distance))
+                + crate::grid::search::attack::ATTACK_DISTANCE_MARGIN,
+            if attack.vehicle {
+                crate::grid::search::attack::VEHICLE_ATTACK_COST_FACTOR
+            } else {
+                crate::grid::search::attack::FOOT_ATTACK_COST_FACTOR
+            },
         ));
         if !search.insert(start, None, 0, 0) {
             return search.result(None, false);
@@ -87,7 +95,7 @@ impl Grid {
                 };
                 return search.result(Some(endpoint), true);
             }
-            if allocations < 2500 {
+            if allocations < ATTACK_CELL_LIMIT {
                 search.connect(node, total);
                 allocations += search.expand_neighbors(node);
             }
@@ -107,7 +115,7 @@ impl Grid {
         ];
         let length = squared_distance(attack.target, [attack.from[0], attack.from[1]]).sqrt();
         let step = if length > 0.0 {
-            delta.map(|value| value / length * 10.0)
+            delta.map(|value| value / length * CELL_SIZE)
         } else {
             [0.0; 2]
         };

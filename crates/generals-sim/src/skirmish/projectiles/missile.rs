@@ -1,4 +1,8 @@
 //! `MissileAIUpdate`, projectile `AIMoveToState`, and the selected THRUST branch.
+// MissileAIUpdate guidance clamps speed to five before its turn-time calculation.
+const MIN_GUIDANCE_SPEED: f32 = 5.0;
+
+use crate::skirmish::locomotor::LOCOMOTOR_NO_LIMIT;
 mod integration;
 mod physics;
 #[cfg(test)]
@@ -174,8 +178,8 @@ impl Missile {
                 idle: true,
                 maintain: None,
             },
-            maximum_acceleration: 99_999.0,
-            maximum_speed: 99_999.0,
+            maximum_acceleration: LOCOMOTOR_NO_LIMIT,
+            maximum_speed: LOCOMOTOR_NO_LIMIT,
             acceleration_cap: 0.0,
             turn_cap: 0.0,
             tracking: false,
@@ -330,7 +334,7 @@ impl Missile {
         } else {
             self.acceleration_cap = self.maximum_acceleration;
             self.turn_cap = if matches!(self.state, State::Attack) {
-                99_999.0
+                LOCOMOTOR_NO_LIMIT
             } else {
                 0.0
             };
@@ -389,7 +393,7 @@ impl Missile {
         }
         self.locomotor_flags |= IS_BRAKING;
         self.acceleration_cap = self.maximum_acceleration;
-        self.turn_cap = 99_999.0;
+        self.turn_cap = LOCOMOTOR_NO_LIMIT;
         if self.goal.idle {
             if let Some(target) = target.filter(|_| self.tracking) {
                 let mut center = target.position;
@@ -513,7 +517,7 @@ impl Missile {
             goal[2] += delta_z;
         }
         if let Some(target) = target {
-            let my_speed = length(motion.velocity).max(5.0);
+            let my_speed = length(motion.velocity).max(MIN_GUIDANCE_SPEED);
             let target_speed = length(target.velocity);
             let lead = 0.5 * length(subtract(goal, motion.position)) * target_speed / my_speed;
             for (coordinate, direction) in goal.iter_mut().zip(target.direction) {

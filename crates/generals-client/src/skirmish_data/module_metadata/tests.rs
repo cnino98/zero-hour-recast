@@ -30,42 +30,6 @@ fn tags(value: &TemplateMetadata) -> Vec<&str> {
         .collect()
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn fixed_roster_and_required_parent_match_executed_native_update_order() {
-    // Actual original INIZH declarations; expected output comes from executed C++.
-    let file = scan(
-        &std::fs::read(
-            generals_assets::game_root()
-                .unwrap()
-                .join("test-fixtures/module-metadata/installed.ini"),
-        )
-        .unwrap(),
-        "original-installed-subset.ini",
-    );
-    let oracle = std::fs::read_to_string(
-        generals_assets::game_root()
-            .unwrap()
-            .join("test-fixtures/module-metadata/installed-r2.native.tsv"),
-    )
-    .unwrap();
-    let rows: Vec<_> = oracle
-        .lines()
-        .map(|line| line.split('\t').collect::<Vec<_>>())
-        .collect();
-    assert_eq!(rows.len(), 159);
-    let names: Vec<_> = rows.iter().map(|row| row[0]).collect();
-    let parsed = load(&[file], &[], &names).unwrap();
-    for row in rows {
-        assert_eq!(
-            parsed[row[0]].update_registrations(true, true),
-            row[1..],
-            "{}",
-            row[0]
-        );
-    }
-}
-
 #[test]
 fn fields_parsed_after_first_module_do_not_restore_removed_defaults() {
     let early = fixture(
@@ -429,3 +393,9 @@ fn excluded_native_registration_guards_remain_unknown() {
         assert!(load(&[file], &[], &["Unit"]).is_err(), "{family}");
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_data/module_metadata/tests/installed_tests.rs"
+));

@@ -1,6 +1,7 @@
 //! SH `GenerateMinefieldBehavior` and `MinefieldBehavior`, authored callback instances.
 use super::{Skirmish, WeaponRules, module_updates::FOREVER};
 use crate::native_real::{ceil as native_ceil, floor as native_floor};
+use crate::skirmish::object_state::OBJECT_STATUS_NO_ATTACK_FROM_AI;
 use generation::clip_to_footprint;
 use num_traits::ToPrimitive;
 
@@ -162,7 +163,7 @@ impl Skirmish {
             regenerates: rules.regenerates,
             draining: false,
         });
-        self.entities[id].object_status |= 1 << 26;
+        self.entities[id].object_status |= OBJECT_STATUS_NO_ATTACK_FROM_AI;
     }
 
     fn mine_sleep(&self, id: usize, ordinal: usize) -> u32 {

@@ -1,3 +1,4 @@
+use crate::world_data::RENDER_TO_SOURCE;
 use crate::{
     input::PickTarget,
     model_render::Pickable,
@@ -61,7 +62,9 @@ impl View<'_, '_> {
             .ok()?;
         // W3DView::screenToTerrain passes the contact coordinates unchanged;
         // converting to a navigation cell here incorrectly snapped every click.
-        self.terrain.ray_point(ray).map(|point| point * 10.0)
+        self.terrain
+            .ray_point(ray)
+            .map(|point| point * RENDER_TO_SOURCE)
     }
 
     pub(crate) fn world_point(&self, battle: &Match, cursor: Vec2) -> Option<Vec3> {
@@ -70,11 +73,16 @@ impl View<'_, '_> {
         let Projection::Perspective(projection) = projection else {
             return None;
         };
-        let ground = self
-            .terrain
-            .ray_point(ray)
-            .map(|point| Vec3::new(point.x, point.y, self.terrain.sample(point)) * 10.0);
-        let source = |point: Vec3| [point.x * 10.0, -point.z * 10.0, point.y * 10.0];
+        let ground = self.terrain.ray_point(ray).map(|point| {
+            Vec3::new(point.x, point.y, self.terrain.sample(point)) * RENDER_TO_SOURCE
+        });
+        let source = |point: Vec3| {
+            [
+                point.x * RENDER_TO_SOURCE,
+                -point.z * RENDER_TO_SOURCE,
+                point.y * RENDER_TO_SOURCE,
+            ]
+        };
         let from = transform.translation();
         let to = from + *ray.direction * (2.0 * projection.far);
         let bridge = battle.simulation.pick_bridge(source(from), source(to));
@@ -196,6 +204,7 @@ impl View<'_, '_> {
             .map(|visual| PickTarget::Supply(visual.0))
     }
 
+    #[cfg(local_validation)]
     pub(crate) fn supply_screen_point(&self, battle: &Match, source: usize) -> Option<Vec2> {
         // Diagnostic chooses a visible triangle, then uses the ordinary picking
         // ray. This does not assume that the terrain under a depot is its target.

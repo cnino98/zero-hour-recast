@@ -1,5 +1,6 @@
 //! Original listbox release/double-click, wheel and vertical-slider input.
 use super::MapSelection;
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::{control_bar::UiData, playtest_ui::Action};
 use bevy::{
     ecs::system::SystemParam,
@@ -48,7 +49,11 @@ pub fn input(mut input: Input, mut pointer: Local<Pointer>) {
     let Some(cursor) = window.cursor_position() else {
         return;
     };
-    let point = cursor * Vec2::new(800.0 / window.width(), 600.0 / window.height());
+    let point = cursor
+        * Vec2::new(
+            UI_DESIGN_WIDTH / window.width(),
+            UI_DESIGN_HEIGHT / window.height(),
+        );
     let list = input.data.windows["SkirmishMapSelectMenu.wnd:ListboxMap"];
     let track = track(list);
     for event in input.wheel.read() {

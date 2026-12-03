@@ -243,50 +243,11 @@ fn height_rebuild_keeps_surface_slots_and_global_neighbors_across_tile_edges() {
     assert_blended_identical(&after, &expected);
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn installed_dark_mountain_bounds_large_opaque_classes_by_source_tile_size() {
-    let root = &generals_assets::game_root().unwrap();
-    let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let map = generals_assets::map::MapData::parse(
-        &assets
-            .read("Maps\\Dark Mountain\\Dark Mountain.map")
-            .unwrap()
-            .bytes,
-    )
-    .unwrap();
-    let terrain = Terrain::new(map.heightmap, map.tiles, true, true).unwrap();
-    let batches = terrain.batches();
-    let keys = spatial_keys(&terrain, &batches);
-    let tile_count = usize::from((terrain.raw_width - 1).div_ceil(VERTEX_BUFFER_TILE_LENGTH))
-        * usize::from((terrain.raw_height - 1).div_ceil(VERTEX_BUFFER_TILE_LENGTH));
-    assert!(keys.len() <= tile_count * terrain.tiles.texture_classes.len());
-    let mut class_vertices = BTreeMap::<&str, usize>::new();
-    for batch in batches.iter().filter(|batch| batch.layer == 0) {
-        *class_vertices.entry(&batch.texture_class).or_default() += batch.mesh.count_vertices();
-        assert!(batch.mesh.get_vertex_buffer_size() <= 4096 * 48);
-    }
-    let (class, vertices) = class_vertices
-        .iter()
-        .max_by_key(|(_, count)| **count)
-        .unwrap();
-    eprintln!(
-        "terrain-opaque-profile-map class={class} unsplit_vertices={vertices} unsplit_vertex_bytes={}",
-        vertices * 48
-    );
-    assert!(
-        class_vertices.values().any(|&count| count > 4096 * 100),
-        "fixture contains a genuinely large original class mesh"
-    );
-    assert_eq!(
-        class_vertices.values().sum::<usize>(),
-        usize::from(terrain.raw_width - 1) * usize::from(terrain.raw_height - 1) * 4
-    );
-}
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/terrain/batching_tests/installed_items.rs"
+));
 
 // Pre-partition batching/append functions, with self replaced by terrain only.
 // They retain the original complete blend order and numerical geometry oracle.

@@ -45,55 +45,10 @@ fn boolean(lines: &[ContentLine], key: &str) -> Result<bool, Box<dyn Error>> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use generals_assets::virtual_assets::VirtualAssets;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn sentry_drone_keeps_native_deployment_weapon_upgrade_and_physical_death_dependencies() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let object =
-            super::super::definition(&files, "Object", "AmericaVehicleSentryDrone").unwrap();
-        let unit = super::super::unit_type(
-            &files,
-            object,
-            generals_sim::skirmish::Faction::Usa,
-            generals_sim::skirmish::Kind::Vehicle,
-        )
-        .and_then(|unit| super::super::finish_type(&files, object, unit))
-        .unwrap();
-        let deployment = unit.deployment.as_ref().unwrap();
-        assert_eq!([deployment.pack, deployment.unpack], [30, 30]);
-        assert!(deployment.turret_only_deployed && deployment.center_before_packing);
-        assert_eq!(unit.cost, 800);
-        assert_eq!(unit.max_health.to_bits(), 300.0_f32.to_bits());
-        assert_eq!(unit.build_seconds.to_bits(), 10.0_f32.to_bits());
-        assert_eq!(unit.weapon.name, "");
-        assert!(
-            unit.weapon_set_rules
-                .templates
-                .iter()
-                .any(|entry| entry.rules.name == "SentryDroneGun")
-        );
-        assert_eq!(
-            unit.death_lifecycle.as_ref().unwrap().slow[0].destruction_delay,
-            [15, 3]
-        );
-        assert!(
-            generals_sim::skirmish::physical_ocl::lists(&unit)
-                .flat_map(|list| &list.nuggets)
-                .any(|entry| entry
-                    .names
-                    .iter()
-                    .any(|name| name == "AmericaVehicleSentryDroneHulk"))
-        );
-        assert_eq!(unit.behavior.stealth.as_ref().unwrap().delay, 60);
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/deployment/tests.rs"
+    ));
 }

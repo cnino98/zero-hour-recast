@@ -1,4 +1,5 @@
 //! Trees.nvv and `W3DTreeBuffer`'s alpha-tested, two-sided terrain pass.
+use crate::source_material::ALPHA_TEST_THRESHOLD;
 use bevy::{
     asset::embedded_asset,
     mesh::MeshVertexBufferLayoutRef,
@@ -10,6 +11,10 @@ use bevy::{
     shader::ShaderRef,
 };
 
+// W3DTreeBuffer MAX_SWAY_TYPES plus the stationary identity entry.
+pub const MAX_SWAY_TYPES: u32 = 10;
+pub const SWAY_SLOTS: usize = 11;
+
 pub struct TreeMaterialPlugin;
 impl Plugin for TreeMaterialPlugin {
     fn build(&self, app: &mut App) {
@@ -20,7 +25,7 @@ impl Plugin for TreeMaterialPlugin {
 
 #[derive(Clone, ShaderType)]
 pub struct Parameters {
-    pub sway: [Vec4; 11],
+    pub sway: [Vec4; SWAY_SLOTS],
     pub shroud_offset: Vec4,
     pub shroud_scale: Vec4,
 }
@@ -44,7 +49,7 @@ impl Material for TreeMaterial {
         Self::vertex_shader()
     }
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Mask(96.0 / 255.0)
+        AlphaMode::Mask(ALPHA_TEST_THRESHOLD)
     }
     fn enable_prepass() -> bool {
         false

@@ -9,6 +9,7 @@ use crate::skirmish::{
 fn producers() -> (Skirmish, usize, usize, usize) {
     let mut game = crate::skirmish::tests::game();
     game.clear_match_state();
+    game.rebuild_navigation();
     game.initialize_map_side_players().unwrap();
     let unit = game.type_for(0, Kind::Tank).unwrap();
     let tank = &mut game.catalog[unit];
@@ -30,6 +31,7 @@ fn producers() -> (Skirmish, usize, usize, usize) {
         extra_friction: 0.0,
     });
     tank.live_physics = Some(LiveRules {
+        truck_suspension: false,
         motion: MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,

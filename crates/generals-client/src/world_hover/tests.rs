@@ -1,10 +1,12 @@
 use super::*;
+#[cfg(local_validation)]
 use crate::{
     skirmish_verification::{
         advance_until, construct, construct_type, friendly_entity, produce_type,
     },
     strategy_verification::template,
 };
+#[cfg(local_validation)]
 use generals_sim::skirmish::{Faction, Kind};
 
 #[test]
@@ -143,46 +145,8 @@ fn cursor_tooltip_draws_the_previous_highlight_position() {
     assert_eq!(reveal(&mut hover, 301), 115.0_f32.to_bits());
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn installed_paid_bomb_truck_hover_uses_the_immediate_disguise_for_an_active_enemy() {
-    let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-    let style = load(&assets).unwrap();
-    assert_eq!(style.delay, Duration::from_millis(800));
-    assert_eq!(style.fill, Duration::from_millis(250));
-    assert!(style.player_colors[1]);
-    let game = &mut battle.simulation;
-    game.reset(Faction::Usa, Faction::Gla).unwrap();
-    let builder = friendly_entity(game, Kind::Builder, 1).unwrap();
-    construct(game, builder, Kind::SupplyCenter, 1).unwrap();
-    construct(game, builder, Kind::Barracks, 1).unwrap();
-    let dealer = construct(game, builder, Kind::Factory, 1).unwrap();
-    let palace = template(game, "GLAPalace").unwrap();
-    construct_type(game, builder, palace, 1).unwrap();
-    let truck_type = template(game, "GLAVehicleBombTruck").unwrap();
-    let technical_type = template(game, "GLAVehicleTechnical").unwrap();
-    let cost = game.catalog[truck_type].cost + game.catalog[technical_type].cost;
-    advance_until(game, 18_000, "Bomb Truck and Technical income", |game| {
-        game.players[1].cash >= cost
-    })
-    .unwrap();
-    let truck = produce_type(game, dealer, truck_type, 1).unwrap();
-    let technical = produce_type(game, dealer, technical_type, 1).unwrap();
-    game.bomb_truck_order_disguise(truck, technical).unwrap();
-    advance_until(
-        game,
-        120,
-        "Bomb Truck hover target before drawable swap",
-        |game| game.entities[truck].disguise_hover_appearance().is_some(),
-    )
-    .unwrap();
-    assert!(game.entities[truck].disguised_appearance().is_none());
-    let apparent = identity(game, truck, 0);
-    assert_eq!(apparent.type_index, game.entities[technical].type_index);
-    assert_eq!(apparent.owner, game.entities[technical].owner);
-    assert_eq!(identity(game, truck, 1).type_index, truck_type);
-    assert_eq!(
-        identity(game, truck, game.neutral_owner()).type_index,
-        truck_type
-    );
-}
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/world_hover/tests/installed_items.rs"
+));

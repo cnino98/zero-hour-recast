@@ -1,4 +1,9 @@
 //! Builder repairs, sale reversal and GLA reconstruction from the pinned source.
+// DozerAIUpdate repair action uses bounding-radius SLOP and MIN_ACTION_TOLERANCE.
+const DOZER_ACTION_POSITION_SLOP: f32 = 15.0;
+const DOZER_MIN_ACTION_TOLERANCE: f32 = 70.0;
+
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 mod auto_deposit;
 mod capture;
 mod overcharge;
@@ -385,7 +390,7 @@ impl Skirmish {
 
     pub(in crate::skirmish) fn maintenance_target_visible(&self, owner: usize, id: usize) -> bool {
         // ActionManager::isObjectShroudedForAction applies only to human orders.
-        owner != 0
+        self.computer_player(owner)
             || matches!(
                 self.visibility_status(owner, id),
                 super::visibility::Status::Clear | super::visibility::Status::Partial
@@ -482,7 +487,7 @@ impl Skirmish {
             let distance = (super::movement::distance_squared(actor.position, goal).sqrt()
                 - self.object_radius(worker))
             .max(0.0);
-            if distance > (radius + 15.0).max(70.0) {
+            if distance > (radius + DOZER_ACTION_POSITION_SLOP).max(DOZER_MIN_ACTION_TOLERANCE) {
                 self.travel_to_exact(worker, goal);
                 if matches!(self.entities[worker].ai.order, Order::Idle) {
                     self.begin_repair(worker, building, from_ai).ok();
@@ -504,7 +509,7 @@ impl Skirmish {
             .maintenance
             .repair_per_second;
         let target = &mut self.entities[building];
-        let health = target.max_health * fraction / 30.0;
+        let health = target.max_health * fraction / LOGIC_FRAMES_PER_SECOND_REAL;
         target.maintenance.healing_benefactor = Some(worker);
         target.maintenance.healing_benefactor_until = self.tick + 2;
         self.apply_healing(building, Some(worker), health);

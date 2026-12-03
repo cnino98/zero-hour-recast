@@ -46,7 +46,7 @@ pub(in crate::skirmish) fn setup() -> (Skirmish, usize) {
         trigger: "Bunker".into(),
         conflicts: vec!["Gattling".into()],
         object: "HelixBunker".into(),
-        command_set: "BunkerCommands".into(),
+        command_set: Some("BunkerCommands".into()),
     }];
     unit.production = Some(Vec::new());
     crate::skirmish::tests::register_update(unit, "ProductionUpdate");

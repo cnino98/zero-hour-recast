@@ -1,15 +1,37 @@
+use crate::source_material::ALPHA_TEST_THRESHOLD;
+use crate::world_data::SOURCE_TO_RENDER;
 #[cfg(test)]
 pub mod animation_fixture;
-pub mod crate_verification;
+#[cfg(local_validation)]
+pub mod crate_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_view/crate_verification.rs"
+    ));
+}
 pub mod ghosts;
+#[cfg(all(test, local_validation))]
+mod lifetime_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_view/lifetime_tests.rs"
+    ));
+}
 #[cfg(test)]
-mod lifetime_tests;
-#[cfg(test)]
-mod placed_height_tests;
+pub mod logical_models_tests;
+#[cfg(all(test, local_validation))]
+mod placed_height_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_view/placed_height_tests.rs"
+    ));
+}
 mod placement_preview;
 mod prepared_materials;
 pub mod prepared_meshes;
-pub use placement_preview::{Placement, update as placement};
+#[cfg(local_validation)]
+pub use placement_preview::Placement;
+pub use placement_preview::update as placement;
 
 use crate::{
     model_render,
@@ -37,7 +59,7 @@ use bevy::{
 };
 use generals_assets::{content, virtual_assets::VirtualAssets, w3d::Model};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -161,15 +183,30 @@ impl Models {
 
     pub fn load(
         assets: &VirtualAssets,
-        models: &[Model],
+        source: (&[Model], &BTreeSet<usize>),
         time_of_day: &str,
         terrain: &Terrain,
         map_lighting: Option<&generals_assets::map::MapLighting>,
     ) -> Result<Self, Box<dyn Error>> {
+        let (models, logical_only) = source;
         let mut models = models
             .iter()
-            .map(model_render::parts)
-            .collect::<Result<Vec<_>, _>>()?;
+            .enumerate()
+            .map(|(index, model)| {
+                if logical_only.contains(&index) {
+                    Ok(Vec::new())
+                } else {
+                    model_render::parts(model)
+                }
+            })
+            .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+        eprintln!(
+            "Original model preparation: slots={} logical_only={} prepared_slots={} prepared_parts={}",
+            models.len(),
+            logical_only.len(),
+            models.iter().filter(|parts| !parts.is_empty()).count(),
+            models.iter().map(Vec::len).sum::<usize>(),
+        );
         let mut terrain = terrain_parts(assets, terrain)?;
         let object_lighting = lighting(assets, time_of_day, "TerrainObjectsLighting")?;
         let terrain_lighting = lighting(assets, time_of_day, "TerrainLighting")?;
@@ -197,7 +234,7 @@ impl Models {
                 let mut image = if let Some(extent) = part.texture_extent {
                     source_texture::load_terrain(assets, &key.0, extent)?
                 } else {
-                    source_texture::load_mesh(assets, &key.0)?
+                    source_texture::load_w3d(assets, &key.0)?
                 };
                 image.texture_descriptor.format =
                     image.texture_descriptor.format.remove_srgb_suffix();
@@ -488,6 +525,7 @@ impl Capture {
         self.pipelines_ready
     }
 
+    #[cfg(any(test, local_validation))]
     pub const fn wait_for_scenario(&mut self) {
         self.stage = CaptureStage::Waiting;
         self.started_at = None;
@@ -499,12 +537,14 @@ impl Capture {
         self.stage = CaptureStage::Verified;
     }
 
+    #[cfg(any(test, local_validation))]
     pub const fn intermediate(&mut self, filename: &'static str) {
         self.intermediate = Some(filename);
         self.started_at = None;
         self.stage = CaptureStage::Verified;
     }
 
+    #[cfg(any(test, local_validation))]
     pub const fn ready_for_feedback(&self) -> bool {
         matches!(self.stage, CaptureStage::Rendering) && self.frames >= 80
     }
@@ -567,6 +607,7 @@ impl CaptureSurface {
         self.0.lock().expect("capture surface lock").available
     }
 
+    #[cfg(local_validation)]
     pub fn saved(&self) -> bool {
         self.0.lock().expect("capture surface lock").saved
     }
@@ -657,7 +698,7 @@ impl Geometry {
                 let mut child = parent.spawn((
                     instance.clone(),
                     Mesh3d(mesh),
-                    Transform::from_translation(Vec3::Y * (frame.height_offset * 0.1)),
+                    Transform::from_translation(Vec3::Y * (frame.height_offset * SOURCE_TO_RENDER)),
                     if visible {
                         Visibility::Inherited
                     } else {
@@ -854,8 +895,8 @@ fn prepare_tree_materials(models: &mut Models, objects: &WorldObjects) {
                 part.material.parameters.ambient = Vec4::ONE;
                 part.material.parameters.diffuse = Vec4::ONE;
                 part.material.parameters.vertex_diffuse = 2;
-                part.material.parameters.alpha_test = 96.0 / 255.0;
-                part.material.alpha_mode = AlphaMode::Mask(96.0 / 255.0);
+                part.material.parameters.alpha_test = ALPHA_TEST_THRESHOLD;
+                part.material.alpha_mode = AlphaMode::Mask(ALPHA_TEST_THRESHOLD);
                 part.material.double_sided = true;
                 part.material.depth_write = true;
             }
@@ -1103,7 +1144,11 @@ fn apply_lighting(material: &mut SourceMaterial, lighting: &Lighting) {
 }
 
 fn source_position(position: [f32; 3]) -> Vec3 {
-    Vec3::new(position[0] * 0.1, position[2] * 0.1, -position[1] * 0.1)
+    Vec3::new(
+        position[0] * SOURCE_TO_RENDER,
+        position[2] * SOURCE_TO_RENDER,
+        -position[1] * SOURCE_TO_RENDER,
+    )
 }
 
 type UnitRoot = (
@@ -1128,7 +1173,7 @@ pub fn render(
     let _span = timings.map(|timings| timings.span("unit_visuals"));
 
     let battle = battle.into_inner();
-    let observer = battle.observer_player.unwrap_or(0);
+    let observer = battle.viewed_player();
     if geometry.generation != battle.generation {
         for (entity, _, _, _, _, _) in &visuals {
             commands.entity(entity).despawn();
@@ -1256,7 +1301,10 @@ fn spawn_units(commands: &mut Commands, geometry: &mut Geometry, battle: &Match)
             unit_transform(&battle.simulation, index),
             if unit.drawable_effectively_hidden()
                 || unit.masked()
-                || (crate_object && !battle.simulation.crate_visible_to(0, index))
+                || (crate_object
+                    && !battle
+                        .simulation
+                        .crate_visible_to(battle.viewed_player(), index))
             {
                 Visibility::Hidden
             } else {
@@ -1281,14 +1329,15 @@ pub fn drawable_present(game: &generals_sim::skirmish::Skirmish, id: usize) -> b
     if actor.projectile_id().is_some() {
         return false;
     }
-    actor.alive()
+    (actor.exists()
+        && (actor.alive()
         // Effectively-dead bodies still own drawables until native destruction.
         || actor.has_drawable()
         || actor.crate_present()
         || actor.corpse_present()
         || actor.physical_present()
         || game.retained_rubble(id)
-        || game.catalog[actor.type_index].kind_of.iter().any(|kind| kind == "LANDMARK_BRIDGE")
+        || game.catalog[actor.type_index].kind_of.iter().any(|kind| kind == "LANDMARK_BRIDGE")))
         // Orphaned snapshots remain until each player's location is revealed.
         || (0..viewers).any(|owner| matches!(game.visibility_status(owner, id),
             generals_sim::skirmish::visibility::Status::Fogged))
@@ -1307,9 +1356,9 @@ fn unit_transform(game: &generals_sim::skirmish::Skirmish, id: usize) -> Transfo
         Vec4::new(matrix[0][2], matrix[2][2], -matrix[1][2], 0.0),
         Vec4::new(-matrix[0][1], -matrix[2][1], matrix[1][1], 0.0),
         Vec4::new(
-            matrix[0][3] * 0.1,
-            matrix[2][3] * 0.1,
-            -matrix[1][3] * 0.1,
+            matrix[0][3] * SOURCE_TO_RENDER,
+            matrix[2][3] * SOURCE_TO_RENDER,
+            -matrix[1][3] * SOURCE_TO_RENDER,
             1.0,
         ),
     );
@@ -1318,9 +1367,13 @@ fn unit_transform(game: &generals_sim::skirmish::Skirmish, id: usize) -> Transfo
 
 pub fn unit_position(game: &generals_sim::skirmish::Skirmish, id: usize) -> Vec3 {
     let [x, y, z] = game.object_position(id);
-    let draw_offset = game.entities[id].aircraft_draw_height() * 0.1;
-    let world_height = z * 0.1;
-    Vec3::new(x * 0.1, world_height + draw_offset, -y * 0.1)
+    let draw_offset = game.entities[id].aircraft_draw_height() * SOURCE_TO_RENDER;
+    let world_height = z * SOURCE_TO_RENDER;
+    Vec3::new(
+        x * SOURCE_TO_RENDER,
+        world_height + draw_offset,
+        -y * SOURCE_TO_RENDER,
+    )
 }
 
 pub fn register_capture(app: &mut App, enabled: bool, output: PathBuf) {

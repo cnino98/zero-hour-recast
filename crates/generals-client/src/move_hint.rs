@@ -1,4 +1,5 @@
 //! Original `HintSpy`/`InGameUI`/`W3DInGameUI` feedback, `SuperHackers` 2bfaea60.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     input::Mouse,
     model_render::{self, Part, PartBinding},
@@ -162,7 +163,7 @@ pub fn update(
         hint.last_sync_ms = milliseconds;
         hint.frame = 0.0;
         commands.entity(hint.entity).insert((
-            terrain.aligned_transform(Vec2::from_array(point) * 0.1),
+            terrain.aligned_transform(Vec2::from_array(point) * SOURCE_TO_RENDER),
             Visibility::Visible,
         ));
         hints.next = (hints.next + 1) % 256;

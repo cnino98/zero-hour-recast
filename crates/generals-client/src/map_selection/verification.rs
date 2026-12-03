@@ -9,11 +9,12 @@ use crate::{
 use bevy::{
     input::{ButtonState, mouse::MouseButtonInput},
     prelude::*,
-    window::PrimaryWindow,
+    window::{CursorMoved, PrimaryWindow, WindowEvent},
 };
 use generals_sim::skirmish::{Faction, PlayerSlot};
 
 #[derive(Resource)]
+#[cfg(any(test, local_validation))]
 struct Check {
     stage: u8,
     phase: u8,
@@ -34,14 +35,17 @@ struct Check {
     colors: Vec<Option<usize>>,
 }
 
+#[cfg(any(test, local_validation))]
 pub fn enable_capacity(app: &mut App, capacity: usize) {
     enable(app, capacity, false);
 }
 
+#[cfg(local_validation)]
 pub fn enable_custom(app: &mut App, capacity: usize) {
     enable(app, capacity, true);
 }
 
+#[cfg(any(test, local_validation))]
 fn enable(app: &mut App, capacity: usize, custom: bool) {
     app.insert_resource(Check {
         stage: 0,
@@ -65,6 +69,7 @@ fn enable(app: &mut App, capacity: usize, custom: bool) {
     app.add_systems(First, step);
 }
 
+#[cfg(any(test, local_validation))]
 fn step(world: &mut World) {
     world.resource_scope(|world, mut check: Mut<Check>| {
         if check.stage == 12 {
@@ -78,6 +83,7 @@ fn step(world: &mut World) {
     });
 }
 
+#[cfg(any(test, local_validation))]
 fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     let began = *check.began.get_or_insert(now);
@@ -179,6 +185,7 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     pointer(world, check, target)
 }
 
+#[cfg(any(test, local_validation))]
 fn choose_target(selection: &MapSelection, check: &Check) -> Result<usize, &'static str> {
     // Deliberate native acceptance fixtures; unknown catalog entries are not
     // evidence of gameplay support. Normal Accept still validates this map.
@@ -206,6 +213,7 @@ fn choose_target(selection: &MapSelection, check: &Check) -> Result<usize, &'sta
     Ok(index)
 }
 
+#[cfg(any(test, local_validation))]
 fn complete_restart(
     world: &mut World,
     check: &mut Check,
@@ -263,6 +271,7 @@ fn complete_restart(
     Ok(())
 }
 
+#[cfg(any(test, local_validation))]
 fn pointer(world: &mut World, check: &mut Check, target: usize) -> Result<(), &'static str> {
     // LEFT_UP can hide/despawn its gadget or reload the whole map. Complete the
     // emitted click before looking for that gadget in the next screen's layout.
@@ -337,7 +346,7 @@ fn pointer(world: &mut World, check: &mut Check, target: usize) -> Result<(), &'
             .ok_or("native window disappeared")?
             .set_cursor_position(Some(point / factor)),
         1 | 2 => {
-            world.write_message(MouseButtonInput {
+            let input = MouseButtonInput {
                 button: MouseButton::Left,
                 state: if check.phase == 1 {
                     ButtonState::Pressed
@@ -345,7 +354,18 @@ fn pointer(world: &mut World, check: &mut Check, target: usize) -> Result<(), &'
                     ButtonState::Released
                 },
                 window,
-            });
+            };
+            let position = world
+                .get::<Window>(input.window)
+                .and_then(Window::cursor_position)
+                .ok_or("native UI pointer is outside the window")?;
+            world.write_message(WindowEvent::CursorMoved(CursorMoved {
+                window: input.window,
+                position,
+                delta: None,
+            }));
+            world.write_message(WindowEvent::MouseButtonInput(input));
+            world.write_message(input);
         }
         _ => unreachable!("three emitted pointer phases before completion"),
     }
@@ -353,6 +373,7 @@ fn pointer(world: &mut World, check: &mut Check, target: usize) -> Result<(), &'
     Ok(())
 }
 
+#[cfg(any(test, local_validation))]
 fn visible_point(size: Vec2, centre: Vec2, clip: Option<Rect>) -> Option<Vec2> {
     let bounds = Rect::from_center_size(centre, size);
     let bounds = clip.map_or(bounds, |clip| bounds.intersect(clip));

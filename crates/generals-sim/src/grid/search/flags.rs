@@ -18,6 +18,12 @@ pub(super) fn build(grid: &Grid, units: &RouteUnits) -> Vec<u8> {
     for (cells, mask) in [
         (grid.blocked.as_ref(), BLOCKED),
         (grid.obstacles.as_ref(), OBSTACLE),
+    ] {
+        for cell in cells.iter() {
+            flags[usize::from(cell.y) * width + usize::from(cell.x)] |= mask;
+        }
+    }
+    for (cells, mask) in [
         (&units.fixed_allies, FIXED),
         (&units.moving_allies, MOVING),
         (&units.fixed_enemies, ENEMY),
@@ -36,7 +42,7 @@ pub(super) fn build(grid: &Grid, units: &RouteUnits) -> Vec<u8> {
             flags[usize::from(cell.y) * width + usize::from(cell.x)] |= INFO;
         }
     }
-    for &cell in grid.obstacles.iter() {
+    for cell in grid.obstacles.iter() {
         if grid.contains(cell) {
             let index = usize::from(cell.y) * width + usize::from(cell.x);
             if grid.is_blocked(cell) {
@@ -88,7 +94,7 @@ mod tests {
                     for y in 0..grid.height {
                         let cell = Cell { x, y };
                         assert_eq!(search.has(cell, BLOCKED), grid.is_blocked(cell));
-                        assert_eq!(search.has(cell, OBSTACLE), grid.obstacles.contains(&cell));
+                        assert_eq!(search.has(cell, OBSTACLE), grid.obstacles.contains(cell));
                         assert_eq!(search.has(cell, INFO), units.info_cells.contains(&cell));
                         let inside = |candidate: &Cell| {
                             let above = radius + i32::from(centered);

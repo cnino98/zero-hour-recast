@@ -1,7 +1,13 @@
 //! Native `StickyBombUpdate` and `Object::checkAndDetonateBoobyTrap`, SH 2bfaea60.
+// Object::checkAndDetonateBoobyTrap adds twenty-five world units to its radius.
+const BOOBY_TRAP_SEARCH_PADDING: f32 = 25.0;
+
+// StickyBombUpdate aligns countdown sounds to one-second logic boundaries.
+const PING_INTERVAL_FRAMES: u32 = crate::skirmish::LOGIC_FRAMES_PER_SECOND;
 use super::{
     DeathType, Entity, Skirmish, WeaponRules, module_updates::FOREVER, object_sounds::Action,
 };
+use crate::skirmish::object_state::OBJECT_STATUS_BOOBY_TRAPPED;
 
 pub struct Rules {
     // Source parses this field but never reads it; the bomb follows target XYZ.
@@ -29,7 +35,7 @@ impl Entity {
 
     #[must_use]
     pub const fn booby_trapped(&self) -> bool {
-        self.object_status & (1 << 41) != 0
+        self.object_status & OBJECT_STATUS_BOOBY_TRAPPED != 0
     }
 }
 
@@ -96,10 +102,12 @@ impl Skirmish {
         let state = &mut self.entities[id].behaviors.sticky_bombs[ordinal];
         state.die_frame = deadline.unwrap_or(0);
         state.next_ping = if deadline.is_some() {
-            let pings = state.die_frame.wrapping_sub(now) / 30;
-            state.die_frame.wrapping_sub(pings.wrapping_mul(30))
+            let pings = state.die_frame.wrapping_sub(now) / PING_INTERVAL_FRAMES;
+            state
+                .die_frame
+                .wrapping_sub(pings.wrapping_mul(PING_INTERVAL_FRAMES))
         } else {
-            now.wrapping_add(30)
+            now.wrapping_add(PING_INTERVAL_FRAMES)
         };
         self.wake_family_update(id, "StickyBombUpdate", ordinal, 1);
         let Some(target) = target else {
@@ -123,7 +131,7 @@ impl Skirmish {
         }
         self.set_object_position(id, position);
         if self.attack_kind(id, "BOOBY_TRAP") {
-            self.entities[target].object_status |= 1 << 41;
+            self.entities[target].object_status |= OBJECT_STATUS_BOOBY_TRAPPED;
         }
         self.object_sound(id, sound, Action::PlayAtPositionUnowned);
     }
@@ -156,7 +164,7 @@ impl Skirmish {
         }
         if self.update_frame() >= self.entities[id].behaviors.sticky_bombs[ordinal].next_ping {
             let state = &mut self.entities[id].behaviors.sticky_bombs[ordinal];
-            state.next_ping = state.next_ping.wrapping_add(30);
+            state.next_ping = state.next_ping.wrapping_add(PING_INTERVAL_FRAMES);
             let sound = self.catalog[self.entities[id].type_index]
                 .behavior
                 .sticky_bombs[ordinal]
@@ -224,7 +232,7 @@ impl Skirmish {
                 .target
                 .filter(|&id| self.entities[id].exists())
         {
-            self.entities[target].object_status &= !(1 << 41);
+            self.entities[target].object_status &= !OBJECT_STATUS_BOOBY_TRAPPED;
         }
     }
 
@@ -266,7 +274,7 @@ impl Skirmish {
         if !self.entities[id].booby_trapped() {
             return false;
         }
-        let range = 25.0 + self.object_radius(id);
+        let range = BOOBY_TRAP_SEARCH_PADDING + self.object_radius(id);
         let center = self.entities[id].position;
         let mut candidates = Vec::new();
         for (_, target) in self.partition.outward_range_rings(center, range) {

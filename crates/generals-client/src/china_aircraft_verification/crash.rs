@@ -1,4 +1,4 @@
-//! Paid opposing Patriots kill an airborne `MiG` through ordinary anti-air combat.
+// Paid opposing Patriots kill an airborne `MiG` through ordinary anti-air combat.
 use super::{
     Setup, advance_until, construct, details, friendly_entity, produce_type, require, template,
 };

@@ -187,6 +187,7 @@ pub(in crate::skirmish) fn install_slow(
 pub(in crate::skirmish) fn install_physics(unit: &mut crate::skirmish::UnitType) {
     let flight = unit.locomotor.flight.as_ref().unwrap();
     unit.live_physics = Some(physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: flight.mass,

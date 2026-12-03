@@ -1,4 +1,8 @@
 //! SH `EMPUpdate` construction, spherical pulse and drawable envelope.
+// EMPUpdate intended-aircraft fallback; retain the native mixed radius/squared-distance comparisons.
+const INTENDED_AIRCRAFT_RADIUS_FACTOR: f32 = 2.0;
+const INTENDED_AIRCRAFT_MIN_RANGE: f32 = 40.0;
+
 use super::{DeathType, Entity, Skirmish, startup};
 use crate::collision_geometry::Shape;
 use std::f32::consts::PI;
@@ -199,7 +203,9 @@ impl Skirmish {
             let target_position = self.object_position(target);
             let delta = std::array::from_fn(|axis| target_position[axis] - origin[axis]);
             let distance = square_length(delta);
-            if distance <= radius * 2.0 || distance <= 40.0 * 40.0 {
+            if distance <= radius * INTENDED_AIRCRAFT_RADIUS_FACTOR
+                || distance <= INTENDED_AIRCRAFT_MIN_RANGE * INTENDED_AIRCRAFT_MIN_RANGE
+            {
                 self.set_emp_disabled_until(target, deadline);
             }
         }

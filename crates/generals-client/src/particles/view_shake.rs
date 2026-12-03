@@ -1,5 +1,6 @@
 //! `ViewShakeFXNugget` and fixed-step `W3DView` spring/damper, SH 2bfaea60.
 use super::Particles;
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use crate::{
     playtest::{CameraRig, Match},
     skirmish_data::{field, scalar},
@@ -7,6 +8,9 @@ use crate::{
 use bevy::prelude::*;
 use generals_assets::content::ContentLine;
 use std::error::Error;
+
+// Existing view-shake active threshold; do not merge with other numeric tolerances.
+const SHAKE_INTENSITY_THRESHOLD: f32 = 0.01;
 
 pub(super) struct Shake {
     intensities: [f32; 6],
@@ -83,7 +87,7 @@ impl Shake {
     }
 
     pub(super) fn advance(&mut self) {
-        if self.intensity > 0.01 {
+        if self.intensity > SHAKE_INTENSITY_THRESHOLD {
             self.offset = self.direction.map(|axis| self.intensity * axis);
             self.intensity *= 0.75;
             self.direction = self.direction.map(|axis| -axis);
@@ -107,17 +111,8 @@ pub(super) fn kind(value: Option<&str>) -> Result<usize, Box<dyn Error>> {
 }
 
 impl Particles {
-    #[cfg(test)]
-    pub fn test_normal_camera_impulse(&mut self, focus: Vec2, angle: f32) {
-        self.shake.reset();
-        self.shake.focus = (focus * 10.0).to_array();
-        let position = [self.shake.focus[0], self.shake.focus[1], 0.0];
-        self.shake.impulse(1, position, angle);
-        self.shake.advance();
-    }
-
     pub fn camera_shake(&self) -> Vec2 {
-        Vec2::from_array(self.shake.offset) * 0.1
+        Vec2::from_array(self.shake.offset) * SOURCE_TO_RENDER
     }
 }
 
@@ -126,9 +121,15 @@ pub fn prepare(battle: Res<Match>, rig: Res<CameraRig>, mut particles: ResMut<Pa
     let rig = rig.into_inner();
     if battle.started {
         particles.begin(battle.generation, battle.simulation.tick);
-        particles.shake.focus = (rig.focus * 10.0).to_array();
+        particles.shake.focus = (rig.focus * RENDER_TO_SOURCE).to_array();
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/view_shake/installed_tests.rs"
+));
 
 #[cfg(test)]
 mod tests;

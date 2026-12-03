@@ -1,4 +1,14 @@
 //! Ground `Pathfinder::findAttackPath`, with the original bounded search.
+// AIPathfind attack path cost weights differ for vehicles and foot units.
+pub(in crate::grid) const VEHICLE_ATTACK_COST_FACTOR: u32 = 30;
+pub(in crate::grid) const FOOT_ATTACK_COST_FACTOR: u32 = 10;
+
+// AIPathfind attack path cost permits thirty additional distance units.
+pub(in crate::grid) const ATTACK_DISTANCE_MARGIN: u32 = 30;
+
+// AIPathfind.cpp ATTACK_CELL_LIMIT.
+const ATTACK_CELL_LIMIT: u32 = 2500;
+use crate::skirmish::CELL_SIZE;
 
 use super::{Cell, Grid, Reverse, Route, RouteUnits, Search, cell_position, squared_distance};
 use std::collections::BTreeSet;
@@ -66,8 +76,15 @@ impl Grid {
         }
         let goal = goal.expect("allocated native attack goal");
         search.goal = goal;
-        let distance = truncate(f64::from(attack.distance)) + 30;
-        search.attack_cost = Some((distance, if attack.vehicle { 30 } else { 10 }));
+        let distance = truncate(f64::from(attack.distance)) + ATTACK_DISTANCE_MARGIN;
+        search.attack_cost = Some((
+            distance,
+            if attack.vehicle {
+                VEHICLE_ATTACK_COST_FACTOR
+            } else {
+                FOOT_ATTACK_COST_FACTOR
+            },
+        ));
         let mut allocations = 0;
         while let Some(Reverse((_, insertion, cell))) = search.open.pop() {
             if search.node(cell).insertion != insertion {
@@ -95,7 +112,7 @@ impl Grid {
             }
             // Native search stops expanding at 2500 new infos, then still
             // checks every node already on the open list for a valid goal.
-            if allocations < 2500 {
+            if allocations < ATTACK_CELL_LIMIT {
                 allocations += search.expand_neighbors_toward(cell, Some(goal));
             }
         }
@@ -180,7 +197,7 @@ fn quick(
     ];
     let length = squared_distance(attack.target, [attack.from[0], attack.from[1]]).sqrt();
     let step = if length > 0.0 {
-        delta.map(|value| value / length * 10.0)
+        delta.map(|value| value / length * CELL_SIZE)
     } else {
         [0.0; 2]
     };
@@ -224,7 +241,7 @@ pub(in crate::grid) fn world_cell(grid: &Grid, point: [f32; 2], clipped: bool) -
         if !value.is_finite() || value < 0.0 {
             return None;
         }
-        let coordinate = value / 10.0;
+        let coordinate = value / CELL_SIZE;
         if coordinate >= f32::from(extent) {
             return clipped.then_some(extent - 1);
         }

@@ -1,9 +1,9 @@
 //! Stock right-side faction shortcuts, packed in original `CommandSet` order.
 use super::{
     Action, Command, Layer, Match, Mouse, PromotionIcon, UiData, at, command_icons, dispatch_power,
-    faction_index,
 };
 use crate::control_bar::RequiredUpgrade;
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use bevy::{prelude::*, ui::FocusPolicy, ui_render::ui_material::MaterialNode};
 
 #[derive(Component)]
@@ -45,8 +45,8 @@ pub(super) fn command<'a>(
     slot: usize,
 ) -> Option<&'a Command> {
     if !battle.started
-        || !battle.simulation.player_active(0)
-        || faction != faction_index(battle.simulation.players[0].faction)
+        || !battle.local_player_active()
+        || faction != data.source_faction_index(battle.simulation.players[0].faction)
     {
         return None;
     }
@@ -117,8 +117,12 @@ pub(super) fn pointer_over(battle: &Match, data: &UiData, point: Vec2, window: &
     let Some(trays) = &data.power_shortcuts else {
         return false;
     };
-    let faction = faction_index(battle.simulation.players[0].faction);
-    let point = point / Vec2::new(window.width() / 800.0, window.height() / 600.0);
+    let faction = data.source_faction_index(battle.simulation.players[0].faction);
+    let point = point
+        / Vec2::new(
+            window.width() / UI_DESIGN_WIDTH,
+            window.height() / UI_DESIGN_HEIGHT,
+        );
     trays.factions[faction]
         .slots
         .iter()

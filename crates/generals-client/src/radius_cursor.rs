@@ -1,4 +1,5 @@
 //! Original `InGameUI` guard/cleanup radii, `RadiusDecal` pulse and terrain artwork.
+use crate::world_data::RENDER_TO_SOURCE;
 use crate::{
     control_bar::UiData,
     input::{CommandMode, Mouse},
@@ -21,17 +22,36 @@ use generals_assets::{
     content::{self, ContentFile, ContentLine},
     virtual_assets::VirtualAssets,
 };
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use std::error::Error;
 
-pub mod cleanup_verification;
-pub mod verification;
+#[cfg(local_validation)]
+pub mod cleanup_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/radius_cursor/cleanup_verification.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/radius_cursor/general_tests.rs"
+    ));
+}
+#[cfg(local_validation)]
+pub mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/radius_cursor/verification.rs"
+    ));
+}
 
 #[derive(Resource)]
 pub struct RadiusCursor {
     styles: Vec<Style>,
     current: usize,
     cleanup_radius: f32,
-    helix_radius: f32,
     power_radii: Vec<(String, usize, f32)>,
     mesh: Handle<Mesh>,
     radius: Option<f32>,
@@ -61,6 +81,7 @@ impl Style {
 }
 
 impl RadiusCursor {
+    #[cfg(local_validation)]
     pub fn mine_clearing_radius(&self, radius: f32) -> bool {
         self.current == 3 && self.radius.map(f32::to_bits) == Some(radius.to_bits())
     }
@@ -111,14 +132,6 @@ pub fn load(assets: &VirtualAssets) -> Result<RadiusCursor, Box<dyn Error>> {
         styles,
         current: 0,
         cleanup_radius: finite_number(scalar(radius)?)?,
-        helix_radius: finite_number(scalar(
-            crate::skirmish_data::field(
-                &definition(&powers, "SpecialPower", "SpecialAbilityHelixNapalmBomb")?.lines,
-                0,
-                "RadiusCursorRadius",
-            )
-            .ok_or("Helix radius missing")?,
-        )?)?,
         power_radii,
         mesh: Handle::default(),
         radius: None,
@@ -260,7 +273,9 @@ fn template(lines: &[ContentLine]) -> Result<Template, Box<dyn Error>> {
             "OpacityMin" => result.minimum = percent_value(scalar(line)?)?,
             "OpacityMax" => result.maximum = percent_value(scalar(line)?)?,
             "OpacityThrobTime" => {
-                let frames = (finite_number(scalar(line)?)? * (30.0 / 1000.0)).ceil();
+                let frames = (finite_number(scalar(line)?)?
+                    * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0))
+                    .ceil();
                 result.period = format!("{frames:.0}").parse()?;
                 if result.period == 0 {
                     return Err("zero radius cursor throb period".into());
@@ -410,7 +425,7 @@ pub fn update(
     };
     let radar_point = battle
         .simulation
-        .has_radar(0)
+        .has_radar(battle.viewed_player())
         .then(|| radar.mouse_world(&data, window, pointer))
         .flatten();
     // createCommandHint clears the old radius before its opaque-window early
@@ -436,7 +451,7 @@ pub fn update(
     cursor.radius = Some(radius);
     let point = hint.map(|(point, _)| point).or(radar_point).or_else(|| {
         let ray = camera.0.viewport_to_world(camera.1, pointer).ok()?;
-        terrain.ray_point(ray).map(|point| point * 10.0)
+        terrain.ray_point(ray).map(|point| point * RENDER_TO_SOURCE)
     });
     if let Some(point) = point {
         rebuild |= cursor.position != point;
@@ -498,7 +513,11 @@ fn selected_radius(battle: &Match, cursor: &RadiusCursor) -> Option<f32> {
         let actor = battle.simulation.entities.get(id)?;
         (actor.alive() && (!only_owner || actor.owner == 0))
             .then(|| match cursor.current {
-                4 => cursor.helix_radius,
+                4 => battle.simulation.catalog[actor.type_index]
+                    .special_powers
+                    .iter()
+                    .find(|power| power.power_type == "SPECIAL_HELIX_NAPALM_BOMB")
+                    .map_or(0.0, |power| power.radius_cursor_radius),
                 1 => cursor.cleanup_radius,
                 2 => battle.simulation.catalog[actor.type_index]
                     .weapon_template(actor.weapon_index(2))

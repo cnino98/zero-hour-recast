@@ -116,3 +116,99 @@ fn active_group_temporarily_selects_primary_and_stop_releases_location_lock() {
         Order::FireAt { .. }
     ));
 }
+
+#[test]
+fn targetless_group_locks_allocated_slots_then_orders_every_member_at_its_own_position() {
+    let (mut game, actor) = dual_weapons();
+    let other = game.spawn(5, 0, [380.0, 190.0], true);
+    assert!(game.allocated_weapon(other, 1).is_none());
+    game.group_fire_weapon_at_self(0, &[actor, other], 1)
+        .unwrap();
+    assert_eq!(game.entities[actor].weapon_slot(), 1);
+    assert!(matches!(
+        game.entities[actor].weapon_set.lock,
+        Lock::Temporary
+    ));
+    for id in [actor, other] {
+        assert!(matches!(game.entities[id].ai.order, Order::FireAt { .. }));
+        assert_eq!(
+            game.entities[id].ai_goal_position().map(f32::to_bits),
+            game.object_position(id).map(f32::to_bits)
+        );
+        assert!(!game.entities[id].last_command_from_ai());
+    }
+}
+
+#[test]
+fn targetless_weapon_rejects_an_emp_disabled_actor_before_arming_or_ordering() {
+    let (mut game, actor) = dual_weapons();
+    game.set_emp_disabled_until(actor, game.update_frame().wrapping_add(60));
+    assert!(!game.player_weapon_ready(0, actor, 1));
+    assert!(game.fire_weapon_at_self(0, actor, 1).is_err());
+    assert!(game.group_fire_weapon_at_self(0, &[actor], 1).is_err());
+    assert!(matches!(game.entities[actor].weapon_set.lock, Lock::None));
+    assert!(!matches!(
+        game.entities[actor].ai.order,
+        Order::FireAt { .. }
+    ));
+}
+
+#[test]
+fn targetless_group_commands_only_non_free_will_spawn_slaves_at_the_parent_position() {
+    use crate::skirmish::spawn::Rules;
+    for free in [false, true] {
+        let mut game = tests::game();
+        let kind = game.type_for(0, Kind::Tank).unwrap();
+        let infantry = game.type_for(0, Kind::Infantry).unwrap();
+        game.catalog[infantry].name = "SpawnedRifleman".into();
+        game.catalog[kind]
+            .behavior
+            .spawn_exits
+            .push(vec![crate::skirmish::spawn::Point {
+                position: [20.0, 0.0, 0.0],
+                basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            }]);
+        tests::register_update(&mut game.catalog[kind], "SpawnPointProductionExitUpdate");
+        let rules = Rules {
+            templates: vec![game.catalog[infantry].name.clone()],
+            count: 1,
+            replace_frames: 0,
+            flags: Rules::ONE_SHOT | if free { Rules::FREE_WILL } else { 0 },
+            initial_burst: 0,
+            conditions: tests::death_conditions(),
+        };
+        game.catalog[kind].behavior.spawns.push(rules);
+        tests::register_update(&mut game.catalog[kind], "SpawnBehavior");
+        game.catalog[kind]
+            .behavior_modules
+            .last_mut()
+            .unwrap()
+            .interfaces |= 6;
+        let parent = game.spawn(kind, 0, [300.0, 150.0], true);
+        game.tick = 1;
+        game.run_object_updates();
+        let children = game.spawned_children(parent).to_vec();
+        assert_eq!(children.len(), 1);
+        let child = children[0];
+        assert_eq!(game.entities[child].type_index, infantry);
+        assert_eq!(game.entities[child].producer(), Some(parent));
+        game.group_fire_weapon_at_self(0, &[parent], 0).unwrap();
+        if free {
+            assert!(!matches!(
+                game.entities[child].ai.order,
+                Order::FireAt { .. }
+            ));
+        } else {
+            assert!(matches!(
+                game.entities[child].ai.order,
+                Order::FireAt { .. }
+            ));
+            assert_eq!(
+                game.entities[child].ai_goal_position().map(f32::to_bits),
+                game.object_position(parent).map(f32::to_bits)
+            );
+        }
+    }
+}
+
+mod object_weapon;

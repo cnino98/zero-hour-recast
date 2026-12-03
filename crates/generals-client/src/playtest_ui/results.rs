@@ -1,7 +1,7 @@
 //! `ScriptActions` result banner followed by the original skirmish `ScoreScreen`.
 #[cfg(test)]
 mod tests;
-use super::{Action, FontSizeAt600, Layer, Menu, UiData, at, faction_index, menu};
+use super::{Action, FontPoints, Layer, Menu, UiData, at, faction_index, menu};
 use crate::{
     control_bar::results::{COLUMNS, Window},
     playtest::Match,
@@ -40,6 +40,12 @@ impl ResultsScreen {
     }
 
     pub fn apply(&mut self, action: ResultAction, battle: &mut Match, menu: &mut Menu) {
+        if battle.observing_from_start() {
+            if matches!(action, ResultAction::LocalDefeat) {
+                return;
+            }
+            self.local_defeat_shown = true;
+        }
         self.show(action, battle.simulation.tick);
         menu.clear_confirmation();
         battle.paused = false;
@@ -206,6 +212,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
             Layer::Results,
             SideIcon(row),
             data.image(&data.results.side_icons[0]),
+            super::window_geometry::WindowRect(area),
             at(area),
             ZIndex(62),
         ));
@@ -218,12 +225,18 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
         Layer::Results,
         button.area,
         &button.text,
+        data.window_fonts.window("ScoreScreen.wnd:ButtonOk"),
     );
 }
 
 fn window(commands: &mut Commands, data: &UiData, name: &str, layer: Layer, order: i32) {
     let window = &data.results.windows[name];
-    let mut entity = commands.spawn((layer, at(window.area), ZIndex(order)));
+    let mut entity = commands.spawn((
+        layer,
+        super::window_geometry::WindowRect(window.area),
+        at(window.area),
+        ZIndex(order),
+    ));
     if let Some(image) = &window.image {
         entity.insert(data.image(image));
     } else {
@@ -245,6 +258,7 @@ fn label(commands: &mut Commands, data: &UiData, name: &str, cell: Option<Cell>)
     let parent = commands
         .spawn((
             Layer::Results,
+            super::window_geometry::WindowRect(source.area),
             Node {
                 align_items: AlignItems::Center,
                 justify_content: if source.centered {
@@ -270,7 +284,8 @@ fn label(commands: &mut Commands, data: &UiData, name: &str, cell: Option<Cell>)
             font_size: FontSize::Px(source.font_size),
             ..default()
         },
-        FontSizeAt600(source.font_size),
+        FontPoints(source.font_size),
+        data.window_fonts.window(&format!("ScoreScreen.wnd:{name}")),
         TextColor(source.text_color),
         TextShadow {
             offset: Vec2::ONE,
@@ -342,7 +357,7 @@ pub fn update(
 
 pub fn player_name<'a>(battle: &Match, data: &'a UiData, owner: usize) -> &'a str {
     use generals_sim::skirmish::OpponentDifficulty;
-    if owner == 0 {
+    if owner == 0 && !battle.observing_from_start() {
         return &data.preferences.name;
     }
     data.label(match battle.simulation.slots[owner].difficulty {
@@ -355,17 +370,19 @@ pub fn player_name<'a>(battle: &Match, data: &'a UiData, owner: usize) -> &'a st
 
 pub fn keys(
     screen: Res<ResultsScreen>,
+    data: Res<UiData>,
     mut battle: ResMut<Match>,
     mut menu: ResMut<Menu>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
 ) {
     let screen = screen.into_inner();
+    let data = data.into_inner();
     if !battle.started || !screen.scores() {
         return;
     }
     keys.clear_just_pressed(KeyCode::Escape);
     if keys.just_released(KeyCode::Escape) {
-        menu::activate(&Action::ConfirmMenu, &mut menu, &mut battle);
+        menu::activate(&Action::ConfirmMenu, &mut menu, &mut battle, data);
         keys.clear_just_released(KeyCode::Escape);
     }
 }

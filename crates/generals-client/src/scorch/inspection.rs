@@ -1,8 +1,13 @@
+use crate::world_data::RENDER_TO_SOURCE;
+#[cfg(local_validation)]
 use crate::{particles::Particles, source_material::SourceMaterial};
+#[cfg(local_validation)]
 use bevy::{ecs::system::SystemParam, mesh::VertexAttributeValues, prelude::*};
+#[cfg(local_validation)]
 use std::error::Error;
 
 #[derive(SystemParam)]
+#[cfg(local_validation)]
 pub struct Inspection<'w, 's> {
     particles: Res<'w, Particles>,
     visuals: Query<
@@ -19,6 +24,7 @@ pub struct Inspection<'w, 's> {
     images: Res<'w, Assets<Image>>,
 }
 
+#[cfg(local_validation)]
 impl Inspection<'_, '_> {
     pub(crate) fn disarm(&self, position: [f32; 3]) -> Result<bool, Box<dyn Error>> {
         self.at(position, 10.0)
@@ -118,6 +124,7 @@ impl Inspection<'_, '_> {
     }
 }
 
+#[cfg(any(test, local_validation))]
 fn has_mark_triangle(
     mark: &super::Mark,
     indices: &bevy::mesh::Indices,
@@ -127,7 +134,8 @@ fn has_mark_triangle(
     let atlas = [mark.kind % 3, mark.kind / 3]
         .map(|value| f32::from(u16::try_from(value).expect("scorch atlas index")) * 1.5);
     let belongs = |index: usize| {
-        let position = [points[index][0], -points[index][2]].map(|value| value.round() * 10.0);
+        let position =
+            [points[index][0], -points[index][2]].map(|value| value.round() * RENDER_TO_SOURCE);
         let offset = std::array::from_fn::<_, 2, _>(|axis| position[axis] - mark.position[axis]);
         let expected = std::array::from_fn(|axis| {
             (atlas[axis] + 0.5 + offset[axis] / (2.0 * mark.radius)) / 4.0

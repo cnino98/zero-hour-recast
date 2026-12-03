@@ -1,13 +1,14 @@
 //! Original Patriot feedback and persistent Hacker binary streams.
 use super::{Beam, RenderResources, geometry};
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use crate::{
     playtest::Match,
     skirmish_data::{blocks, definition, field, scalar},
     source_material::SourceMaterial,
 };
+use bevy::mesh::VertexAttributeValues;
 use bevy::{
     camera::visibility::{NoFrustumCulling, RenderLayers},
-    mesh::VertexAttributeValues,
     prelude::*,
 };
 use generals_assets::virtual_assets::VirtualAssets;
@@ -133,8 +134,7 @@ impl Streams {
             if game.catalog[actor.type_index].name != self.template {
                 continue;
             }
-            let visible = state.drawable_present
-                && game.visible_to(battle.observer_player.unwrap_or(0), object);
+            let visible = state.drawable_present && game.visible_to(battle.viewed_player(), object);
             if let Some(stream) = self
                 .active
                 .iter_mut()
@@ -205,7 +205,8 @@ impl Streams {
             let offset = self.active[index].offset + scroll_distance;
             self.active[index].offset = offset - offset.floor();
             let stream = &self.active[index];
-            let position = Vec3::new(stream.origin[0], stream.origin[2], -stream.origin[1]) * 0.1;
+            let position =
+                Vec3::new(stream.origin[0], stream.origin[2], -stream.origin[1]) * SOURCE_TO_RENDER;
             if let Some((entity, handle, visual)) = existing.get_mut(&stream.serial) {
                 commands
                     .entity(*entity)
@@ -244,6 +245,7 @@ impl Streams {
         }
     }
 
+    #[cfg(local_validation)]
     pub(super) fn endpoints(&self, object: usize) -> Option<[[f32; 3]; 2]> {
         self.active
             .iter()
@@ -251,6 +253,7 @@ impl Streams {
             .map(|stream| stream.points)
     }
 
+    #[cfg(any(test, local_validation))]
     pub(super) fn inspect(
         &self,
         object: usize,
@@ -271,6 +274,7 @@ impl Streams {
         self.inspect_geometry(stream, mesh, material)
     }
 
+    #[cfg(any(test, local_validation))]
     fn inspect_geometry(
         &self,
         stream: &Stream,
@@ -318,7 +322,10 @@ impl Streams {
                     self.segments,
                     self.arc,
                     self.overlap,
-                    |point| terrain.sample(Vec2::new(point[0], point[1]) / 10.0) * 10.0,
+                    |point| {
+                        terrain.sample(Vec2::new(point[0], point[1]) / RENDER_TO_SOURCE)
+                            * RENDER_TO_SOURCE
+                    },
                 )?
             } else {
                 endpoints
@@ -337,7 +344,7 @@ impl Streams {
                     1.0
                 };
                 let mut segment = geometry(std::slice::from_ref(&beam), points, camera)?;
-                let origin = Vec3::new(origin[0], origin[2], -origin[1]) * 0.1;
+                let origin = Vec3::new(origin[0], origin[2], -origin[1]) * SOURCE_TO_RENDER;
                 if let Some(VertexAttributeValues::Float32x3(positions)) =
                     segment.attribute_mut(Mesh::ATTRIBUTE_POSITION)
                 {

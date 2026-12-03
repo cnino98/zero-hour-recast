@@ -1,3 +1,9 @@
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::object_state::{
+    OBJECT_STATUS_RECONSTRUCTING, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+#[cfg(test)]
+mod collector_spawn_tests;
 mod money;
 pub use money::Event as MoneyDepositEvent;
 pub(super) use money::State as MoneyState;
@@ -15,7 +21,7 @@ mod production_scheduler_tests;
 mod resource_selection;
 pub(super) use docking::{DockTarget, Docking};
 
-use super::{ConstructionState, Faction, Kind, Order, Skirmish};
+use super::{ConstructionState, Order, Skirmish};
 use num_traits::ToPrimitive;
 
 pub(super) use super::ai_dispatch::supply::State as SupplyAi;
@@ -505,9 +511,10 @@ impl Skirmish {
         if ratio < 1.0 {
             speed = speed.min(self.rules.max_low_energy_production_speed);
         }
-        ((self.catalog[type_index].build_seconds * 30.0).trunc() / speed.max(0.01))
-            .trunc()
-            .max(1.0)
+        ((self.catalog[type_index].build_seconds * LOGIC_FRAMES_PER_SECOND_REAL).trunc()
+            / speed.max(0.01))
+        .trunc()
+        .max(1.0)
     }
 
     pub(super) fn update_construction(&mut self, worker: usize, building: usize) {
@@ -585,14 +592,13 @@ impl Skirmish {
         self.entities[building].producer = Some(worker);
         self.entities[building].maintenance.builder = Some(worker);
         if completed {
-            self.entities[building].object_status &= !((1 << 3) | (1 << 21));
+            self.entities[building].object_status &=
+                !(OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_RECONSTRUCTING);
             self.finish_dozer_building_sound(worker);
             self.entities[building]
                 .drawable
                 .model_conditions
                 .construction = ConstructionState::Complete;
-            self.entities[building].collector_pending =
-                self.catalog[type_index].kind == Kind::SupplyCenter;
             // Player::onStructureConstructionComplete precedes footprint and AI updates.
             self.notify_script_object_count_changed();
             self.unregister_object_obstacle(building);
@@ -661,8 +667,9 @@ impl Skirmish {
             .expect("Queue was inspected above");
         // ProductionUpdate::update counts logic frames, then compares with calcTimeToBuild.
         production.elapsed_frames += 1.0;
-        production.total_seconds = frames / 30.0;
-        production.remaining_seconds = (frames - production.elapsed_frames).max(0.0) / 30.0;
+        production.total_seconds = frames / LOGIC_FRAMES_PER_SECOND_REAL;
+        production.remaining_seconds =
+            (frames - production.elapsed_frames).max(0.0) / LOGIC_FRAMES_PER_SECOND_REAL;
         if production.elapsed_frames < frames {
             return;
         }
@@ -702,45 +709,6 @@ impl Skirmish {
             .production_queue_at_mut(ordinal)
             .pop_front();
         self.entities[producer].production_removed_at(ordinal);
-    }
-
-    pub(super) fn update_free_collector(&mut self, producer: usize) {
-        let actor = &self.entities[producer];
-        if !actor.collector_pending
-            || !actor.complete()
-            || actor.fire_physics_asleep(self.tick)
-            || actor.paralyzed()
-            || actor.hacked()
-            || actor.unmanned()
-            || actor.subdued()
-            || actor.contained_by().is_some()
-        {
-            return;
-        }
-        let faction = self.catalog[actor.type_index].faction;
-        let kind = if faction == Faction::Gla {
-            Kind::Builder
-        } else {
-            Kind::Harvester
-        };
-        let Some(type_index) = self
-            .catalog
-            .iter()
-            .position(|unit| unit.faction == faction && unit.kind == kind)
-        else {
-            return;
-        };
-        if self
-            .spawn_produced_unit(producer, type_index, true)
-            .is_none()
-        {
-            return;
-        }
-        // Selected SupplyCenter SpawnBehavior data: SpawnNumber=1, OneShot=Yes,
-        // SlavesHaveFreeWill=Yes. The client loader verifies each expected template.
-        // SpawnBehavior.cpp spawnOneSlave (608/728) reserves and uses the parent's
-        // production exit. Free grants take the same native exit as paid units.
-        self.entities[producer].collector_pending = false;
     }
 
     pub(super) fn closest_supply_center(&mut self, id: usize) -> Option<usize> {

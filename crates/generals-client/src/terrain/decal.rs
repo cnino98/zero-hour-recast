@@ -1,8 +1,10 @@
 //! `W3DProjectedShadowManager::queueDecal`: original terrain cells and decal UVs.
 use super::Terrain;
+use crate::world_data::SOURCE_TO_RENDER;
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
+use generals_assets::HeightMap;
 
 impl Terrain {
     /// Native XY inputs; output uses the existing [X, Z, -Y] / 10 render basis.
@@ -49,12 +51,16 @@ impl Terrain {
                 let point = Vec2::new(
                     f32::from(x) - f32::from(self.border),
                     f32::from(y) - f32::from(self.border),
-                ) * 10.0;
+                ) * HeightMap::CELL_SIZE;
                 // Original raw terrain height plus 0.01 * MAP_XY_FACTOR.
-                // Every u8 height times 0.625 is exact, so the fused form retains
+                // Every u8 height times HeightMap::HEIGHT_SCALE is exact, so the fused form retains
                 // the native sum's bits here; UV products below must round first.
-                let height = self.raw_height(x, y).mul_add(0.625, 0.1);
-                positions.push([point.x * 0.1, height * 0.1, -point.y * 0.1]);
+                let height = self.raw_height(x, y).mul_add(HeightMap::HEIGHT_SCALE, 0.1);
+                positions.push([
+                    point.x * SOURCE_TO_RENDER,
+                    height * SOURCE_TO_RENDER,
+                    -point.y * SOURCE_TO_RENDER,
+                ]);
                 let relative = point - center;
                 let ux = u.x * relative.x;
                 let uy = u.y * relative.y;
@@ -97,9 +103,10 @@ impl Terrain {
 }
 
 fn bounds(minimum: f32, maximum: f32, border: u16, extent: u16) -> [u16; 2] {
+    const SOURCE_TO_CELL: f32 = 1.0 / HeightMap::CELL_SIZE;
     let edges = [
-        generals_sim::native_real::floor(minimum * 0.1),
-        generals_sim::native_real::ceil(maximum * 0.1),
+        generals_sim::native_real::floor(minimum * SOURCE_TO_CELL),
+        generals_sim::native_real::ceil(maximum * SOURCE_TO_CELL),
     ]
     .map(|edge| (edge + i32::from(border)).clamp(0, i32::from(extent - 1)));
     let [mut start, mut end] =

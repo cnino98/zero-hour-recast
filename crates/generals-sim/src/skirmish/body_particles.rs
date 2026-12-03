@@ -1,4 +1,7 @@
 //! `ActiveBody::updateBodyParticleSystems`: source-time model/bone and Object pose.
+// ActiveBody damage attachment searches stop at the native cached-bone capacity.
+const MAX_DAMAGE_BONE_NUMBER: i32 = 99;
+const MAX_CACHED_DAMAGE_BONES: usize = 16;
 use super::{Skirmish, object_fx};
 use std::collections::BTreeMap;
 
@@ -15,12 +18,12 @@ impl Event {
         let prefix = prefix.to_ascii_lowercase();
         let mut positions = Vec::new();
         for draw in &self.draws {
-            for index in 1..=99 {
+            for index in 1..=MAX_DAMAGE_BONE_NUMBER {
                 let Some(position) = draw.get(&format!("{prefix}{index:02}")) else {
                     break;
                 };
                 positions.push(*position);
-                if positions.len() == 16 {
+                if positions.len() == MAX_CACHED_DAMAGE_BONES {
                     return positions;
                 }
             }

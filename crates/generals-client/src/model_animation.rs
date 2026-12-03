@@ -1,54 +1,119 @@
 //! Original `W3DModelDraw` state/animation playback (EA GPL-3.0-or-later).
 //! Reference revision: `SuperHackers` 2bfaea60. Adaptive-delta clips remain omitted.
-#[cfg(test)]
-mod aircraft_tests;
+use crate::world_data::SOURCE_TO_RENDER;
+#[cfg(all(test, local_validation))]
+mod aircraft_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/aircraft_tests.rs"
+    ));
+}
+#[cfg(local_validation)]
 mod artillery;
 pub mod attachments;
 #[cfg(test)]
 mod cache_tests;
-mod cache_verification;
-#[cfg(test)]
-mod civilian_props_tests;
+#[cfg(local_validation)]
+mod cache_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/cache_verification.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod civilian_props_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/civilian_props_tests.rs"
+    ));
+}
 mod clock;
 mod combat_bike;
 mod data;
+#[cfg(test)]
+mod logical_models_tests;
 pub use data::condition_state;
+#[cfg(local_validation)]
 mod defenses;
 mod detectors;
-#[cfg(test)]
-mod draw_order_tests;
+#[cfg(all(test, local_validation))]
+mod draw_order_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/draw_order_tests.rs"
+    ));
+}
 mod drones;
 mod effects;
 pub mod garrison;
-#[cfg(test)]
-mod helix_tests;
+#[cfg(all(test, local_validation))]
+mod helix_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/helix_tests.rs"
+    ));
+}
+#[cfg(local_validation)]
 mod income;
+#[cfg(local_validation)]
 mod infiltrators;
-#[cfg(test)]
-mod laser_snapshot_tests;
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
+mod laser_snapshot_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/laser_snapshot_tests.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
 pub use laser_snapshot_tests::cached_gattling as laser_snapshot_fixture;
 mod logical_bones;
-#[cfg(test)]
-mod mob_capture_tests;
+#[cfg(all(test, local_validation))]
+mod mob_capture_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/mob_capture_tests.rs"
+    ));
+}
 mod muzzle;
+#[cfg(local_validation)]
 pub mod native_clock;
-mod performance;
+#[cfg(local_validation)]
+mod performance {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/performance.rs"
+    ));
+}
 mod playback;
+#[cfg(local_validation)]
 mod point_defense;
-#[cfg(test)]
-mod render_object_tests;
+#[cfg(all(test, local_validation))]
+mod render_object_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/render_object_tests.rs"
+    ));
+}
 mod render_objects;
+#[cfg(local_validation)]
 mod salvage;
 pub mod state_particles;
+#[cfg(local_validation)]
 mod strategy;
 mod tracks;
+#[cfg(local_validation)]
 mod tractor;
 pub use tracks::{TerrainTracks, load_tracks, update_tracks};
 pub mod draw_visibility;
 pub mod treads;
 mod turret;
-mod verification;
+#[cfg(local_validation)]
+mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/verification.rs"
+    ));
+}
 use crate::{
     light_environment::DrawPose,
     model_render,
@@ -254,6 +319,7 @@ impl Animations {
         self.models[model].controlled_pose(clip, frame, &[])
     }
 
+    #[cfg(any(test, local_validation))]
     pub fn mesh_name(&self, model: usize, mesh: usize) -> Option<&str> {
         Some(&self.models.get(model)?.meshes.get(mesh)?.name)
     }
@@ -279,6 +345,34 @@ impl Animations {
             damage_thresholds,
         }
     }
+    /// Logical condition poses keep their original Model/index, while compatible
+    /// states draw the retained render object selected by `W3DModelDraw`.
+    pub(crate) fn logical_only_models(&self) -> BTreeSet<usize> {
+        let mut logical: BTreeSet<_> = self
+            .draws
+            .iter()
+            .flatten()
+            .flat_map(|draw| &draw.states)
+            .filter_map(|state| state.model)
+            .collect();
+        for draw in self.draws.iter().flatten().chain(self.world_draws.values()) {
+            for state in &draw.states {
+                if let Some(model) = state.render_model {
+                    logical.remove(&model);
+                }
+            }
+        }
+        // Animated world objects use state.model directly, unlike unit draws.
+        for draw in self.world_draws.values() {
+            for state in &draw.states {
+                if let Some(model) = state.model {
+                    logical.remove(&model);
+                }
+            }
+        }
+        logical
+    }
+
     pub fn retain_models(&mut self, models: Vec<Model>, seed: u32) {
         self.models = models;
         self.random = playback::Random::new(seed);
@@ -817,10 +911,13 @@ pub struct Frame {
     pub height_offset: f32,
 }
 
+#[cfg(any(test, local_validation))]
 pub struct DrawInspection {
+    #[cfg(local_validation)]
     pub module: usize,
     pub model: usize,
     pub clip: String,
+    #[cfg(local_validation)]
     pub mode: String,
     pub frame: f32,
     pub complete: bool,
@@ -829,6 +926,7 @@ pub struct DrawInspection {
 }
 
 impl Animations {
+    #[cfg(any(test, local_validation))]
     pub fn inspect(
         &self,
         players: &Players,
@@ -845,9 +943,10 @@ impl Animations {
             let Some(model) = state.model else {
                 continue;
             };
-            let Some((animation_state, motion)) = player.animation(draw) else {
+            let Some(animation) = player.animation(draw) else {
                 continue;
             };
+            let motion = animation.1;
             let Some(clip) = self.clips.get(&motion.name) else {
                 continue;
             };
@@ -858,7 +957,11 @@ impl Animations {
                 .filter(|mesh| mesh.visible)
                 .flat_map(|mesh| &mesh.positions)
             {
-                let point = [point[0] * 0.1, point[2] * 0.1, -point[1] * 0.1];
+                let point = [
+                    point[0] * SOURCE_TO_RENDER,
+                    point[2] * SOURCE_TO_RENDER,
+                    -point[1] * SOURCE_TO_RENDER,
+                ];
                 let bounds = bounds.get_or_insert([point; 2]);
                 for axis in 0..3 {
                     bounds[0][axis] = bounds[0][axis].min(point[axis]);
@@ -866,10 +969,12 @@ impl Animations {
                 }
             }
             result.push(DrawInspection {
+                #[cfg(local_validation)]
                 module,
                 model: state.render_model.unwrap_or(model),
                 clip: motion.name.clone(),
-                mode: animation_state.mode.clone(),
+                #[cfg(local_validation)]
+                mode: animation.0.mode.clone(),
                 frame: player.frame,
                 complete: playback::complete(player, draw, &self.clips),
                 bounds,
@@ -925,7 +1030,7 @@ pub fn update_truck_chassis(
         if visual.generation != battle.generation
             || *visibility == Visibility::Hidden
             || !matches!(
-                game.visibility_status(battle.observer_player.unwrap_or(0), visual.index),
+                game.visibility_status(battle.viewed_player(), visual.index),
                 generals_sim::skirmish::visibility::Status::Clear
                     | generals_sim::skirmish::visibility::Status::Partial
             )
@@ -1189,7 +1294,7 @@ pub fn update(
 fn draw_owner(battle: &Match, id: usize) -> (usize, Option<usize>) {
     let owner = battle
         .simulation
-        .apparent_disguise_owner(id, battle.observer_player.unwrap_or(0));
+        .apparent_disguise_owner(id, battle.viewed_player());
     (
         owner,
         battle
@@ -1385,7 +1490,7 @@ fn apply_poses(
         let Some(frame) = poses.get(&(parent.parent(), part.model)) else {
             continue;
         };
-        let view_height = frame.height_offset * 0.1;
+        let view_height = frame.height_offset * SOURCE_TO_RENDER;
         if transform.translation.y.to_bits() != view_height.to_bits() {
             transform.translation.y = view_height;
         }

@@ -1,6 +1,10 @@
 //! Native HOVER/WINGS locomotion and its separate `PhysicsBehavior` phase.
 //! Source: SH 2bfaea60, Locomotor.cpp and PhysicsUpdate.cpp.
+// PhysicsUpdate::applyMotiveForce keeps the motive-force state for ten frames.
+pub(in crate::skirmish) const MOTIVE_FORCE_FRAMES: u32 = 10;
+
 use super::{Entity, Skirmish, UnitType, locomotor};
+use crate::skirmish::locomotor::LOCOMOTOR_NO_LIMIT;
 
 mod aircraft;
 pub mod draw;
@@ -111,11 +115,11 @@ impl Motion {
     }
 
     pub(in crate::skirmish) const fn replace_locomotor(&mut self) {
-        self.speed_limit = 99_999.0;
-        self.lift_limit = 99_999.0;
+        self.speed_limit = LOCOMOTOR_NO_LIMIT;
+        self.lift_limit = LOCOMOTOR_NO_LIMIT;
         self.preferred_height = None;
-        self.braking_limit = 99_999.0;
-        self.turn_limit = 99_999.0;
+        self.braking_limit = LOCOMOTOR_NO_LIMIT;
+        self.turn_limit = LOCOMOTOR_NO_LIMIT;
         self.flags &= OBJECT_BRAKING;
         self.close_override = None;
         self.maintain = None;
@@ -147,11 +151,11 @@ impl Motion {
             path: None,
             endpoint: None,
             flags: 0,
-            speed_limit: 99_999.0,
-            lift_limit: 99_999.0,
+            speed_limit: LOCOMOTOR_NO_LIMIT,
+            lift_limit: LOCOMOTOR_NO_LIMIT,
             preferred_height: None,
-            braking_limit: 99_999.0,
-            turn_limit: 99_999.0,
+            braking_limit: LOCOMOTOR_NO_LIMIT,
+            turn_limit: LOCOMOTOR_NO_LIMIT,
         }
     }
 }
@@ -299,7 +303,8 @@ impl Skirmish {
         }
         self.entities[id].set_physics_motive_expiry(0);
         self.physical_force(id, force);
-        self.entities[id].set_physics_motive_expiry(u64::from(now.wrapping_add(10)));
+        self.entities[id]
+            .set_physics_motive_expiry(u64::from(now.wrapping_add(MOTIVE_FORCE_FRAMES)));
     }
 
     pub(super) fn clear_flight_velocity(&mut self, id: usize) {
@@ -342,7 +347,7 @@ impl Skirmish {
                 *acceleration += change;
             }
         }
-        state.motive_until = u64::from(now.wrapping_add(10));
+        state.motive_until = u64::from(now.wrapping_add(MOTIVE_FORCE_FRAMES));
         if valid {
             self.wake_family_update(id, "PhysicsBehavior", 0, 1);
         }

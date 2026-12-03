@@ -1,6 +1,7 @@
 //! Main AI state-machine goal snapshots, separate from nested movement goals.
 //! SH `StateMachine::internalSetGoalObject` and `AIUpdateInterface::private*`.
 use super::{Entity, Order, Skirmish};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
 pub(super) enum MainState {
     Active,
@@ -227,7 +228,7 @@ impl Skirmish {
             let mut fudge = self.layout.partition_cell_size * 0.5;
             let actor = &self.entities[id];
             if self.attack_kind(id, "AIRCRAFT")
-                && self.height_above_ground(id) > -9.0 * self.gravity
+                && self.height_above_ground(id) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
                 && let Some(flight) = &actor
                     .active_locomotor(&self.catalog[actor.type_index])
                     .flight

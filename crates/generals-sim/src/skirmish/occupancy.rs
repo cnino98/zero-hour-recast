@@ -89,6 +89,10 @@ impl Skirmish {
             .position_cells
             .resize(self.entities.len(), None);
         for id in 0..self.entities.len() {
+            // Finalized native Objects have left GameLogic's object list.
+            if !self.entities[id].exists() {
+                continue;
+            }
             self.update_position_claim(id);
             if self.entities[id].alive()
                 && matches!(self.entities[id].ai.order, Order::Idle)

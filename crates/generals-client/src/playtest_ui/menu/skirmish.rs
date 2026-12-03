@@ -1,20 +1,44 @@
 //! Original occupied-map slots from `SkirmishGameOptionsMenu` and `GUIUtil`.
-use super::{Action, Field, Layer, Menu, ReleaseButton, UiData, art, at, button, text};
-use bevy::prelude::*;
-use generals_sim::skirmish::{Faction, OpponentDifficulty};
+use super::{Action, Field, Layer, Menu, ReleaseButton, UiData, at, button, text};
+use crate::playtest_ui::{NativeList, window_geometry::WindowRect};
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
+use bevy::{prelude::*, ui::FocusPolicy};
+use generals_sim::skirmish::OpponentDifficulty;
 
 mod controls;
+#[cfg(test)]
+mod dropdown_tests;
+mod faction_list;
 mod options;
 pub use options::{
     boxes as option_boxes, checkbox as option_checkbox, labels as option_labels,
     thumb as option_thumb, update as update_options,
 };
 mod name_entry;
-mod name_verification;
-mod options_verification;
+#[cfg(local_validation)]
+mod name_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/menu/skirmish/name_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod options_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/menu/skirmish/options_verification.rs"
+    ));
+}
 pub use name_entry::{input as name_input, presentation as name_presentation};
-mod verification;
+#[cfg(local_validation)]
+mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/menu/skirmish/verification.rs"
+    ));
+}
 pub use controls::update as update_setup;
+#[cfg(local_validation)]
 pub use verification::enable as verify;
 
 // Actions and layer components each retain the same concrete dropdown identity.
@@ -75,7 +99,7 @@ impl Menu {
             | Dropdown::Team(slot)
             | Dropdown::Color(slot)
             | Dropdown::Player(slot)
-                if slot >= self.capacity =>
+                if slot >= self.opponents.len() =>
             {
                 false
             }
@@ -95,10 +119,12 @@ pub struct DisabledPart {
 
 pub(super) fn setup(commands: &mut Commands, data: &UiData, capacity: usize) {
     controls::preview(commands, data);
-    name_entry::setup(commands, data);
+    let name_entry = name_entry::setup(commands, data);
+    local_player_choice(commands, data, name_entry);
     options::setup(commands, data);
     commands.spawn((
         Layer::SkirmishUnderlying,
+        WindowRect(data.windows["SkirmishGameOptionsMenu.wnd:SubParent"]),
         Node {
             border: UiRect::all(px(1)),
             ..at(data.windows["SkirmishGameOptionsMenu.wnd:SubParent"])
@@ -113,6 +139,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, capacity: usize) {
         ("StaticTextPlayers", "GUI:Players", 14.0),
         ("StaticTextColor", "GUI:Color", 14.0),
         ("StaticTextTeam", "GUI:Team", 14.0),
+        ("StaticTextMapPreview", "GUI:MapPreview", 14.0),
         (
             "TextEntryMapDisplay",
             if capacity == 4 {
@@ -137,6 +164,9 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, capacity: usize) {
                 },
                 size,
             ),
+            data.window_fonts
+                .window(&format!("SkirmishGameOptionsMenu.wnd:{window}")),
+            WindowRect(data.windows[&format!("SkirmishGameOptionsMenu.wnd:{window}")]),
             at(data.windows[&format!("SkirmishGameOptionsMenu.wnd:{window}")]),
             ZIndex(34),
         ));
@@ -158,9 +188,11 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, capacity: usize) {
             layer,
             data.windows[&format!("SkirmishGameOptionsMenu.wnd:{window}")],
             data.label(label),
+            data.window_fonts
+                .window(&format!("SkirmishGameOptionsMenu.wnd:{window}")),
         );
     }
-    for slot in 0..8 {
+    for slot in 0..crate::skirmish_preferences::MAX_SKIRMISH_SLOTS {
         combo(commands, data, Dropdown::Faction(slot));
         combo(commands, data, Dropdown::Team(slot));
         combo(commands, data, Dropdown::Color(slot));
@@ -168,6 +200,42 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, capacity: usize) {
             combo(commands, data, Dropdown::Player(slot));
         }
     }
+}
+
+// GameWindowManager::gogoGadgetComboBox reserves this width in source creation pixels.
+use super::artwork::ENTRY_ARROW_WIDTH as COMBO_ARROW_WIDTH;
+// W3DGadgetTextEntryImageDraw uses five source pixels on each text edge.
+
+// Use the native player dropdown arrow beside the
+// retained editable name, with AI choices backed by the same occupied slot.
+fn local_player_choice(commands: &mut Commands, data: &UiData, name_entry: Entity) {
+    let area = data.name_entry.window.area;
+    let images =
+        ["Enabled", "Hilite", "HiliteSelected"].map(|state| format!("VSliderDownButton{state}"));
+    let parent = super::artwork::piece(
+        commands,
+        data,
+        name_entry,
+        images.clone(),
+        super::artwork::Strip::new(
+            name_entry,
+            super::artwork::Section::Arrow,
+            Vec2::ZERO,
+            COMBO_ARROW_WIDTH,
+            1.0,
+            super::artwork::Family::TextEntry,
+        ),
+    );
+    commands.entity(parent).insert((
+        Button,
+        FocusPolicy::Block,
+        Action::ToggleDropdown(Dropdown::Player(0)),
+        ReleaseButton { armed: false },
+        Layer::SkirmishPlayer,
+        ZIndex(36),
+        crate::playtest_ui::MenuButtonPart { parent, images },
+    ));
+    list(commands, data, Dropdown::Player(0), area);
 }
 
 fn combo(commands: &mut Commands, data: &UiData, dropdown: Dropdown) {
@@ -181,7 +249,7 @@ fn combo(commands: &mut Commands, data: &UiData, dropdown: Dropdown) {
         Dropdown::Faction(slot) => (
             format!("ComboBoxPlayerTemplate{slot}"),
             Field::Faction(slot),
-            data.factions[slot % 3].as_str(),
+            data.label("GUI:Random"),
         ),
         Dropdown::Player(slot) => (
             format!("ComboBoxPlayer{slot}"),
@@ -201,28 +269,28 @@ fn combo(commands: &mut Commands, data: &UiData, dropdown: Dropdown) {
             Action::ToggleDropdown(dropdown),
             ReleaseButton { armed: false },
             match dropdown {
-                Dropdown::Player(slot) => Layer::SkirmishPlayer(slot),
-                Dropdown::Faction(slot) | Dropdown::Team(slot) | Dropdown::Color(slot) => {
-                    Layer::SkirmishSlot(slot)
+                Dropdown::Player(_) => Layer::SkirmishPlayer,
+                Dropdown::Faction(_) | Dropdown::Team(_) | Dropdown::Color(_) => {
+                    Layer::SkirmishSlot
                 }
                 Dropdown::StartingCash => Layer::SkirmishUnderlying,
             },
+            WindowRect(area),
             at(area),
             ZIndex(35),
         ))
         .id();
-    combo_art(commands, data, parent, dropdown, area);
+    combo_art(commands, data, parent, dropdown);
+    let clip = super::artwork::entry_clip(commands, parent);
     let label = commands
         .spawn((
             field,
+            super::artwork::EntryLabel { parent, clip },
             text(initial, 10.0),
+            data.window_fonts
+                .window(&format!("SkirmishGameOptionsMenu.wnd:{window}")),
             Node {
-                left: percent(5.0 / area.width() * 100.0),
-                width: percent((area.width() - 21.0 - 10.0) / area.width() * 100.0),
-                top: percent(5.0 / area.height() * 100.0),
-                height: percent((area.height() - 10.0) / area.height() * 100.0),
-                position_type: PositionType::Absolute,
-                overflow: Overflow::clip(),
+                width: percent(100),
                 ..default()
             },
             ZIndex(1),
@@ -231,7 +299,7 @@ fn combo(commands: &mut Commands, data: &UiData, dropdown: Dropdown) {
     commands
         .entity(label)
         .insert(TextLayout::justify(Justify::Left).with_no_wrap());
-    commands.entity(parent).add_child(label);
+    commands.entity(clip).add_child(label);
     if let Dropdown::Color(slot) = dropdown {
         controls::color_list(commands, data, slot, area);
     } else {
@@ -239,22 +307,17 @@ fn combo(commands: &mut Commands, data: &UiData, dropdown: Dropdown) {
     }
 }
 
-fn combo_art(
-    commands: &mut Commands,
-    data: &UiData,
-    parent: Entity,
-    dropdown: Dropdown,
-    area: Rect,
-) {
+fn combo_art(commands: &mut Commands, data: &UiData, parent: Entity, dropdown: Dropdown) {
     // GameWindowManager::gogoGadgetComboBox reserves 21 source pixels for its arrow.
-    let entry_width = area.width() - 21.0;
     let left = data.image_size("TextEntryEnabledLeftEnd").x;
     let right = data.image_size("TextEntryEnabledRightEnd").x;
-    for (part, x, width) in [
-        ("LeftEnd", 0.0, left),
-        ("RepeatingCenter", left, entry_width - left - right),
-        ("RightEnd", entry_width - right, right),
-        ("Arrow", entry_width, 21.0),
+    let caps = Vec2::new(left, right);
+    for (part, section) in [
+        ("LeftEnd", super::artwork::Section::Left),
+        ("RepeatingCenter", super::artwork::Section::Center),
+        ("SmallRepeatingCenter", super::artwork::Section::Remainder),
+        ("RightEnd", super::artwork::Section::Right),
+        ("Arrow", super::artwork::Section::Arrow),
     ] {
         let (images, disabled) = if part == "Arrow" {
             (
@@ -268,16 +331,18 @@ fn combo_art(
                 format!("TextEntryDisabled{part}"),
             )
         };
-        let child = art(
+        let child = super::artwork::piece(
             commands,
             data,
             parent,
             images,
-            Rect::new(
-                x / area.width() * 100.0,
-                0.0,
-                (x + width) / area.width() * 100.0,
-                100.0,
+            super::artwork::Strip::new(
+                parent,
+                section,
+                caps,
+                COMBO_ARROW_WIDTH,
+                data.image_size("TextEntryEnabledRepeatingCenter").x,
+                super::artwork::Family::TextEntry,
             ),
         );
         commands.entity(child).insert(DisabledPart {
@@ -288,35 +353,27 @@ fn combo_art(
 }
 
 fn list(commands: &mut Commands, data: &UiData, dropdown: Dropdown, area: Rect) {
-    commands.spawn((
-        Button,
-        Action::CloseDropdown,
-        Layer::Dropdown(dropdown),
-        at(Rect::new(0.0, 0.0, 800.0, 600.0)),
-        ZIndex(43),
-    ));
+    close_list_button(commands, dropdown);
     // GadgetComboBoxInput: 2px row spacing and a 4px border allowance.
     let items: Vec<_> = match dropdown {
         Dropdown::StartingCash => unreachable!("cash list retains native money labels"),
         Dropdown::Color(_) => unreachable!("color lists are rebuilt from available colors"),
-        Dropdown::Faction(slot) => [
-            None,
-            Some(Faction::Usa),
-            Some(Faction::China),
-            Some(Faction::Gla),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, faction)| {
+        Dropdown::Faction(slot) => std::iter::once((
+            Action::ChooseFaction {
+                slot,
+                faction: None,
+            },
+            data.label("GUI:Random"),
+        ))
+        .chain(data.factions.iter().map(|choice| {
             (
-                Action::ChooseFaction { slot, faction },
-                if index == 0 {
-                    data.label("GUI:Random")
-                } else {
-                    data.factions[index - 1].as_str()
+                Action::ChooseFaction {
+                    slot,
+                    faction: Some(choice.faction),
                 },
+                choice.label.as_str(),
             )
-        })
+        }))
         .collect(),
         Dropdown::Player(owner) => [
             OpponentSlot::Open,
@@ -326,13 +383,18 @@ fn list(commands: &mut Commands, data: &UiData, dropdown: Dropdown, area: Rect) 
             OpponentSlot::Hard,
         ]
         .into_iter()
+        .filter(|opponent| owner != 0 || *opponent != OpponentSlot::Closed)
         .map(|opponent| {
             (
                 Action::ChooseOpponent {
                     slot: owner,
                     opponent,
                 },
-                data.label(opponent.label()),
+                if owner == 0 && opponent == OpponentSlot::Open {
+                    "Human"
+                } else {
+                    data.label(opponent.label())
+                },
             )
         })
         .collect(),
@@ -349,6 +411,10 @@ fn list(commands: &mut Commands, data: &UiData, dropdown: Dropdown, area: Rect) 
             })
             .collect(),
     };
+    if let Dropdown::Faction(slot) = dropdown {
+        faction_list::spawn(commands, data, slot, area, items);
+        return;
+    }
     let row_height = 14.0;
     let count = f32::from(u16::try_from(items.len()).expect("source dropdown item count"));
     let list_height = count * row_height;
@@ -360,6 +426,8 @@ fn list(commands: &mut Commands, data: &UiData, dropdown: Dropdown, area: Rect) 
     );
     commands.spawn((
         Layer::Dropdown(dropdown),
+        NativeList(dropdown),
+        FocusPolicy::Block,
         Node {
             border: UiRect::all(px(1)),
             ..at(bounds)
@@ -409,16 +477,19 @@ fn row(
         .id();
     let left = data.image_size("ListBoxHiliteItemLeftEnd").x;
     let right = data.image_size("ListBoxHiliteItemRightEnd").x;
-    for (image, x, width) in [
-        ("ListBoxHiliteItemLeftEnd", 0.0, left),
+    for (image, section) in [
+        ("ListBoxHiliteItemLeftEnd", super::artwork::Section::Left),
         (
             "ListBoxHiliteItemRepeatingCenter",
-            left,
-            area.width() - left - right,
+            super::artwork::Section::Center,
         ),
-        ("ListBoxHiliteItemRightEnd", area.width() - right, right),
+        (
+            "ListBoxHiliteItemSmallRepeatingCenter",
+            super::artwork::Section::Remainder,
+        ),
+        ("ListBoxHiliteItemRightEnd", super::artwork::Section::Right),
     ] {
-        art(
+        super::artwork::piece(
             commands,
             data,
             parent,
@@ -427,17 +498,20 @@ fn row(
                 image.into(),
                 image.replace("HiliteItem", "HiliteSelectedItem"),
             ],
-            Rect::new(
-                x / area.width() * 100.0,
+            super::artwork::Strip::new(
+                parent,
+                section,
+                Vec2::new(left, right),
                 0.0,
-                (x + width) / area.width() * 100.0,
-                100.0,
+                data.image_size("ListBoxHiliteItemRepeatingCenter").x,
+                super::artwork::Family::ListBox,
             ),
         );
     }
     let child = commands
         .spawn((
             text(label, 10.0),
+            dropdown_font(data, dropdown),
             Node {
                 width: percent(100),
                 ..default()
@@ -451,4 +525,27 @@ fn row(
     commands.entity(child).insert(TextColor(color));
     commands.entity(parent).add_child(child);
     parent
+}
+
+fn dropdown_font(data: &UiData, dropdown: Dropdown) -> crate::control_bar::font_data::WindowFont {
+    let name = match dropdown {
+        Dropdown::Faction(slot) => format!("ComboBoxPlayerTemplate{slot}"),
+        Dropdown::Player(0) => "TextEntryPlayerName".into(),
+        Dropdown::Player(slot) => format!("ComboBoxPlayer{slot}"),
+        Dropdown::Team(slot) => format!("ComboBoxTeam{slot}"),
+        Dropdown::Color(slot) => format!("ComboBoxColor{slot}"),
+        Dropdown::StartingCash => "ComboBoxStartingCash".into(),
+    };
+    data.window_fonts
+        .window(&format!("SkirmishGameOptionsMenu.wnd:{name}"))
+}
+
+fn close_list_button(commands: &mut Commands, dropdown: Dropdown) {
+    commands.spawn((
+        Button,
+        Action::CloseDropdown,
+        Layer::Dropdown(dropdown),
+        at(Rect::new(0.0, 0.0, UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT)),
+        ZIndex(43),
+    ));
 }

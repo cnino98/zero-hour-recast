@@ -1,3 +1,11 @@
+// Locomotor wheels slowdown-release threshold and source DONUT_DISTANCE.
+const SLOWDOWN_RELEASE_DISTANCE_FACTOR: f32 = 2.0;
+const DONUT_DISTANCE: f32 = 4.0 * CELL_SIZE;
+
+// Locomotor wheels minimum turn speed and three-point-turn trigger distance.
+const MIN_TURN_SPEED_DIVISOR: f32 = 4.0;
+const THREE_POINT_TURN_RADIUS_FACTOR: f32 = 5.0;
+
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use super::{
@@ -36,7 +44,7 @@ pub(super) fn move_wheels(
         unreachable!("Wheeled rules selected");
     };
     let maximum_speed = (speed(actor, unit) * STEP_SECONDS).min(BIGNUM);
-    let turn_speed = min_turn_speed.max(maximum_speed / 4.0);
+    let turn_speed = min_turn_speed.max(maximum_speed / MIN_TURN_SPEED_DIVISOR);
     let desired_angle =
         (goal.position[1] - actor.position[1]).atan2(goal.position[0] - actor.position[0]);
     let (backwards, three_point, relative) = backward_motion(
@@ -135,10 +143,10 @@ fn backward_motion(
         actor.ai.motion.set(MOVING_BACKWARDS, false);
         if can_move_backwards && relative.abs() > FRAC_PI_2 {
             actor.ai.motion.set(MOVING_BACKWARDS, true);
-            actor
-                .ai
-                .motion
-                .set(THREE_POINT_TURN, distance > 5.0 * major_radius);
+            actor.ai.motion.set(
+                THREE_POINT_TURN,
+                distance > THREE_POINT_TURN_RADIUS_FACTOR * major_radius,
+            );
         }
     }
     let mut backwards = false;
@@ -148,10 +156,10 @@ fn backward_motion(
             actor.ai.motion.set(MOVING_BACKWARDS, false);
         } else {
             backwards = true;
-            actor
-                .ai
-                .motion
-                .set(THREE_POINT_TURN, distance > 5.0 * major_radius);
+            actor.ai.motion.set(
+                THREE_POINT_TURN,
+                distance > THREE_POINT_TURN_RADIUS_FACTOR * major_radius,
+            );
             three_point = actor.ai.motion.flags & THREE_POINT_TURN != 0;
             if !three_point {
                 desired_angle = normalize_angle(desired_angle - PI);
@@ -209,10 +217,10 @@ fn braking_speed(
         actor.ai.motion.set(BRAKING, true);
         actor.ai.motion.braking_factor = 1.1;
     }
-    if distance > CELL_SIZE && distance > 2.0 * slowdown {
+    if distance > CELL_SIZE && distance > SLOWDOWN_RELEASE_DISTANCE_FACTOR * slowdown {
         actor.ai.motion.set(BRAKING, false);
     }
-    if distance > 4.0 * CELL_SIZE {
+    if distance > DONUT_DISTANCE {
         actor.ai.motion.donut_until = frame + DONUT_FRAMES;
     } else if actor.ai.motion.donut_until < frame {
         actor.ai.motion.set(BRAKING, true);

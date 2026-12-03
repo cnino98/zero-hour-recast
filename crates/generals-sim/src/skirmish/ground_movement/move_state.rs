@@ -1,4 +1,5 @@
 //! Ordinary ground `AIMoveToState` / `AIInternalMoveToState`, SH AIStates.cpp1600–1944.
+use crate::skirmish::object_state::{OBJECT_STATUS_IMMOBILE, OBJECT_STATUS_RIDER8};
 use crate::skirmish::{Skirmish, ai_goals::MainState, path_service};
 
 pub(in crate::skirmish) enum MoveResult {
@@ -11,7 +12,7 @@ impl Skirmish {
     pub(in crate::skirmish) fn enter_primary_ground_move(&mut self, id: usize) -> MoveResult {
         self.entities[id].ai.command.move_to.waiting =
             self.entities[id].ai.path_request.pending.is_some();
-        if self.entities[id].object_status & (1 << 42) != 0 {
+        if self.entities[id].object_status & OBJECT_STATUS_IMMOBILE != 0 {
             return MoveResult::Failure;
         }
         let actor = &mut self.entities[id];
@@ -21,7 +22,9 @@ impl Skirmish {
         if actor.ai.motion.ultra_accurate() || actor.flight_ultra_accurate() {
             actor.ai.command.move_to.adjusts = false;
         }
-        if self.move_destination_adjusts(id) && self.entities[id].object_status & (1 << 37) == 0 {
+        if self.move_destination_adjusts(id)
+            && self.entities[id].object_status & OBJECT_STATUS_RIDER8 == 0
+        {
             let goal = self.entities[id].ai.command.move_to.position;
             let goal = self
                 .adjusted_destination_world(id, goal)

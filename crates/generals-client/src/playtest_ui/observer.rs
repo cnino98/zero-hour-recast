@@ -1,5 +1,5 @@
 //! Original `ControlBarObserver` selection and player statistics.
-use super::{Action, FontSizeAt600, Layer, ReleaseButton, UiData, at, faction_index, menu};
+use super::{Action, FontPoints, Layer, ReleaseButton, UiData, at, faction_index, menu};
 use super::{PromotionIcon, promotion_icon};
 use crate::playtest::Match;
 use bevy::{prelude::*, ui_render::ui_material::MaterialNode};
@@ -33,6 +33,7 @@ pub fn setup(commands: &mut Commands, data: &UiData, icons: &mut Assets<Promotio
                     ReleaseButton { armed: false },
                     Layer::ObserverList(index),
                     MaterialNode(icons.add(data.icon(&data.observer.buttons[0]))),
+                    super::window_geometry::WindowRect(source.area),
                     at(source.area),
                     ZIndex(7),
                 ))
@@ -58,17 +59,18 @@ pub fn setup(commands: &mut Commands, data: &UiData, icons: &mut Assets<Promotio
                 Layer::ObserverInfo,
                 source.area,
                 &source.text,
-                source.font_size,
+                data.window_fonts.window(&format!("ControlBar.wnd:{name}")),
             );
             commands.entity(entity).insert(RightPress(false));
         } else if name.starts_with("StaticText") {
             let layer = list_slot.map_or(Layer::ObserverInfo, Layer::ObserverList);
-            label(commands, name, source, layer);
+            label(commands, data, name, source, layer);
         } else if name == "WinFlag" {
             commands.spawn((
                 Flag,
                 Layer::ObserverInfo,
                 MaterialNode(icons.add(data.icon(&data.observer.flags[0]))),
+                super::window_geometry::WindowRect(source.area),
                 at(source.area),
                 ZIndex(6),
             ));
@@ -76,6 +78,7 @@ pub fn setup(commands: &mut Commands, data: &UiData, icons: &mut Assets<Promotio
             commands.spawn((
                 Layer::ObserverInfo,
                 data.image(image),
+                super::window_geometry::WindowRect(source.area),
                 at(source.area),
                 ZIndex(6),
             ));
@@ -85,6 +88,7 @@ pub fn setup(commands: &mut Commands, data: &UiData, icons: &mut Assets<Promotio
 
 fn label(
     commands: &mut Commands,
+    data: &UiData,
     name: &str,
     source: &crate::control_bar::results::Window,
     layer: Layer,
@@ -92,6 +96,7 @@ fn label(
     let parent = commands
         .spawn((
             layer,
+            super::window_geometry::WindowRect(source.area),
             Node {
                 align_items: AlignItems::Center,
                 justify_content: if source.centered {
@@ -115,12 +120,13 @@ fn label(
         .id();
     commands.spawn((
         Label(name.to_owned()),
+        data.window_fonts.window(&format!("ControlBar.wnd:{name}")),
         Text::new(&source.text),
         TextFont {
             font_size: FontSize::Px(source.font_size),
             ..default()
         },
-        FontSizeAt600(source.font_size),
+        FontPoints(source.font_size),
         TextColor(source.text_color),
         TextShadow {
             offset: Vec2::ONE,
@@ -167,7 +173,9 @@ pub fn overlays(
 
 pub fn populate(battle: &mut Match) {
     battle.observer_players = (0..battle.simulation.slots.len())
-        .filter(|&owner| battle.simulation.player_active(owner))
+        // ControlBarObserver excludes observer slots, not defeated participants.
+        // Defeat preserves the occupied army's identity and statistics.
+        .filter(|&owner| battle.simulation.slots[owner].occupied)
         .collect();
 }
 
@@ -175,10 +183,7 @@ pub fn activate(action: &Action, battle: &mut Match) -> bool {
     let Action::Observe(index) = *action else {
         return false;
     };
-    if battle.simulation.player_active(0)
-        || !battle.started
-        || battle.simulation.end_game_at.is_some()
-    {
+    if battle.local_player_active() || !battle.started || battle.simulation.end_game_at.is_some() {
         return true;
     }
     let player = index.and_then(|index| battle.observer_players.get(index).copied());
@@ -228,7 +233,7 @@ pub fn update(
     mut last: Local<Option<(u32, Option<usize>, u64)>>,
 ) {
     let data = data.into_inner();
-    if !battle.started || battle.simulation.player_active(0) {
+    if !battle.started || battle.local_player_active() {
         return;
     }
     if battle.observer_players.is_empty() {

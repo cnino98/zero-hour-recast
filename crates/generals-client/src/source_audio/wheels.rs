@@ -113,5 +113,10 @@ impl SourceAudio {
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/wheels/tests.rs"
+    ));
+}

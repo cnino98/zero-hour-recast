@@ -2,6 +2,7 @@
 use super::{
     Skirmish, UnitType, death_callbacks::Conditions, object_creation::List, object_sounds::Action,
 };
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
 pub struct Rules {
     pub conditions: Conditions,
@@ -57,7 +58,7 @@ impl Skirmish {
             return;
         }
         // Object::isSignificantlyAboveTerrain, not AIRBORNE_TARGET or an AIRCRAFT kind.
-        let list = if self.height_above_ground(id) > -9.0 * self.gravity {
+        let list = if self.height_above_ground(id) > AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity {
             &rules.airborne
         } else {
             &rules.ground

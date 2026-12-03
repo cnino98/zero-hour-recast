@@ -1,11 +1,17 @@
-use super::{RepairState, Skirmish, startup};
+use super::{RepairState, SLAVED_UPDATE_RATE, Skirmish, startup};
+use crate::skirmish::{LOGIC_FRAMES_PER_SECOND_REAL, LOGIC_FRAMES_PER_SECOND_SIGNED};
+
+// SlavedUpdate::doRepairLogic and setRepairState, fixed arm transition delays.
+const REPAIR_CLOSE_ENOUGH: f32 = 12.0;
+const UNPACK_FRAMES: i32 = 15;
+const ARM_TRANSITION_FRAMES: i32 = 5;
 
 impl Skirmish {
     pub(super) fn end_drone_repair(&mut self, id: usize, ordinal: usize) {
         let state = &mut self.entities[id].behaviors.slaves[ordinal];
         if !matches!(state.repair, RepairState::None) {
             state.repair = RepairState::None;
-            state.wait = 30 / 4;
+            state.wait = SLAVED_UPDATE_RATE;
             state.repairing = false;
             self.set_slave_model_condition(id, "PACKING");
         }
@@ -16,7 +22,7 @@ impl Skirmish {
 
     pub(super) fn repair_drone(&mut self, id: usize, ordinal: usize, parent: usize) {
         let distance = self.range_distance(id, parent);
-        let close = distance * distance < 12.0 * 12.0;
+        let close = distance * distance < REPAIR_CLOSE_ENOUGH * REPAIR_CLOSE_ENOUGH;
         if close {
             let state = &self.entities[id].behaviors.slaves[ordinal];
             match state.repair {
@@ -69,7 +75,7 @@ impl Skirmish {
                 .repair
                 .as_ref()
                 .expect("repair drone rules");
-            let amount = repair.per_second / 30.0;
+            let amount = repair.per_second / LOGIC_FRAMES_PER_SECOND_REAL;
             // SlavedUpdate leaves DamageInfo's source at INVALID_ID.
             self.apply_healing(parent, None, amount);
         }
@@ -82,13 +88,13 @@ impl Skirmish {
             RepairState::None => {
                 let state = &mut self.entities[id].behaviors.slaves[ordinal];
                 state.repair = RepairState::Unpacking;
-                state.wait = 15;
+                state.wait = UNPACK_FRAMES;
                 self.set_slave_model_condition(id, "UNPACKING");
             }
             RepairState::Welding => {
                 let state = &mut self.entities[id].behaviors.slaves[ordinal];
                 state.repair = RepairState::Retracting;
-                state.wait = 5;
+                state.wait = ARM_TRANSITION_FRAMES;
                 self.set_slave_model_condition(id, "FIRING_C");
                 self.drone_repair_spot(id, ordinal, parent);
             }
@@ -113,7 +119,7 @@ impl Skirmish {
             RepairState::Ready => {
                 let state = &mut self.entities[id].behaviors.slaves[ordinal];
                 state.repair = RepairState::Extending;
-                state.wait = 5;
+                state.wait = ARM_TRANSITION_FRAMES;
                 self.set_slave_model_condition(id, "FIRING_B");
             }
             _ => {
@@ -133,7 +139,7 @@ impl Skirmish {
                     frame: self.tick,
                     lifetime: num_traits::ToPrimitive::to_f32(
                         &wait
-                            .checked_mul(30)
+                            .checked_mul(LOGIC_FRAMES_PER_SECOND_SIGNED)
                             .expect("native welding lifetime overflow"),
                     )
                     .expect("native Real lifetime"),

@@ -38,7 +38,7 @@ pub fn record(
     state
         .capture_seen
         .retain(|&(frame, _)| frame + 1 >= game.tick);
-    let viewed = battle.observer_player.unwrap_or(0);
+    let viewed = battle.viewed_player();
     state
         .ability_seen
         .retain(|&(frame, _)| frame + 1 >= game.tick);

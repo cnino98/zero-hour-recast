@@ -3,11 +3,13 @@
 mod height_tests;
 mod identity;
 mod resolution;
-pub use resolution::{ResolvedSlots, resolve_player_slots};
+pub use resolution::{ResolvedSlots, resolve_player_slots, resolve_player_slots_from_factions};
 #[cfg(test)]
 mod map_properties_tests;
 #[cfg(test)]
 mod selectable_tests;
+#[cfg(test)]
+mod sparse_tests;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +47,15 @@ pub struct NeutralObject {
 }
 
 impl Skirmish {
+    /// Retains the source-ordered eligible templates for random choices and restart.
+    /// # Errors
+    /// Rejects empty or neutral choices.
+    pub fn configure_faction_choices(&mut self, choices: Vec<Faction>) -> Result<(), &'static str> {
+        resolution::validate_faction_choices(&choices)?;
+        self.faction_choices = choices;
+        Ok(())
+    }
+
     /// Selects the base seed for the next match; restart retains this choice.
     pub const fn set_random_seed(&mut self, seed: u32) {
         self.layout.random_seed = seed;
@@ -69,19 +80,14 @@ impl Skirmish {
             .iter()
             .map(|start| start.position)
             .collect();
-        let resolved = resolve_player_slots(&slots, self.layout.random_seed, color_count, &starts)?;
-        self.slots = slots;
-        self.occupied = self
-            .slots
-            .iter()
-            .map(|slot| slot.occupied)
-            .chain([false])
-            .collect();
-        self.defeated = vec![false; self.occupied.len()];
-        self.random = resolved.random;
-        self.player_colors = resolved.colors;
-        self.start_positions = resolved.start_positions;
-        self.reset_players(resolved.factions)
+        let resolved = resolve_player_slots_from_factions(
+            &slots,
+            self.layout.random_seed,
+            color_count,
+            &starts,
+            &self.faction_choices,
+        )?;
+        self.reset_players(slots, resolved)
     }
 
     pub(super) fn legacy_slots(&self, faction: Faction, enemy: Option<Faction>) -> Vec<PlayerSlot> {
@@ -108,9 +114,15 @@ impl Skirmish {
             .collect()
     }
 
+    /// Original lobby choices, including inactive trailing color reservations.
+    #[must_use]
+    pub fn original_lobby_slots(&self) -> &[PlayerSlot] {
+        &self.original_lobby_slots
+    }
+
     #[must_use]
     pub const fn neutral_owner(&self) -> usize {
-        self.layout.starts.len()
+        self.slots.len()
     }
 
     #[must_use]

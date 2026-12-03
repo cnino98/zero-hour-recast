@@ -1,13 +1,17 @@
 //! Cleanup command audio inspection and source object-identity regression.
+#[cfg(local_validation)]
 use super::{SourceAudio, Voice, playback::Playing};
+#[cfg(local_validation)]
 use bevy::{audio::AudioSinkPlayback, ecs::system::SystemParam, prelude::*};
 
+#[cfg(local_validation)]
 #[derive(SystemParam)]
 pub struct Inspection<'w, 's> {
     audio: Res<'w, SourceAudio>,
     sinks: Query<'w, 's, (&'static Playing, &'static AudioSink)>,
 }
 
+#[cfg(local_validation)]
 impl Inspection<'_, '_> {
     pub fn verify_silent_mode(&self, unit: usize) -> Result<(), &'static str> {
         let name = &self.audio.units[unit].voices[Voice::CleanupMode.index()].name;
@@ -38,6 +42,7 @@ impl Inspection<'_, '_> {
     }
 }
 
+#[cfg(local_validation)]
 const fn silent_mode(event: &super::data::Event) -> Result<(), &'static str> {
     if event.sounds.is_empty() && event.attack.is_empty() && event.decay.is_empty() {
         Ok(())
@@ -50,33 +55,11 @@ const fn silent_mode(event: &super::data::Event) -> Result<(), &'static str> {
 pub mod tests {
     use super::super::{Binding, UnitAudio, Voice, VoiceRequest, speech_tests::audio};
 
-    pub fn assert_candidates(request: &VoiceRequest, expected: &[usize]) {
-        let selected: Vec<_> = request.candidates.iter().map(|&(id, _)| id).collect();
-        assert_eq!(selected, expected);
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_cleanup_mode_is_silent_while_the_area_order_has_original_samples() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let mut events = super::super::data::definitions(&assets).unwrap();
-        let mode = events.remove("AmbulanceVoiceModeDetox").unwrap();
-        super::silent_mode(&mode).unwrap();
-        assert!(super::silent_mode(&events["AmbulanceVoiceDetox"]).is_err());
-        let mut audio = audio();
-        audio.events.insert(mode.name.clone(), mode);
-        assert!(
-            audio
-                .queue("AmbulanceVoiceModeDetox", None, None, None, false)
-                .is_none()
-        );
-        assert!(audio.requests.is_empty());
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/cleanup_verification/remaining_installed.rs"
+    ));
 
     #[test]
     fn cleanup_and_lotus_modes_are_global_while_area_voice_retains_first_selected_object() {
@@ -97,6 +80,7 @@ pub mod tests {
             voices[voice.index()].name = "first".into();
         }
         audio.units.push(UnitAudio {
+            #[cfg(local_validation)]
             name: "Ambulance".into(),
             voices,
             weapon: Vec::new(),

@@ -1,5 +1,6 @@
 //! SH JetSlowDeathBehavior.cpp147–335; NORMAL extends the actual `SlowDeath` callback.
 use super::{Jet, NativeState, Phase};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use crate::skirmish::{
     Entity, Skirmish,
     death_lifecycle::{Derived, native::Extension},
@@ -59,7 +60,8 @@ impl Skirmish {
     pub(in crate::skirmish) fn jet_slow_death_on_die(&mut self, id: usize, ordinal: usize) {
         let index = self.slow_death_index(id, "JetSlowDeathBehavior", ordinal);
         let above = self.height_above_ground(id);
-        if above <= -9.0 * self.gravity || self.entities[id].object_status & DECK_HEIGHT_OFFSET != 0
+        if above <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * self.gravity
+            || self.entities[id].object_status & DECK_HEIGHT_OFFSET != 0
         {
             // The ground branch precedes DieMux applicability and weighted selection.
             self.native_jet_phase(id, index, 0);

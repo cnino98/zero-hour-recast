@@ -17,4 +17,4 @@ Keep it clean at that revision, or set `GENERALS_REFERENCE_SOURCE` to another cl
 python3 -B tests/reference/run.py
 ```
 
-The drivers default to `clang++` and `rustc`. Set `CXX` and `RUSTC` to select different executables. Generated files go under `GENERALS_TEST_OUTPUT/reference`, which defaults to `../private/tests/reference/` when running the reference suite directly. Drivers that accept `--write-fixture` put regenerated results in the `regenerated/` subdirectory for review. Each driver describes the cases it covers. See the [license](../../LICENSE.md) and [third-party notices](../../THIRD_PARTY_NOTICES.md) for source attribution.
+The drivers default to `clang++` and `rustc`. Set `CXX` and `RUSTC` to select different executables. Generated files go under `GENERALS_TEST_OUTPUT/reference`, which defaults to `../private/test-results/reference/` when running the reference suite directly. Drivers that accept `--write-fixture` put regenerated results in the `regenerated/` subdirectory for review. Each driver describes the cases it covers. See the [license](../../LICENSE.md) and [third-party notices](../../THIRD_PARTY_NOTICES.md) for source attribution.

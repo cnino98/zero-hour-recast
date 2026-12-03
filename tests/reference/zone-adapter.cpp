@@ -6,6 +6,9 @@
 using Int=int;using UnsignedInt=unsigned;using UnsignedShort=std::uint16_t;
 using Bool=bool;using zoneStorageType=UnsignedShort;using LocomotorSurfaceTypeMask=int;
 constexpr int LAYER_GROUND=1,LAYER_LAST=15;
+constexpr int ZONE_STORAGE_BITS=14;
+// The synthetic 23-by-17 cell cases occupy three-by-two zone blocks.
+constexpr int TEST_ZONE_COLUMNS=3,TEST_ZONE_ROWS=2;
 constexpr int LOCOMOTORSURFACE_GROUND=1,LOCOMOTORSURFACE_WATER=2,LOCOMOTORSURFACE_CLIFF=4,LOCOMOTORSURFACE_AIR=8,LOCOMOTORSURFACE_RUBBLE=16;
 #define RTS_GENERALS 0
 #define RETAIL_COMPATIBLE_PATHFINDING 0
@@ -26,7 +29,7 @@ struct IRegion2D {
 };
 struct PathfindCell {
  enum CellType {CELL_CLEAR=0,CELL_WATER=1,CELL_CLIFF=2,CELL_RUBBLE=3,CELL_OBSTACLE=4,CELL_BRIDGE_IMPASSABLE=5,CELL_IMPASSABLE=6};
- CellType kind=CELL_CLEAR;zoneStorageType zone:14=0;bool fence=false;int connection=0;
+ CellType kind=CELL_CLEAR;zoneStorageType zone:ZONE_STORAGE_BITS=0;bool fence=false;int connection=0;
  CellType getType()const{return kind;}zoneStorageType getZone()const{return zone;}
  void setZone(zoneStorageType value){zone=value;}bool isObstacleFence()const{return fence;}
  int getConnectLayer()const{return connection;}
@@ -52,7 +55,7 @@ struct ZoneBlock {
 struct PathfindZoneManager {
  static constexpr int ZONE_BLOCK_SIZE=10,INITIAL_ZONES=1024;
  static constexpr zoneStorageType UNINITIALIZED_ZONE=0;
- ICoord2D m_zoneBlockExtent{3,2};ZoneBlock m_zoneBlocks[3][2];
+ ICoord2D m_zoneBlockExtent{TEST_ZONE_COLUMNS,TEST_ZONE_ROWS};ZoneBlock m_zoneBlocks[TEST_ZONE_COLUMNS][TEST_ZONE_ROWS];
  UnsignedShort m_maxZone=0,m_zonesAllocated=0;unsigned m_nextFrameToCalculateZones=0;
  zoneStorageType *m_groundCliffZones=nullptr,*m_groundWaterZones=nullptr,*m_groundRubbleZones=nullptr,*m_terrainZones=nullptr,*m_crusherZones=nullptr,*m_hierarchicalZones=nullptr;
  void allocateZones();void freeZones();

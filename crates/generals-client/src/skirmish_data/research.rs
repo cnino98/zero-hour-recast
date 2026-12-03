@@ -1,5 +1,6 @@
 use super::{blocks, definition, field, finite_number, scalar, text};
 use generals_assets::content::{ContentFile, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::Research;
 use std::error::Error;
 
@@ -66,11 +67,14 @@ pub(super) fn load(
         }
         let upgrade = &definition(files, "Upgrade", name)?.lines;
         let seconds = finite_number(text(upgrade, 0, "BuildTime")?)?;
-        if seconds <= 0.0 || seconds * 30.0 > f32::from(u16::MAX) {
+        if seconds <= 0.0 || seconds * LOGIC_FRAMES_PER_SECOND_REAL > f32::from(u16::MAX) {
             return Err("unsupported upgrade duration".into());
         }
         // UpgradeTemplate::calcTimeToBuild truncates seconds*30 and ignores power.
-        let frames = (seconds * 30.0).trunc().to_string().parse()?;
+        let frames = (seconds * LOGIC_FRAMES_PER_SECOND_REAL)
+            .trunc()
+            .to_string()
+            .parse()?;
         let player = match field(upgrade, 0, "Type")
             .map(scalar)
             .transpose()?
@@ -101,3 +105,6 @@ pub(super) fn load(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests;

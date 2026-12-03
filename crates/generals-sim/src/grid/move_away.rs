@@ -1,5 +1,6 @@
 //! `Pathfinder::getMoveAwayFromPath` and `TerrainLogic::LineInRegion`.
 use super::{Cell, Grid, RouteUnits, search};
+use crate::skirmish::CELL_SIZE;
 use std::collections::BTreeSet;
 
 pub struct Avoidance<'a> {
@@ -29,8 +30,8 @@ pub fn find_counted(grid: &Grid, units: &RouteUnits, query: &Avoidance<'_>) -> s
             }
             let offset = if query.centered { 0.5 } else { 0.05 };
             let center = [
-                (f32::from(cell.x) + offset) * 10.0,
-                (f32::from(cell.y) + offset) * 10.0,
+                (f32::from(cell.x) + offset) * CELL_SIZE,
+                (f32::from(cell.y) + offset) * CELL_SIZE,
             ];
             let low = center.map(|coordinate| coordinate - query.half_width);
             let high = center.map(|coordinate| coordinate + query.half_width);

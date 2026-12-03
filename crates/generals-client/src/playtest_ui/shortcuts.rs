@@ -23,7 +23,7 @@ pub fn command_keys(
     for event in events.read() {
         if !battle.started
             || battle.paused
-            || !battle.simulation.player_active(0)
+            || !battle.local_player_active()
             || battle.simulation.end_game_at.is_some()
         {
             continue;

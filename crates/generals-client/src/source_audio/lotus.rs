@@ -8,6 +8,7 @@ use generals_assets::content::ContentLine;
 use generals_sim::skirmish::{UnitType, stealth};
 use std::error::Error;
 
+#[cfg(any(test, local_validation))]
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Inspection<'w, 's> {
     audio: bevy::prelude::Res<'w, SourceAudio>,
@@ -21,6 +22,7 @@ pub struct Inspection<'w, 's> {
     >,
 }
 
+#[cfg(any(test, local_validation))]
 impl Inspection<'_, '_> {
     pub fn sample(self, actor: usize, unit: usize, ability: usize) -> ([bool; 5], bool) {
         use bevy::audio::AudioSinkPlayback;
@@ -91,25 +93,6 @@ pub(super) fn detection_bindings(lines: &[ContentLine]) -> Result<[String; 2], B
         .collect::<Result<Vec<_>, Box<dyn Error>>>()?
         .try_into()
         .map_err(|_| "stealth detection EVA pair".into())
-}
-
-#[cfg(test)]
-mod detection_tests {
-    use super::detection_bindings;
-    use generals_assets::{content, virtual_assets::Asset};
-
-    #[test]
-    fn hero_detection_retains_distinct_enemy_and_own_eva_names_and_rejects_unmapped_events() {
-        let file = content::scan(Asset { path: "hero.ini".into(), origin: "native StealthUpdate fields".into(),
-            bytes: b"Object Hero\nBehavior=StealthUpdate Cloak\nEnemyDetectionEvaEvent=EnemyBlackLotusDetected\nOwnDetectionEvaEvent=OwnBlackLotusDetected\nEnd\nEnd\n".to_vec() }).unwrap();
-        assert_eq!(
-            detection_bindings(&file.declarations[0].lines).unwrap(),
-            ["EnemyBlackLotusDetected", "OwnBlackLotusDetected"]
-        );
-        let invalid = content::scan(Asset { path: "hero.ini".into(), origin: "unsupported authored EVA".into(),
-            bytes: b"Object Hero\nBehavior=StealthUpdate Cloak\nOwnDetectionEvaEvent=UnmappedHeroWarning\nEnd\nEnd\n".to_vec() }).unwrap();
-        assert!(detection_bindings(&invalid.declarations[0].lines).is_err());
-    }
 }
 
 pub(super) fn detector_bindings(unit: &UnitType) -> Vec<[String; 2]> {
@@ -194,7 +177,7 @@ impl SourceAudio {
                 found,
                 feedback: Some(scan),
             } = event
-                && scan.visible_players & 1 != 0
+                && game.presentation_visible(scan.visible_players, battle.viewed_player())
             {
                 let name =
                     self.units[scan.type_index].detectors[*module][usize::from(*found)].clone();
@@ -218,43 +201,29 @@ impl SourceAudio {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use crate::{infiltrator_verification, input, source_audio};
-    use bevy::prelude::Vec2;
-    use std::path::Path;
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/lotus/tests.rs"
+    ));
+}
 
-    #[ignore = "requires original game installation"]
+#[cfg(test)]
+mod detection_tests {
+    use super::detection_bindings;
+    use generals_assets::{content, virtual_assets::Asset};
+
     #[test]
-    fn paid_lotus_vehicle_hack_plays_the_selected_modules_command_voice() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let setup = infiltrator_verification::prepare(&mut battle.simulation).unwrap();
-        battle.select_objects(&[setup.actor], true);
-        let mut mouse = input::load(&assets, Path::new(""), &battle.simulation.catalog).unwrap();
-        mouse.pending_command = input::CommandMode::Hack(1);
-        let target = Vec2::from_array(battle.simulation.entities[setup.vehicle].position);
-        input::targeted_order(&mut battle, &mut mouse, target, Some(setup.actor));
-        assert!(mouse.voices.is_empty());
-        input::targeted_order(&mut battle, &mut mouse, target, Some(setup.vehicle));
-        assert!(matches!(mouse.pending_command, input::CommandMode::Normal));
-        battle.clear_drawable_selection();
-        input::commands::step(&mut battle, &mut mouse);
-
-        let mut audio =
-            source_audio::load(&assets, &battle.simulation.catalog, Path::new("")).unwrap();
-        for request in mouse.voices {
-            audio.voice(&request);
-        }
-        assert_eq!(audio.requests.len(), 1);
-        let request = &audio.requests[0];
-        assert_eq!(request.object, Some(setup.actor));
-        assert_eq!(request.event, "BlackLotusVoiceHackVehicle");
-        assert!(!request.samples.is_empty());
-        assert!(
-            request
-                .samples
-                .iter()
-                .all(|sample| sample.clone().next().is_some())
+    fn hero_detection_retains_distinct_enemy_and_own_eva_names_and_rejects_unmapped_events() {
+        let file = content::scan(Asset { path: "hero.ini".into(), origin: "native StealthUpdate fields".into(),
+            bytes: b"Object Hero\nBehavior=StealthUpdate Cloak\nEnemyDetectionEvaEvent=EnemyBlackLotusDetected\nOwnDetectionEvaEvent=OwnBlackLotusDetected\nEnd\nEnd\n".to_vec() }).unwrap();
+        assert_eq!(
+            detection_bindings(&file.declarations[0].lines).unwrap(),
+            ["EnemyBlackLotusDetected", "OwnBlackLotusDetected"]
         );
+        let invalid = content::scan(Asset { path: "hero.ini".into(), origin: "unsupported authored EVA".into(),
+            bytes: b"Object Hero\nBehavior=StealthUpdate Cloak\nOwnDetectionEvaEvent=UnmappedHeroWarning\nEnd\nEnd\n".to_vec() }).unwrap();
+        assert!(detection_bindings(&invalid.declarations[0].lines).is_err());
     }
 }

@@ -1,5 +1,5 @@
 //! Native on-demand prototype lookup for HLOD bounds, with verified absence.
-use super::{Chunks, Error, Model, read_name};
+use super::{Chunks, Error, Model, chunk_ids, read_name};
 use crate::{
     AssetError,
     virtual_assets::{Asset, VirtualAssets},
@@ -63,7 +63,7 @@ impl Model {
         let mut absent = Vec::new();
         for chunk in Chunks::new(&bytes) {
             let chunk = chunk?;
-            if chunk.id != 0x700 {
+            if chunk.id != chunk_ids::HLOD {
                 continue;
             }
             for (prototype, _) in super::scene_bounds::all_bindings(chunk.body)? {
@@ -124,12 +124,14 @@ fn named_mesh<'a>(bytes: &'a [u8], name: &str) -> Result<Option<&'a [u8]>, Error
     let mut found = None;
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
-        let end = offset + 8 + chunk.body.len();
-        if chunk.id == 0 {
+        let end = offset + super::CHUNK_HEADER_BYTES + chunk.body.len();
+        if chunk.id == chunk_ids::MESH {
             chunk.require_container()?;
             for sub in Chunks::new(chunk.body) {
                 let sub = sub?;
-                if sub.id == 0x1f && mesh_name(sub.body)?.eq_ignore_ascii_case(name) {
+                if sub.id == chunk_ids::MESH_HEADER3
+                    && mesh_name(sub.body)?.eq_ignore_ascii_case(name)
+                {
                     if found.is_some() {
                         return Err(Error::InvalidChunk("duplicate requested mesh prototype"));
                     }
@@ -143,7 +145,7 @@ fn named_mesh<'a>(bytes: &'a [u8], name: &str) -> Result<Option<&'a [u8]>, Error
 }
 
 fn mesh_name(header: &[u8]) -> Result<String, Error> {
-    if header.len() != 116 {
+    if header.len() != super::MESH_HEADER3_BYTES {
         return Err(Error::InvalidChunk("prototype mesh header"));
     }
     let name = read_name(&header[8..24])?;
@@ -175,41 +177,46 @@ fn prototype_names(bytes: &[u8]) -> Result<Vec<String>, Error> {
     for chunk in Chunks::new(bytes) {
         let chunk = chunk?;
         match chunk.id {
-            0 => {
+            chunk_ids::MESH => {
                 chunk.require_container()?;
                 for sub in Chunks::new(chunk.body) {
                     let sub = sub?;
-                    if sub.id == 0x1f {
+                    if sub.id == chunk_ids::MESH_HEADER3 {
                         result.push(mesh_name(sub.body)?);
                     }
                 }
             }
-            0x740 => {
-                if chunk.body.len() != 68 {
+            chunk_ids::BOX => {
+                if chunk.body.len() != super::BOX_RECORD_BYTES {
                     return Err(Error::InvalidChunk("prototype box header"));
                 }
                 result.push(read_name(&chunk.body[8..40])?);
             }
-            0x700 => {
+            chunk_ids::HLOD => {
                 chunk.require_container()?;
                 for sub in Chunks::new(chunk.body) {
                     let sub = sub?;
-                    if sub.id == 0x701 {
-                        if sub.body.len() != 40 {
+                    if sub.id == chunk_ids::HLOD_HEADER {
+                        if sub.body.len() != super::HLOD_HEADER_BYTES {
                             return Err(Error::InvalidChunk("prototype HLOD header"));
                         }
                         result.push(read_name(&sub.body[8..24])?);
                     }
                 }
             }
-            0x500 => result.push(super::emitter::parse(chunk.body)?.name),
-            0x750 => {
-                if chunk.body.len() != 48 {
+            chunk_ids::EMITTER => result.push(super::emitter::parse(chunk.body)?.name),
+            chunk_ids::NULL_OBJECT => {
+                if chunk.body.len() != super::NULL_OBJECT_RECORD_BYTES {
                     return Err(Error::InvalidChunk("prototype null header"));
                 }
                 result.push(read_name(&chunk.body[16..48])?);
             }
-            0x300 | 0x400 | 0x420 | 0x600 | 0x800 | 0x900 => {
+            chunk_ids::HMODEL
+            | chunk_ids::LODMODEL
+            | chunk_ids::COLLECTION
+            | chunk_ids::AGGREGATE
+            | chunk_ids::LIGHTSCAPE
+            | chunk_ids::DAZZLE => {
                 return Err(Error::Unsupported("on-demand prototype class"));
             }
             _ => {}
@@ -221,7 +228,46 @@ fn prototype_names(bytes: &[u8]) -> Result<Vec<String>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(prefix: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let root = std::env::temp_dir().join(format!(
+                "{prefix}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&root).unwrap();
+            Self(root)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn generated_w3d_fixture_is_removed_during_panic_unwinding() {
+        let fixture = Fixture::new("w3d-panic-cleanup");
+        let path = fixture.0.clone();
+        let result = std::panic::catch_unwind(move || {
+            let fixture = fixture;
+            fs::create_dir_all(fixture.0.join("art/w3d")).unwrap();
+            fs::write(fixture.0.join("art/w3d/partial.w3d"), b"partial").unwrap();
+            panic!("fixture assertion failure");
+        });
+        assert!(result.is_err());
+        assert!(!path.exists());
+    }
 
     fn chunk(id: u32, body: &[u8], container: bool) -> Vec<u8> {
         let mut bytes = id.to_le_bytes().to_vec();
@@ -295,7 +341,8 @@ mod tests {
 
     #[test]
     fn complete_prototype_selects_only_requested_mesh_without_file_hlod_transform() {
-        let directory = std::env::temp_dir().join(format!("w3d-prototype-{}", std::process::id()));
+        let fixture = Fixture::new("w3d-prototype");
+        let directory = &fixture.0;
         fs::create_dir_all(directory.join("art/w3d")).unwrap();
         fs::write(directory.join("art/w3d/bundle.w3d"), two_mesh_hlod()).unwrap();
         let assets = VirtualAssets::from_layers(vec![crate::virtual_assets::Layer::Loose(
@@ -323,89 +370,18 @@ mod tests {
         assert!(
             matches!(error.downcast_ref::<AssetError>(), Some(AssetError::Missing(name)) if name == "art/w3d/bundle.absent.w3d")
         );
-        fs::remove_dir_all(directory).unwrap();
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_birch_direct_mesh_does_not_become_its_file_hlod() {
-        let root = crate::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        // NatureProp.ini TreeBirch04 names this prototype, not PTXBirch04 HLOD.
-        let tree = Model::load(&assets, "PTXBirch04.PTXbir04").unwrap();
-        let file_hlod = Model::load(&assets, "PTXBirch04").unwrap();
-        assert!(!tree.hlod);
-        assert!(tree.hierarchy.is_none());
-        assert_eq!(tree.meshes.len(), 1);
-        assert!(
-            tree.meshes[0]
-                .name
-                .eq_ignore_ascii_case("PTXBirch04.PTXbir04")
-        );
-        assert!(tree.meshes[0].deformation.is_none());
-        assert!(tree.meshes[0].bone_name.is_none());
-        assert!(file_hlod.hlod);
-        assert_ne!(tree.meshes[0].positions, file_hlod.meshes[0].positions);
-    }
-
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn original_missing_children_are_omitted_after_actual_on_demand_filename_lookup() {
-        let root = crate::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        for name in ["CBTHOUSE12_S", "ABWARFACT_A8"] {
-            let model = Model::load(&assets, name).unwrap();
-            assert!(model.hlod);
-            assert!(!model.meshes.is_empty());
-            assert!(
-                model
-                    .scene_sphere
-                    .as_ref()
-                    .is_some_and(|sphere| sphere.radius > 0.0),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn original_misnamed_bike_file_is_missing_requested_prototype_not_an_alias() {
-        let root = crate::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let bytes = read_asset(&assets, "UVCOMBIKEJACKER_D").unwrap().bytes;
-        let names = prototype_names(&bytes).unwrap();
-        assert!(
-            names
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case("UVCOMBIKEJACKER"))
-        );
-        assert!(
-            !names
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case("UVCOMBIKEJACKER_D"))
-        );
-        let error = Model::load(&assets, "UVCOMBIKEJACKER_D").err().unwrap();
-        assert!(
-            matches!(error.downcast_ref::<AssetError>(), Some(AssetError::Missing(name))
-            if name == "art/w3d/uvcombikejacker_d.w3d")
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/assets/w3d_load_installed.rs"
+    ));
 
     #[test]
     fn on_demand_lookup_prefers_localized_then_w3d_then_parent_art_and_reports_absence() {
-        let fixture = std::env::temp_dir().join(format!("w3d-on-demand-{}", std::process::id()));
+        let guard = Fixture::new("w3d-on-demand");
+        let fixture = &guard.0;
         fs::create_dir_all(fixture.join("art/w3d")).unwrap();
         fs::create_dir_all(fixture.join("data/english/art/w3d")).unwrap();
         let localized = fixture.join("data/english/art/w3d/child.w3d");
@@ -430,6 +406,5 @@ mod tests {
         fs::remove_file(fallback).unwrap();
 
         assert!(on_demand_file(&assets, "child").unwrap().is_none());
-        fs::remove_dir_all(fixture).unwrap();
     }
 }

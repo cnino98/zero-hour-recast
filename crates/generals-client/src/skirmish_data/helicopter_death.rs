@@ -1,6 +1,7 @@
 //! SH 2bfaea60 `HelicopterSlowDeathBehaviorModuleData`, native logic-frame units.
 use super::{blocks, field, locomotor, physical_ocl, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{aircraft_death::Phase, helicopter_death::Rules};
 use std::error::Error;
 
@@ -20,10 +21,10 @@ pub(super) fn load(
     };
     let angular = |key| -> Result<f32, Box<dyn Error>> {
         Ok(locomotor::signed_real(module, 1, key, 0.0)?
-            * ((1.0 / 30.0) * (std::f32::consts::PI / 180.0)))
+            * ((1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (std::f32::consts::PI / 180.0)))
     };
     let real_frames = |key| -> Result<f32, Box<dyn Error>> {
-        Ok(locomotor::signed_real(module, 1, key, 0.0)? * (30.0 / 1000.0))
+        Ok(locomotor::signed_real(module, 1, key, 0.0)? * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0))
     };
     let fall = field(module, 1, "FallHowFast")
         .map(scalar)
@@ -42,7 +43,13 @@ pub(super) fn load(
     };
     Ok(Rules {
         orbit_turn: angular("SpiralOrbitTurnRate")?,
-        orbit_speed: locomotor::per_frame(module, 1, "SpiralOrbitForwardSpeed", 0.0, 1.0 / 30.0)?,
+        orbit_speed: locomotor::per_frame(
+            module,
+            1,
+            "SpiralOrbitForwardSpeed",
+            0.0,
+            1.0 / LOGIC_FRAMES_PER_SECOND_REAL,
+        )?,
         damping: locomotor::signed_real(module, 1, "SpiralOrbitForwardSpeedDamping", 1.0)?,
         spin: [angular("MinSelfSpin")?, angular("MaxSelfSpin")?],
         spin_delay: real_frames("SelfSpinUpdateDelay")?,
@@ -61,7 +68,13 @@ pub(super) fn load(
         rubble: name(module, "FinalRubbleObject")?,
         loop_sound: name(module, "SoundDeathLoop")?,
         braking: field(module, 1, "MaxBraking").map_or(Ok(99_999.0), |_| {
-            locomotor::per_frame(module, 1, "MaxBraking", 0.0, (1.0 / 30.0) * (1.0 / 30.0))
+            locomotor::per_frame(
+                module,
+                1,
+                "MaxBraking",
+                0.0,
+                (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
+            )
         })?,
         particle: name(module, "AttachParticle")?,
         particle_bone: name(module, "AttachParticleBone")?,

@@ -1,4 +1,5 @@
 //! Native camera footprint at the map's average terrain height.
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 
 use super::{Display, Radar, full_area, projection};
 use crate::{control_bar::UiData, playtest_ui::Layer, playtest_view::WorldCamera};
@@ -47,14 +48,17 @@ pub(super) fn setup(commands: &mut Commands, images: &mut Assets<Image>) {
             },
             TextureDimension::D2,
             colors.concat(),
-            TextureFormat::Rgba8UnormSrgb,
+            TextureFormat::Rgba8Unorm,
             RenderAssetUsages::default(),
         );
         image.sampler = ImageSampler::linear();
         commands.spawn((
             Edge(index),
             Layer::Game,
-            ImageNode::new(images.add(image)),
+            ImageNode {
+                image_mode: bevy::ui::widget::NodeImageMode::Stretch,
+                ..ImageNode::new(images.add(image))
+            },
             Node::default(),
             UiTransform::default(),
             ZIndex(3),
@@ -139,10 +143,96 @@ fn camera_points(
     let mut points = [Vec2::ZERO; 4];
     for (point, pixel) in points.iter_mut().zip(pixels) {
         let ray = camera.viewport_to_world(transform, pixel).ok()?;
-        let distance =
-            ray.intersect_plane(Vec3::Y * (average_z * 0.1), InfinitePlane3d::new(Vec3::Y))?;
+        let distance = ray.intersect_plane(
+            Vec3::Y * (average_z * SOURCE_TO_RENDER),
+            InfinitePlane3d::new(Vec3::Y),
+        )?;
         let world = ray.get_point(distance);
-        *point = Vec2::new(world.x, -world.z) * 10.0;
+        *point = Vec2::new(world.x, -world.z) * RENDER_TO_SOURCE;
     }
     Some(points)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
+
+    #[test]
+    fn source_camera_footprint_keeps_world_scale_across_dpi_and_average_height() {
+        // A 50-degree horizontal source camera, 310 world units above the
+        // average terrain plane, on a 5120-unit map. This camera-only fixture
+        // points straight down so each footprint edge has an independent formula.
+        let map = Vec2::splat(5120.0);
+        let radar = Rect::new(0.0, 0.0, 512.0, 512.0);
+        for (physical, scale) in [
+            (UVec2::new(1600, 1200), 1.0),
+            (UVec2::new(3200, 2400), 2.0),
+            (UVec2::new(3600, 2260), 2.0),
+            (UVec2::new(1111, 777), 1.25),
+        ] {
+            let viewport = UVec2::new(physical.x, physical.y * 4 / 5);
+            let size = viewport.as_vec2();
+            let aspect = size.x / size.y;
+            let horizontal_half_span = 310.0 * 25.0_f32.to_radians().tan();
+            let vertical_half_span = horizontal_half_span / aspect;
+            let projection = PerspectiveProjection {
+                fov: 2.0 * (25.0_f32.to_radians().tan() / aspect).atan(),
+                aspect_ratio: aspect,
+                near: 1.0,
+                far: 1000.0,
+                ..default()
+            };
+            let camera = Camera {
+                viewport: Some(bevy::camera::Viewport {
+                    physical_size: viewport,
+                    ..default()
+                }),
+                computed: ComputedCameraValues {
+                    clip_from_view: projection.get_clip_from_view(),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: physical,
+                        scale_factor: scale,
+                    }),
+                    ..default()
+                },
+                ..default()
+            };
+            for average_height in [0.0, 50.0] {
+                let transform = GlobalTransform::from(
+                    Transform::from_xyz(256.0, (average_height + 310.0) * SOURCE_TO_RENDER, -256.0)
+                        .looking_at(
+                            Vec3::new(256.0, average_height * SOURCE_TO_RENDER, -256.0),
+                            Vec3::NEG_Z,
+                        ),
+                );
+                let points = camera_points((&camera, &transform), average_height).unwrap();
+                let offsets = [
+                    Vec2::new(-horizontal_half_span, vertical_half_span),
+                    Vec2::new(horizontal_half_span, vertical_half_span),
+                    Vec2::new(horizontal_half_span, -vertical_half_span),
+                    Vec2::new(-horizontal_half_span, -vertical_half_span),
+                ];
+                for (point, offset) in points.into_iter().zip(offsets) {
+                    let expected = Vec2::splat(2560.0) + offset;
+                    assert!(
+                        point.abs_diff_eq(expected, 0.01),
+                        "point={point:?} expected={expected:?}"
+                    );
+                    assert_eq!(
+                        projection::world_pixel(point, radar, map),
+                        projection::world_pixel(expected, radar, map),
+                    );
+                }
+                let pixels = points.map(|point| projection::world_pixel(point, radar, map));
+                // Native 128-cell integer quantization makes this footprint 28px
+                // wide in a 512px radar: the outline must not be enlarged to an icon.
+                assert_eq!((pixels[1].x - pixels[0].x).to_bits(), 28.0_f32.to_bits());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "view_box_extraction_tests.rs"]
+mod extraction_tests;

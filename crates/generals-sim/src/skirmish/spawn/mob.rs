@@ -1,4 +1,10 @@
 //! Native `MobMemberSlavedUpdate`, SH 2bfaea60.
+// MobMemberSlavedUpdate constructor wait/color draws and moving behavior selection.
+const MAX_INITIAL_WAIT_FRAMES: u32 = 20;
+const PERSONAL_COLOR_MIN: f32 = 0.2;
+const PERSONAL_COLOR_MAX: f32 = 0.4;
+const MOVING_ACTION_RANDOM_MAX: u32 = 10;
+
 use crate::skirmish::{
     Entity, Locomotor, Skirmish, UnitType, combat::attack::Goal, locomotor::set, startup,
 };
@@ -42,11 +48,14 @@ impl Entity {
 
 impl Skirmish {
     pub(in crate::skirmish) fn construct_mob_member(&mut self, id: usize, ordinal: usize) {
-        let wait =
-            i32::try_from(startup::random_between(&mut self.random, 20)).expect("native wait");
+        let wait = i32::try_from(startup::random_between(
+            &mut self.random,
+            MAX_INITIAL_WAIT_FRAMES,
+        ))
+        .expect("native wait");
         // Personal tint is commented out in the source; these constructor draws remain.
         for _ in 0..3 {
-            startup::random_real(&mut self.random, 0.2, 0.4);
+            startup::random_real(&mut self.random, PERSONAL_COLOR_MIN, PERSONAL_COLOR_MAX);
         }
         assert_eq!(self.entities[id].behaviors.mobs.len(), ordinal);
         self.entities[id].behaviors.mobs.push(MobState {
@@ -170,7 +179,7 @@ impl Skirmish {
             }
         } else if self.entities[id].ai.motion.is_moving() {
             self.entities[id].behaviors.mobs[ordinal].crisis = 0;
-            match self.random_between(10) {
+            match self.random_between(MOVING_ACTION_RANDOM_MAX) {
                 1 => self.choose_mob_locomotor(id, set::WANDER),
                 2 => self.choose_mob_locomotor(id, set::PANIC),
                 3 => self.choose_mob_locomotor(id, set::NORMAL),

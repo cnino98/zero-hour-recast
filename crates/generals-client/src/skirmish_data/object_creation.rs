@@ -1,6 +1,7 @@
 //! Original `ObjectCreationUpgrade` pointers and ordinary creation nuggets.
 use super::{blocks, definition, field, physical_ocl, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
     object_creation::{self, List, Object},
     physical_ocl as disposition,
@@ -112,7 +113,8 @@ pub(super) fn parse_object(lines: &[ContentLine]) -> Result<Object, Box<dyn Erro
             }
             "DispositionIntensity" => object.force_intensity = super::finite_number(scalar(line)?)?,
             "ExtraFriction" => {
-                object.extra_friction = super::source_real(scalar(line)?)? * (1.0 / 30.0);
+                object.extra_friction =
+                    super::source_real(scalar(line)?)? * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL);
             }
             "ExtraBounciness" => {
                 // PhysicsBehavior stores this signed value, but handleBounce never reads it.
@@ -130,7 +132,7 @@ pub(super) fn parse_object(lines: &[ContentLine]) -> Result<Object, Box<dyn Erro
             }
             "SpinRate" => {
                 object.spin_rate = super::finite_number(scalar(line)?)?
-                    * ((1.0 / 30.0) * (std::f32::consts::PI / 180.0));
+                    * ((1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (std::f32::consts::PI / 180.0));
             }
             "MinDistanceAFormation" | "MinDistanceBFormation" | "MaxDistanceFormation" => {
                 let index = match key {
@@ -270,33 +272,6 @@ mod tests {
         }
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_ranger_death_list_keeps_outward_disposition_and_live_player_gate() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = crate::skirmish_data::source_files(&assets).unwrap();
-        let list =
-            super::definition(&files, "ObjectCreationList", "OCL_AmericanRangerDebris06").unwrap();
-        let parsed = super::parse_list(list).unwrap();
-        assert_eq!(parsed.objects.len(), 1);
-        let object = &parsed.objects[0];
-        assert_eq!(object.names, ["AmericaInfantryRanger"]);
-        assert_eq!(object.count, 6);
-        assert_eq!(object.disposition, super::disposition::SEND_OUT);
-        assert_eq!(object.force_intensity.to_bits(), 4.0_f32.to_bits());
-        assert_eq!(
-            object.flags,
-            super::object_creation::PRESERVE_LAYER
-                | super::object_creation::IGNORE_PRIMARY_OBSTACLE
-                | super::object_creation::REQUIRES_LIVE_PLAYER
-        );
-    }
-
     #[test]
     fn repeated_object_names_append_in_source_order_and_discover_every_template() {
         let file = content::scan(Asset {
@@ -341,4 +316,10 @@ End
             ["FirstChild", "SecondChild", "ThirdChild"]
         );
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/object_creation/tests/installed_tests.rs"
+    ));
 }

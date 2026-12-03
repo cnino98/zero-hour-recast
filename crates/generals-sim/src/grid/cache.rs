@@ -1,4 +1,5 @@
 //! Ordered `PathfindZoneManager` classification and deferred cache rebuilding.
+use super::hierarchy::zones::BLOCK_SIZE;
 use std::sync::Arc;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,12 @@ impl Grid {
         self.source_zones = Some(Arc::new(Zones::calculate(self)));
     }
 
+    /// Surface-admission views retain identical terrain, fence and bridge data.
+    /// Refresh their common native zone table after its scheduled calculation.
+    pub(crate) fn share_source_zones(&mut self, terrain: &Self) {
+        self.source_zones.clone_from(&terrain.source_zones);
+    }
+
     /// Replay type changes against the previous cache in source notification
     /// order. Partial floods precede expanded footprint clearing and pinching.
     pub(crate) fn inherit_source_zones(
@@ -58,7 +65,7 @@ impl Grid {
                 if pinched {
                     Arc::make_mut(&mut replay.pinched).insert(cell);
                 } else {
-                    Arc::make_mut(&mut replay.pinched).remove(&cell);
+                    Arc::make_mut(&mut replay.pinched).remove(cell);
                 }
             }
             dirty |= event.force_dirty;
@@ -124,8 +131,8 @@ impl Grid {
             .as_ref()
             .expect("classified zone cache")
             .interacts_with_bridge(Cell {
-                x: cell.x / 10,
-                y: cell.y / 10,
+                x: cell.x / BLOCK_SIZE,
+                y: cell.y / BLOCK_SIZE,
             })
     }
 
@@ -136,12 +143,12 @@ impl Grid {
         self.bridge_ends.iter().map(|(&layer, &ends)| (layer, ends))
     }
     pub(super) fn is_pinched(&self, cell: Cell) -> bool {
-        self.pinched.contains(&cell)
+        self.pinched.contains(cell)
     }
     pub(super) const fn block_extent(&self) -> Cell {
         Cell {
-            x: self.width.div_ceil(10),
-            y: self.height.div_ceil(10),
+            x: self.width.div_ceil(BLOCK_SIZE),
+            y: self.height.div_ceil(BLOCK_SIZE),
         }
     }
 }

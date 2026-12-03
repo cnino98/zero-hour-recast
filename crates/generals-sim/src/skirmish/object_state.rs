@@ -1,10 +1,29 @@
 //! Native `Object` disable mask and placement's `AI_BUSY`/`IS_USING_ABILITY` test.
+// Core ObjectStatusTypes.h: named source bit masks, distinct from model conditions.
+pub(super) const OBJECT_STATUS_CAN_ATTACK: u64 = 1 << 2;
+pub(super) const OBJECT_STATUS_UNDER_CONSTRUCTION: u64 = 1 << 3;
+pub(super) const OBJECT_STATUS_NO_COLLISIONS: u64 = 1 << 5;
+pub(super) const OBJECT_STATUS_NO_ATTACK: u64 = 1 << 6;
+pub(super) const OBJECT_STATUS_AIRBORNE_TARGET: u64 = 1 << 7;
+pub(super) const OBJECT_STATUS_PARACHUTING: u64 = 1 << 8;
+pub(super) const OBJECT_STATUS_REPULSOR: u64 = 1 << 9;
+pub(super) const OBJECT_STATUS_RECONSTRUCTING: u64 = 1 << 21;
+pub(super) const OBJECT_STATUS_IS_USING_ABILITY: u64 = 1 << 24;
+pub(super) const OBJECT_STATUS_NO_ATTACK_FROM_AI: u64 = 1 << 26;
+pub(super) const OBJECT_STATUS_IGNORING_STEALTH: u64 = 1 << 27;
+pub(super) const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u64 = 1 << 29;
+pub(super) const OBJECT_STATUS_RIDER8: u64 = 1 << 37;
+pub(super) const OBJECT_STATUS_BOOBY_TRAPPED: u64 = 1 << 41;
+pub(super) const OBJECT_STATUS_IMMOBILE: u64 = 1 << 42;
+pub(super) const OBJECT_STATUS_DISGUISED: u64 = 1 << 43;
+pub(super) const OBJECT_STATUS_DEPLOYED: u64 = 1 << 44;
+
 use super::{Entity, Skirmish};
 mod disabled;
 
 impl Entity {
     pub(in crate::skirmish) const fn reconstructing(&self) -> bool {
-        self.object_status & (1 << 21) != 0
+        self.object_status & OBJECT_STATUS_RECONSTRUCTING != 0
     }
 
     /// Native `Object` `DISABLED_HELD` status, independent of the producer's lifetime.
@@ -39,7 +58,9 @@ impl Skirmish {
     /// Ordinary AI movement, attack, construction and docking states are not busy.
     pub(in crate::skirmish) fn object_busy(&self, id: usize) -> bool {
         let actor = &self.entities[id];
-        actor.object_status & (1 << 24) != 0 || actor.laser_target().is_some() || actor.ai_busy()
+        actor.object_status & OBJECT_STATUS_IS_USING_ABILITY != 0
+            || actor.laser_target().is_some()
+            || actor.ai_busy()
     }
 
     /// Native DisabledTypes.h bit positions for admitted source producers.

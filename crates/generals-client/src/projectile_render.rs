@@ -1,3 +1,4 @@
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{model_animation::Frame, playtest::Match, playtest_view::Geometry};
 use bevy::prelude::*;
 
@@ -128,7 +129,7 @@ fn projectile_transform(
         -convert(axes[1]),
     ));
     let base = Transform {
-        translation: convert(position) * 0.1,
+        translation: convert(position) * SOURCE_TO_RENDER,
         rotation,
         ..default()
     };
@@ -136,7 +137,8 @@ fn projectile_transform(
         // Drawable postmultiplies the instance translation. The missile has
         // already rotated its native jitter through the current launch basis.
         Transform {
-            translation: base.translation + rotation * convert(matrix.map(|row| row[3])) * 0.1,
+            translation: base.translation
+                + rotation * convert(matrix.map(|row| row[3])) * SOURCE_TO_RENDER,
             ..base
         }
     })

@@ -1,56 +1,27 @@
 //! Live, normally produced rifle and launcher infantry during ordinary movement.
-use crate::{
-    model_animation::{AnimatedPart, Animations, Players},
-    playtest::Match,
-    playtest_view::{Capture, UnitVisual},
-    skirmish_verification::{advance_until, construct, friendly_entity, produce_type},
-};
+use crate::model_animation::AnimatedPart;
+use crate::model_animation::Animations;
+use crate::model_animation::Players;
+use crate::playtest::Match;
+use crate::playtest_view::Capture;
+use crate::playtest_view::UnitVisual;
+use crate::skirmish_verification::advance_until;
+#[cfg(local_validation)]
+use crate::skirmish_verification::construct;
+#[cfg(local_validation)]
+use crate::skirmish_verification::friendly_entity;
+#[cfg(local_validation)]
+use crate::skirmish_verification::produce_type;
 use bevy::{ecs::system::SystemParam, mesh::VertexAttributeValues, prelude::*};
-use generals_sim::skirmish::{Faction, Kind, Order, Skirmish};
+#[cfg(local_validation)]
+use generals_sim::skirmish::Faction;
+#[cfg(local_validation)]
+use generals_sim::skirmish::Kind;
+use generals_sim::skirmish::Order;
+use generals_sim::skirmish::Skirmish;
 use std::{collections::BTreeMap, error::Error};
 
 type VisibleGeometry = BTreeMap<(usize, usize), Vec<[u32; 3]>>;
-
-pub fn prepare_moving(battle: &mut Match, faction: Faction) -> Result<(), Box<dyn Error>> {
-    battle.start(faction);
-    let game = &mut battle.simulation;
-    let builder = friendly_entity(game, Kind::Builder, 0)?;
-    if faction != Faction::Gla {
-        construct(game, builder, Kind::PowerPlant, 0)?;
-    }
-    let barracks = construct(game, builder, Kind::Barracks, 0)?;
-    let names = match faction {
-        Faction::Usa => ["AmericaInfantryRanger", "AmericaInfantryMissileDefender"],
-        Faction::China => ["ChinaInfantryRedguard", "ChinaInfantryTankHunter"],
-        Faction::Gla => ["GLAInfantryRebel", "GLAInfantryTunnelDefender"],
-        Faction::Civilian => return Err("Neutral has no infantry diagnostic".into()),
-    };
-    let mut selected = Vec::new();
-    for name in names {
-        let index = game
-            .catalog
-            .iter()
-            .position(|unit| unit.name == name)
-            .ok_or("Moving infantry diagnostic type missing")?;
-        selected.push(produce_type(game, barracks, index, 0)?);
-        if selected.len() == 1 {
-            separate_rifle(game, selected[0])?;
-        }
-    }
-    for &id in &selected {
-        let [x, y] = game.entities[id].position;
-        let accepted = [[250.0, 0.0], [-250.0, 0.0], [0.0, 250.0], [0.0, -250.0]]
-            .into_iter()
-            .any(|[dx, dy]| game.move_to(id, [x + dx, y + dy]).is_ok());
-        if !accepted {
-            return Err(
-                "Produced infantry has no reachable diagnostic movement destination".into(),
-            );
-        }
-    }
-    battle.select_objects(&selected, true);
-    Ok(())
-}
 
 fn separate_rifle(game: &mut Skirmish, id: usize) -> Result<(), Box<dyn Error>> {
     let origin = game.entities[id].position;
@@ -252,3 +223,9 @@ impl MovingScene<'_, '_> {
         Ok((flashes > 0 && !geometry.is_empty()).then_some(geometry))
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/infantry_verification/moving/installed.rs"
+));

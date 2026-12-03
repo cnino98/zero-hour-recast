@@ -1,4 +1,7 @@
 //! Native retained-civilian `AIPlayer` supply-center quotas and free collector callbacks.
+// AIPlayer supply-center/resource routing search radius padding.
+const SUPPLY_CENTER_SEARCH_PADDING: f32 = 200.0;
+
 use super::{State, work};
 use crate::skirmish::{
     Skirmish, UnitAiUpdate,
@@ -148,7 +151,7 @@ fn recount(game: &mut Skirmish, state: &mut State, index: usize) {
         return;
     };
     let actor = &game.entities[center];
-    let radius = 200.0 + game.object_radius(center);
+    let radius = SUPPLY_CENTER_SEARCH_PADDING + game.object_radius(center);
     let closest = game
         .supplies
         .iter()

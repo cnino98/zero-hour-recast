@@ -2,6 +2,9 @@
 use super::Model;
 use std::collections::BTreeMap;
 
+// W3DModelDraw::doSingleBoneName enumerates two-digit suffixes 01 through 99.
+const MAX_PUBLIC_BONE_SUFFIX: i32 = 99;
+
 impl Model {
     /// Resolve a source public-bone prefix, including its contiguous 01..99
     /// suffixes. Only when none are real bones does the source use subobjects.
@@ -56,7 +59,7 @@ fn series(prefix: &str, mut find: impl FnMut(&str) -> Option<usize>) -> BTreeMap
     {
         result.insert(prefix.to_owned(), index);
     }
-    for suffix in 1..=99 {
+    for suffix in 1..=MAX_PUBLIC_BONE_SUFFIX {
         let name = format!("{prefix}{suffix:02}");
         let Some(index) = find(&name) else { break };
         result.insert(name, index);

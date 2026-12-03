@@ -1,6 +1,7 @@
 //! Original neutron missile flight and derived slow-death fields.
 use super::{blocks, definition, field, fx_definition, scalar, source_numbers, source_real};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::neutron_missile::{Blast, DeathRules, Rules};
 use std::{error::Error, f32::consts::PI};
 
@@ -20,7 +21,9 @@ pub(super) fn load(
         return Ok(None);
     };
     let turn_rate = field(module, 1, "MaxTurnRate").map_or(Ok(999.0), |line| {
-        Ok::<_, Box<dyn Error>>(source_real(scalar(line)?)? * ((1.0 / 30.0) * (PI / 180.0)))
+        Ok::<_, Box<dyn Error>>(
+            source_real(scalar(line)?)? * ((1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (PI / 180.0)),
+        )
     })?;
     let weapon = definition(files, "Weapon", "NeutronMissileWeapon")?;
     let exhaust = field(&weapon.lines, 0, "ProjectileExhaust")
@@ -71,8 +74,8 @@ pub(super) fn load_death(
         }
         // Native BlastInfo delays are Real frames, unlike integer SlowDeath delays.
         blasts.push(Blast {
-            delay: read("Delay")? * (30.0 / 1000.0),
-            scorch_delay: read("ScorchDelay")? * (30.0 / 1000.0),
+            delay: read("Delay")? * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0),
+            scorch_delay: read("ScorchDelay")? * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0),
             inner_radius: read("InnerRadius")?,
             outer_radius: read("OuterRadius")?,
             max_damage: read("MaxDamage")?,

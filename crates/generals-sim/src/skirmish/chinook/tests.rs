@@ -47,6 +47,7 @@ pub(in crate::skirmish) fn aircraft() -> (Skirmish, usize) {
     unit.locomotor.airborne_targeting_height = 30.0;
     unit.contain.as_mut().unwrap().exit_frames = 3;
     unit.live_physics = Some(crate::skirmish::physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: crate::skirmish::physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,

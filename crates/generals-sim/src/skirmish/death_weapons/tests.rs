@@ -3,7 +3,7 @@ use crate::skirmish::{
     AreaDamage, ClipReload, DamageType, DeathType, LaunchTransform, WeaponMotion, tests::game,
 };
 
-fn fixture() -> (Skirmish, usize) {
+fn fixture_game() -> Skirmish {
     let mut game = game();
     for (index, unit) in game.catalog.iter_mut().enumerate() {
         unit.name = format!("Fixture{index}");
@@ -78,6 +78,11 @@ fn fixture() -> (Skirmish, usize) {
         requires_all: false,
     });
     crate::skirmish::tests::register_behavior(unit, "FireWeaponWhenDeadBehavior", 0x0082);
+    game
+}
+
+fn fixture() -> (Skirmish, usize) {
+    let mut game = fixture_game();
     let actor = game.spawn(5, 0, [300.0, 300.0], true);
     (game, actor)
 }
@@ -385,4 +390,88 @@ fn scheduled_destruction_does_not_skip_later_authored_death_weapon() {
         .position(|event| matches!(event, crate::skirmish::WeaponFxEvent::Shot(0)))
         .unwrap();
     assert!(before < shot);
+}
+
+#[test]
+fn targetless_tertiary_weapon_fires_normally_then_runs_one_suicide_death_callback() {
+    let mut game = fixture_game();
+    game.catalog[5].weapon = WeaponRules::unarmed();
+    game.catalog[5].tertiary_weapon = Some(WeaponRules {
+        name: "TerroristSuicideNotARealWeapon".into(),
+        clip_size: 1,
+        reload: ClipReload::None,
+        damage_type: DamageType::Explosion,
+        death_type: DeathType::Suicided,
+        area: Some(AreaDamage {
+            at_source: true,
+            primary_radius: 0.0,
+            secondary_radius: 0.0,
+            secondary_damage: 0.0,
+            affects: 32,
+        }),
+        ..WeaponRules::unarmed()
+    });
+    let actor = game.spawn(5, 0, [300.0, 300.0], true);
+    let target = game.spawn(0, 1, [340.0, 300.0], true);
+    // Fixture spawns precede the native partition update; admit them through
+    // an ordinary frame before the player command can issue its radius query.
+    game.step();
+    assert!(
+        game.partition
+            .fastest_range_objects([300.0, 300.0], 50.0)
+            .contains(&target)
+    );
+    assert!(!game.player_weapon_ready(1, actor, 2));
+    assert!(!game.player_weapon_ready(0, actor, 3));
+    assert!(game.player_weapon_ready(0, actor, 2));
+    game.fire_weapon_at_self(0, actor, 2).unwrap();
+    assert!(
+        game.entities[actor].alive(),
+        "the command must schedule an attack, not kill directly"
+    );
+    assert_eq!(game.entities[target].health.to_bits(), 1000.0_f32.to_bits());
+    for _ in 0..120 {
+        game.step();
+        if !game.entities[actor].alive() {
+            break;
+        }
+    }
+    assert!(!game.entities[actor].alive());
+    assert!(matches!(
+        game.entities[actor].damage_state.death_type,
+        DeathType::Suicided
+    ));
+    assert_eq!(
+        game.entities[target].health.to_bits(),
+        500.0_f32.to_bits(),
+        "actor_position={:?} target_position={:?} activated={:?} shots={:?}",
+        game.object_position(actor),
+        game.object_position(target),
+        game.entities[actor].behaviors.death_weapons,
+        game.presentation
+            .shots
+            .iter()
+            .map(|shot| (
+                game.catalog[shot.weapon_type]
+                    .weapon_template(shot.weapon_index)
+                    .unwrap()
+                    .name
+                    .as_str(),
+                shot.weapon_index,
+                shot.source_position,
+                shot.target_position,
+            ))
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(game.presentation.shots.len(), 2);
+    assert_eq!(game.presentation.shots[0].weapon_index, 2);
+    assert_eq!(
+        game.presentation.shots[1].weapon_index,
+        game.catalog[5].death_weapon_start()
+    );
+    assert!(game.fire_weapon_at_self(0, actor, 2).is_err());
+    for _ in 0..10 {
+        game.step();
+        assert!(game.presentation.shots.is_empty());
+    }
 }

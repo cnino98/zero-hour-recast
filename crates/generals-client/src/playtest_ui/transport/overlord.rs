@@ -1,5 +1,6 @@
 //! Installed original Overlord command-set changes and dependent model rendering.
 use super::{passenger, visible};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     control_bar::{CommandAction, UiData},
     input::{self, Mouse, PickTarget},
@@ -254,7 +255,7 @@ fn verify(
             bone.translation[0],
             bone.translation[2],
             -bone.translation[1],
-        ) * 0.1;
+        ) * SOURCE_TO_RENDER;
         let expected = transform.transform_point(local);
         if child_transform.translation.distance(expected) > 0.0001 {
             return Err("dependent model did not follow current parent bone");
@@ -295,116 +296,10 @@ fn require_in_view(position: Vec3, completion: &Completion) -> Result<(), &'stat
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use super::*;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_paid_overlord_inventory_and_evacuate_keep_original_bunker() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let root = &generals_assets::game_root().unwrap();
-        let options = root.join("UserData/Options.ini");
-        let data = crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let mouse = input::load(&assets, &options, &battle.simulation.catalog).unwrap();
-        let mut app = App::new();
-        app.init_resource::<Time<Virtual>>()
-            .insert_resource(data)
-            .insert_resource(mouse);
-        // This is the native capture's unchanged paid preparation, inventory
-        // exit guard and ordinary right-click re-entry, through actual dispatch.
-        prepare(&mut app, &mut battle).unwrap();
-        let check = app.world().resource::<Check>();
-        let parent = check.tanks[2];
-        let rider = check.rider;
-        let child = battle.simulation.entities[parent]
-            .attachment_child()
-            .unwrap();
-        assert_eq!(
-            battle.simulation.catalog[battle.simulation.entities[child].type_index].name,
-            "ChinaTankOverlordBattleBunker"
-        );
-        assert_eq!(
-            battle.simulation.entities[rider].contained_by(),
-            Some(child)
-        );
-        assert_eq!(battle.simulation.passengers(parent), [rider]);
-        assert!(battle.simulation.entities[rider].disabled_held());
-        let data = app.world_mut().remove_resource::<UiData>().unwrap();
-        let mut mouse = app.world_mut().remove_resource::<Mouse>().unwrap();
-        let command = selected_command(&battle, &data, 1).unwrap().action;
-        assert!(matches!(command, CommandAction::ExitContainer(0)));
-        // Isolate native onExit's sender/rider ownership guard. This is an
-        // explicit control-permission fixture, not a simulated capture callback.
-        battle.simulation.entities[rider].owner = 1;
-        dispatch_command(&mut battle, &mut mouse, command);
-        for _ in 0..3 {
-            input::commands::step(&mut battle, &mut mouse);
-        }
-        assert_eq!(
-            battle.simulation.entities[rider].contained_by(),
-            Some(child)
-        );
-        battle.simulation.entities[rider].owner = 0;
-        dispatch_command(&mut battle, &mut mouse, command);
-        input::commands::step(&mut battle, &mut mouse);
-        advance_until(
-            &mut battle.simulation,
-            300,
-            "same real paid Overlord inventory exit",
-            |game| game.entities[rider].contained_by().is_none(),
-        )
-        .unwrap();
-        assert!(battle.simulation.passengers(parent).is_empty());
-        assert_eq!(
-            battle.simulation.entities[parent].attachment_child(),
-            Some(child)
-        );
-        assert_eq!(
-            battle.simulation.entities[child].contained_by(),
-            Some(parent)
-        );
-        assert!(!battle.simulation.entities[rider].masked());
-        assert!(!battle.simulation.entities[rider].disabled_held());
-        battle.select_objects(&[rider], true);
-        assert!(input::context_order(
-            &mut battle,
-            None,
-            Some(PickTarget::Unit(parent)),
-            &mut mouse,
-        ));
-        input::commands::step(&mut battle, &mut mouse);
-        advance_until(
-            &mut battle.simulation,
-            3000,
-            "paid Overlord ordinary context entry before evacuation",
-            |game| game.entities[rider].contained_by() == Some(child),
-        )
-        .unwrap();
-        battle.select_objects(&[parent], true);
-        let command = selected_command(&battle, &data, 6).unwrap().action;
-        assert!(matches!(command, CommandAction::Evacuate));
-        dispatch_command(&mut battle, &mut mouse, command);
-        input::commands::step(&mut battle, &mut mouse);
-        advance_until(
-            &mut battle.simulation,
-            300,
-            "same real paid Overlord ordinary evacuate",
-            |game| game.entities[rider].contained_by().is_none(),
-        )
-        .unwrap();
-        assert!(battle.simulation.passengers(parent).is_empty());
-        assert_eq!(
-            battle.simulation.entities[parent].attachment_child(),
-            Some(child)
-        );
-        assert_eq!(
-            battle.simulation.entities[child].contained_by(),
-            Some(parent)
-        );
-        assert!(battle.simulation.entities[child].disabled_held());
-        assert!(!battle.simulation.entities[rider].masked());
-        assert!(!battle.simulation.entities[rider].disabled_held());
-        assert!(!battle.simulation.entities[rider].unselectable());
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/transport/overlord/tests.rs"
+    ));
 }

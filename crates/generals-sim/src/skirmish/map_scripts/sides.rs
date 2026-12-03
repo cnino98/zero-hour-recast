@@ -1,23 +1,24 @@
 //! `SidesList::prepareForMP_or_Skirmish` and retained civilian `Player::init`.
+use crate::skirmish::MAX_PLAYER_COUNT;
 use crate::skirmish::{Faction, Skirmish, new_player};
 
 pub(in crate::skirmish) struct SideState {
     pub(super) owners: std::collections::BTreeMap<String, usize>,
-    relations: [[Option<u8>; 16]; 16],
+    relations: [[Option<u8>; MAX_PLAYER_COUNT]; MAX_PLAYER_COUNT],
     pub(super) members: std::collections::BTreeMap<usize, String>,
     pub(super) team_relations:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, u8>>,
-    computer: [bool; 16],
-    permissions: [u8; 16],
+    computer: [bool; MAX_PLAYER_COUNT],
+    permissions: [u8; MAX_PLAYER_COUNT],
 }
 
 impl SideState {
     pub(in crate::skirmish) const fn new() -> Self {
         Self {
             owners: std::collections::BTreeMap::new(),
-            relations: [[None; 16]; 16],
-            computer: [true; 16],
-            permissions: [3; 16],
+            relations: [[None; MAX_PLAYER_COUNT]; MAX_PLAYER_COUNT],
+            computer: [true; MAX_PLAYER_COUNT],
+            permissions: [3; MAX_PLAYER_COUNT],
             members: std::collections::BTreeMap::new(),
             team_relations: std::collections::BTreeMap::new(),
         }
@@ -151,7 +152,7 @@ impl Skirmish {
             if self.map_side_state.owners.contains_key(&side.name) {
                 return Err("Authored side conflicts with a generated playable player name");
             }
-            if self.players.len() >= 16 {
+            if self.players.len() >= MAX_PLAYER_COUNT {
                 return Err("Authored sides exceed native MAX_PLAYER_COUNT");
             }
             let owner = self.players.len();

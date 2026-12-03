@@ -50,7 +50,12 @@ pub(super) struct Scan {
 }
 
 impl Particles {
-    pub(super) fn detector_scans(&self, game: &Skirmish, animations: &Animations) -> Vec<Scan> {
+    pub(super) fn detector_scans(
+        &self,
+        game: &Skirmish,
+        viewer: usize,
+        animations: &Animations,
+    ) -> Vec<Scan> {
         game.presentation
             .stealth_events
             .iter()
@@ -64,7 +69,7 @@ impl Particles {
                 else {
                     return None;
                 };
-                if event.visible_players & 1 == 0 {
+                if !game.presentation_visible(event.visible_players, viewer) {
                     return None;
                 }
                 let bindings = self.detectors.get(&(event.type_index, *module))?;

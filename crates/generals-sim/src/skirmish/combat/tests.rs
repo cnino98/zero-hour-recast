@@ -370,6 +370,7 @@ fn moving_launcher(projectile_type: usize) -> crate::skirmish::UnitType {
         shell_speed_scale: None,
     });
     launcher.live_physics = Some(crate::skirmish::physical_ocl::LiveRules {
+        truck_suspension: false,
         motion: crate::skirmish::physical_ocl::MotionRules {
             center_of_mass_offset: 0.0,
             mass: 50.0,

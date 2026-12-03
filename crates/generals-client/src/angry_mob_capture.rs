@@ -1,21 +1,42 @@
 //! Native original Mob bodies, command icons and normal/upgraded weapons.
-use crate::{
-    angry_mob_verification::{self, Setup},
-    capture_framing::{self, AircraftFrame},
-    control_bar::UiData,
-    model_animation::Animations,
-    playtest::{CameraRig, Match},
-    playtest_ui::selected_command,
-    playtest_view::Capture,
-    projectile_render::ProjectileVisual,
-    skirmish_verification::{advance_until, require},
-    strategy_verification::research,
-    terrain::Terrain,
-};
-use bevy::{ecs::system::SystemParam, prelude::*};
+#[cfg(local_validation)]
+use crate::angry_mob_verification;
+#[cfg(local_validation)]
+use crate::angry_mob_verification::Setup;
+#[cfg(local_validation)]
+use crate::capture_framing;
+#[cfg(local_validation)]
+use crate::capture_framing::AircraftFrame;
+#[cfg(local_validation)]
+use crate::control_bar::UiData;
+#[cfg(local_validation)]
+use crate::model_animation::Animations;
+#[cfg(local_validation)]
+use crate::playtest::CameraRig;
+#[cfg(local_validation)]
+use crate::playtest::Match;
+#[cfg(local_validation)]
+use crate::playtest_ui::selected_command;
+#[cfg(local_validation)]
+use crate::playtest_view::Capture;
+#[cfg(local_validation)]
+use crate::projectile_render::ProjectileVisual;
+#[cfg(local_validation)]
+use crate::skirmish_verification::advance_until;
+#[cfg(local_validation)]
+use crate::skirmish_verification::require;
+#[cfg(local_validation)]
+use crate::strategy_verification::research;
+#[cfg(local_validation)]
+use crate::terrain::Terrain;
+#[cfg(local_validation)]
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+#[cfg(local_validation)]
 use std::error::Error;
 
 #[derive(Resource)]
+#[cfg(local_validation)]
 struct Check {
     setup: Setup,
     phase: u8,
@@ -29,26 +50,7 @@ struct Check {
     locked_camera: Option<(Vec2, f32, f32)>,
 }
 
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = angry_mob_verification::prepare(&mut battle.simulation)?;
-    stage_open_area(&mut battle.simulation, &setup)?;
-    battle.select_objects(&[setup.nexus], true);
-    app.insert_resource(Check {
-        setup,
-        phase: 0,
-        weapons: [false; 5],
-        began: 0.0,
-        visible: 0,
-        diagnostic_phase: None,
-        framing_distance: None,
-        projectiles: [false; 3],
-        resume: false,
-        locked_camera: None,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
-}
-
+#[cfg(local_validation)]
 pub fn register(app: &mut App) {
     app.add_systems(
         Update,
@@ -64,6 +66,7 @@ pub fn register(app: &mut App) {
     );
 }
 
+#[cfg(local_validation)]
 fn frame(
     check: Res<Check>,
     battle: Res<Match>,
@@ -95,6 +98,7 @@ fn frame(
 }
 
 #[derive(SystemParam)]
+#[cfg(local_validation)]
 struct View<'w, 's> {
     clock: Res<'w, Time<Real>>,
     data: Res<'w, UiData>,
@@ -103,6 +107,7 @@ struct View<'w, 's> {
     projectiles: Query<'w, 's, (&'static ProjectileVisual, &'static Children)>,
 }
 
+#[cfg(local_validation)]
 fn inspect(
     mut check: ResMut<Check>,
     view: View,
@@ -134,7 +139,9 @@ fn inspect(
     }
 }
 
+#[cfg(local_validation)]
 impl View<'_, '_> {
+    #[cfg(local_validation)]
     fn inspect_phase(
         self,
         check: &mut Check,
@@ -205,6 +212,7 @@ impl View<'_, '_> {
         Ok(())
     }
 
+    #[cfg(local_validation)]
     fn begin_phase(
         &self,
         check: &mut Check,
@@ -253,6 +261,7 @@ impl View<'_, '_> {
         Ok(false)
     }
 
+    #[cfg(local_validation)]
     fn capture_projectile(
         &self,
         check: &mut Check,
@@ -310,6 +319,7 @@ impl View<'_, '_> {
         Ok(false)
     }
 
+    #[cfg(local_validation)]
     fn capture_visibility_failure(
         &self,
         check: &mut Check,
@@ -364,6 +374,7 @@ impl View<'_, '_> {
         Ok(true)
     }
 
+    #[cfg(local_validation)]
     fn fit_distance(
         &self,
         battle: &Match,
@@ -420,6 +431,7 @@ impl View<'_, '_> {
         ))
     }
 
+    #[cfg(local_validation)]
     fn active_ak_shot(&self, battle: &Match, nexus: usize) -> Result<bool, Box<dyn Error>> {
         for shot in &battle.simulation.presentation.shots {
             let actor = &battle.simulation.entities[shot.source];
@@ -447,6 +459,7 @@ impl View<'_, '_> {
         Ok(false)
     }
 
+    #[cfg(local_validation)]
     fn visible_members(&self, battle: &Match, members: &[usize]) -> Result<usize, Box<dyn Error>> {
         members.iter().try_fold(0, |count, &actor| {
             let name = body_mesh(
@@ -471,6 +484,7 @@ fn projectile_capture(phase: u8, weapon: &str) -> Option<usize> {
     }
 }
 
+#[cfg(local_validation)]
 fn observe_firing(check: &mut Check, battle: &Match) {
     let current_weapons =
         angry_mob_verification::weapon_names(&battle.simulation, check.setup.nexus);
@@ -490,6 +504,7 @@ fn observe_firing(check: &mut Check, battle: &Match) {
     }
 }
 
+#[cfg(local_validation)]
 fn body_mesh(template: &str) -> Option<&'static str> {
     match template {
         "GLAInfantryAngryMobPistol01" => Some("UIMOB01_SKN.UIMOB01_SKN"),
@@ -503,6 +518,7 @@ fn body_mesh(template: &str) -> Option<&'static str> {
     }
 }
 
+#[cfg(local_validation)]
 fn stage_open_area(
     game: &mut generals_sim::skirmish::Skirmish,
     setup: &Setup,
@@ -575,6 +591,7 @@ fn stage_open_area(
     Ok(())
 }
 
+#[cfg(local_validation)]
 fn capture_area_clear(game: &generals_sim::skirmish::Skirmish, point: [f32; 2]) -> bool {
     game.entities.iter().all(|actor| {
         let unit = &game.catalog[actor.type_index];
@@ -585,6 +602,7 @@ fn capture_area_clear(game: &generals_sim::skirmish::Skirmish, point: [f32; 2]) 
     })
 }
 
+#[cfg(local_validation)]
 fn diagnose_staging(
     game: &generals_sim::skirmish::Skirmish,
     setup: &Setup,
@@ -649,6 +667,12 @@ fn fitted_distance(
         distance
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/angry_mob_capture/installed.rs"
+));
 
 #[cfg(test)]
 mod tests {

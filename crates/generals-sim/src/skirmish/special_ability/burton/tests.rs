@@ -247,3 +247,85 @@ fn burton_death_retires_remote_children_and_leaves_timed_lifetime_running() {
     }
     assert!(!game.entities[b].alive());
 }
+
+#[test]
+fn charge_commands_follow_bound_abilities_without_template_name_allowlist() {
+    for (name, faction) in [
+        ("AirF_AmericaInfantryColonelBurton", Faction::UsaAirForce),
+        ("Lazr_AmericaInfantryColonelBurton", Faction::UsaLaser),
+        ("SupW_AmericaInfantryColonelBurton", Faction::UsaSuperweapon),
+        ("AuthoredHeroAlias", Faction::Usa),
+    ] {
+        let (mut game, actor, remote, _) = setup();
+        let unit = &mut game.catalog[game.entities[actor].type_index];
+        name.clone_into(&mut unit.name);
+        unit.faction = faction;
+        assert!(game.burton_charge_ready(actor, BurtonCharge::Remote));
+        assert!(game.burton_charge_ready(actor, BurtonCharge::Timed));
+        let target = game.spawn(6, 1, [302.0, 300.0], true);
+        let charge = plant(&mut game, actor, target, BurtonCharge::Remote, remote);
+        assert!(game.burton_can_detonate(actor));
+        game.burton_detonate(actor).unwrap();
+        for _ in 0..5 {
+            game.step();
+        }
+        assert!(!game.entities[charge].alive());
+    }
+}
+
+#[test]
+fn burton_commands_still_require_real_capabilities_and_an_enabled_actor() {
+    let (mut game, actor, _, _) = setup();
+    let ordinary = game.spawn(5, 0, [400.0, 400.0], true);
+    game.catalog[5].name = "AmericaInfantryColonelBurton".into();
+    assert!(!game.burton_knife_ready(ordinary));
+    assert!(!game.burton_charge_ready(ordinary, BurtonCharge::Remote));
+    assert!(!game.burton_charge_ready(ordinary, BurtonCharge::Timed));
+    assert!(!game.burton_can_detonate(ordinary));
+    let deadline = game.update_frame().wrapping_add(60);
+    game.set_emp_disabled_until(actor, deadline);
+    assert!(!game.burton_charge_ready(actor, BurtonCharge::Remote));
+    assert!(!game.burton_charge_ready(actor, BurtonCharge::Timed));
+}
+
+#[test]
+fn demolition_hero_uses_bound_named_c4_powers_for_placement_and_detonation() {
+    let (mut game, actor, remote, timed) = setup();
+    let unit = &mut game.catalog[game.entities[actor].type_index];
+    unit.name = "Demo_GLAInfantryJarmenKell".into();
+    unit.faction = Faction::GlaDemolition;
+    for (ordinal, name) in [
+        "Demo_SpecialAbilityKellRemoteCharges",
+        "Demo_SpecialAbilityDemoKellTimedCharges",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        name.clone_into(&mut unit.special_powers[ordinal].name);
+        name.clone_into(
+            &mut unit.behavior.special_abilities[ordinal]
+                .power
+                .as_mut()
+                .unwrap()
+                .name,
+        );
+    }
+    assert!(!game.special_power_ready(actor, BurtonCharge::Timed.power()));
+    assert!(!game.special_power_ready(actor, BurtonCharge::Remote.power()));
+    let a = game.spawn(6, 1, [302.0, 300.0], true);
+    let b = game.spawn(6, 1, [340.0, 300.0], true);
+    let remote_child = plant(&mut game, actor, a, BurtonCharge::Remote, remote);
+    game.set_object_position(a, [270.0, 280.0, 0.0]);
+    let timed_child = plant(&mut game, actor, b, BurtonCharge::Timed, timed);
+    assert!(game.burton_can_detonate(actor));
+    game.burton_detonate(actor).unwrap();
+    for _ in 0..5 {
+        game.step();
+    }
+    assert!(!game.entities[remote_child].alive());
+    assert!(game.entities[timed_child].alive());
+    for _ in 0..605 {
+        game.step();
+    }
+    assert!(!game.entities[timed_child].alive());
+}

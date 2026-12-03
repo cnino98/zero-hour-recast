@@ -1,5 +1,6 @@
 [package]
 name = "generals-client"
+build = "../../build.rs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +13,7 @@ generals-sim = { path = "../generals-sim" }
 num-traits = "0.2.19"
 sysinfo = { version = "=0.40.1", default-features = false, features = ["system"] }
 hostname = "=0.4.1"
+image = { version = "=0.25.10", default-features = false, features = ["dds"] }
 fontdb = "=0.23.0"
 rodio = { version = "=0.22.2", default-features = false, features = ["symphonia-adpcm"] }
 bevy = { version = "=0.19.1", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_audio", "bevy_color", "bevy_core_pipeline", "bevy_pbr", "bevy_render", "bevy_window", "bevy_winit", "bevy_text", "bevy_ui", "bevy_ui_render", "bevy_log", "debug", "default_font", "png", "dds", "tga", "symphonia-wav", "mp3", "x11"] }

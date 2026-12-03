@@ -1,4 +1,6 @@
 //! Native `DumbProjectileBehavior` and direct-weapon damage scheduling.
+use crate::skirmish::CELL_SIZE;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 mod bezier;
 mod binding;
 mod events;
@@ -254,7 +256,7 @@ impl Skirmish {
             .weapon_template(binding.weapon_index)
             .expect("fired weapon")
             .speed
-            / 30.0;
+            / LOGIC_FRAMES_PER_SECOND_REAL;
         distance(self.object_position(source), position) / speed
     }
 
@@ -313,8 +315,8 @@ impl Skirmish {
             heights,
             partition_cell_size,
             [
-                f32::from(self.grid.width()) * 10.0,
-                f32::from(self.grid.height()) * 10.0,
+                f32::from(self.grid.width()) * CELL_SIZE,
+                f32::from(self.grid.height()) * CELL_SIZE,
             ],
         )?);
         Ok(())

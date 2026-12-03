@@ -1,11 +1,18 @@
 //! Invisible fire drawables and native dynamic firestorm particle ownership.
 use super::{Particles, Pose, Template};
 use crate::skirmish_data::{blocks, definition};
-use generals_assets::{content, virtual_assets::VirtualAssets};
+use generals_assets::virtual_assets::VirtualAssets;
 use generals_sim::skirmish::{Skirmish, UnitType};
 use std::{collections::BTreeMap, error::Error};
 mod instances;
 mod projectiles;
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/fire/installed_tests.rs"
+));
+
 #[cfg(test)]
 mod tests;
 
@@ -58,7 +65,8 @@ impl Fires {
 
 impl Pending {
     pub(super) fn load(assets: &VirtualAssets, types: &[UnitType]) -> Result<Self, Box<dyn Error>> {
-        let files = [content::scan(assets.read("data/ini/object/system.ini")?)?];
+        let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+        let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
         let mut bindings = BTreeMap::new();
         for (index, unit) in types
             .iter()
@@ -147,21 +155,16 @@ impl Pending {
 }
 
 impl Particles {
-    #[cfg(test)]
-    fn fire_drawables(
-        &mut self,
-        game: &Skirmish,
-        region: [[f32; 2]; 2],
-        random: &mut impl FnMut(f32, f32) -> f32,
-    ) {
-        self.sync_drawables(&BTreeMap::new(), Some((game, region)), random);
-    }
-
     pub(super) fn fire_object_draws(&self, game: &Skirmish) -> Vec<usize> {
         game.entities
             .iter()
             .enumerate()
             .filter_map(|(id, actor)| {
+                // sync_fire_object rejects these before RNG or creation. Avoid
+                // carrying retained history into the drawable merge and sort.
+                if actor.masked() || !actor.has_drawable() {
+                    return None;
+                }
                 self.fires
                     .bindings
                     .get(&actor.type_index)

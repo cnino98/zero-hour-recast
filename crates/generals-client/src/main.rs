@@ -1,165 +1,667 @@
+#[cfg(any(test, local_validation))]
 mod aircraft_capture;
-mod aircraft_crash_capture;
+#[cfg(local_validation)]
+mod aircraft_crash_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/aircraft_crash_capture.rs"
+    ));
+}
 mod aircraft_pose;
+#[cfg(any(test, local_validation))]
 mod aircraft_verification;
+#[cfg(local_validation)]
+mod all_ai_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/all_ai_verification.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
 mod angry_mob_capture;
+#[cfg(any(test, local_validation))]
 mod angry_mob_verification;
-mod artillery_capture;
-mod artillery_verification;
+#[cfg(local_validation)]
+mod artillery_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/artillery_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod artillery_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/artillery_verification.rs"
+    ));
+}
 mod attack_cursor;
-mod aurora_capture;
-mod aurora_verification;
-mod battle_bus_capture;
-mod battle_bus_verification;
+#[cfg(local_validation)]
+mod aurora_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/aurora_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod aurora_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/aurora_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod battle_bus_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/battle_bus_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod battle_bus_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/battle_bus_verification.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
 mod capture_framing;
-mod capture_verification;
-mod car_bomb_capture;
+#[cfg(local_validation)]
+mod capture_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/capture_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod car_bomb_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/car_bomb_capture.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
 mod china_aircraft_capture;
+#[cfg(any(test, local_validation))]
 mod china_aircraft_verification;
-mod china_power_verification;
-mod cleanup_verification;
+#[cfg(local_validation)]
+mod china_power_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/china_power_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod cleanup_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/cleanup_verification.rs"
+    ));
+}
 mod container_data;
 mod content_overlay;
 mod control_bar;
-mod crawler_verification;
-mod defense_performance;
-mod demo_trap_capture;
-mod demo_trap_verification;
+#[cfg(local_validation)]
+mod crawler_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/crawler_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod defense_performance {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/defense_performance.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod demo_trap_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/demo_trap_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod demo_trap_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/demo_trap_verification.rs"
+    ));
+}
 mod diagnostics;
-mod disarm_capture;
-mod disarm_verification;
-mod drone_capture;
-mod drone_verification;
+#[cfg(local_validation)]
+mod disarm_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/disarm_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod disarm_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/disarm_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod drone_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/drone_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod drone_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/drone_verification.rs"
+    ));
+}
 mod dynamic_lod;
+#[cfg(any(test, local_validation))]
 mod ecm_capture;
+#[cfg(any(test, local_validation))]
 mod ecm_verification;
-mod fake_building_capture;
-mod fake_building_verification;
-mod feedback_verification;
-mod fire_capture;
-mod fire_verification;
-mod firebase_capture;
-mod firebase_verification;
+#[cfg(local_validation)]
+mod fake_building_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/fake_building_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod fake_building_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/fake_building_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod feedback_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/feedback_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod fire_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/fire_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod fire_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/fire_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod firebase_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/firebase_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod firebase_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/firebase_verification.rs"
+    ));
+}
 mod fonts;
+#[cfg(local_validation)]
+mod general_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/general_verification.rs"
+    ));
+}
 #[cfg(test)]
-mod gla_power_verification;
-mod ground_integration_verification;
-mod hacker_verification;
-mod helix_capture;
-mod helix_verification;
-mod hijacker_capture;
+#[cfg(local_validation)]
+mod gla_power_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/gla_power_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod ground_integration_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/ground_integration_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod hacker_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/hacker_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod helix_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/helix_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod helix_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/helix_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod hijacker_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/hijacker_capture.rs"
+    ));
+}
 mod hijacker_feedback;
-mod hijacker_verification;
+#[cfg(local_validation)]
+mod hijacker_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/hijacker_verification.rs"
+    ));
+}
 mod horde_decal;
-mod horde_verification;
+#[cfg(local_validation)]
+mod horde_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/horde_verification.rs"
+    ));
+}
 mod income;
-mod income_verification;
+#[cfg(local_validation)]
+mod income_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/income_verification.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
 mod infantry_verification;
+#[cfg(any(test, local_validation))]
 mod infiltrator_capture;
+#[cfg(any(test, local_validation))]
 mod infiltrator_verification;
 mod input;
+#[cfg(any(test, local_validation))]
 mod jarmen_capture;
+#[cfg(any(test, local_validation))]
 mod jarmen_verification;
 mod laser_beam;
 mod light_environment;
 mod light_pulse;
-mod lightpulse_capture;
+#[cfg(local_validation)]
+mod lightpulse_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/lightpulse_capture.rs"
+    ));
+}
 mod lockon_cursor;
-mod maintenance_verification;
+#[cfg(local_validation)]
+mod maintenance_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/maintenance_verification.rs"
+    ));
+}
 mod map_scripts;
 mod map_selection;
+#[cfg(any(test, local_validation))]
 mod microwave_capture;
+#[cfg(any(test, local_validation))]
 mod microwave_verification;
 mod model_animation;
 mod model_render;
 mod model_upload;
 mod move_hint;
-mod neutral_expanded_capture;
-mod neutral_expanded_verification;
-mod neutral_tech_capture;
-mod neutral_tech_verification;
+#[cfg(local_validation)]
+mod neutral_expanded_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/neutral_expanded_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod neutral_expanded_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/neutral_expanded_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod neutral_tech_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/neutral_tech_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod neutral_tech_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/neutral_tech_verification.rs"
+    ));
+}
 mod notifications;
-mod observer_memory_capture;
+#[cfg(local_validation)]
+mod observer_memory_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/observer_memory_capture.rs"
+    ));
+}
 mod opponent_data;
+#[cfg(any(test, local_validation))]
 mod opponent_verification;
 mod options_preferences;
-mod outpost_capture;
-mod outpost_verification;
-mod p02_ground_capture;
-mod p03_air_capture;
-mod p03_capture;
-mod p03_china_capture;
-mod p03_gla_capture;
-mod p03_recon_capture;
-mod p04_world_capture;
-mod paladin_capture;
+#[cfg(local_validation)]
+mod outpost_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/outpost_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod outpost_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/outpost_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod ground_ability_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/ground_ability_capture.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
+mod air_support_capture;
+#[cfg(local_validation)]
+mod superweapon_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/superweapon_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod china_power_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/china_power_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod gla_power_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/gla_power_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod recon_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/recon_capture.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
+mod world_interaction_capture;
+#[cfg(local_validation)]
+mod paladin_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/paladin_capture.rs"
+    ));
+}
 mod particle_uplink;
 mod particles;
 mod physical_debris;
-mod placement_verification;
+#[cfg(local_validation)]
+mod placement_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/placement_verification.rs"
+    ));
+}
 mod playtest;
 mod playtest_ui;
 mod playtest_view;
-mod point_defense_capture;
-mod point_defense_verification;
-mod production_verification;
+#[cfg(local_validation)]
+mod point_defense_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/point_defense_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod point_defense_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/point_defense_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod production_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/production_verification.rs"
+    ));
+}
 mod progression_data;
-mod progression_verification;
+#[cfg(local_validation)]
+mod progression_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/progression_verification.rs"
+    ));
+}
 mod projectile_data;
 mod projectile_render;
 mod projectile_stream;
-mod projectile_verification;
+#[cfg(local_validation)]
+mod projectile_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/projectile_verification.rs"
+    ));
+}
 mod radar;
 mod radius_cursor;
-mod reinforcement_pad_capture;
+#[cfg(local_validation)]
+mod reinforcement_pad_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/reinforcement_pad_capture.rs"
+    ));
+}
 mod render_performance;
-mod research_capture;
-mod results_verification;
+#[cfg(local_validation)]
+mod research_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/research_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod results_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/results_verification.rs"
+    ));
+}
 mod road_view;
 mod sabotage_feedback;
-mod sabotage_verification;
+#[cfg(local_validation)]
+mod sabotage_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/sabotage_verification.rs"
+    ));
+}
 mod scenery_clear;
 mod scorch;
 mod selection_feedback;
+#[cfg(any(test, local_validation))]
 mod sentry_capture;
+#[cfg(any(test, local_validation))]
 mod sentry_verification;
 mod skirmish_data;
 mod skirmish_preferences;
+#[cfg(any(test, local_validation))]
 mod skirmish_verification;
 mod sorted_view;
 mod source_audio;
 mod source_material;
 mod source_texture;
-mod speaker_capture;
-mod speaker_verification;
+mod source_ui;
+#[cfg(local_validation)]
+mod speaker_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/speaker_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod speaker_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/speaker_verification.rs"
+    ));
+}
 mod spectre_decals;
-mod stealth_fighter_capture;
-mod stealth_fighter_verification;
+#[cfg(local_validation)]
+mod stealth_fighter_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/stealth_fighter_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod stealth_fighter_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/stealth_fighter_verification.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
 mod stealth_unit_capture;
 mod stealth_view;
 mod sticky_bomb_icons;
-mod stinger_capture;
-mod stinger_verification;
-mod strategy_capture;
+#[cfg(local_validation)]
+mod stinger_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/stinger_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod stinger_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/stinger_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod strategy_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/strategy_capture.rs"
+    ));
+}
+#[cfg(any(test, local_validation))]
 mod strategy_verification;
+#[cfg(any(test, local_validation))]
 mod structure_capture;
 mod structure_view;
-mod supply_animation_verification;
+#[cfg(local_validation)]
+mod supply_animation_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/supply_animation_verification.rs"
+    ));
+}
 mod supply_data;
 mod supply_presentation;
-mod supply_verification;
+#[cfg(local_validation)]
+mod supply_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/supply_verification.rs"
+    ));
+}
 mod sway;
-mod technical_verification;
+#[cfg(local_validation)]
+mod technical_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/technical_verification.rs"
+    ));
+}
 mod terrain;
-mod terrorist_capture;
-mod terrorist_verification;
-mod tractor_capture;
-mod tractor_verification;
-mod transport_verification;
+#[cfg(local_validation)]
+mod terrorist_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/terrorist_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod terrorist_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/terrorist_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod tractor_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/tractor_capture.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod tractor_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/tractor_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod transport_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/transport_verification.rs"
+    ));
+}
 mod tree_buffer;
 mod tree_material;
-mod tunnel_verification;
-mod usa_research_verification;
+#[cfg(local_validation)]
+mod tunnel_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/tunnel_verification.rs"
+    ));
+}
+#[cfg(local_validation)]
+mod usa_research_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/usa_research_verification.rs"
+    ));
+}
 mod veterancy_feedback;
 mod visibility_data;
 mod visibility_view;
@@ -167,9 +669,21 @@ mod w3d_emitter;
 mod water_view;
 mod waypoint_display;
 mod weapon_fx;
-mod weapon_verification;
+#[cfg(local_validation)]
+mod weapon_verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/weapon_verification.rs"
+    ));
+}
 mod weather_view;
-mod world_capture;
+#[cfg(local_validation)]
+mod world_capture {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/world_capture.rs"
+    ));
+}
 mod world_data;
 mod world_hover;
 
@@ -185,123 +699,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let arguments: Vec<_> = std::env::args().skip(1).collect();
-    if arguments.iter().any(|arg| arg == "--help") {
-        print_help();
-        return Ok(());
-    }
-    validate_arguments(&arguments)?;
-    let root = generals_assets::game_root()?;
-    std::fs::create_dir_all(root.join("output"))?;
-    if arguments.iter().any(|arg| arg == "--benchmark-defenses") {
-        defense_performance::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--benchmark-render") {
-        render_performance::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--benchmark-skirmish") {
-        opponent_verification::benchmark(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-multi-ai") {
-        opponent_verification::multiple(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-opponent") {
-        opponent_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-skirmish") {
-        skirmish_verification::run(&root)?;
-    } else if arguments
-        .iter()
-        .any(|arg| arg == "--verify-neutral-expanded")
-    {
-        neutral_expanded_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-neutral-tech") {
-        neutral_tech_verification::run(&root)?;
-    } else if arguments
-        .iter()
-        .any(|arg| arg == "--verify-ground-integration")
-    {
-        ground_integration_verification::run(&root, false)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-speaker") {
-        speaker_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-outpost") {
-        outpost_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-aircraft") {
-        aircraft_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-maps") {
-        playtest::verify_maps(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-angry-mob") {
-        angry_mob_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-microwave") {
-        angry_mob_verification::run_with(&root, microwave_verification::verify)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-ecm") {
-        angry_mob_verification::run_with(&root, ecm_verification::verify)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-battle-bus") {
-        angry_mob_verification::run_with(&root, battle_bus_verification::verify)?;
-    } else if arguments
-        .iter()
-        .any(|arg| arg == "--verify-stealth-fighter")
-    {
-        angry_mob_verification::run_with(&root, stealth_fighter_verification::verify)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-aurora") {
-        aurora_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-helix") {
-        helix_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-hijacker") {
-        hijacker_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-china-aircraft") {
-        china_aircraft_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-sabotage") {
-        sabotage_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-terrorist") {
-        terrorist_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-firebase") {
-        firebase_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-stinger") {
-        stinger_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-infiltrators") {
-        infiltrator_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-drones") {
-        drone_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-fire") {
-        fire_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-tractor") {
-        tractor_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-artillery") {
-        artillery_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-point-defense") {
-        point_defense_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-fake-buildings") {
-        fake_building_verification::run(&root)?;
-    } else if arguments.iter().any(|arg| arg == "--verify-strategy") {
-        ground_integration_verification::run(&root, true)?;
-    } else {
-        run_window(&root, &arguments)?;
-    }
-    Ok(())
-}
-
-fn run_window(root: &std::path::Path, arguments: &[String]) -> Result<(), Box<dyn Error>> {
-    let profile_skirmish = arguments.iter().any(|arg| arg == "--profile-skirmish");
-    let profile_defenses = arguments.iter().any(|arg| arg == "--profile-defenses");
-    let capture = if profile_skirmish || profile_defenses {
-        playtest::ScreenCapture::None
-    } else {
-        screen_capture(arguments)
-    };
-    let profile = if profile_defenses {
-        playtest::Profile::Defenses
-    } else if profile_skirmish {
-        playtest::Profile::Skirmish
-    } else if arguments.iter().any(|arg| arg == "--profile-performance") {
-        playtest::Profile::Startup
-    } else {
-        playtest::Profile::None
-    };
-    let overlay = arguments
-        .iter()
-        .find_map(|argument| argument.strip_prefix("--content-overlay="));
-    playtest::run(root, &capture, &profile, overlay.map(std::path::Path::new))?;
-    Ok(())
-}
-
-fn validate_arguments(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+fn validate_arguments(arguments: &[String], validation: bool) -> Result<(), Box<dyn Error>> {
     let overlays: Vec<_> = arguments
         .iter()
         .filter_map(|argument| argument.strip_prefix("--content-overlay="))
@@ -334,48 +732,10 @@ fn validate_arguments(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         if argument.starts_with("--content-overlay=") {
             continue;
         }
-        if !matches!(
-            argument.as_str(),
-            "--verify-skirmish"
-                | "--verify-neutral-tech"
-                | "--verify-neutral-expanded"
-                | "--benchmark-defenses"
-                | "--profile-defenses"
-                | "--verify-ground-integration"
-                | "--verify-strategy"
-                | "--verify-point-defense"
-                | "--verify-speaker"
-                | "--verify-outpost"
-                | "--verify-aircraft"
-                | "--verify-china-aircraft"
-                | "--verify-helix"
-                | "--verify-aurora"
-                | "--verify-angry-mob"
-                | "--verify-battle-bus"
-                | "--verify-microwave"
-                | "--verify-ecm"
-                | "--verify-stealth-fighter"
-                | "--verify-fake-buildings"
-                | "--verify-hijacker"
-                | "--verify-maps"
-                | "--verify-terrorist"
-                | "--verify-sabotage"
-                | "--verify-firebase"
-                | "--verify-stinger"
-                | "--verify-infiltrators"
-                | "--verify-drones"
-                | "--verify-fire"
-                | "--verify-artillery"
-                | "--verify-tractor"
-                | "--benchmark-render"
-                | "--benchmark-skirmish"
-                | "--profile-performance"
-                | "--profile-skirmish"
-                | "--verify-multi-ai"
-                | "--verify-opponent"
-        ) && !SCREEN_CAPTURES
-            .iter()
-            .any(|(flag, _)| *flag == argument.as_str())
+        if !validation
+            || (!INSTALLED_CHECKS.contains(&argument.as_str())
+                && !PERFORMANCE_CHECKS.contains(&argument.as_str())
+                && !CAPTURE_FLAGS.contains(&argument.as_str()))
         {
             return Err(format!("Unknown argument: {argument}").into());
         }
@@ -383,370 +743,29 @@ fn validate_arguments(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-const SCREEN_CAPTURES: [(&str, playtest::ScreenCapture); 152] = {
-    use generals_sim::skirmish::Faction;
-    use playtest::ScreenCapture;
-    [
-        ("--smoke-infantry-capture", ScreenCapture::InfantryCapture),
-        ("--microwave-capture", ScreenCapture::Microwave),
-        ("--ecm-capture", ScreenCapture::Ecm),
-        ("--lightpulse-capture", ScreenCapture::LightPulse),
-        (
-            "--p04-world-train-capture",
-            ScreenCapture::P04World(p04_world_capture::Mode::Train),
-        ),
-        (
-            "--p04-world-float-capture",
-            ScreenCapture::P04World(p04_world_capture::Mode::Float),
-        ),
-        (
-            "--p04-world-fountain-capture",
-            ScreenCapture::P04World(p04_world_capture::Mode::Fountain),
-        ),
-        (
-            "--p04-world-crates-capture",
-            ScreenCapture::P04World(p04_world_capture::Mode::Crates),
-        ),
-        (
-            "--p04-world-water-capture",
-            ScreenCapture::P04World(p04_world_capture::Mode::Water),
-        ),
-        (
-            "--p04-world-fire-capture",
-            ScreenCapture::P04World(p04_world_capture::Mode::Fire),
-        ),
-        ("--smoke-observer-memory", ScreenCapture::ObserverMemory),
-        (
-            "--p04-radar-interaction-capture",
-            ScreenCapture::RadarInteraction,
-        ),
-        ("--world-rain-capture", ScreenCapture::World(false)),
-        ("--world-bridge-capture", ScreenCapture::World(true)),
-        (
-            "--bridge-destruction-capture",
-            ScreenCapture::BridgeDestruction,
-        ),
-        (
-            "--reinforcement-pad-usa-capture",
-            ScreenCapture::ReinforcementPad(Faction::Usa),
-        ),
-        (
-            "--reinforcement-pad-china-capture",
-            ScreenCapture::ReinforcementPad(Faction::China),
-        ),
-        (
-            "--reinforcement-pad-gla-capture",
-            ScreenCapture::ReinforcementPad(Faction::Gla),
-        ),
-        (
-            "--structure-collapse-capture",
-            ScreenCapture::Structure(false),
-        ),
-        ("--structure-topple-capture", ScreenCapture::Structure(true)),
-        ("--smoke-animation-clock", ScreenCapture::AnimationClock),
-        ("--smoke-usa-research", ScreenCapture::UsaResearch),
-        ("--smoke-hospital", ScreenCapture::NeutralTech(false)),
-        ("--smoke-refinery", ScreenCapture::NeutralTech(true)),
-        ("--smoke-tunnel", ScreenCapture::Tunnel),
-        ("--smoke-crawler", ScreenCapture::Crawler),
-        ("--smoke-strategy", ScreenCapture::Strategy),
-        ("--smoke-point-defense", ScreenCapture::PointDefense(false)),
-        ("--smoke-avenger", ScreenCapture::PointDefense(true)),
-        ("--smoke-paladin", ScreenCapture::Paladin),
-        ("--smoke-speaker", ScreenCapture::Speaker),
-        ("--smoke-firebase", ScreenCapture::FireBase),
-        ("--smoke-stinger", ScreenCapture::Stinger),
-        ("--smoke-infiltrators", ScreenCapture::Infiltrators),
-        ("--smoke-jarmen", ScreenCapture::Jarmen),
-        ("--smoke-outpost", ScreenCapture::Outpost),
-        ("--smoke-sentry", ScreenCapture::Sentry),
-        ("--smoke-disarm", ScreenCapture::Disarm),
-        ("--smoke-demo-trap", ScreenCapture::DemoTrap(false)),
-        ("--smoke-demo-trap-proximity", ScreenCapture::DemoTrap(true)),
-        ("--smoke-scout", ScreenCapture::Scout),
-        ("--smoke-pathfinder", ScreenCapture::Pathfinder),
-        ("--smoke-aircraft", ScreenCapture::Aircraft),
-        ("--smoke-aircraft-crash", ScreenCapture::AircraftCrash),
-        ("--pilot-ejection-capture", ScreenCapture::PilotEjection),
-        (
-            "--parachute-terrain-capture",
-            ScreenCapture::ParachuteTerrain,
-        ),
-        ("--mig-crash-capture", ScreenCapture::MigCrash),
-        (
-            "--comanche-countermeasures-capture",
-            ScreenCapture::ComancheCountermeasures,
-        ),
-        (
-            "--hijacker-airborne-capture",
-            ScreenCapture::HijackerAirborne,
-        ),
-        ("--smoke-terrorist", ScreenCapture::Terrorist),
-        ("--p04-car-bomb-capture", ScreenCapture::CarBomb),
-        ("--sabotage-capture", ScreenCapture::Sabotage),
-        ("--hijacker-capture", ScreenCapture::Hijacker),
-        ("--helix-capture", ScreenCapture::Helix),
-        (
-            "--burton-capture",
-            ScreenCapture::Ground(p02_ground_capture::Kind::Burton),
-        ),
-        (
-            "--bomb-truck-capture",
-            ScreenCapture::Ground(p02_ground_capture::Kind::BombTruck),
-        ),
-        (
-            "--combat-bike-capture",
-            ScreenCapture::Ground(p02_ground_capture::Kind::CombatBike),
-        ),
-        ("--aurora-capture", ScreenCapture::Aurora),
-        ("--angry-mob-capture", ScreenCapture::AngryMob),
-        ("--battle-bus-capture", ScreenCapture::BattleBus),
-        ("--stealth-fighter-capture", ScreenCapture::StealthFighter),
-        ("--neutral-expanded-capture", ScreenCapture::NeutralExpanded),
-        ("--neutral-damage-capture", ScreenCapture::NeutralDamage),
-        ("--repair-bay-capture", ScreenCapture::RepairBay),
-        ("--repair-pad-capture", ScreenCapture::RepairPad),
-        ("--supply-drop-zone-capture", ScreenCapture::SupplyDropZone),
-        ("--capture-fake-buildings", ScreenCapture::FakeBuildings),
-        ("--options-capture", ScreenCapture::Options),
-        ("--china-aircraft-capture", ScreenCapture::ChinaAircraft),
-        ("--custom-map-capture", ScreenCapture::CustomMap),
-        (
-            "--map-selection-two-capture",
-            ScreenCapture::MapSelection(2),
-        ),
-        (
-            "--map-selection-four-capture",
-            ScreenCapture::MapSelection(4),
-        ),
-        (
-            "--map-selection-six-capture",
-            ScreenCapture::MapSelection(6),
-        ),
-        (
-            "--map-selection-eight-capture",
-            ScreenCapture::MapSelection(8),
-        ),
-        ("--smoke-tractor", ScreenCapture::Tractor),
-        ("--smoke-fire-wall", ScreenCapture::Fire(false)),
-        ("--smoke-firestorm", ScreenCapture::Fire(true)),
-        ("--smoke-drones", ScreenCapture::Drones),
-        ("--smoke-artillery", ScreenCapture::Artillery(0)),
-        ("--smoke-buggy", ScreenCapture::Artillery(1)),
-        ("--smoke-scud", ScreenCapture::Artillery(2)),
-        ("--smoke-cleanup", ScreenCapture::Cleanup),
-        ("--smoke-horde", ScreenCapture::Horde),
-        ("--technical-capture", ScreenCapture::Technical),
-        ("--research-capture", ScreenCapture::Research),
-        ("--smoke-flashbang", ScreenCapture::Flashbang),
-        ("--smoke-placement", ScreenCapture::Placement),
-        ("--smoke-missiles", ScreenCapture::Missiles(Faction::Usa)),
-        (
-            "--smoke-missiles-china",
-            ScreenCapture::Missiles(Faction::China),
-        ),
-        (
-            "--smoke-missiles-gla",
-            ScreenCapture::Missiles(Faction::Gla),
-        ),
-        ("--smoke-targeting", ScreenCapture::Targeting),
-        ("--smoke-guard", ScreenCapture::Guard),
-        ("--smoke-hacker-disable", ScreenCapture::HackerDisable),
-        (
-            "--smoke-infantry-moving",
-            ScreenCapture::InfantryMoving(Faction::Usa),
-        ),
-        (
-            "--smoke-infantry-moving-china",
-            ScreenCapture::InfantryMoving(Faction::China),
-        ),
-        (
-            "--smoke-infantry-moving-gla",
-            ScreenCapture::InfantryMoving(Faction::Gla),
-        ),
-        ("--smoke-infantry", ScreenCapture::Infantry(Faction::Usa)),
-        (
-            "--smoke-infantry-china",
-            ScreenCapture::Infantry(Faction::China),
-        ),
-        (
-            "--smoke-infantry-gla",
-            ScreenCapture::Infantry(Faction::Gla),
-        ),
-        ("--smoke-local-defeat", ScreenCapture::LocalDefeat),
-        ("--smoke-observer-info", ScreenCapture::ObserverInfo),
-        ("--smoke-observer-quit", ScreenCapture::ObserverQuit),
-        ("--smoke-results-four", ScreenCapture::ResultsFour),
-        ("--smoke-results-victory", ScreenCapture::Results(true)),
-        ("--smoke-results-defeat", ScreenCapture::Results(false)),
-        ("--smoke-projectiles", ScreenCapture::Projectiles),
-        ("--smoke-supply-lift", ScreenCapture::SupplyLift),
-        ("--verify-audio", ScreenCapture::Audio),
-        ("--smoke-supplies", ScreenCapture::Supplies(Faction::Usa)),
-        (
-            "--smoke-supplies-china",
-            ScreenCapture::Supplies(Faction::China),
-        ),
-        (
-            "--smoke-supplies-gla",
-            ScreenCapture::Supplies(Faction::Gla),
-        ),
-        ("--smoke-movement", ScreenCapture::Movement),
-        ("--smoke-waypoints", ScreenCapture::Waypoints),
-        ("--smoke-promotions", ScreenCapture::Promotions),
-        ("--smoke-upgrades", ScreenCapture::Upgrades),
-        ("--smoke-defenses", ScreenCapture::Defenses),
-        ("--smoke-weapons", ScreenCapture::Weapons),
-        ("--smoke-internet-center", ScreenCapture::InternetCenter),
-        ("--smoke-hacker", ScreenCapture::Hacker),
-        ("--smoke-neutral-garrison", ScreenCapture::NeutralGarrison),
-        ("--smoke-garrisons", ScreenCapture::Garrisons),
-        ("--smoke-overlord", ScreenCapture::Overlord),
-        ("--smoke-chinook", ScreenCapture::Chinook),
-        ("--smoke-transports", ScreenCapture::Transports),
-        ("--smoke-barracks-healing", ScreenCapture::BarracksHealing),
-        ("--smoke-controls", ScreenCapture::Controls),
-        ("--smoke", ScreenCapture::Match),
-        ("--smoke-skirmish", ScreenCapture::Skirmish),
-        ("--smoke-menu", ScreenCapture::Menu),
-        ("--smoke-shell-flow", ScreenCapture::ShellFlow),
-        (
-            "--p03-a10-capture",
-            ScreenCapture::AirPower(crate::p03_air_capture::Kind::A10),
-        ),
-        (
-            "--p03-paradrop-capture",
-            ScreenCapture::AirPower(crate::p03_air_capture::Kind::Paradrop),
-        ),
-        (
-            "--p03-daisy-capture",
-            ScreenCapture::AirPower(crate::p03_air_capture::Kind::Daisy),
-        ),
-        (
-            "--p03-moab-capture",
-            ScreenCapture::AirPower(crate::p03_air_capture::Kind::Moab),
-        ),
-        (
-            "--p03-leaflet-capture",
-            ScreenCapture::AirPower(crate::p03_air_capture::Kind::Leaflet),
-        ),
-        (
-            "--p03-spectre-capture",
-            ScreenCapture::AirPower(crate::p03_air_capture::Kind::Spectre),
-        ),
-        (
-            "--p03-china-artillery-capture",
-            ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Artillery),
-        ),
-        (
-            "--p03-china-cluster-capture",
-            ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Cluster),
-        ),
-        (
-            "--p03-china-carpet-capture",
-            ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Carpet),
-        ),
-        (
-            "--p03-china-emp-capture",
-            ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Emp),
-        ),
-        (
-            "--p03-china-frenzy-capture",
-            ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Frenzy),
-        ),
-        (
-            "--p03-china-cannon-capture",
-            ScreenCapture::ChinaPower(crate::p03_china_capture::Kind::Cannon),
-        ),
-        (
-            "--p03-gla-ambush-capture",
-            ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Ambush),
-        ),
-        (
-            "--p03-gla-gps-capture",
-            ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Gps),
-        ),
-        (
-            "--p03-gla-sneak-capture",
-            ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Sneak),
-        ),
-        (
-            "--p03-gla-anthrax-capture",
-            ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Anthrax),
-        ),
-        (
-            "--p03-gla-radar-capture",
-            ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Radar),
-        ),
-        (
-            "--p03-gla-booby-capture",
-            ScreenCapture::GlaPower(crate::p03_gla_capture::Kind::Booby),
-        ),
-        ("--p03-usa-capture", ScreenCapture::Powers(Faction::Usa)),
-        ("--p03-china-capture", ScreenCapture::Powers(Faction::China)),
-        ("--p03-gla-capture", ScreenCapture::Powers(Faction::Gla)),
-        ("--p03-recon-capture", ScreenCapture::Recon),
-    ]
-};
-
-fn screen_capture(arguments: &[String]) -> playtest::ScreenCapture {
-    SCREEN_CAPTURES
-        .into_iter()
-        .find_map(|(flag, capture)| arguments.iter().any(|arg| arg == flag).then_some(capture))
-        .unwrap_or(playtest::ScreenCapture::None)
-}
-
-fn print_help() {
-    println!(
-        "Generals Rust translation\nNo flags: open the game\nGame files: --game-root PATH (or GENERALS_GAME_ROOT; default ../private)\nContent selection: --content-overlay=PATH (windowed playtest/captures/profiles)\n\nInstalled gameplay checks:"
-    );
-    for flag in [
-        "skirmish",
-        "neutral-tech",
-        "neutral-expanded",
-        "ground-integration",
-        "speaker",
-        "aircraft",
-        "china-aircraft",
-        "maps",
-        "outpost",
-        "terrorist",
-        "sabotage",
-        "hijacker",
-        "helix",
-        "aurora",
-        "angry-mob",
-        "battle-bus",
-        "microwave",
-        "ecm",
-        "stealth-fighter",
-        "fake-buildings",
-        "firebase",
-        "stinger",
-        "infiltrators",
-        "drones",
-        "fire",
-        "tractor",
-        "artillery",
-        "point-defense",
-        "strategy",
-        "opponent",
-        "multi-ai",
-    ] {
-        println!("  --verify-{flag}");
-    }
-    println!(
-        "\nPerformance checks:\n  --benchmark-render\n  --benchmark-skirmish\n  --benchmark-defenses\n  --profile-performance\n  --profile-skirmish\n  --profile-defenses"
-    );
-    println!("\nNative controls, art and audio checks (require a visible game window):");
-    for (flag, _) in &SCREEN_CAPTURES {
-        println!("  {flag}");
-    }
-}
-
 #[cfg(test)]
 mod argument_tests {
     use super::validate_arguments;
+
+    #[test]
+    fn ordinary_launch_accepts_content_selection_and_rejects_validation_modes() {
+        let normal = [
+            "--game-root",
+            "/private/My Game",
+            "--content-overlay=chosen",
+        ]
+        .map(str::to_owned);
+        assert!(validate_arguments(&normal, false).is_ok());
+        for flag in super::INSTALLED_CHECKS
+            .iter()
+            .chain(super::PERFORMANCE_CHECKS)
+            .chain(super::CAPTURE_FLAGS)
+        {
+            let arguments = [(*flag).to_owned()];
+            assert!(validate_arguments(&arguments, false).is_err(), "{flag}");
+            assert!(validate_arguments(&arguments, true).is_ok(), "{flag}");
+        }
+    }
 
     #[test]
     fn game_root_arguments_preserve_paths_and_reject_missing_values() {
@@ -756,8 +775,11 @@ mod argument_tests {
             vec!["--game-root", "/private/My Game", "--verify-skirmish"],
         ] {
             assert!(
-                validate_arguments(&arguments.into_iter().map(str::to_owned).collect::<Vec<_>>())
-                    .is_ok()
+                validate_arguments(
+                    &arguments.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                    true
+                )
+                .is_ok()
             );
         }
         for arguments in [
@@ -767,8 +789,11 @@ mod argument_tests {
             vec!["--game-root=/private/game", "--unknown-option"],
         ] {
             assert!(
-                validate_arguments(&arguments.into_iter().map(str::to_owned).collect::<Vec<_>>())
-                    .is_err()
+                validate_arguments(
+                    &arguments.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                    true
+                )
+                .is_err()
             );
         }
     }
@@ -783,8 +808,11 @@ mod argument_tests {
             ],
         ] {
             assert!(
-                validate_arguments(&arguments.into_iter().map(str::to_owned).collect::<Vec<_>>())
-                    .is_ok()
+                validate_arguments(
+                    &arguments.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                    true
+                )
+                .is_ok()
             );
         }
         for arguments in [
@@ -794,9 +822,38 @@ mod argument_tests {
             vec!["--content-overlay=chosen", "--benchmark-skirmish"],
         ] {
             assert!(
-                validate_arguments(&arguments.into_iter().map(str::to_owned).collect::<Vec<_>>())
-                    .is_err()
+                validate_arguments(
+                    &arguments.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                    true
+                )
+                .is_err()
             );
         }
     }
+}
+
+include!("validation_cases.rs");
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/entry.rs"
+));
+
+#[cfg(not(local_validation))]
+fn run() -> Result<(), Box<dyn Error>> {
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    if arguments.iter().any(|arg| arg == "--help") {
+        println!(
+            "Zero Hour Recast\nNo flags: open the game\nGame files: --game-root PATH\nContent selection: --content-overlay=PATH"
+        );
+        return Ok(());
+    }
+    validate_arguments(&arguments, false)?;
+    let root = generals_assets::game_root()?;
+    std::fs::create_dir_all(root.join("output"))?;
+    let overlay = arguments
+        .iter()
+        .find_map(|argument| argument.strip_prefix("--content-overlay="));
+    playtest::run(&root, overlay.map(std::path::Path::new))
 }

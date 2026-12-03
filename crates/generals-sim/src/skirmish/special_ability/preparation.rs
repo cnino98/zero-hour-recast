@@ -1,6 +1,7 @@
 //! Native preparation can return early after setting its timer and before audio/status.
 use super::{FIRING_A, FeedbackEffect, PackingState, PowerType, RAISING_FLAG, Skirmish, UNPACKING};
 use crate::skirmish::object_sounds::Action;
+use crate::skirmish::object_state::OBJECT_STATUS_IS_USING_ABILITY;
 use num_traits::ToPrimitive;
 
 impl Skirmish {
@@ -83,7 +84,7 @@ impl Skirmish {
         if self.entities[id].ai.registration.is_some() {
             self.ai_idle_from_ai(id);
         }
-        self.entities[id].object_status |= 1 << 24;
+        self.entities[id].object_status |= OBJECT_STATUS_IS_USING_ABILITY;
         let sound = self.ability_rules(id, ordinal).feedback.sounds[2].clone();
         self.object_sound(
             id,
@@ -172,7 +173,7 @@ impl Skirmish {
     }
 
     pub(super) fn end_native_preparation(&mut self, id: usize, ordinal: usize) {
-        self.entities[id].object_status &= !(1 << 24);
+        self.entities[id].object_status &= !OBJECT_STATUS_IS_USING_ABILITY;
         self.stop_ability_loop(id, ordinal);
         if matches!(
             self.ability_kind(id, ordinal),

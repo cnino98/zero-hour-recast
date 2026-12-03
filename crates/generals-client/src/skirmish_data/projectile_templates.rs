@@ -69,6 +69,11 @@ pub(super) fn dependencies<'a>(
                     result.push(object.name.as_str());
                 }
             }
+            for name in super::weapon_ocl::dependencies(files, weapon)? {
+                if !selected.contains(&name) && !result.contains(&name) {
+                    result.push(name);
+                }
+            }
         }
     }
     Ok(result)
@@ -91,50 +96,10 @@ mod tests {
             ["Beam", "Shell"]
         );
     }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_tank_shell_has_its_own_effective_modules_before_catalog_loading() {
-        use generals_sim::skirmish::{Faction, Kind};
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let mut roster = vec![(
-            "AmericaTankCrusader".to_owned(),
-            Faction::Usa,
-            Kind::Vehicle,
-        )];
-        let (files, metadata) =
-            crate::skirmish_data::source_files::with_runtime_dependencies(&assets, &mut roster)
-                .unwrap();
-        let names: Vec<_> = roster.iter().map(|(name, _, _)| name.as_str()).collect();
-        assert_eq!(
-            super::dependencies(&files, &["AmericaTankCrusader"]).unwrap(),
-            ["GenericTankShell"]
-        );
-        // The full roster also follows the destruction, pilot and drone upgrade
-        // lists from the installed Crusader. Its shell keeps a distinct entry.
-        assert_eq!(&names[..2], ["AmericaTankCrusader", "GenericTankShell"]);
-        for name in [
-            "DeadCrusaderHulk",
-            "AmericaInfantryPilot",
-            "AmericaParachute",
-            "AmericaVehicleBattleDrone",
-            "AmericaVehicleScoutDrone",
-            "AmericaVehicleHellfireDrone",
-        ] {
-            assert!(names.contains(&name) && metadata.contains_key(name));
-        }
-        let shell = crate::skirmish_data::definition(&files, "Object", "GenericTankShell").unwrap();
-        let modules = crate::skirmish_data::blocks(&shell.lines, 0, "Behavior").unwrap();
-        assert!(
-            modules
-                .iter()
-                .any(|module| module[0].tokens[1] == "DumbProjectileBehavior")
-        );
-        assert!(metadata.contains_key("GenericTankShell"));
-        assert!(super::dependencies(&files, &names).unwrap().is_empty());
-    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/projectile_templates/tests/installed_tests.rs"
+    ));
 }

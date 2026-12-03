@@ -1,5 +1,6 @@
 //! `W3DOverlordTankDraw`/`W3DDependencyModelDraw` ordered original bone transform.
 use super::{Animations, Players};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{playtest::Match, playtest_view::UnitVisual};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -61,7 +62,8 @@ pub fn update(
                 source(bone.axes[2]),
                 -source(bone.axes[1]),
             );
-            pose.translation = transform.transform_point(source(bone.translation) * 0.1);
+            pose.translation =
+                transform.transform_point(source(bone.translation) * SOURCE_TO_RENDER);
             pose.rotation = transform.rotation * Quat::from_mat3(&axes);
             source_pose = source_pose.map(|parent| {
                 parent.compose(crate::light_environment::DrawPose {

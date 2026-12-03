@@ -4,8 +4,13 @@ use generals_assets::content::{ContentFile, Declaration};
 use generals_sim::skirmish::spy_vision::Rules;
 use std::error::Error;
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/spy_vision/tests.rs"
+    ));
+}
 
 pub(super) fn load(
     files: &[ContentFile],

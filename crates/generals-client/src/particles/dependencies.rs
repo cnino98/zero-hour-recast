@@ -86,11 +86,8 @@ fn source_effects(
     assets: &VirtualAssets,
     types: &[UnitType],
 ) -> Result<SourceEffects, Box<dyn Error>> {
-    let mut files = ["weapon", "fxlist", "object/weaponobjects"]
-        .into_iter()
-        .map(|stem| content::scan(assets.read(&format!("data/ini/{stem}.ini"))?))
-        .collect::<Result<Vec<_>, generals_assets::AssetError>>()?;
-    crate::skirmish_data::resolve_reskins(&mut files)?;
+    let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+    let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut names = Vec::new();
     let mut effects = Vec::new();
     attached_particles(types, &mut names);
@@ -380,4 +377,10 @@ mod tests {
             .is_err()
         );
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/dependencies/tests/installed_tests.rs"
+    ));
 }

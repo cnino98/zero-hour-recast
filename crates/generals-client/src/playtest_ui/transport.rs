@@ -1,8 +1,17 @@
 //! Original `ControlBar` transport inventory and evacuation commands.
+#[cfg(local_validation)]
 pub mod chinook;
+#[cfg(local_validation)]
 pub mod heal;
+#[cfg(local_validation)]
 pub mod overlord;
-pub mod verification;
+#[cfg(local_validation)]
+pub mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/transport/verification.rs"
+    ));
+}
 use crate::{
     control_bar::{Command, CommandAction, UiData},
     input::Mouse,

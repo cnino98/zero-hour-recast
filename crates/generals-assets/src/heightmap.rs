@@ -1,3 +1,6 @@
+const MAX_MAP_SYMBOLS: u32 = 4096;
+const MAX_HEIGHTMAP_SAMPLES_PER_AXIS: u32 = 4096;
+const MAX_TERRAIN_BOUNDARIES: u32 = 4096;
 use std::{borrow::Cow, collections::BTreeMap};
 
 use crate::{
@@ -69,7 +72,7 @@ impl HeightMap {
 
 pub fn read_symbols(reader: &mut Reader<'_>) -> Result<BTreeMap<u32, String>, AssetError> {
     let count = reader.le_u32()?;
-    if count == 0 || count > 4096 {
+    if count == 0 || count > MAX_MAP_SYMBOLS {
         return Err(AssetError::Invalid("invalid map symbol count"));
     }
     let mut symbols = BTreeMap::new();
@@ -93,7 +96,9 @@ pub fn parse_heights(bytes: &[u8], version: u16) -> Result<HeightMap, AssetError
     let mut reader = Reader::new(bytes);
     let width = reader.le_u32()?;
     let height = reader.le_u32()?;
-    if !(2..=4096).contains(&width) || !(2..=4096).contains(&height) {
+    if !(2..=MAX_HEIGHTMAP_SAMPLES_PER_AXIS).contains(&width)
+        || !(2..=MAX_HEIGHTMAP_SAMPLES_PER_AXIS).contains(&height)
+    {
         return Err(AssetError::Invalid(
             "terrain dimensions outside supported range",
         ));
@@ -104,7 +109,7 @@ pub fn parse_heights(bytes: &[u8], version: u16) -> Result<HeightMap, AssetError
     }
     let boundaries = if version >= 4 {
         let count = reader.le_u32()?;
-        if count > 4096 {
+        if count > MAX_TERRAIN_BOUNDARIES {
             return Err(AssetError::Invalid("too many terrain boundaries"));
         }
         (0..count)

@@ -7,9 +7,15 @@ use crate::{
     terrain::Terrain,
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
+#[cfg(local_validation)]
 use std::error::Error;
-#[cfg(test)]
-mod camera_tests;
+#[cfg(all(test, local_validation))]
+mod camera_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/structure_capture/camera_tests.rs"
+    ));
+}
 mod setup;
 mod view;
 
@@ -29,34 +35,13 @@ struct Check {
     effect_falling_frames: u64,
 }
 
+#[cfg(local_validation)]
 pub const fn map_name(topple: bool) -> &'static str {
     if topple {
         "Maps\\Cairo Commandos\\Cairo Commandos.map"
     } else {
         "Maps\\Golden Oasis\\Golden Oasis.map"
     }
-}
-
-pub fn prepare(app: &mut App, battle: &mut Match, topple: bool) -> Result<(), Box<dyn Error>> {
-    let setup = setup::prepare(&mut battle.simulation, topple)?;
-    battle.started = true;
-    battle.selected.clone_from(&setup.tanks);
-    app.insert_resource(Check {
-        setup,
-        phase: 0,
-        started: None,
-        dead_frame: None,
-        attacker: None,
-        audio: false,
-        particles: false,
-        bone: false,
-        effect: None,
-        falling_frames: 0,
-        visible_falling_frames: 0,
-        effect_falling_frames: 0,
-    });
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
 }
 
 pub fn register(app: &mut App) {
@@ -164,3 +149,9 @@ fn frame(
     }
     capture_framing::focus_on(&mut camera, terrain.into_inner(), center);
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/structure_capture/installed.rs"
+));

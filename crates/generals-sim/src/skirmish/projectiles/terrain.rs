@@ -1,4 +1,9 @@
 //! `BaseHeightMap::getHeightMapHeight` and `PartitionManager` terrain cache/line walk.
+use crate::terrain::MAP_HEIGHT_SCALE;
+use crate::terrain::{INVERSE_MAP_XY_FACTOR, MAP_XY_FACTOR};
+
+// Port allocation bound for the partition-height cache, independent of path cells.
+const MAX_PARTITION_CACHE_CELLS: usize = 1_048_576;
 
 /// Original heightmap vertices, including the map border, in native units.
 pub struct TerrainHeights {
@@ -25,8 +30,9 @@ impl Terrain {
     pub(in crate::skirmish) fn line_of_sight(&self, start: [f32; 3], end: [f32; 3]) -> bool {
         let cell = |point: [f32; 3]| {
             std::array::from_fn::<_, 2, _>(|axis| {
-                let border = signed_index(-self.origin[axis] * 0.1).expect("native map border");
-                crate::native_real::floor(point[axis] * 0.1) + border
+                let border = signed_index(-self.origin[axis] * INVERSE_MAP_XY_FACTOR)
+                    .expect("native map border");
+                crate::native_real::floor(point[axis] * INVERSE_MAP_XY_FACTOR) + border
             })
         };
         let [mut x, mut y] = cell(start);
@@ -94,7 +100,8 @@ impl Terrain {
         let partition_inverse = 1.0 / partition_size;
         let partition_width = bounded_index((extent[0] * partition_inverse).ceil())?;
         let partition_height = bounded_index((extent[1] * partition_inverse).ceil())?;
-        if usize::from(partition_width) * usize::from(partition_height) > 1_048_576 {
+        if usize::from(partition_width) * usize::from(partition_height) > MAX_PARTITION_CACHE_CELLS
+        {
             return Err("projectile partition cache exceeds supported size");
         }
         let mut terrain = Self {
@@ -108,7 +115,7 @@ impl Terrain {
             high: Vec::new(),
             revision: 0,
         };
-        let sample_count = bounded_index((partition_size / 10.0).ceil())?;
+        let sample_count = bounded_index((partition_size / MAP_XY_FACTOR).ceil())?;
         let step = partition_size / f32::from(sample_count);
         let mut offsets = Vec::with_capacity(usize::from(sample_count) + 1);
         let mut offset = 0.0;
@@ -155,9 +162,11 @@ impl Terrain {
     pub(in crate::skirmish) fn lower_raw_height(&mut self, point: [i32; 2], height: i32) {
         use num_traits::ToPrimitive;
 
-        let border = self
-            .origin
-            .map(|value| (-value * 0.1).to_i32().expect("native map border"));
+        let border = self.origin.map(|value| {
+            (-value * INVERSE_MAP_XY_FACTOR)
+                .to_i32()
+                .expect("native map border")
+        });
         let x = point[0] + border[0];
         let y = point[1] + border[1];
         let index = i64::from(y) * i64::from(self.width) + i64::from(x);
@@ -167,25 +176,27 @@ impl Terrain {
         else {
             return;
         };
-        if *sample / 0.625 > height.to_f32().expect("native raw height") {
+        if *sample / MAP_HEIGHT_SCALE > height.to_f32().expect("native raw height") {
             let byte =
                 u8::try_from(height.rem_euclid(256)).expect("UnsignedByte height conversion");
-            *sample = f32::from(byte) * 0.625;
+            *sample = f32::from(byte) * MAP_HEIGHT_SCALE;
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
     pub(in crate::skirmish) fn sample(&self, point: [f32; 2]) -> f32 {
-        let coordinates = point.map(|value| value * 0.1);
-        let border = self.origin.map(|value| -value * 0.1);
+        let coordinates = point.map(|value| value * INVERSE_MAP_XY_FACTOR);
+        let border = self.origin.map(|value| -value * INVERSE_MAP_XY_FACTOR);
         let raw_x = coordinates[0].floor() + border[0];
         let raw_y = coordinates[1].floor() + border[1];
         let x = bounded_index(raw_x.clamp(0.0, f32::from(self.width - 1))).unwrap_or(0);
         let y = bounded_index(raw_y.clamp(0.0, f32::from(self.height - 1))).unwrap_or(0);
-        let raw =
-            |x, y| self.samples[usize::from(y) * usize::from(self.width) + usize::from(x)] / 0.625;
+        let raw = |x, y| {
+            self.samples[usize::from(y) * usize::from(self.width) + usize::from(x)]
+                / MAP_HEIGHT_SCALE
+        };
         if x < 1 || y < 1 || x > self.width.saturating_sub(3) || y > self.height.saturating_sub(3) {
-            return raw(x, y) * 0.625;
+            return raw(x, y) * MAP_HEIGHT_SCALE;
         }
         let dx = coordinates[0] - coordinates[0].floor();
         let dy = coordinates[1] - coordinates[1].floor();
@@ -202,15 +213,15 @@ impl Terrain {
             let horizontal = (1.0 - dx) * (near - right);
             right + vertical + horizontal
         };
-        height * 0.625
+        height * MAP_HEIGHT_SCALE
     }
 
     /// `BaseHeightMap`'s twelve-sample smoothed normal, including its repeated X3 term.
     pub(in crate::skirmish) fn normal(&self, point: [f32; 2]) -> [f32; 3] {
         use num_traits::ToPrimitive;
 
-        let coordinates = point.map(|value| value * 0.1);
-        let border = self.origin.map(|value| -value * 0.1);
+        let coordinates = point.map(|value| value * INVERSE_MAP_XY_FACTOR);
+        let border = self.origin.map(|value| -value * INVERSE_MAP_XY_FACTOR);
         let raw_x = coordinates[0].floor() + border[0];
         let raw_y = coordinates[1].floor() + border[1];
         if raw_x < 1.0
@@ -223,7 +234,7 @@ impl Terrain {
         let x = usize::from(bounded_index(raw_x).expect("bounded normal x"));
         let y = usize::from(bounded_index(raw_y).expect("bounded normal y"));
         let width = usize::from(self.width);
-        let raw = |x: usize, y: usize| self.samples[y * width + x] / 0.625;
+        let raw = |x: usize, y: usize| self.samples[y * width + x] / MAP_HEIGHT_SCALE;
         let d0 = raw(x, y);
         let d1 = raw(x + 1, y);
         let d2 = raw(x + 1, y + 1);

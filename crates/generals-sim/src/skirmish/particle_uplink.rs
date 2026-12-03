@@ -1,5 +1,7 @@
 //! Zero Hour `ParticleUplinkCannonUpdate`, with independent logic and draw radii.
 use super::{DamageType, DeathType, Skirmish, object_sounds::Action};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
 #[cfg(test)]
@@ -66,7 +68,6 @@ pub enum Stage {
     Packing,
 }
 
-#[derive(PartialEq, Eq)]
 enum OrbitalBeam {
     Absent,
     Widening,
@@ -387,7 +388,7 @@ impl Skirmish {
                 rules.fast_driving_speed
             } else {
                 rules.driving_speed
-            } / 30.0;
+            } / LOGIC_FRAMES_PER_SECOND_REAL;
             drive_toward(state.current, state.destination, per_frame)
         } else {
             let factor = real(now.wrapping_sub(birth)) / real(end.wrapping_sub(birth));
@@ -427,11 +428,13 @@ impl Skirmish {
         }
         if damage {
             let rules = &self.catalog[kind].behavior.particle_uplinks[ordinal];
-            let amount = real(rules.firing_frames / 30) * rules.damage_per_second
+            let amount = real(rules.firing_frames / LOGIC_FRAMES_PER_SECOND)
+                * rules.damage_per_second
                 / real(rules.damage_pulses);
             let damage_type = rules.damage_type;
             let death_type = rules.death_type;
             let radius = logical_radius * rules.damage_radius_scale;
+            let radius_squared = radius * radius;
             let remnant = rules
                 .remnant
                 .as_ref()
@@ -443,7 +446,9 @@ impl Skirmish {
                 let actor = &self.entities[target];
                 let x = actor.position[0] - xy[0];
                 let y = actor.position[1] - xy[1];
-                if !actor.is_effectively_dead() && (x * x + y * y) < radius * radius {
+                let x_squared = x * x;
+                let y_squared = y * y;
+                if !actor.is_effectively_dead() && (x_squared + y_squared) < radius_squared {
                     self.apply_damage(target, Some(id), amount, damage_type, death_type);
                 }
             }

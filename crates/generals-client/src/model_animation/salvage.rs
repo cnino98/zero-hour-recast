@@ -220,69 +220,10 @@ impl Animations {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_salvage_and_research_models_bind_actor_weapons_not_impact_callbacks() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let mut data = crate::skirmish_data::load(&assets, &[]).unwrap();
-        let animations = super::super::load(&assets, &mut data.models, &data.types).unwrap();
-        crate::projectile_data::load(&assets, &mut data.types, &data.models, &animations).unwrap();
-        // SCUD authors uppercase TURRET/TURRETUP01, while Marauder uses mixed case.
-        // Both must validate through the same native case-insensitive name lookup.
-        animations
-            .verify_salvage_art(&data.models, &data.types)
-            .unwrap();
-        animations
-            .verify_weapon_research_art(&data.models, &data.types)
-            .unwrap();
-        let scorpion_index = data
-            .types
-            .iter()
-            .position(|unit| unit.name == "GLATankScorpion")
-            .unwrap();
-        let gun = data.types[scorpion_index].weapon_in_slot(0).unwrap();
-        assert_eq!(gun.name, "ScorpionTankGun");
-        let shell = gun.motion.as_ref().unwrap().projectile_type.unwrap();
-        let toxin = data.types[shell]
-            .behavior
-            .death_weapons
-            .iter()
-            .filter_map(|rules| rules.weapon.as_ref())
-            .find(|weapon| weapon.name == "ToxinShellWeapon")
-            .unwrap();
-        let toxin_motion = toxin
-            .motion
-            .as_ref()
-            .expect("non-projectile death weapon keeps its weapon motion");
-        assert!(toxin_motion.projectile_type.is_none());
-        assert!(toxin.hazard.is_some());
-        assert!(
-            (0..data.types[scorpion_index].weapon_template_count())
-                .filter_map(|index| data.types[scorpion_index].weapon_template(index))
-                .all(|weapon| weapon.name != "ToxinShellWeapon")
-        );
-        let scorpion = &mut data.types[scorpion_index];
-        let rocket = scorpion
-            .weapon_set_rules
-            .templates
-            .iter_mut()
-            .find(|weapon| weapon.slot == 1)
-            .unwrap();
-        assert!(rocket.rules.motion.take().is_some());
-        let error = animations
-            .verify_weapon_research_art(&data.models, &data.types)
-            .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("researched launch binding absent")
-        );
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/salvage/tests.rs"
+    ));
 }

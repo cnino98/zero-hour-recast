@@ -64,13 +64,23 @@ pub fn load(
         });
     }
     let mut factions = Vec::new();
-    for (name, faction) in [
-        ("FactionAmerica", Faction::Usa),
-        ("FactionChina", Faction::China),
-        ("FactionGLA", Faction::Gla),
-        ("FactionCivilian", Faction::Civilian),
+    // PlayerTemplate.ini declaration order, excluding observer and challenge-only Boss.
+    for faction in [
+        Faction::Civilian,
+        Faction::Usa,
+        Faction::China,
+        Faction::Gla,
+        Faction::UsaSuperweapon,
+        Faction::UsaLaser,
+        Faction::UsaAirForce,
+        Faction::ChinaTank,
+        Faction::ChinaInfantry,
+        Faction::ChinaNuke,
+        Faction::GlaToxin,
+        Faction::GlaDemolition,
+        Faction::GlaStealth,
     ] {
-        let lines = &definition(&files, "PlayerTemplate", name)?.lines;
+        let lines = &definition(&files, "PlayerTemplate", faction.player_template())?.lines;
         factions.push(player_template(lines, faction)?);
     }
 

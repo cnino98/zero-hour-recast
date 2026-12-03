@@ -1,4 +1,7 @@
 //! SH SupplyTruckAIUpdate.cpp: the independent five-state supply machine.
+// SupplyTruckAIUpdate considers a dock target close within fifteen world units.
+const DOCK_CLOSE_ENOUGH_SQUARED: f32 = 225.0;
+
 use crate::skirmish::{Skirmish, ai_goals::COMMAND_FROM_PLAYER, economy::DockTarget};
 
 enum Phase {
@@ -236,7 +239,7 @@ impl Skirmish {
         let yy = dy * dy;
         let radii = self.object_radius(id) + self.object_radius(destination);
         let distance = ((xx + yy).sqrt() - radii).max(0.0);
-        if distance * distance < 225.0 {
+        if distance * distance < DOCK_CLOSE_ENOUGH_SQUARED {
             return Result::Continue;
         }
         let Some(position) = self.supply_regroup_position(destination) else {

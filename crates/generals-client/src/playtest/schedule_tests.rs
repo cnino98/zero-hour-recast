@@ -135,12 +135,5 @@ fn affected_capture_graphs_initialize_after_current_tick_effects() {
 }
 
 fn register_infantry(app: &mut App) {
-    super::register_diagnostics(
-        app,
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
-        &super::ScreenCapture::Infantry(generals_sim::skirmish::Faction::Usa),
-        None,
-        None,
-        None,
-    );
+    crate::infantry_verification::register(app);
 }

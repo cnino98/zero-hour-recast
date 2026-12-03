@@ -4,6 +4,15 @@
 
 use super::TerrainTiles;
 
+// WorldHeightMap::getUVForTileIndex, DO_OLD_UV branch. Keep the precomputed
+// raw-height-to-cell scale and each native cliff threshold exactly as authored.
+const LEGACY_TEXTURE_WIDTH: f32 = 32.0;
+const RAW_HEIGHT_TO_CELL_LENGTH: f32 = 0.0625;
+const MIN_CLIFF_STRETCH: f32 = 1.5;
+const MIXED_CLIFF_STRETCH: f32 = 2.4;
+const SIDE_CLIFF_STRETCH: f32 = 2.0;
+const MAX_CLIFF_STRETCH: f32 = 4.0;
+
 pub struct TextureUv {
     pub texture_class: usize,
     pub corners: [[f32; 2]; 4],
@@ -64,7 +73,7 @@ impl TerrainTiles {
         if let Some(cliff) =
             cliff.filter(|cliff| self.class_for_tile(cliff.tile) == Some(texture_class))
         {
-            let scale = 32.0 / class_width; // Legacy TEXTURE_WIDTH / class pixel width.
+            let scale = LEGACY_TEXTURE_WIDTH / class_width; // Legacy TEXTURE_WIDTH / class pixel width.
             for (corner, stored) in corners.iter_mut().zip(cliff.uv) {
                 let scaled_v = stored[1] * scale;
                 *corner = [stored[0] * scale, scaled_v + 1.0];
@@ -96,8 +105,8 @@ fn stretch_cliff(uv: &mut [[f32; 2]; 4], heights: [u16; 4]) -> bool {
     let minimum = *heights.iter().min().expect("four corner heights");
     let maximum = *heights.iter().max().expect("four corner heights");
     let delta = maximum - minimum;
-    let stretch = f32::from(delta) * 0.0625;
-    if stretch < 1.5 {
+    let stretch = f32::from(delta) * RAW_HEIGHT_TO_CELL_LENGTH;
+    if stretch < MIN_CLIFF_STRETCH {
         return false;
     }
     let below_limit = minimum + (2 * delta + 1) / 3;
@@ -110,10 +119,10 @@ fn stretch_cliff(uv: &mut [[f32; 2]; 4], heights: [u16; 4]) -> bool {
         .iter()
         .filter(|&&height| height > above_limit)
         .count();
-    if above != 1 && below != 1 && (above != 2 || below != 2) && stretch < 2.4 {
+    if above != 1 && below != 1 && (above != 2 || below != 2) && stretch < MIXED_CLIFF_STRETCH {
         return false;
     }
-    let divisor = (4.0 / stretch).clamp(1.0, 4.0);
+    let divisor = (MAX_CLIFF_STRETCH / stretch).clamp(1.0, MAX_CLIFF_STRETCH);
     let min_v = uv[2][1];
     let max_v = uv[0][1];
     if below == 1 || above > below {
@@ -121,7 +130,7 @@ fn stretch_cliff(uv: &mut [[f32; 2]; 4], heights: [u16; 4]) -> bool {
     } else if above == 1 || below > above {
         adjust_peak(uv, heights, maximum, min_v, max_v, divisor);
     } else {
-        if stretch < 2.0 {
+        if stretch < SIDE_CLIFF_STRETCH {
             return false;
         }
         adjust_side(uv, heights);
@@ -163,10 +172,14 @@ fn adjust_peak(
 }
 
 fn edge_stretch(a: u16, b: u16) -> f32 {
-    let slope = (f32::from(a) - f32::from(b)) * 0.0625;
+    let slope = (f32::from(a) - f32::from(b)) * RAW_HEIGHT_TO_CELL_LENGTH;
     let slope_squared = slope * slope;
     let length = (1.0 + slope_squared).sqrt();
-    if length < 1.5 { 1.0 } else { length.min(4.0) }
+    if length < MIN_CLIFF_STRETCH {
+        1.0
+    } else {
+        length.min(MAX_CLIFF_STRETCH)
+    }
 }
 
 fn adjust_side(uv: &mut [[f32; 2]; 4], heights: [u16; 4]) {

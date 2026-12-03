@@ -2,6 +2,9 @@
 
 use num_traits::ToPrimitive;
 
+// W3DDisplay rejects outer radii too small to affect a terrain cell.
+const MIN_OUTER_RADIUS: f32 = 21.0;
+
 pub struct Pool {
     lights: Vec<Light>,
 }
@@ -41,7 +44,7 @@ impl Pool {
         increase_frames: u32,
         decrease_frames: u32,
     ) -> bool {
-        if 1.0 + radius < 21.0 {
+        if 1.0 + radius < MIN_OUTER_RADIUS {
             return false;
         }
 

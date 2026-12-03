@@ -1,6 +1,7 @@
 //! Authored OCL timers and contained `DeliverPayload` lists.
 use super::{blocks, definition, duration_frames, field, scalar};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{deliver_payload, reinforcement_timer};
 use std::error::Error;
 
@@ -25,12 +26,6 @@ pub(super) fn timer(
         return Err(
             "multiple OCLUpdate instances are not represented by this template data".into(),
         );
-    }
-    if !matches!(
-        object.name.as_str(),
-        "TechReinforcementPad" | "AmericaSupplyDropZone"
-    ) {
-        return Err(format!("unsupported timed OCLUpdate object {}", object.name).into());
     }
     for line in module.iter().filter(|line| line.depth == Some(1)) {
         if line.tokens.first().is_some_and(|key| {
@@ -82,31 +77,39 @@ pub(super) fn lists(
     files: &[ContentFile],
     selected: &[&str],
 ) -> Result<Vec<deliver_payload::Rules>, Box<dyn Error>> {
+    let timers: Vec<_> = selected
+        .iter()
+        .map(|name| timer(definition(files, "Object", name)?))
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     let mut lists = Vec::new();
-    if selected.contains(&"TechReinforcementPad") {
-        let pad = definition(files, "Object", "TechReinforcementPad")?;
-        let timer = timer(pad)?.ok_or("pad lacks original timer")?;
-        for entry in timer.faction_ocl {
+    // Preserve faction-triggered lists before the ordinary timed deliveries.
+    for timer in timers.iter().filter(|timer| timer.faction_triggered) {
+        for entry in &timer.faction_ocl {
             let list = delivery(files, &entry.ocl)?;
-            // The playable catalog admits the three base sides. Bind a general's
-            // original list when its actual payload templates are admitted.
-            if matches!(entry.faction.as_str(), "America" | "China" | "GLA")
+            // Bind each General's original payload only when its actual objects
+            // are admitted; the three baseline families remain always available.
+            if (matches!(entry.faction.as_str(), "America" | "China" | "GLA")
                 || list
                     .payload
                     .iter()
-                    .all(|payload| selected.contains(&payload.object.as_str()))
+                    .all(|payload| selected.contains(&payload.object.as_str())))
+                && !lists
+                    .iter()
+                    .any(|existing: &deliver_payload::Rules| existing.name == list.name)
             {
                 lists.push(list);
             }
         }
     }
-    if selected.contains(&"AmericaSupplyDropZone") {
-        let zone = definition(files, "Object", "AmericaSupplyDropZone")?;
-        let timer = timer(zone)?.ok_or("Supply Drop Zone lacks original timer")?;
-        let ocl = timer
-            .ocl
-            .ok_or("Supply Drop Zone lacks original delivery OCL")?;
-        lists.push(delivery(files, &ocl)?);
+    for timer in timers.iter().filter(|timer| !timer.faction_triggered) {
+        if let Some(ocl) = &timer.ocl
+            && !lists.iter().any(|existing| &existing.name == ocl)
+        {
+            lists.push(delivery(files, ocl)?);
+        }
     }
     Ok(lists)
 }
@@ -208,7 +211,7 @@ fn delivery_fields(
             drop_variance: coordinate("DropVariance")?,
             inherit_velocity: boolean(module, "InheritTransportVelocity", false)?,
             exit_pitch_rate: number("ExitPitchRate", 0.0)?
-                * ((1.0 / 30.0) * (std::f32::consts::PI / 180.0)),
+                * ((1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (std::f32::consts::PI / 180.0)),
             fire_weapon: boolean(module, "FireWeapon", false)?,
         },
         attempts: field(module, 1, "MaxAttempts")
@@ -406,7 +409,7 @@ pub(super) fn transport(
             .map(scalar)
             .transpose()?
             .map_or(Ok(0.0), super::finite_number)?
-            * ((1.0 / 30.0) * (std::f32::consts::PI / 180.0)),
+            * ((1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (std::f32::consts::PI / 180.0)),
         dive_sound: unit_sounds
             .first()
             .and_then(|sounds| field(sounds, 1, "StartDive"))
@@ -435,7 +438,6 @@ fn boolean(module: &[ContentLine], key: &str, default: bool) -> Result<bool, Box
 mod tests {
     use super::super::definition;
     use super::*;
-    use generals_assets::virtual_assets::VirtualAssets;
 
     #[test]
     fn authored_nuggets_keep_independent_release_lists_and_primary_weapon_bindings() {
@@ -514,207 +516,6 @@ End
         assert!(bomb.container.is_empty());
     }
 
-    const PAD_DELIVERIES: [(&str, &str, &str, i32); 12] = [
-        (
-            "America",
-            "OCL_ReinforcementPadUSAVehicle",
-            "AmericaTankCrusader",
-            1,
-        ),
-        (
-            "AmericaSuperWeaponGeneral",
-            "OCL_SWGen_ReinforcementPadUSAVehicle",
-            "SupW_AmericaVehicleTomahawk",
-            1,
-        ),
-        (
-            "AmericaLaserGeneral",
-            "OCL_LGen_ReinforcementPadUSAVehicle",
-            "Lazr_AmericaTankCrusader",
-            1,
-        ),
-        (
-            "AmericaAirForceGeneral",
-            "OCL_AFGen_ReinforcementPadUSAVehicle",
-            "AirF_AmericaVehicleHumvee",
-            1,
-        ),
-        (
-            "China",
-            "OCL_ReinforcementPadCHIVehicle",
-            "ChinaTankBattleMaster",
-            1,
-        ),
-        (
-            "ChinaTankGeneral",
-            "OCL_TnkGen_ReinforcementPadCHIVehicle",
-            "Tank_ChinaTankBattleMaster",
-            1,
-        ),
-        (
-            "ChinaInfantryGeneral",
-            "OCL_InfGen_ReinforcementPadCHIVehicle",
-            "Infa_ChinaVehicleTroopCrawler",
-            1,
-        ),
-        (
-            "ChinaNukeGeneral",
-            "OCL_NukeGen_ReinforcementPadCHIVehicle",
-            "Nuke_ChinaTankBattleMaster",
-            1,
-        ),
-        (
-            "GLA",
-            "OCL_ReinforcementPadGLAVehicle",
-            "GLATankScorpion",
-            1,
-        ),
-        (
-            "GLAToxinGeneral",
-            "OCL_ToxGen_ReinforcementPadGLAVehicle",
-            "Chem_GLAVehicleToxinTruck",
-            1,
-        ),
-        (
-            "GLADemolitionGeneral",
-            "OCL_DemoGen_ReinforcementPadGLAVehicle",
-            "Demo_GLAVehicleCombatBike",
-            2,
-        ),
-        (
-            "GLAStealthGeneral",
-            "OCL_StlthGen_ReinforcementPadGLAVehicle",
-            "Slth_GLAVehicleQuadCannon",
-            1,
-        ),
-    ];
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_cargo_container_loads_validated_exit_fields_and_actual_orientation_flag() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let mut files = super::super::source_files(&assets).unwrap();
-        for (name, faction) in [
-            ("AmericaJetCargoPlane", generals_sim::skirmish::Faction::Usa),
-            ("ChinaJetCargoPlane", generals_sim::skirmish::Faction::China),
-            ("GLAJetCargoPlane", generals_sim::skirmish::Faction::Gla),
-        ] {
-            for enabled in [true, false] {
-                for file in &mut files {
-                    for object in &mut file.declarations {
-                        if object.kind == "Object" && object.name == name {
-                            for line in &mut object.lines {
-                                if line
-                                    .tokens
-                                    .first()
-                                    .is_some_and(|key| key == "OrientLikeContainerOnExit")
-                                {
-                                    line.tokens[1] = if enabled { "Yes" } else { "No" }.into();
-                                }
-                            }
-                        }
-                    }
-                }
-                let object = definition(&files, "Object", name).unwrap();
-                let unit = super::super::unit_type(
-                    &files,
-                    object,
-                    faction,
-                    generals_sim::skirmish::Kind::Vehicle,
-                )
-                .unwrap();
-                let unit = super::super::finish_type(&files, object, unit).unwrap();
-                assert!(unit.preferred_height > 0.0);
-                let rules = unit.contain.as_ref().unwrap();
-                assert_eq!(rules.orient_like_container_on_exit, enabled);
-                assert_eq!(rules.capacity, 100);
-                assert_eq!(rules.door_frames, 0);
-                assert!(rules.death.destroy_if_not_free);
-                assert_eq!(
-                    unit.deliver_payload.as_ref().unwrap().exit_bone,
-                    "WeaponA01"
-                );
-            }
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_delivery_lists_preserve_twelve_exact_sides_two_demo_bikes_and_original_transport_data()
-     {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let pad = timer(definition(&files, "Object", "TechReinforcementPad").unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(pad.faction_ocl.len(), 12);
-        for (entry, (side, ocl, object, count)) in pad.faction_ocl.iter().zip(PAD_DELIVERIES) {
-            assert_eq!(entry.faction, side);
-            assert_eq!(entry.ocl, ocl);
-            let list = delivery(&files, &entry.ocl).unwrap();
-            assert_eq!(list.payload.len(), 1);
-            assert_eq!(list.payload[0].object, object);
-            assert_eq!(list.payload[0].count, count);
-            assert_eq!(list.release.drop_delay, 12);
-            assert_eq!(list.attempts, 4);
-            assert_eq!(list.container, "LargeParachute");
-            assert_eq!(
-                list.release.drop_offset.map(f32::to_bits),
-                [0.0_f32, 0.0, -5.0].map(f32::to_bits)
-            );
-            assert!(
-                list.transport_start.preferred_height
-                    && list.transport_start.max_speed
-                    && list.release.parachute_directly
-            );
-        }
-        for plane in [
-            "AmericaJetCargoPlane",
-            "ChinaJetCargoPlane",
-            "GLAJetCargoPlane",
-        ] {
-            let object = definition(&files, "Object", plane).unwrap();
-            let rules = transport(object).unwrap().unwrap();
-            assert_eq!(rules.door_delay, 15);
-            assert_eq!(rules.exit_bone, "WeaponA01");
-            let model = super::super::normal_model(&assets, object).unwrap();
-            assert!(model.bone_position("WeaponA01").is_some());
-        }
-        let loaded = lists(&files, &["TechReinforcementPad"]).unwrap();
-        assert_eq!(loaded.len(), 3);
-        assert_eq!(loaded[0].payload[0].object, "AmericaTankCrusader");
-        assert_eq!(loaded[1].payload[0].object, "ChinaTankBattleMaster");
-        assert_eq!(loaded[2].payload[0].object, "GLATankScorpion");
-
-        let mut selected = vec!["TechReinforcementPad", "AmericaSupplyDropZone"];
-        selected.extend(PAD_DELIVERIES.map(|(_, _, payload, _)| payload));
-        let loaded = lists(&files, &selected).unwrap();
-        assert_eq!(loaded.len(), 13);
-        for (list, (_, ocl, object, count)) in loaded.iter().zip(PAD_DELIVERIES) {
-            assert_eq!(list.name, ocl);
-            assert_eq!(list.payload[0].object, object);
-            assert_eq!(list.payload[0].count, count);
-        }
-        let supply = loaded.last().unwrap();
-        assert_eq!(supply.name, "OCL_AmericaSupplyDropZoneCrateDrop");
-        assert_eq!(supply.transport, "AmericaJetCargoPlane");
-        assert_eq!(supply.container, "AmericaCrateParachute");
-        assert_eq!(supply.payload[0].object, "SupplyDropZoneCrate");
-        assert_eq!(supply.payload[0].count, 6);
-        assert_eq!(supply.release.drop_delay, 11);
-        assert_eq!(supply.delivery_distance.to_bits(), 410.0_f32.to_bits());
-    }
-
     #[test]
     fn supply_drop_zone_timer_reads_non_faction_ocl() {
         let files=[generals_assets::content::scan(generals_assets::virtual_assets::Asset {path:"supply.ini".into(),origin:"native non-faction timer dependency".into(),bytes:b"Object AmericaSupplyDropZone\nBehavior = OCLUpdate Timer\nOCL=OCL_AmericaSupplyDropZoneCrateDrop\nMinDelay=120000\nMaxDelay=120000\nCreateAtEdge=Yes\nEnd\nEnd\n".to_vec()}).unwrap()];
@@ -728,35 +529,9 @@ End
         assert!(rules.create_at_edge && !rules.faction_triggered);
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_pad_timer_retains_three_authored_base_faction_list_names() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let object = definition(&files, "Object", "TechReinforcementPad").unwrap();
-        let rules = timer(object).unwrap().unwrap();
-        assert_eq!(rules.min_delay, 3600);
-        assert_eq!(rules.max_delay, 3600);
-        assert!(rules.create_at_edge && rules.faction_triggered);
-        for (side, list) in [
-            ("America", "OCL_ReinforcementPadUSAVehicle"),
-            ("China", "OCL_ReinforcementPadCHIVehicle"),
-            ("GLA", "OCL_ReinforcementPadGLAVehicle"),
-        ] {
-            assert_eq!(
-                rules
-                    .faction_ocl
-                    .iter()
-                    .find(|entry| entry.faction == side)
-                    .unwrap()
-                    .ocl,
-                list
-            );
-        }
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/reinforcement/tests/installed_tests.rs"
+    ));
 }

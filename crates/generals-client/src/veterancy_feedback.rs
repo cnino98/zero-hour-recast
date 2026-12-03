@@ -1,4 +1,5 @@
 //! Original Drawable veterancy insignia and Object/InGameUI level-gain animation.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     control_bar::UiData,
     playtest::{CameraRig, Match},
@@ -10,11 +11,19 @@ use crate::{
 use bevy::{ecs::system::SystemParam, prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use generals_assets::{content, virtual_assets::VirtualAssets};
 use generals_sim::skirmish::visibility::Status;
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
 use std::error::Error;
 
 const INSIGNIA: [&str; 3] = ["SCVeter1", "SCVeter2", "SCVeter3"];
 
-mod verification;
+#[cfg(local_validation)]
+mod verification {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/veterancy_feedback/verification.rs"
+    ));
+}
+#[cfg(local_validation)]
 pub use verification::VeterancyInspection;
 
 #[derive(Resource)]
@@ -76,7 +85,10 @@ fn parse(files: &[content::ContentFile]) -> Result<VeterancyFeedback, Box<dyn Er
         return Err("invalid original level-gain animation values".into());
     }
     // InGameUI::addWorldAnimation converts seconds directly to unsigned frames.
-    let duration = (duration * 30.0).trunc().to_string().parse::<u32>()?;
+    let duration = (duration * LOGIC_FRAMES_PER_SECOND_REAL)
+        .trunc()
+        .to_string()
+        .parse::<u32>()?;
     Ok(VeterancyFeedback {
         images,
         delay: duration_frames(
@@ -106,7 +118,9 @@ impl Promotion {
             self.last_update = tick;
         }
         // SuperHackers decouples the original per-render rise from FPS.
-        let rise = rules.rise / 30.0 * (elapsed * 30.0) * 0.1;
+        let rise = rules.rise / LOGIC_FRAMES_PER_SECOND_REAL
+            * (elapsed * LOGIC_FRAMES_PER_SECOND_REAL)
+            * SOURCE_TO_RENDER;
         self.position.y += rise;
     }
 }
@@ -146,7 +160,8 @@ pub fn record(
             Promotion {
                 generation: battle.generation,
                 expires: event.frame + u64::from(rules.duration),
-                position: Vec3::new(event.position[0], event.position[2], -event.position[1]) * 0.1,
+                position: Vec3::new(event.position[0], event.position[2], -event.position[1])
+                    * SOURCE_TO_RENDER,
                 map_position: [event.position[0], event.position[1]],
                 frame: 0,
                 // Anim2D's constructor resets this after reset/setCurrentFrame.
@@ -242,7 +257,7 @@ pub fn animations(
         if !matches!(
             battle
                 .simulation
-                .visibility_cell(battle.observer_player.unwrap_or(0), promotion.map_position),
+                .visibility_cell(battle.viewed_player(), promotion.map_position),
             Status::Clear
         ) {
             continue;
@@ -256,8 +271,14 @@ pub fn animations(
 }
 
 fn promotion_alpha(tick: u64, expires: u64) -> f32 {
-    let alpha =
-        f32::from(u8::try_from(expires.saturating_sub(tick).min(30)).expect("bounded fade")) / 30.0;
+    let alpha = f32::from(
+        u8::try_from(
+            expires
+                .saturating_sub(tick)
+                .min(u64::from(LOGIC_FRAMES_PER_SECOND)),
+        )
+        .expect("bounded fade"),
+    ) / LOGIC_FRAMES_PER_SECOND_REAL;
     // Anim2D::draw passes 255 * alpha to GameMakeColor's integer channel.
     (255.0 * alpha).trunc() / 255.0
 }
@@ -313,7 +334,7 @@ pub fn insignia(
             || !matches!(
                 battle
                     .simulation
-                    .visibility_status(battle.observer_player.unwrap_or(0), id),
+                    .visibility_status(battle.viewed_player(), id),
                 Status::Clear | Status::Partial
             )
         {
@@ -321,9 +342,13 @@ pub fn insignia(
         }
         let name = *INSIGNIA.get(usize::from(unit.veterancy).checked_sub(1)?)?;
         let position = playtest_view::unit_position(&battle.simulation, id)
-            + Vec3::Y * (stats.geometry_bounds.max_height + 10.0) * 0.1;
+            + Vec3::Y * (stats.geometry_bounds.max_height + 10.0) * SOURCE_TO_RENDER;
         let point = projection.screen(position)?;
-        let width = 2.0 * (stats.geometry.major + stats.geometry.minor).clamp(20.0, 150.0);
+        let width = 2.0
+            * (stats.geometry.major + stats.geometry.minor).clamp(
+                crate::selection_feedback::MIN_HEALTH_GEOMETRY_WIDTH,
+                crate::selection_feedback::MAX_HEALTH_GEOMETRY_WIDTH,
+            );
         Some((
             insignia_area(point, data.image_size(name), width, projection.zoom),
             name,

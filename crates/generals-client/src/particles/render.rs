@@ -1,4 +1,6 @@
 use super::{Emitter, Particles, Shader, Style, Template, streak, volume};
+use crate::source_material::ALPHA_TEST_THRESHOLD;
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use crate::{playtest::Match, playtest_view::WorldCamera, source_material::SourceMaterial};
 use bevy::{
     asset::RenderAssetUsages,
@@ -8,13 +10,26 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
 };
 
-#[cfg(test)]
-mod equivalence;
+// W3DParticleSys.h MAX_POINTS_PER_GROUP; retain the existing volume-only budget.
+const MAX_VOLUME_PARTICLES: usize = 512;
+
+#[cfg(all(test, local_validation))]
+mod equivalence {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/render/equivalence.rs"
+    ));
+}
 mod geometry;
 #[cfg(test)]
 mod upload_tests;
-#[cfg(test)]
-mod upload_usage_tests;
+#[cfg(all(test, local_validation))]
+mod upload_usage_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/render/upload_usage_tests.rs"
+    ));
+}
 
 #[derive(Component)]
 pub struct ParticleVisual {
@@ -160,7 +175,7 @@ fn upload_materials(particles: &mut Particles, materials: &mut Assets<SourceMate
             match template.drawing.shader {
                 Shader::Alpha => AlphaMode::Blend,
                 Shader::Additive => AlphaMode::Add,
-                Shader::AlphaTest => AlphaMode::Mask(96.0 / 255.0),
+                Shader::AlphaTest => AlphaMode::Mask(ALPHA_TEST_THRESHOLD),
             },
             !matches!(template.drawing.shader, Shader::AlphaTest),
         );
@@ -192,7 +207,7 @@ pub struct RenderResources<'w> {
 }
 
 fn source(value: [f32; 3]) -> Vec3 {
-    Vec3::new(value[0], value[2], -value[1]) * 0.1
+    Vec3::new(value[0], value[2], -value[1]) * SOURCE_TO_RENDER
 }
 
 pub(super) fn mesh(
@@ -218,7 +233,10 @@ pub(super) fn mesh(
             // Native chunking offsets positions only: widths, personalities and
             // output colors continue indexing the beginning of their arrays.
             let attributes = &emitter.particles[..part.len()];
-            let widths: Vec<_> = attributes.iter().map(|p| p.size * 0.1).collect();
+            let widths: Vec<_> = attributes
+                .iter()
+                .map(|p| p.size * SOURCE_TO_RENDER)
+                .collect();
             let personalities: Vec<_> = attributes.iter().map(|p| p.personality).collect();
             let strip = streak::geometry(&mut points, &widths, &personalities)?;
             let base = u32::try_from(positions.len()).map_err(|_| "particle mesh exceeds u32")?;
@@ -239,14 +257,14 @@ pub(super) fn mesh(
         let (depth, points) = match template.drawing.style {
             Style::Volume(depth) => (
                 depth,
-                &emitter.particles[..emitter.particles.len().min(512)],
+                &emitter.particles[..emitter.particles.len().min(MAX_VOLUME_PARTICLES)],
             ),
             _ => (1, emitter.particles.as_slice()),
         };
         let camera = [
-            world.translation.x * 10.0,
-            -world.translation.z * 10.0,
-            world.translation.y * 10.0,
+            world.translation.x * RENDER_TO_SOURCE,
+            -world.translation.z * RENDER_TO_SOURCE,
+            world.translation.y * RENDER_TO_SOURCE,
         ];
         for layer in 0..depth {
             for p in points {
@@ -306,7 +324,7 @@ fn quad(
         let ys = y * sine;
         let xs = x * sine;
         let yc = y * cosine;
-        let offset = Vec3::new(xc - ys, xs + yc, 0.0) * (particle.size * 0.1);
+        let offset = Vec3::new(xc - ys, xs + yc, 0.0) * (particle.size * SOURCE_TO_RENDER);
         world.transform_point3(center + offset).to_array()
     })
 }

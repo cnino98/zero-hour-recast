@@ -1,6 +1,11 @@
 //! Original hijack mode/context commands both dispatch the ordinary `MSG_ENTER`.
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/hijacker/tests.rs"
+    ));
+}
 use super::{CommandMode, Mouse, locally_controlled};
 use crate::{
     playtest::Match,
@@ -50,4 +55,12 @@ pub fn issue(battle: &mut Match, mouse: &mut Mouse, target: usize) -> bool {
         mouse.pending_command = CommandMode::Normal;
     }
     issued
+}
+
+#[cfg(all(test, local_validation))]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/hijacker/general_tests.rs"
+    ));
 }

@@ -4,6 +4,14 @@ use crate::{AssetError, HeightMap, binary::Reader};
 
 use super::{ascii, finish, integer, real};
 
+// Native WorldHeightMap terrain record bounds and serialized blend marker.
+const MAX_TERRAIN_TILES: u32 = 2047;
+const MAX_BLEND_RECORDS: u32 = 16_192;
+const MAX_CLIFF_RECORDS: u32 = 32_767;
+const MAX_TEXTURE_CLASSES: u32 = 199;
+const MAX_TEXTURE_CLASS_WIDTH_TILES: u16 = 10;
+const BLEND_RECORD_MARKER: u32 = 0x7ada_0000;
+
 mod uv;
 pub use uv::TextureUv;
 
@@ -133,18 +141,18 @@ impl TerrainTiles {
             vec![0; count]
         };
         let cliff_flags = read_cliffs(&mut reader, version, map)?;
-        let tile_count = bounded_count(&mut reader, 2047, false)?;
-        let blend_count = bounded_count(&mut reader, 16_192, false)?;
+        let tile_count = bounded_count(&mut reader, MAX_TERRAIN_TILES, false)?;
+        let blend_count = bounded_count(&mut reader, MAX_BLEND_RECORDS, false)?;
         let cliff_count = if version >= 5 {
-            bounded_count(&mut reader, 32_767, true)?
+            bounded_count(&mut reader, MAX_CLIFF_RECORDS, true)?
         } else {
             1
         };
-        let class_count = bounded_count(&mut reader, 199, false)?;
+        let class_count = bounded_count(&mut reader, MAX_TEXTURE_CLASSES, false)?;
         let texture_classes = read_classes(&mut reader, class_count, tile_count, true)?;
         let edge_classes = if version >= 4 {
-            let edge_tiles = bounded_count(&mut reader, 2047, true)?;
-            let edge_count = bounded_count(&mut reader, 199, true)?;
+            let edge_tiles = bounded_count(&mut reader, MAX_TERRAIN_TILES, true)?;
+            let edge_count = bounded_count(&mut reader, MAX_TEXTURE_CLASSES, true)?;
             read_classes(&mut reader, edge_count, edge_tiles, false)?
         } else {
             Vec::new()
@@ -165,7 +173,7 @@ impl TerrainTiles {
             } else {
                 -1
             };
-            if reader.le_u32()? != 0x7ada_0000 {
+            if reader.le_u32()? != BLEND_RECORD_MARKER {
                 return Err(AssetError::Invalid("invalid blend record marker"));
             }
             blends.push(Some(Blend {
@@ -293,7 +301,7 @@ fn read_classes(
             let tile_count = tile_index(reader)?;
             let width = tile_index(reader)?;
             if width == 0
-                || width > 10
+                || width > MAX_TEXTURE_CLASS_WIDTH_TILES
                 || u32::from(tile_count) != u32::from(width).pow(2)
                 || u32::from(first_tile) + u32::from(tile_count) > tiles
             {

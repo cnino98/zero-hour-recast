@@ -1,6 +1,7 @@
 //! SH `W3DTreeDrawModuleData` and the original first mesh, independent of Object modules.
 use crate::skirmish_data::{field, scalar, source_real, text};
 use generals_assets::{content::ContentLine, virtual_assets::VirtualAssets, w3d::Model};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 use std::error::Error;
 
@@ -148,7 +149,8 @@ fn boolean(draw: &[ContentLine], key: &str, default: bool) -> Result<bool, Box<d
 fn frames(draw: &[ContentLine], key: &str, default: u32) -> Result<u32, Box<dyn Error>> {
     field(draw, 1, key).map_or(Ok(default), |line| {
         let milliseconds: u32 = scalar(line)?.parse()?;
-        (milliseconds.to_f32().expect("native unsigned duration") * (30.0 / 1000.0))
+        (milliseconds.to_f32().expect("native unsigned duration")
+            * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0))
             .ceil()
             .to_u32()
             .ok_or_else(|| "tree duration overflow".into())

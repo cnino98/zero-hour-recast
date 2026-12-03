@@ -2,6 +2,21 @@
 //! This backend adapter retains CUR pixels/hotspots and ANI sequence/jiffy rates.
 use std::time::Duration;
 
+// Bounded cursor allocation; ANI frame durations are authored in 1/60-second jiffies.
+const MAX_ANI_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ANI_FRAMES: usize = 256;
+const MAX_ANI_STEPS: usize = 4096;
+const ANI_HEADER_BYTES: u16 = 36;
+const JIFFIES_PER_SECOND: u128 = 60;
+const NANOS_PER_SECOND: u128 = 1_000_000_000;
+const AF_ICON: u32 = 1;
+const AF_SEQUENCE: u32 = 2;
+const AF_ICON_SEQUENCE: u32 = AF_ICON | AF_SEQUENCE;
+const CUR_MAX_DIMENSION: u16 = 256;
+const BITMAP_INFO_HEADER_BYTES: usize = 40;
+const PALETTE_FIRST_ENTRY_END: usize = 44;
+const PALETTED_CURSOR_DATA_OFFSET: usize = 104;
+
 pub struct Animation {
     pub frames: Vec<Frame>,
     sequence: Vec<usize>,
@@ -22,7 +37,7 @@ impl Animation {
     /// # Errors
     /// Rejects malformed boundaries, invalid sequences and unsupported bitmap modes.
     pub fn parse(bytes: &[u8]) -> Result<Self, &'static str> {
-        if bytes.len() > 4 * 1024 * 1024 {
+        if bytes.len() > MAX_ANI_BYTES {
             return Err("ANI resource exceeds the cursor allocation limit");
         }
         if bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"ACON") {
@@ -45,7 +60,7 @@ impl Animation {
                 b"seq " if sequence.is_none() => sequence = Some(words(data)?),
                 b"LIST" if data.get(..4) == Some(b"fram") => {
                     for (kind, frame) in chunks(&data[4..])? {
-                        if kind != b"icon" || frames.len() >= 256 {
+                        if kind != b"icon" || frames.len() >= MAX_ANI_FRAMES {
                             return Err("unsupported ANI frame list");
                         }
                         frames.push(decode_frame(frame)?);
@@ -56,22 +71,24 @@ impl Animation {
             }
         }
         let header = header.ok_or("ANI header missing")?;
-        if header.len() != 36 || word(header, 0)? != 36 {
+        if header.len() != usize::from(ANI_HEADER_BYTES)
+            || word(header, 0)? != u32::from(ANI_HEADER_BYTES)
+        {
             return Err("unsupported ANI header or sequence flags");
         }
         let sequence = match (word(header, 32)?, sequence) {
             // AF_ICON without AF_SEQUENCE uses the frames in their stored order.
             // SCCEnter and SCCNoAction use this original Windows ANI branch.
-            (1, None) => {
+            (AF_ICON, None) => {
                 (0..u32::try_from(frames.len()).map_err(|_| "ANI frame count overflow")?).collect()
             }
-            (3, Some(sequence)) => sequence,
+            (AF_ICON_SEQUENCE, Some(sequence)) => sequence,
             _ => return Err("unsupported ANI header or sequence flags"),
         };
         if frames.is_empty()
             || usize::try_from(word(header, 4)?).ok() != Some(frames.len())
             || sequence.is_empty()
-            || sequence.len() > 4096
+            || sequence.len() > MAX_ANI_STEPS
             || usize::try_from(word(header, 8)?).ok() != Some(sequence.len())
         {
             return Err("ANI frame or step count mismatch");
@@ -101,7 +118,7 @@ impl Animation {
     /// Return the authored frame at an elapsed time, looping in 1/60-second jiffies.
     #[must_use]
     pub fn frame_at(&self, elapsed: Duration) -> usize {
-        let jiffies = elapsed.as_nanos() * 60 / 1_000_000_000;
+        let jiffies = elapsed.as_nanos() * JIFFIES_PER_SECOND / NANOS_PER_SECOND;
         let mut remaining = jiffies % u128::from(self.total);
         for (&frame, &rate) in self.sequence.iter().zip(&self.rates) {
             if remaining < u128::from(rate) {
@@ -161,7 +178,13 @@ fn decode_frame(bytes: &[u8]) -> Result<Frame, &'static str> {
     let dimension = |offset| {
         bytes
             .get(offset)
-            .map(|value| if *value == 0 { 256 } else { u16::from(*value) })
+            .map(|value| {
+                if *value == 0 {
+                    CUR_MAX_DIMENSION
+                } else {
+                    u16::from(*value)
+                }
+            })
             .ok_or("missing CUR dimension")
     };
     let dimensions = [dimension(6)?, dimension(7)?];
@@ -187,16 +210,18 @@ fn decode_frame(bytes: &[u8]) -> Result<Frame, &'static str> {
     }
     let stride = (width * 4).div_ceil(32) * 4;
     let mask_stride = width.div_ceil(32) * 4;
-    let mask_offset = 104 + stride * height;
+    let mask_offset = PALETTED_CURSOR_DATA_OFFSET + stride * height;
     if bitmap.len() != mask_offset + mask_stride * height {
         return Err("cursor bitmap/palette/mask size mismatch");
     }
     let mut rgba = Vec::with_capacity(width * height * 4);
     for y in (0..height).rev() {
         for x in 0..width {
-            let packed = bitmap[104 + y * stride + x / 2];
+            let packed = bitmap[PALETTED_CURSOR_DATA_OFFSET + y * stride + x / 2];
             let index = usize::from((packed >> if x % 2 == 0 { 4 } else { 0 }) & 15);
-            let [blue, green, red, _] = bitmap[40 + index * 4..44 + index * 4] else {
+            let [blue, green, red, _] =
+                bitmap[BITMAP_INFO_HEADER_BYTES + index * 4..PALETTE_FIRST_ENTRY_END + index * 4]
+            else {
                 unreachable!()
             };
             let transparent = bitmap[mask_offset + y * mask_stride + x / 8] & (128 >> (x % 8)) != 0;

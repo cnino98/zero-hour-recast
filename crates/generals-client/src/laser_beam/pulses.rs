@@ -1,6 +1,9 @@
 //! `Weapon::createLaser`: independent short-lived beams with fixed end positions.
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 mod data;
+#[cfg(any(test, local_validation))]
 mod inspection;
+#[cfg(any(test, local_validation))]
 pub use inspection::PulseInspection;
 
 use super::{Beam, RenderResources, geometry};
@@ -21,12 +24,14 @@ use std::{collections::BTreeMap, error::Error};
 
 struct Template {
     name: String,
+    tile: bool,
     beams: Vec<Beam>,
     particles: [String; 2],
     lifetime: [u32; 2],
     tiling: f32,
     scroll: f32,
     aspect: f32,
+    rows: Vec<[u8; 3]>,
     image: Option<Image>,
     material: Option<Handle<SceneMaterial>>,
 }
@@ -42,7 +47,7 @@ struct Pulse {
     origin: [f32; 2],
     expires: u64,
     offset: f32,
-    last_used: std::time::Duration,
+    last_used: u32,
     emitters: [Option<u64>; 2],
 }
 pub(super) struct Pulses {
@@ -68,8 +73,11 @@ pub struct Presentation<'w, 's> {
     visuals: Query<'w, 's, (Entity, &'static PulseVisual, &'static Mesh3d)>,
 }
 
-pub(super) fn load(assets: &VirtualAssets) -> Result<Pulses, Box<dyn Error>> {
-    let templates = data::load(assets)?;
+pub(super) fn load(
+    assets: &VirtualAssets,
+    catalog: &[generals_sim::skirmish::UnitType],
+) -> Result<Pulses, Box<dyn Error>> {
+    let templates = data::load(assets, catalog)?;
     let bindings = data::bindings(assets, &templates)?;
     Ok(Pulses {
         templates,
@@ -102,7 +110,7 @@ impl Pulses {
         animations: &mut Animations,
         particles: &mut crate::particles::Particles,
         models: &Query<(&UnitVisual, &Players, &Transform)>,
-        now: std::time::Duration,
+        now: u32,
     ) {
         self.maintain(battle, particles);
         let game = &battle.simulation;
@@ -125,7 +133,7 @@ impl Pulses {
         // state. clientUpdate subsequently moves only the beam's start.
         let emitters = if actor.contained_by().is_some()
             || matches!(
-                game.visibility_status(0, shot.source),
+                game.visibility_status(battle.viewed_player(), shot.source),
                 Status::Clear | Status::Partial
             ) {
             particles.optional_laser_emitters(
@@ -159,7 +167,7 @@ impl Pulses {
         camera: &Transform,
         resources: &mut RenderResources,
         presentation: &Presentation,
-        now: std::time::Duration,
+        now: u32,
     ) {
         self.load_materials(resources);
         let mut existing = BTreeMap::new();
@@ -195,11 +203,7 @@ impl Pulses {
             if !visible(battle, pulse) {
                 continue;
             }
-            let milliseconds = now.as_millis() - pulse.last_used.as_millis();
-            let bytes = milliseconds.to_le_bytes();
-            let upper = f32::from(u16::from_le_bytes([bytes[2], bytes[3]])) * 65_536.0;
-            let elapsed = upper + f32::from(u16::from_le_bytes([bytes[0], bytes[1]]));
-            pulse.offset = scroll(pulse.offset, template.scroll, elapsed);
+            pulse.offset = scroll_clock(pulse.offset, template.scroll, pulse.last_used, now);
             pulse.last_used = now;
             let mesh = match pulse_mesh(template, pulse.points, pulse.offset, camera) {
                 Ok(mesh) => mesh,
@@ -268,16 +272,30 @@ pub(super) fn source_bone(
     };
     // The child drawable already has its original container bone transform.
     let point = offset.map_or(transform.translation, |point| {
-        transform.transform_point(Vec3::new(point[0], point[2], -point[1]) * 0.1)
+        transform.transform_point(Vec3::new(point[0], point[2], -point[1]) * SOURCE_TO_RENDER)
     });
-    Some([point.x * 10.0, -point.z * 10.0, point.y * 10.0])
+    Some([
+        point.x * RENDER_TO_SOURCE,
+        -point.z * RENDER_TO_SOURCE,
+        point.y * RENDER_TO_SOURCE,
+    ])
 }
 
 fn visible(battle: &Match, pulse: &Pulse) -> bool {
     matches!(
-        battle.simulation.visibility_cell(0, pulse.origin),
+        battle
+            .simulation
+            .visibility_cell(battle.viewed_player(), pulse.origin),
         Status::Clear | Status::Partial
     )
+}
+
+fn scroll_clock(offset: f32, rate: f32, previous: u32, now: u32) -> f32 {
+    // SegLineRenderer uses unsigned WW3D logic milliseconds, including wrap.
+    let bytes = now.wrapping_sub(previous).to_le_bytes();
+    let upper = f32::from(u16::from_le_bytes([bytes[2], bytes[3]])) * 65_536.0;
+    let elapsed = upper + f32::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+    scroll(offset, rate, elapsed)
 }
 
 fn scroll(offset: f32, rate: f32, elapsed: f32) -> f32 {
@@ -288,7 +306,7 @@ fn scroll(offset: f32, rate: f32, elapsed: f32) -> f32 {
 }
 
 fn tile_factor(length: f32, width: f32, aspect: f32, tiling: f32) -> f32 {
-    (length / width * aspect * tiling).clamp(0.0, 50.0)
+    (length / width * aspect * tiling).clamp(0.0, crate::laser_beam::MAX_TILE_FACTOR)
 }
 
 fn pulse_mesh(
@@ -305,7 +323,12 @@ fn pulse_mesh(
     let length = (squared[0] + squared[1] + squared[2]).sqrt();
     if let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
         for (beam, vertices) in template.beams.iter().zip(uv.chunks_exact_mut(4)) {
-            let tile = tile_factor(length, beam.width, template.aspect, template.tiling);
+            let tile = if template.tile {
+                tile_factor(length, beam.width, template.aspect, template.tiling)
+            } else {
+                // SegLineRenderer retains its constructor's unit tile factor.
+                1.0
+            };
             for uv in vertices {
                 let tiled = uv[1] * tile;
                 uv[1] = tiled + offset;
@@ -319,6 +342,26 @@ fn pulse_mesh(
 mod tests {
     use super::{Template, pulse_mesh, scroll, tile_factor};
     use bevy::{mesh::VertexAttributeValues, prelude::*};
+
+    #[test]
+    fn ww3d_birth_render_scroll_uses_one_millisecond_domain_and_wraps() {
+        let first = super::scroll_clock(0.0, -2500.0, 100, 100);
+        assert_eq!(first.to_bits(), 0.0_f32.to_bits());
+        let next = super::scroll_clock(first, -2500.0, 100, 101);
+        assert_eq!(next.to_bits(), 0.5_f32.to_bits());
+        assert_eq!(
+            super::scroll_clock(next, -2500.0, 101, 102).to_bits(),
+            0.0_f32.to_bits()
+        );
+        assert_eq!(
+            super::scroll_clock(next, -2500.0, 101, 101).to_bits(),
+            0.5_f32.to_bits()
+        );
+        assert_eq!(
+            super::scroll_clock(0.0, -2500.0, u32::MAX, 0).to_bits(),
+            0.5_f32.to_bits()
+        );
+    }
 
     #[test]
     fn original_segment_renderer_clamps_negative_and_excessive_tiling_then_wraps_scroll() {
@@ -340,8 +383,9 @@ mod tests {
 
     #[test]
     fn four_native_pulse_layers_keep_authored_widths_colors_and_clamped_scrolling_uvs() {
-        let template = Template {
+        let mut template = Template {
             name: "PointDefenseLaserBeam".into(),
+            tile: true,
             beams: (0..4)
                 .rev()
                 .map(|index| {
@@ -359,6 +403,7 @@ mod tests {
             tiling: -3.0,
             scroll: -2500.0,
             aspect: 1.0,
+            rows: Vec::new(),
             image: None,
             material: None,
         };
@@ -392,6 +437,20 @@ mod tests {
                     .zip(beam.color)
                     .all(|(actual, expected)| actual.to_bits() == expected.to_bits())
             }));
+        }
+        template.tile = false;
+        let untiled = pulse_mesh(&template, points, 0.375, &camera).unwrap();
+        let Some(VertexAttributeValues::Float32x2(uv)) = untiled.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("untiled pulse UVs missing");
+        };
+        // Native untiled lines retain one full texture across their length,
+        // independent of beam width, length, or the unused negative tile scalar.
+        for vertices in uv.chunks_exact(4) {
+            assert_eq!(
+                vertices,
+                &[[0.0, 0.375], [1.0, 0.375], [0.0, 1.375], [1.0, 1.375]]
+            );
         }
     }
 }

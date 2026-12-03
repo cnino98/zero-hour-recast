@@ -1,4 +1,10 @@
 //! SH `ScriptConditions::evaluateSkirmishSpecialPowerIsReady`, `AIPlayer` targeting.
+// AIPlayer special-power targeting and target-value scan minimum radii.
+const MIN_POWER_TARGET_RADIUS: f32 = 50.0;
+const MIN_TARGET_VALUE_RADIUS: f32 = 40.0;
+
+// AISkirmishPlayer superweapon update's default scan delay.
+const POWER_SCAN_DELAY_FRAMES: u64 = 300;
 use super::{AiCall, OpponentRules, State};
 use crate::skirmish::{Skirmish, movement::distance_squared};
 use num_traits::ToPrimitive;
@@ -20,7 +26,7 @@ pub(super) fn ready(
     let Some(owner) = super::scripts::owner(state, &call.parameters.first()?.text) else {
         return Some(false);
     };
-    let mut next = game.tick + 300;
+    let mut next = game.tick + POWER_SCAN_DELAY_FRAMES;
     for id in game.team_membership.player_objects(owner) {
         let actor = &game.entities[id];
         if !actor.exists() || actor.under_construction() || game.object_disabled(id) {
@@ -76,7 +82,7 @@ pub(super) fn fire(
         else {
             continue;
         };
-        let radius = power.radius_cursor_radius.max(50.0);
+        let radius = power.radius_cursor_radius.max(MIN_POWER_TARGET_RADIUS);
         let power_type = power.power_type.clone();
         if !game.special_power_ready(id, name) {
             continue;
@@ -274,7 +280,7 @@ fn target_value(
     radius: f32,
     military: bool,
 ) -> i32 {
-    let radius = radius.max(40.0);
+    let radius = radius.max(MIN_TARGET_VALUE_RADIUS);
     let mut cash = 0.0;
     for id in game.team_membership.player_objects(owner) {
         let actor = &game.entities[id];

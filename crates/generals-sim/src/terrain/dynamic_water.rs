@@ -1,6 +1,11 @@
 //! `TerrainLogic` polygon-water handles and retained Real transition heights.
+use crate::skirmish::CELL_SIZE;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND;
+// TerrainLogic dynamic water records use the original fixed capacity.
+const MAX_DYNAMIC_WATER_RECORDS: usize = 64;
 use super::{CellType, TerrainMap, WaterPolygon, source_integer_real, water_height};
 use crate::Cell;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
 pub struct Entry {
@@ -75,7 +80,7 @@ impl TerrainMap {
         damage: f32,
     ) {
         // Source checks capacity before removing an earlier entry for this handle.
-        if self.dynamic_water.len() >= 64 {
+        if self.dynamic_water.len() >= MAX_DYNAMIC_WATER_RECORDS {
             return;
         }
         let Some(index) = self
@@ -95,7 +100,7 @@ impl TerrainMap {
         let current = source_integer_real(self.water_polygons[index].points[0][2]);
         self.dynamic_water.push(Entry {
             index,
-            change: (target - current) / (30.0 * seconds),
+            change: (target - current) / (LOGIC_FRAMES_PER_SECOND_REAL * seconds),
             target,
             damage,
             current,
@@ -129,7 +134,7 @@ impl TerrainMap {
             next <= entry.target
         };
         let height = if final_step { entry.target } else { next };
-        let damage = if final_step || frame.is_multiple_of(30) {
+        let damage = if final_step || frame.is_multiple_of(u64::from(LOGIC_FRAMES_PER_SECOND)) {
             entry.damage
         } else {
             0.0
@@ -198,7 +203,7 @@ impl TerrainMap {
                 let y = u16::try_from(index / stride).expect("map corner");
                 water_height(
                     &self.water_polygons,
-                    [f32::from(x) * 10.0, f32::from(y) * 10.0],
+                    [f32::from(x) * CELL_SIZE, f32::from(y) * CELL_SIZE],
                 )
                 .expect("admitted water geometry")
                 .is_some_and(|water| ground < water)
@@ -253,7 +258,7 @@ impl TerrainMap {
                     continue;
                 }
                 let index = usize::from(cell.y) * usize::from(self.width) + usize::from(cell.x);
-                let corner = [f32::from(cell.x) * 10.0, f32::from(cell.y) * 10.0];
+                let corner = [f32::from(cell.x) * CELL_SIZE, f32::from(cell.y) * CELL_SIZE];
                 let center = [corner[0] + 5.0, corner[1] + 5.0];
                 if self.water_centers[index] + 10.0 > bridge.geometry.height(center)
                     && !matches!(self.cells[index].kind, CellType::Obstacle)

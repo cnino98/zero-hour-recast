@@ -1,15 +1,43 @@
 //! Original shell and skirmish setup operate on menu/catalog data before a Match exists.
+#[cfg(all(test, local_validation))]
+mod combo_color_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/shell/combo_color_tests.rs"
+    ));
+}
+mod exit;
+#[cfg(all(test, local_validation))]
+mod exit_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/shell/exit_tests.rs"
+    ));
+}
+#[cfg(all(test, local_validation))]
+mod hover_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/shell/hover_tests.rs"
+    ));
+}
 mod loading;
+#[cfg(any(test, local_validation))]
 pub mod verification;
 use super::{
     Action, Dropdown, Field, Layer, Menu, UiData,
-    menu::{self, Confirmation, Page},
+    menu::{self, Page},
     options,
 };
 use crate::{map_selection::MapSelection, playtest::startup::Shell};
 use bevy::prelude::*;
 
 pub fn configure(app: &mut App) {
+    app.init_resource::<super::release_input::Releases>()
+        .add_systems(
+            PreUpdate,
+            super::release_input::collect.after(bevy::ui::UiSystems::Focus),
+        );
     app.add_systems(
         Update,
         (
@@ -51,12 +79,18 @@ pub fn setup(
     mut fonts: ResMut<Assets<Font>>,
     maps: Option<Res<MapSelection>>,
 ) {
-    super::register_assets(&mut commands, &mut data, &mut images, &mut fonts);
+    super::register_assets(
+        &mut commands,
+        &mut data,
+        &mut images,
+        &mut fonts,
+        ClearColorConfig::Custom(Color::BLACK),
+    );
     menu::initialize_shell(&mut commands, &data);
     if let Some(maps) = maps {
         menu::setup_skirmish(&mut commands, &data, maps.maps[maps.current].capacity);
     }
-    loading::setup(&mut commands, &mut data, &mut fonts);
+    loading::setup(&mut commands);
 }
 
 pub fn enter_setup(world: &mut World) {
@@ -77,39 +111,34 @@ pub fn map_capacity(world: &mut World, capacity: usize, initial: bool) {
     }
 }
 
+type ShellControls<'w, 's> = (
+    ResMut<'w, crate::source_audio::SourceAudio>,
+    ResMut<'w, ButtonInput<MouseButton>>,
+    ResMut<'w, options::Editor>,
+    ResMut<'w, super::release_input::Releases>,
+    exit::Exit<'w, 's>,
+);
+
 fn buttons(
-    mut query: Query<super::ButtonState<'_>, Changed<Interaction>>,
+    mut query: Query<super::ButtonState<'_>>,
     mut menu: ResMut<Menu>,
     mut shell: ResMut<Shell>,
-    controls: (
-        ResMut<crate::source_audio::SourceAudio>,
-        ResMut<ButtonInput<MouseButton>>,
-        ResMut<options::Editor>,
-    ),
+    controls: ShellControls<'_, '_>,
     mut maps: Option<ResMut<MapSelection>>,
     data: Res<UiData>,
     capture: Option<Res<crate::playtest_view::Capture>>,
 ) {
-    let (mut audio, mut pointer, mut options) = controls;
+    let (mut audio, mut pointer, mut options, mut releases, mut exit) = controls;
     let data = data.into_inner();
     let capture = capture.map(Res::into_inner);
-    for (interaction, action, image, release) in &mut query {
-        if menu.confirmation == Some(Confirmation::MapUnavailable)
-            && !matches!(action, Action::CancelConfirmation | Action::Modal)
-        {
-            continue;
+    for (entity, released) in super::button_actions(&mut query, &mut releases) {
+        if exit.sent() {
+            break;
         }
-        if menu.options_open
-            && !matches!(
-                action,
-                Action::OptionsBack
-                    | Action::OptionsAccept
-                    | Action::OptionsDefaults
-                    | Action::OptionsAlternate
-                    | Action::OptionsRetaliation
-                    | Action::OptionsDoubleClickAttackMove
-            )
-        {
+        let Ok((_, interaction, action, image, release)) = query.get_mut(entity) else {
+            continue;
+        };
+        if !super::menu_action_allowed(&menu, action) {
             continue;
         }
         if maps.as_deref().is_some_and(|maps| {
@@ -119,8 +148,12 @@ fn buttons(
         }) {
             continue;
         }
-        if pointer.just_pressed(MouseButton::Left)
-            && *interaction == Interaction::Pressed
+        if !released
+            && (if release.is_some() {
+                releases.pressed(entity)
+            } else {
+                pointer.just_pressed(MouseButton::Left) && *interaction == Interaction::Pressed
+            })
             && !matches!(action, Action::ToggleDropdown(_))
         {
             audio.ui("GUIClick");
@@ -132,10 +165,11 @@ fn buttons(
                 Color::WHITE
             };
         }
-        let activated = release.map_or_else(
-            || *interaction == Interaction::Pressed,
-            |mut release| super::released_button(*interaction, &mut release, &mut pointer),
-        );
+        let activated = if release.is_some() {
+            released
+        } else {
+            interaction.is_changed() && *interaction == Interaction::Pressed
+        };
         if !activated {
             continue;
         }
@@ -150,7 +184,8 @@ fn buttons(
         {
             menu.save_seed(data, shell.seed());
         }
-        if options::activate(action, &mut options)
+        if exit.activate(action, &mut menu)
+            || options::activate(action, &mut options)
             || maps
                 .as_deref_mut()
                 .is_some_and(|maps| maps.activate(action))
@@ -188,10 +223,8 @@ fn update(
                 Layer::Menu => !skirmish,
                 Layer::SinglePlayer => matches!(menu.page, Page::SinglePlayer),
                 Layer::Options => menu.options_open,
-                Layer::SkirmishUnderlying => skirmish,
-                Layer::SkirmishPlayer(slot) => skirmish && *slot < menu.capacity,
-                Layer::Skirmish => skirmish && !chooser,
-                Layer::SkirmishSlot(slot) => skirmish && *slot < menu.capacity && !chooser,
+                Layer::SkirmishUnderlying | Layer::SkirmishPlayer => skirmish,
+                Layer::Skirmish | Layer::SkirmishSlot => skirmish && !chooser,
                 Layer::MapSelect => skirmish && chooser,
                 Layer::Dropdown(dropdown) => {
                     skirmish
@@ -211,28 +244,33 @@ fn update(
     for (field, mut text, mut color) in &mut fields {
         let value = match field {
             Field::Faction(slot) => {
-                color.set_if_neq(TextColor(if menu.enabled(Dropdown::Faction(*slot)) {
-                    Color::srgb_u8(255, 254, 254)
-                } else {
-                    Color::srgb_u8(122, 48, 1)
-                }));
+                // PopulatePlayerTemplateComboBox uses the source Random color
+                // (MultiplayerColorDefinition defaults to opaque white).
+                color.set_if_neq(TextColor(
+                    menu.selected_combo_color(Dropdown::Faction(*slot), Color::WHITE),
+                ));
                 menu.factions[*slot].map_or_else(
                     || data.label("GUI:Random").to_owned(),
-                    |faction| data.factions[super::faction_index(faction)].clone(),
+                    |faction| data.faction_label(faction).to_owned(),
                 )
             }
             Field::Opponent(slot) => data.label(menu.opponents[*slot].label()).to_owned(),
-            Field::Team(slot) => data
-                .label(&format!(
+            Field::Team(slot) => {
+                color.set_if_neq(TextColor(
+                    menu.selected_combo_color(Dropdown::Team(*slot), Color::WHITE),
+                ));
+                data.label(&format!(
                     "Team:{}",
                     menu.teams[*slot].map_or(0, |team| team + 1)
                 ))
-                .to_owned(),
+                .to_owned()
+            }
             Field::Color(slot) => {
+                let selected = menu.colors[*slot].map_or(Color::WHITE, |index| {
+                    Color::srgb_from_array(data.results.colors[index])
+                });
                 color.set_if_neq(TextColor(
-                    menu.colors[*slot].map_or(Color::WHITE, |index| {
-                        Color::srgb_from_array(data.results.colors[index])
-                    }),
+                    menu.selected_combo_color(Dropdown::Color(*slot), selected),
                 ));
                 menu.colors[*slot].map_or_else(
                     || data.label("GUI:???").to_owned(),
@@ -246,6 +284,9 @@ fn update(
                 .map_or_else(String::new, |owner| {
                     data.label(&format!("NUMBER:{}", owner + 1)).to_owned()
                 }),
+            Field::MapCapacityError => data
+                .label("GUI:TooManyPlayers")
+                .replace("%d", &menu.capacity.to_string()),
             Field::Money | Field::Tooltip => continue,
         };
         text.0 = value;

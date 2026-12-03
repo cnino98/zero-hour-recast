@@ -4,8 +4,13 @@ use generals_assets::content::{ContentFile, ContentLine};
 use generals_sim::skirmish::aircraft_death::{Jet, Phase};
 use std::error::Error;
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/aircraft_death/tests.rs"
+    ));
+}
 
 pub(super) fn validate_targets(catalog: &[super::UnitType]) -> Result<(), Box<dyn Error>> {
     for unit in catalog {

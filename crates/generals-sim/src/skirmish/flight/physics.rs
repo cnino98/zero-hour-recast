@@ -1,4 +1,6 @@
 use super::{Entity, Motion, OBJECT_BRAKING, Rules, ULTRA_ACCURATE};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::physical_ocl::{MAX_FRICTION, MIN_NON_AERO_FRICTION};
 
 pub(super) fn integrate(
     actor: &mut Entity,
@@ -11,12 +13,14 @@ pub(super) fn integrate(
     state.previous_acceleration = state.acceleration;
     state.acceleration[2] += rules.gravity;
     let extra = rules.extra_friction + if state.flag(ULTRA_ACCURATE) { 0.5 } else { 0.0 };
-    if rules.friction_2d || state.height - ground <= -9.0 * rules.gravity {
+    if rules.friction_2d || state.height - ground <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * rules.gravity
+    {
         let direction = [actor.facing.cos(), actor.facing.sin()];
         let lateral_x = state.velocity[0] * -direction[1];
         let lateral_y = state.velocity[1] * direction[0];
         let lateral = lateral_x + lateral_y;
-        let friction = rules.mass * (rules.lateral_friction + extra).clamp(0.01, 0.99);
+        let friction = rules.mass
+            * (rules.lateral_friction + extra).clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
         let mut force = [
             -(friction * (lateral * -direction[1])),
             -(friction * (lateral * direction[0])),
@@ -25,7 +29,8 @@ pub(super) fn integrate(
             let forward_x = state.velocity[0] * direction[0];
             let forward_y = state.velocity[1] * direction[1];
             let forward = forward_x + forward_y;
-            let friction = rules.mass * (rules.forward_friction + extra).clamp(0.01, 0.99);
+            let friction = rules.mass
+                * (rules.forward_friction + extra).clamp(MIN_NON_AERO_FRICTION, MAX_FRICTION);
             force[0] += -(friction * (forward * direction[0]));
             force[1] += -(friction * (forward * direction[1]));
         } else {
@@ -41,7 +46,7 @@ pub(super) fn integrate(
         state.acceleration[0] += ax;
         state.acceleration[1] += ay;
     } else {
-        let friction = -(rules.aerodynamic_friction + extra).clamp(0.0, 0.99);
+        let friction = -(rules.aerodynamic_friction + extra).clamp(0.0, MAX_FRICTION);
         for (acceleration, velocity) in state.acceleration.iter_mut().zip(state.velocity) {
             let resistance = velocity * friction;
             *acceleration += resistance;

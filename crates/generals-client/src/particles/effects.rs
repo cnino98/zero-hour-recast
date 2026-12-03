@@ -1,11 +1,24 @@
 mod bones;
 pub(super) mod death;
-#[cfg(test)]
-pub mod exhaust_tests;
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/effects/installed_tests.rs"
+));
+
+#[cfg(all(test, local_validation))]
+pub mod exhaust_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/particles/effects/exhaust_tests.rs"
+    ));
+}
 pub(super) mod rng;
 mod scorch;
 #[cfg(test)]
 mod tests;
+
 use super::{Particles, Pose, Template, random};
 use crate::{
     model_animation::{Animations, Players},
@@ -14,7 +27,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use generals_assets::{
-    content::{self, ContentFile, ContentLine},
+    content::{ContentFile, ContentLine},
     virtual_assets::VirtualAssets,
 };
 use generals_sim::skirmish::{ProjectileFxStage, UnitType};
@@ -82,31 +95,13 @@ pub(super) enum Nugget {
     },
 }
 
-fn source_files(assets: &VirtualAssets) -> Result<Vec<ContentFile>, Box<dyn Error>> {
-    let mut files = [
-        "weapon",
-        "fxlist",
-        "object/weaponobjects",
-        "object/americainfantry",
-        "object/chinainfantry",
-        "object/glainfantry",
-        "object/civilianunit",
-        "object/system",
-        "object/hulk",
-    ]
-    .into_iter()
-    .map(|stem| content::scan(assets.read(&format!("data/ini/{stem}.ini"))?))
-    .collect::<Result<Vec<_>, generals_assets::AssetError>>()?;
-    crate::skirmish_data::resolve_reskins(&mut files)?;
-    Ok(files)
-}
-
 pub(super) fn load(
     assets: &VirtualAssets,
     types: &[UnitType],
     templates: &[Template],
 ) -> Result<LoadedEffects, Box<dyn Error>> {
-    let files = source_files(assets)?;
+    let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+    let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
     let mut bindings = Vec::new();
     let mut lists = Vec::new();
     let resolve =
@@ -386,13 +381,21 @@ impl Particles {
         &mut self,
         simulation: &generals_sim::skirmish::Skirmish,
         generation: u32,
+        viewer: usize,
         event: &generals_sim::skirmish::ProjectileFxEvent,
         players: Option<&Players>,
         animations: &mut Animations,
     ) {
         self.begin(generation, simulation.tick);
         if let ProjectileFxStage::Ignition { projectile_type } = event.stage {
-            self.ignite_projectile(simulation, generation, event, projectile_type, animations);
+            self.ignite_projectile(
+                simulation,
+                generation,
+                viewer,
+                event,
+                projectile_type,
+                animations,
+            );
             return;
         }
         let Some(binding) = self.bindings[event.weapon_type][event.weapon_index].as_ref() else {
@@ -410,7 +413,7 @@ impl Particles {
             return;
         }
         if !matches!(
-            simulation.visibility_cell(0, [event.position[0], event.position[1]]),
+            simulation.visibility_cell(viewer, [event.position[0], event.position[1]]),
             generals_sim::skirmish::visibility::Status::Clear
         ) {
             return;
@@ -457,6 +460,7 @@ impl Particles {
         &mut self,
         simulation: &generals_sim::skirmish::Skirmish,
         generation: u32,
+        viewer: usize,
         event: &generals_sim::skirmish::ProjectileFxEvent,
         projectile_type: usize,
         animations: &mut Animations,
@@ -473,7 +477,7 @@ impl Particles {
         // then unconditional attached-system creation. Shroud suppresses later
         // exhaust emission through the attached missile, not its constructor.
         if let Some(index) = ignition
-            && death::visible(simulation, event, projectile_type)
+            && death::visible(simulation, viewer, event, projectile_type)
         {
             self.fire(
                 index,
@@ -520,6 +524,8 @@ impl Particles {
             return;
         };
         let (s, c) = shot.source_facing.sin_cos();
+        #[cfg(local_validation)]
+        let first_system = self.emitters.len();
         self.fire(
             index,
             &Pose {
@@ -534,6 +540,18 @@ impl Particles {
                 .map_or(0.0, |area| area.primary_radius),
             &mut rng::source(animations, generation),
         );
+        // FX traversal only appends systems, including recursively created slaves.
+        // Stamp the appended slice; never scan the existing live effect population.
+        #[cfg(local_validation)]
+        for emitter in &mut self.emitters[first_system..] {
+            emitter.weapon_event = Some(WeaponEvent {
+                source: shot.source,
+                frame,
+                weapon_type: shot.weapon_type,
+                weapon_index: shot.weapon_index,
+                veterancy: shot.veterancy,
+            });
+        }
     }
     fn fire_particle(
         &mut self,
@@ -804,7 +822,7 @@ pub fn step(
         return;
     }
     particles.processed = Some(simulation.tick);
-    let scans = particles.detector_scans(simulation, &animations);
+    let scans = particles.detector_scans(simulation, battle.viewed_player(), &animations);
     let projectiles: std::collections::BTreeMap<_, _> = simulation
         .projectiles
         .iter()
@@ -834,6 +852,7 @@ pub fn step(
     }
     particles.object_effects(
         simulation,
+        battle.viewed_player(),
         &mut rng::source(&mut animations, battle.generation),
     );
     let mut random = random(&mut animations, battle.generation);
@@ -859,13 +878,7 @@ pub fn advance(
                 object,
                 landing,
                 sliding,
-            } => audio.wheel_sounds(
-                game,
-                object,
-                landing,
-                sliding,
-                battle.observer_player.unwrap_or(0),
-            ),
+            } => audio.wheel_sounds(game, object, landing, sliding, battle.viewed_player()),
             WheelSound::Retire(object) => audio.retire_wheel_sounds(object),
         }
     }

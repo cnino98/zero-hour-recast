@@ -34,33 +34,8 @@ fn unsupported_custom_reward_fields_reject_before_map_admission() {
     assert!(load(std::slice::from_ref(&file), &file.declarations[0]).is_err());
 }
 
-#[ignore = "requires original game installation"]
-#[test]
-fn original_placed_experience_and_unit_crates_enter_the_real_catalog() {
-    let root = generals_assets::game_root().unwrap();
-    let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-        root.join("GameData/Command and Conquer Generals"),
-        root.join("GameData/Command and Conquer Generals Zero Hour"),
-    )
-    .unwrap();
-    let data = crate::skirmish_data::load(&assets, &[]).unwrap();
-    for (name, range) in [
-        ("SmallLevelUpCrate", 100.0_f32),
-        ("MediumLevelUpCrate", 250.0),
-    ] {
-        let unit = data.types.iter().find(|unit| unit.name == name).unwrap();
-        assert!(unit.kind == generals_sim::skirmish::Kind::Crate);
-        assert_eq!(
-            unit.behavior.veterancy_crates[0].effect_range.to_bits(),
-            range.to_bits()
-        );
-        assert_eq!(unit.initial_health.to_bits(), 0.0_f32.to_bits());
-    }
-    let unit = data
-        .types
-        .iter()
-        .find(|unit| unit.name == "2FreeCrusadersCrate")
-        .unwrap();
-    assert_eq!(unit.behavior.unit_crates[0].count, 2);
-    assert_eq!(unit.behavior.unit_crates[0].unit, "AmericaTankCrusader");
-}
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/skirmish_data/unit_crate/tests/installed_tests.rs"
+));

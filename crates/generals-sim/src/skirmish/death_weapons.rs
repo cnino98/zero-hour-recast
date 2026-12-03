@@ -1,5 +1,6 @@
 //! `FireWeaponWhenDeadBehavior::onDie` and the temporary PRIMARY weapon callback.
 use super::{Skirmish, WeaponBinding, WeaponRules, damage::WeaponTarget, firing::WeaponState};
+use crate::skirmish::firing::NO_MAX_SHOTS_LIMIT;
 #[cfg(test)]
 mod projectile_tests;
 
@@ -127,7 +128,7 @@ impl Skirmish {
         let now = self.update_frame();
         let mut instance = WeaponState::new(weapon.clip_size);
         instance.clip_remaining = 0;
-        instance.max_shots = Some(0x7fff_ffff);
+        instance.max_shots = Some(NO_MAX_SHOTS_LIMIT);
         let shot_rate = self.entities[id].weapon_rate_for(weapon, self.passenger_bonus_flags(id));
         let shared = self.catalog[self.entities[id].type_index]
             .weapon_set_rules

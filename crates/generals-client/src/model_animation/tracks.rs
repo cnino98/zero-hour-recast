@@ -1,5 +1,6 @@
 //! SH 2bfaea60 `W3DModelDraw::reactToTransformChange` and `W3DTerrainTracks`.
 use super::{Animations, Clock, Players};
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     playtest::Match,
     playtest_view::UnitVisual,
@@ -22,6 +23,11 @@ use std::{
     error::Error,
     path::Path,
 };
+
+// GlobalData constructor defaults, overridden by the existing original data fields.
+const DEFAULT_MAX_EDGES: usize = 100;
+const DEFAULT_OPAQUE_EDGES: usize = 25;
+const DEFAULT_FADE_MILLISECONDS: u32 = 300_000;
 
 const LENGTH: f32 = 10.0;
 const GROUND_OFFSET: f32 = 2.0;
@@ -228,6 +234,7 @@ impl TerrainTracks {
     }
 
     #[must_use]
+    #[cfg(any(test, local_validation))]
     pub fn visible_edges(&self, object: usize) -> usize {
         self.tracks
             .iter()
@@ -239,6 +246,7 @@ impl TerrainTracks {
 
     /// Whether a strip using this object's authored texture is submitted.
     #[must_use]
+    #[cfg(any(test, local_validation))]
     pub fn has_track_mesh(&self, object: usize) -> bool {
         self.tracks
             .iter()
@@ -285,9 +293,9 @@ pub fn load_tracks(
         .map_or(Ok(0), str::parse)?;
     let mut limits = Limits {
         tracks: if enabled { max_tracks } else { 0 },
-        edges: 100,
-        opaque: 25,
-        fade_ms: 300_000,
+        edges: DEFAULT_MAX_EDGES,
+        opaque: DEFAULT_OPAQUE_EDGES,
+        fade_ms: DEFAULT_FADE_MILLISECONDS,
     };
     let options = match std::fs::read_to_string(root.join("UserData/Options.ini")) {
         Ok(options) => options,
@@ -492,7 +500,7 @@ impl TerrainTracks {
                 index
             };
             tracks.tracks[index].update(
-                &TrackSample::read(game, key.0, battle.observer_player.unwrap_or(0)),
+                &TrackSample::read(game, key.0, battle.viewed_player()),
                 frame,
                 limit,
             );
@@ -652,7 +660,11 @@ fn strip_mesh<'a>(
             let base =
                 u16::try_from(positions.len()).expect("validated native track index capacity");
             for point in edge.endpoints {
-                positions.push([point.x * 0.1, point.z * 0.1, -point.y * 0.1]);
+                positions.push([
+                    point.x * SOURCE_TO_RENDER,
+                    point.z * SOURCE_TO_RENDER,
+                    -point.y * SOURCE_TO_RENDER,
+                ]);
                 colors.push([color[0], color[1], color[2], alpha]);
             }
             uvs.extend([[0.0, edge.v], [1.0, edge.v]]);

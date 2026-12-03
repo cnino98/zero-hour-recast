@@ -34,11 +34,9 @@ pub(super) fn load(files: &[ContentFile], object: &Declaration) -> Result<Rules,
             .into_iter()
             .find(|set| field(set, 1, "Conditions").is_some_and(|line| line.tokens[1..] == [flag]));
         if let Some(set) = set {
-            if selected_pair(set, 1, "Weapon", "TERTIARY")?
-                .is_some_and(|name| !name.eq_ignore_ascii_case("None"))
-            {
-                return Err("salvage tertiary weapon set is not represented".into());
-            }
+            // These legacy snapshots retain primary/secondary indices only.
+            // weapons::load also binds every authored slot, including Demo's
+            // tertiary suicide weapon, into the complete conditional set table.
             for (slot, destination) in [
                 ("PRIMARY", &mut rules.weapons),
                 ("SECONDARY", &mut rules.secondary),
@@ -142,4 +140,13 @@ fn percent(lines: &[ContentLine], name: &str) -> Result<f32, Box<dyn Error>> {
 }
 pub(super) fn words(lines: &[ContentLine], depth: u32, key: &str) -> Vec<String> {
     field(lines, depth, key).map_or_else(Vec::new, |line| line.tokens[1..].to_vec())
+}
+
+#[cfg(test)]
+#[cfg(local_validation)]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/salvage/general_tests.rs"
+    ));
 }

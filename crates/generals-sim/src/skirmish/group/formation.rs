@@ -1,5 +1,6 @@
 //! `AIGroup::groupCreateFormation`, `recompute`, `friend_moveFormationToPos`.
 use super::super::{Skirmish, locomotor};
+use super::FORMATION_ANCHOR_DISTANCE_SQUARED;
 use super::distance_squared;
 
 impl Skirmish {
@@ -98,13 +99,14 @@ impl Skirmish {
     ) -> Result<(), &'static str> {
         let anchors = route.and_then(|route| {
             let first = route.iter().position(|&point| {
-                distance_squared([route[0][0], route[0][1]], [point[0], point[1]]) > 3600.0
+                distance_squared([route[0][0], route[0][1]], [point[0], point[1]])
+                    > FORMATION_ANCHOR_DISTANCE_SQUARED
             })?;
             let last = route.iter().rposition(|&point| {
                 distance_squared(
                     [route[route.len() - 1][0], route[route.len() - 1][1]],
                     [point[0], point[1]],
-                ) > 3600.0
+                ) > FORMATION_ANCHOR_DISTANCE_SQUARED
             })?;
             (last > first).then_some((first, last))
         });

@@ -1,9 +1,17 @@
-//! Original `AIData`, SCB scripts/teams and map approach routes for the three base sides.
+//! Original `AIData`, SCB scripts/teams and map approach routes by player side.
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
 mod defenses;
+#[cfg(all(test, local_validation))]
+mod general_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/opponent_data/general_tests.rs"
+    ));
+}
 use std::{collections::BTreeMap, error::Error};
 
 use generals_assets::{
-    content::{self, ContentLine},
+    content::{self, ContentFile, ContentLine},
     map::{MapData, MapValue},
     scripts::{Script, ScriptBundle, ScriptCall},
     virtual_assets::VirtualAssets,
@@ -16,6 +24,82 @@ use generals_sim::skirmish::{
 use crate::skirmish_data::{blocks, field, number, scalar, text, unsigned};
 
 pub fn load(assets: &VirtualAssets, map: &MapData) -> Result<OpponentRules, Box<dyn Error>> {
+    load_for_factions(assets, map, &[])
+}
+
+pub fn load_for_factions(
+    assets: &VirtualAssets,
+    map: &MapData,
+    selected: &[Faction],
+) -> Result<OpponentRules, Box<dyn Error>> {
+    let lines = ai_data(assets)?;
+    let mut bundle = ScriptBundle::parse(&assets.read("data/scripts/skirmishscripts.scb")?.bytes)?;
+    let templates = content::scan(assets.read("data/ini/playertemplate.ini")?)?;
+    let mut choices = vec![Faction::Usa, Faction::China, Faction::Gla];
+    for &faction in selected {
+        if faction == Faction::Civilian {
+            return Err("Civilian is not a skirmish AI faction".into());
+        }
+        if !choices.contains(&faction) {
+            choices.push(faction);
+        }
+    }
+    let mut starts = Vec::new();
+    for &faction in &choices {
+        let template = crate::skirmish_data::definition(
+            std::slice::from_ref(&templates),
+            "PlayerTemplate",
+            faction.player_template(),
+        )?;
+        starts.push(text(&template.lines, 0, "StartingBuilding")?);
+    }
+    let defense_templates = defenses::templates(
+        assets,
+        &starts,
+        choices.iter().any(|faction| faction.base() != *faction),
+    )?;
+    let mut factions = Vec::new();
+    for faction in choices {
+        let template = crate::skirmish_data::definition(
+            std::slice::from_ref(&templates),
+            "PlayerTemplate",
+            faction.player_template(),
+        )?;
+        let side = text(&template.lines, 0, "Side")?;
+        factions.push(faction_rules(
+            &mut bundle,
+            map,
+            &lines,
+            &defense_templates,
+            faction,
+            side,
+        )?);
+    }
+    Ok(OpponentRules {
+        defense_extra_distance: number(&lines, 0, "SkirmishBaseDefenseExtraDistance")?,
+        max_recruit_distance: number(&lines, 0, "MaxRecruitRadius")?,
+        skirmish_group_fudge: number(&lines, 0, "SkirmishGroupFudgeDistance")?,
+        attack_priority_distance: number(&lines, 0, "AttackPriorityDistanceModifier")?,
+        alert_range_modifier: number(&lines, 0, "AlertRangeModifier")?,
+        aggressive_range_modifier: number(&lines, 0, "AggressiveRangeModifier")?,
+        build_facilities: build_facilities(assets)?,
+        factions,
+        structure_seconds: number(&lines, 0, "StructureSeconds")?,
+        team_seconds: number(&lines, 0, "TeamSeconds")?,
+        wealthy: unsigned(&lines, 0, "Wealthy")?,
+        poor: unsigned(&lines, 0, "Poor")?,
+        structures_wealthy_rate: number(&lines, 0, "StructuresWealthyRate")?,
+        structures_poor_rate: number(&lines, 0, "StructuresPoorRate")?,
+        teams_wealthy_rate: number(&lines, 0, "TeamsWealthyRate")?,
+        teams_poor_rate: number(&lines, 0, "TeamsPoorRate")?,
+        team_resources_to_start: number(&lines, 0, "TeamResourcesToStart")?,
+        rebuild_delay_seconds: unsigned(&lines, 0, "RebuildDelayTimeSeconds")?,
+        supply_center_safe_radius: number(&lines, 0, "SupplyCenterSafeRadius")?,
+        map: map_data(map)?,
+    })
+}
+
+fn ai_data(assets: &VirtualAssets) -> Result<Vec<ContentLine>, Box<dyn Error>> {
     let mut lines = Vec::new();
     for path in ["data/ini/default/aidata.ini", "data/ini/aidata.ini"] {
         let file = content::scan(assets.read(path)?)?;
@@ -40,81 +124,65 @@ pub fn load(assets: &VirtualAssets, map: &MapData) -> Result<OpponentRules, Box<
     {
         return Err("Rotating AI base-layout regions are not translated".into());
     }
-    let mut bundle = ScriptBundle::parse(&assets.read("data/scripts/skirmishscripts.scb")?.bytes)?;
-    let defense_templates = defenses::templates(assets)?;
-    let mut factions = Vec::new();
-    for (side, player, faction) in [
-        ("America", "SkirmishAmerica", Faction::Usa),
-        ("China", "SkirmishChina", Faction::China),
-        ("GLA", "SkirmishGLA", Faction::Gla),
-    ] {
-        let index = bundle
-            .players
-            .iter()
-            .position(|entry| entry.name == player)
-            .ok_or("Missing SCB player")?;
-        let list = &mut bundle.lists[index];
-        let mut scripts = std::mem::take(&mut list.scripts)
-            .into_iter()
-            .map(|script| convert_script(script, None))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut groups = Vec::new();
-        for (index, group) in std::mem::take(&mut list.groups).into_iter().enumerate() {
-            groups.push(AiScriptGroup {
-                name: group.name,
-                active: group.active,
-                subroutine: group.subroutine,
-            });
-            for script in group.scripts {
-                scripts.push(convert_script(script, Some(index))?);
-            }
-        }
-        let buildings = defenses::buildings(&lines, side, &defense_templates)?;
-        let teams = bundle
-            .teams
-            .iter()
-            .filter(|team| dict_text(team, "teamOwner") == player)
-            .map(|dict| team(dict, map))
-            .collect::<Result<Vec<_>, _>>()?;
+    Ok(lines)
+}
 
-        println!(
-            "Original {player}: {} scripts, {} teams, {} building entries",
-            scripts.len(),
-            teams.len(),
-            buildings.len()
-        );
-        factions.push(OpponentFaction {
-            default_team: format!("team{player}"),
-            defense_template: defenses::template(&lines, side)?,
-            faction,
-            buildings,
-            gatherers: gatherers(&lines, side)?,
-            scripts,
-            groups,
-            teams,
+fn faction_rules(
+    bundle: &mut ScriptBundle,
+    map: &MapData,
+    lines: &[ContentLine],
+    defense_templates: &[ContentFile],
+    faction: Faction,
+    side: &str,
+) -> Result<OpponentFaction, Box<dyn Error>> {
+    // Standard SCB names match the original maps' Skirmish side names.
+    // Player::init matches PlayerTemplate::Side, never BaseSide. Arbitrarily
+    // named map-authored side lists require the separate map script binding.
+    let player = format!("Skirmish{side}");
+    let index = bundle
+        .players
+        .iter()
+        .position(|entry| entry.name == player)
+        .ok_or("Missing SCB player")?;
+    let list = &mut bundle.lists[index];
+    let mut scripts = std::mem::take(&mut list.scripts)
+        .into_iter()
+        .map(|script| convert_script(script, None))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut groups = Vec::new();
+    for (index, group) in std::mem::take(&mut list.groups).into_iter().enumerate() {
+        groups.push(AiScriptGroup {
+            name: group.name,
+            active: group.active,
+            subroutine: group.subroutine,
         });
+        for script in group.scripts {
+            scripts.push(convert_script(script, Some(index))?);
+        }
     }
-    Ok(OpponentRules {
-        defense_extra_distance: number(&lines, 0, "SkirmishBaseDefenseExtraDistance")?,
-        max_recruit_distance: number(&lines, 0, "MaxRecruitRadius")?,
-        skirmish_group_fudge: number(&lines, 0, "SkirmishGroupFudgeDistance")?,
-        attack_priority_distance: number(&lines, 0, "AttackPriorityDistanceModifier")?,
-        alert_range_modifier: number(&lines, 0, "AlertRangeModifier")?,
-        aggressive_range_modifier: number(&lines, 0, "AggressiveRangeModifier")?,
-        build_facilities: build_facilities(assets)?,
-        factions,
-        structure_seconds: number(&lines, 0, "StructureSeconds")?,
-        team_seconds: number(&lines, 0, "TeamSeconds")?,
-        wealthy: unsigned(&lines, 0, "Wealthy")?,
-        poor: unsigned(&lines, 0, "Poor")?,
-        structures_wealthy_rate: number(&lines, 0, "StructuresWealthyRate")?,
-        structures_poor_rate: number(&lines, 0, "StructuresPoorRate")?,
-        teams_wealthy_rate: number(&lines, 0, "TeamsWealthyRate")?,
-        teams_poor_rate: number(&lines, 0, "TeamsPoorRate")?,
-        team_resources_to_start: number(&lines, 0, "TeamResourcesToStart")?,
-        rebuild_delay_seconds: unsigned(&lines, 0, "RebuildDelayTimeSeconds")?,
-        supply_center_safe_radius: number(&lines, 0, "SupplyCenterSafeRadius")?,
-        map: map_data(map)?,
+    let buildings = defenses::buildings(lines, side, defense_templates)?;
+    let teams = bundle
+        .teams
+        .iter()
+        .filter(|team| dict_text(team, "teamOwner") == player)
+        .map(|dict| team(dict, map))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    println!(
+        "Original {player}: {} scripts, {} teams, {} building entries",
+        scripts.len(),
+        teams.len(),
+        buildings.len()
+    );
+    Ok(OpponentFaction {
+        default_team: format!("team{player}"),
+        defense_template: defenses::template(lines, side)?,
+        faction,
+        buildings,
+        gatherers: gatherers(lines, side)?,
+        scripts,
+        groups,
+        teams,
     })
 }
 
@@ -205,7 +273,7 @@ fn convert_script(script: Script, group: Option<usize>) -> Result<AiScript, Box<
         flags,
         group,
         delay_frames: u32::try_from(script.delay_seconds)?
-            .checked_mul(30)
+            .checked_mul(LOGIC_FRAMES_PER_SECOND)
             .ok_or("Script delay overflow")?,
         conditions: script
             .conditions

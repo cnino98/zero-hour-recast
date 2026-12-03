@@ -22,19 +22,19 @@ try:
     SPEC.loader.exec_module(RUNNER)
 finally:
     sys.path.pop(0)
-SOURCE = (PROJECT / "crates/generals-client/src/main.rs").read_text()
+SOURCE = (PROJECT / "crates/generals-client/src/validation_cases.rs").read_text()
 
 
 def help_fixture():
-    """Model the actual print_help sections, independently from run() dispatch."""
-    printed = SOURCE.split("fn print_help()", 1)[1]
-    installed = printed.split("for flag in [", 1)[1].split("]", 1)[0]
-    performance = printed.split('"\\nPerformance checks:', 1)[1].split('"', 1)[0]
-    capture_registry = SOURCE.split("const SCREEN_CAPTURES:", 1)[1].split("fn screen_capture", 1)[0]
+    """Format native help from the shared registry used by the local client."""
+    installed = SOURCE.split("const INSTALLED_CHECKS:", 1)[1].split("];", 1)[0]
+    performance = SOURCE.split("const PERFORMANCE_CHECKS:", 1)[1].split("];", 1)[0]
+    capture_registry = SOURCE.split("macro_rules! validation_capture_cases", 1)[1].split("macro_rules! validation_capture_flags", 1)[0]
     return "\n".join([
         "Generals Rust translation", "Installed gameplay checks:",
-        *(f"  --verify-{name}" for name in re.findall(r'"([a-z0-9-]+)"', installed)),
-        "Performance checks:", *performance.split("\\n")[1:],
+        *(f"  {flag}" for flag in re.findall(r'"(--[a-z0-9-]+)"', installed)),
+        "Performance checks:",
+        *(f"  {flag}" for flag in re.findall(r'"(--[a-z0-9-]+)"', performance)),
         "Native controls, art and audio checks (require a visible game window):",
         *(f"  {flag}" for flag in re.findall(r'"(--[a-z0-9-]+)"', capture_registry)),
     ])
@@ -42,19 +42,19 @@ def help_fixture():
 
 class AcceptanceInventoryTests(unittest.TestCase):
     def test_alpine_train_requires_every_segment_before_and_after_image(self):
-        source = (PROJECT / "crates/generals-client/src/p04_world_capture.rs").read_text()
+        source = (PROJECT / "crates/generals-client/src/world_interaction_capture.rs").read_text()
         declared = source.split("const TRAIN_IMAGES:", 1)[1].split("\n];", 1)[0]
-        images = tuple(re.findall(r'p04-train-[1-5]-(?:before|after)\.png', declared))
+        images = tuple(re.findall(r'world-train-[1-5]-(?:before|after)\.png', declared))
         self.assertEqual(len(images), 10)
-        self.assertEqual(RUNNER.REQUIRED_IMAGES["native-p04-world-train-capture"], images)
+        self.assertEqual(RUNNER.REQUIRED_IMAGES["native-world-train-capture"], images)
 
-    def test_p04_money_capture_keeps_all_four_original_crates_and_later_views(self):
-        source = (PROJECT / "crates/generals-client/src/p04_world_capture.rs").read_text()
+    def test_world_money_capture_keeps_all_four_original_crates_and_later_views(self):
+        source = (PROJECT / "crates/generals-client/src/world_interaction_capture.rs").read_text()
         declared = source.split("const MONEY_IMAGES:", 1)[1].split("\n];", 1)[0]
-        images = tuple(re.findall(r'p04-money-[1-4]\.png', declared))
+        images = tuple(re.findall(r'world-money-[1-4]\.png', declared))
         self.assertEqual(len(images), 4)
-        self.assertEqual(RUNNER.REQUIRED_IMAGES["native-p04-world-crates-capture"],
-                         images + ("p04-salvage.png", "p04-trawler-ambient.png", "p04-static-scorch.png"))
+        self.assertEqual(RUNNER.REQUIRED_IMAGES["native-world-crates-capture"],
+                         images + ("world-salvage.png", "world-trawler-ambient.png", "world-static-scorch.png"))
 
     def test_runtime_rejects_repository_and_nested_output_paths(self):
         for path in (PROJECT, PROJECT / "output", PROJECT / "private"):
@@ -67,10 +67,10 @@ class AcceptanceInventoryTests(unittest.TestCase):
         cases = RUNNER.inventory(help_fixture(), SOURCE)
         self.assertEqual(RUNNER.counts(cases), {
             "validation": 1, "installed": 31, "benchmarks": 3, "scaling": 1,
-            "native": 152, "profiles": 3, "total": 191, "cases_requiring_images": 154,
+            "native": 162, "profiles": 3, "total": 201, "cases_requiring_images": 164,
         })
         native = [case for case in cases if case["group"] == "native"]
-        self.assertEqual(sum(case["requires_image"] for case in native), 151)
+        self.assertEqual(sum(case["requires_image"] for case in native), 161)
         self.assertTrue(all(len(case["arguments"]) == 1 for case in native))
         audio = next(case for case in native if case["arguments"] == ["--verify-audio"])
         self.assertFalse(audio["requires_image"])
@@ -101,13 +101,13 @@ class AcceptanceInventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory drift in native"):
             RUNNER.inventory(help_fixture(), changed)
         with self.assertRaisesRegex(ValueError, "source registry changed"):
-            RUNNER.inventory(help_fixture(), SOURCE.replace("const SCREEN_CAPTURES:", "const CAPTURES:"))
+            RUNNER.inventory(help_fixture(), SOURCE.replace("macro_rules! validation_capture_cases", "macro_rules! renamed_capture_cases"))
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX private runtime acceptance evidence")
 class AcceptanceEvidenceTests(unittest.TestCase):
     def test_explicit_case_order_is_preserved_and_duplicates_are_deduplicated(self):
-        source_path = self.project / "crates/generals-client/src/main.rs"
+        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         requested = ["profiles-profile-performance", "native-smoke-menu",
@@ -134,7 +134,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         self.assertEqual(manifest["not_run"], [])
 
     def test_overlay_change_stops_after_first_native_case_and_retains_failed_evidence(self):
-        source_path = self.project / "crates/generals-client/src/main.rs"
+        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         overlay = self.output / "content-overlays" / "selected"
@@ -186,7 +186,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         environment = patch.dict(os.environ)
         environment.start()
         self.addCleanup(environment.stop)
-        temporary = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/tests")) / "tmp"
+        temporary = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/test-results")) / "tmp"
         temporary.mkdir(parents=True, exist_ok=True)
         self.temporary = tempfile.TemporaryDirectory(prefix="acceptance-runner-", dir=temporary)
         self.addCleanup(self.temporary.cleanup)
@@ -224,7 +224,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         ]):
             with self.subTest(diagnostic=diagnostic):
                 def launch(project, executable, command, session_path=None):
-                    session_path.write_text(f"2026-10-13T04:18:00Z {diagnostic}\nexit_status: 0\n")
+                    session_path.write_text(f"2026-10-13T04:18:00Z {diagnostic}\nVerified screenshot saved: {project / 'output/cleanup.png'}\nexit_status: 0\n")
                     (project / "output/cleanup.png").write_bytes(f"fresh frame {index}".encode())
                     return 0
 
@@ -242,7 +242,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         unused = binary.parent.parent / "Resources"
         unused.mkdir()
         (unused / "unrelated-resource").write_bytes(b"do not import")
-        source_path = self.project / "crates/generals-client/src/main.rs"
+        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(binary), group=["native"],
@@ -290,8 +290,9 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         info.write_bytes(original)
 
         def changed(project, executable, command, session_path=None):
-            session_path.write_text("exit_status: 0\n")
-            (project / "output/cleanup.png").write_bytes(b"fresh model")
+            image = project / "output/cleanup.png"
+            image.write_bytes(b"fresh model")
+            session_path.write_text(f"Verified screenshot saved: {image}\nexit_status: 0\n")
             info.write_bytes(original.replace(b"com.generalsrust.playtest", b"com.generalsrust.changedx"))
             return 0
 
@@ -327,9 +328,12 @@ class AcceptanceEvidenceTests(unittest.TestCase):
             self.assertEqual(project, self.project)
             self.assertTrue(executable.is_file())
             self.assertEqual(command[-1], self.case["arguments"][-1])
-            session_path.write_text(f"child failure details\nexit_status: {status}\n")
+            lines = ["child failure details", f"exit_status: {status}"]
             for name, data in new_images:
-                (project / "output" / name).write_bytes(data)
+                image = project / "output" / name
+                image.write_bytes(data)
+                lines.append(f"Verified screenshot saved: {image}")
+            session_path.write_text("\n".join(lines) + "\n")
             return status
         return launch
 
@@ -375,7 +379,8 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         finally:
             # A killed process releases its lock without any completion callback.
             payloads.lock.close()
-        self.assertTrue((evidence / "cleanup-radius.png").exists())
+        self.assertFalse((evidence / "cleanup-radius.png").exists())
+        self.assertEqual(list(run.glob(".payload-copy-*")), [])
         retain_payloads(self.output, keep=0)
         self.assertFalse((evidence / "cleanup-radius.png").exists())
         self.assertIn("exit_status: 1", (evidence / "session.log").read_text())
@@ -393,6 +398,51 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         self.assertEqual(result["process_gates"], "fail")
         self.assertIn("without a fresh image", result["errors"][0])
 
+    def test_identical_replacement_with_preserved_mtime_is_fresh_only_once(self):
+        image = self.output / "cleanup.png"
+        image.write_bytes(b"unchanged menu pixels")
+        os.utime(image, ns=(1, 1))
+        original = image.stat()
+
+        def replace_capture(project, executable, command, *, session_path):
+            replacement = image.with_suffix(".next")
+            replacement.write_bytes(image.read_bytes())
+            os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+            replacement.replace(image)
+            self.assertEqual(image.stat().st_mtime_ns, original.st_mtime_ns)
+            self.assertNotEqual(image.stat().st_ino, original.st_ino)
+            status = self.fake_session(0)(project, executable, command, session_path=session_path)
+            with session_path.open("a") as log:
+                log.write(f"Verified screenshot saved: {image}\n")
+            return status
+
+        with patch.object(RUNNER, "run_logged", replace_capture):
+            result = RUNNER.run_case(self.project, self.binary, self.identity, self.case,
+                                     self.output / "replacement")
+        self.assertEqual(result["process_gates"], "pass")
+        self.assertEqual([entry["file"] for entry in result["images"]], [image.name])
+        with patch.object(RUNNER, "run_logged", self.fake_session(0)):
+            result = RUNNER.run_case(self.project, self.binary, self.identity, self.case,
+                                     self.output / "unchanged")
+        self.assertEqual(result["process_gates"], "fail")
+        self.assertIn("without a fresh image", result["errors"][0])
+
+    def test_metadata_change_without_this_process_capture_is_not_fresh(self):
+        image = self.output / "cleanup.png"
+        image.write_bytes(b"old menu pixels")
+        os.utime(image, ns=(1, 1))
+
+        def metadata_only(project, executable, command, *, session_path):
+            os.utime(image, ns=(2, 2))
+            return self.fake_session(0)(project, executable, command, session_path=session_path)
+
+        with patch.object(RUNNER, "run_logged", metadata_only):
+            result = RUNNER.run_case(self.project, self.binary, self.identity, self.case,
+                                     self.output / "metadata-only")
+        self.assertEqual(result["process_gates"], "fail")
+        self.assertEqual(result["images"], [])
+        self.assertIn("without a fresh image", result["errors"][0])
+
     def test_audio_requires_the_final_sink_check_even_after_a_clean_exit(self):
         self.case.update(id="native-verify-audio", arguments=["--verify-audio"], requires_image=False)
         for label, output, expected in [
@@ -408,6 +458,49 @@ class AcceptanceEvidenceTests(unittest.TestCase):
                     result = RUNNER.run_case(self.project, self.binary, self.identity, self.case, self.output / label)
                 self.assertEqual(result["process_gates"], expected)
                 self.assertEqual(result["physical_audio_review"], "not_recorded")
+
+    def test_all_ai_requires_eight_slot_follow_evidence_and_unmoved_camera_captures(self):
+        self.case.update(id="native-smoke-ai-only", arguments=["--smoke-ai-only"])
+        images = [(name, name.encode()) for name in RUNNER.REQUIRED_IMAGES[self.case["id"]]]
+        old = "AI_ONLY_RENDERED actual_mouse=true own_slot_ai=true slot0_active=true economy=true production=true no_owned_controls=true full_observer=true follow=true back=true"
+        complete = "AI_ONLY_RENDERED actual_mouse=true slots=8 own_slot_ai=true slot0_active=true economy=true production=true no_owned_controls=true full_observer=true follow0=true follow7=true original_stats=true owned_models=true back=true"
+        for name, marker, missing, expected in (
+                ("old-two-player", old, None, "fail"),
+                ("missing-unmoved-view", complete, "ai-only-follow-7-before.png", "fail"),
+                ("complete-eight-player", complete, None, "pass")):
+            with self.subTest(name=name):
+                launcher = self.fake_session(0, [image for image in images if image[0] != missing])
+
+                def logged(project, executable, command, session_path=None):
+                    status = launcher(project, executable, command, session_path)
+                    with session_path.open("a") as log:
+                        log.write(marker + "\n")
+                        log.write("AI_ONLY_ACTIVITY tick=900 slot0_earned=300 slot0_spent=600 slot0_units=2 slot1_earned=300 slot1_spent=600 slot1_units=2\n")
+                    return status
+
+                with patch.object(RUNNER, "run_logged", logged):
+                    result = RUNNER.run_case(self.project, self.binary, self.identity, self.case, self.output / name)
+                self.assertEqual(result["process_gates"], expected)
+
+    def test_general_requires_its_own_rendered_receipt_and_effect_image(self):
+        self.case.update(id="native-smoke-general-laser", arguments=["--smoke-general-laser"])
+        names = RUNNER.REQUIRED_IMAGES[self.case["id"]]
+        for label, faction, missing, expected in (
+                ("wrong-faction", "airforce", None, "fail"),
+                ("missing-effect", "laser", "general-laser-effect.png", "fail"),
+                ("complete", "laser", None, "pass")):
+            with self.subTest(label=label):
+                launcher = self.fake_session(0, [(name, name.encode()) for name in names if name != missing])
+
+                def logged(project, executable, command, session_path=None):
+                    status = launcher(project, executable, command, session_path)
+                    with session_path.open("a") as log:
+                        log.write(f"GENERAL_RENDERED faction={faction} actual_menu=true paid_hud=true original_model=true source_effect=true\n")
+                    return status
+
+                with patch.object(RUNNER, "run_logged", logged):
+                    result = RUNNER.run_case(self.project, self.binary, self.identity, self.case, self.output / label)
+                self.assertEqual(result["process_gates"], expected)
 
     def test_shell_flow_requires_transition_evidence_even_with_all_images(self):
         self.case.update(id="native-smoke-shell-flow", arguments=["--smoke-shell-flow"])
@@ -564,7 +657,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
             self.assertEqual(result["process_gates"], "pass" if passed else "fail")
 
     def test_contained_environment_is_set_before_help_and_inherited_by_case(self):
-        source_path = self.project / "crates/generals-client/src/main.rs"
+        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(self.binary), group=["native"],
@@ -645,7 +738,7 @@ print('exact accepted child output')
         launch.assert_not_called()
 
     def test_signal_stops_batch_and_retains_all_unrun_cases_and_original_binary(self):
-        source_path = self.project / "crates/generals-client/src/main.rs"
+        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(self.binary), group=["native"], case=[],
@@ -674,7 +767,7 @@ print('exact accepted child output')
         self.assertEqual(RUNNER.digest(self.binary), self.identity)
 
     def test_source_change_during_case_fails_even_when_process_succeeds(self):
-        source_path = self.project / "crates/generals-client/src/main.rs"
+        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(self.binary), group=["installed"], case=[],
@@ -720,6 +813,39 @@ print('exact accepted child output')
         self.assertNotEqual(changed_shader["sha256"], before["sha256"])
         (scripts / "validate.sh").write_text("changed checks")
         self.assertNotEqual(RUNNER.source_identity(self.project)["sha256"], changed_shader["sha256"])
+
+    def test_source_identity_tracks_build_mode_and_local_validation_inputs(self):
+        os.environ.pop("GENERALS_LOCAL_VALIDATION", None)
+        public = RUNNER.source_identity(self.project)
+        self.assertEqual(public["mode"], "public")
+        build = self.project / "build.rs"
+        build.write_text("fn main() {}")
+        built = RUNNER.source_identity(self.project)
+        self.assertNotEqual(built["sha256"], public["sha256"])
+        local = self.project / "validation"
+        for directory, filename in (("client", "entry.rs"), ("simulation", "history.rs"),
+                                    ("assets", "image.wgsl"), ("fixtures", "prepare.py")):
+            path = local / directory / filename
+            path.parent.mkdir(parents=True)
+            path.write_text("original")
+        os.environ["GENERALS_LOCAL_VALIDATION"] = str(local)
+        previous = RUNNER.source_identity(self.project)
+        self.assertEqual(previous["mode"], "local-validation")
+        self.assertNotEqual(previous["sha256"], built["sha256"])
+        metadata = local / "client/._entry.rs"
+        metadata.write_bytes(b"AppleDouble metadata")
+        self.assertEqual(RUNNER.source_identity(self.project), previous)
+        metadata.unlink()
+        for path in sorted(local.rglob("*")):
+            if path.is_file():
+                path.write_text("changed")
+                current = RUNNER.source_identity(self.project)
+                self.assertNotEqual(current["sha256"], previous["sha256"])
+                previous = current
+        (local / "client/new.rs").write_text("new scenario")
+        self.assertNotEqual(RUNNER.source_identity(self.project)["sha256"], previous["sha256"])
+        os.environ.pop("GENERALS_LOCAL_VALIDATION")
+        self.assertEqual(RUNNER.source_identity(self.project), built)
 
 
 if __name__ == "__main__":

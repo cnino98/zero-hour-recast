@@ -1,5 +1,6 @@
 //! `Pathfinder::isAttackViewBlockedByObstacle`, SH 2bfaea60, CRC compatibility off.
 use super::{Skirmish, movement::obstacles::OwnerId};
+use crate::skirmish::CELL_SIZE;
 
 impl Skirmish {
     pub(super) fn attack_view_blocked(
@@ -38,8 +39,8 @@ impl Skirmish {
         }
         let clamp_cell = |point: [f32; 3]| {
             self.cell_at([
-                point[0].clamp(0.0, f32::from(self.grid.width() - 1) * 10.0),
-                point[1].clamp(0.0, f32::from(self.grid.height() - 1) * 10.0),
+                point[0].clamp(0.0, f32::from(self.grid.width() - 1) * CELL_SIZE),
+                point[1].clamp(0.0, f32::from(self.grid.height() - 1) * CELL_SIZE),
             ])
             .expect("worldToCell clamps to map extent")
         };

@@ -1,17 +1,18 @@
 //! Paid Comanche Countermeasures versus original `MiG` missiles.
-use crate::{
-    aircraft_verification::{
-        self,
-        comanche_trial::{self, Exposure},
-    },
-    capture_framing::{AircraftFrame, focus_on},
-    particles::ParticleInspection,
-    playtest::{CameraRig, Match},
-    playtest_view::Capture,
-    skirmish_verification::require,
-    strategy_verification::research,
-    terrain::Terrain,
-};
+use crate::aircraft_verification;
+#[cfg(local_validation)]
+use crate::aircraft_verification::comanche_trial;
+use crate::aircraft_verification::comanche_trial::Exposure;
+use crate::capture_framing::AircraftFrame;
+use crate::capture_framing::focus_on;
+use crate::particles::ParticleInspection;
+use crate::playtest::CameraRig;
+use crate::playtest::Match;
+use crate::playtest_view::Capture;
+use crate::skirmish_verification::require;
+#[cfg(local_validation)]
+use crate::strategy_verification::research;
+use crate::terrain::Terrain;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use std::error::Error;
 
@@ -24,25 +25,6 @@ struct Check {
     began: Option<f64>,
     trial: Option<Exposure>,
     done: bool,
-}
-
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let game = &mut battle.simulation;
-    let setup = aircraft_verification::prepare(game)?;
-    research(game, setup.airfield, "Upgrade_AmericaCountermeasures")?;
-    let defender = comanche_trial::produce_mig(game)?;
-    app.insert_resource(Check {
-        aircraft: setup.comanche,
-        defender,
-        airfield: setup.airfield,
-        first: game.entities.len(),
-        began: None,
-        trial: None,
-        done: false,
-    });
-    battle.select_objects(&[setup.comanche], true);
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    Ok(())
 }
 
 pub fn register(app: &mut App) {
@@ -180,3 +162,9 @@ impl View<'_, '_> {
         Ok(())
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/aircraft_capture/countermeasures/installed.rs"
+));

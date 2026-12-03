@@ -1,5 +1,6 @@
 //! Original shoreline tiles use the terrain renderer's actual diagonal.
 use super::Terrain;
+use crate::world_data::RENDER_TO_SOURCE;
 
 impl Terrain {
     pub(crate) fn shoreline_cells(&self) -> Vec<([[f32; 3]; 4], bool)> {
@@ -14,9 +15,13 @@ impl Terrain {
                     .tiles
                     .texture_uv(index, tile, &self.heights, self.adjust_cliff_textures)
                     .expect("validated terrain cell");
-                let positions = self
-                    .corners(x, y)
-                    .map(|point| [point[0] * 10.0, -point[2] * 10.0, point[1] * 10.0]);
+                let positions = self.corners(x, y).map(|point| {
+                    [
+                        point[0] * RENDER_TO_SOURCE,
+                        -point[2] * RENDER_TO_SOURCE,
+                        point[1] * RENDER_TO_SOURCE,
+                    ]
+                });
                 result.push((positions, self.primary_flip(x, y, uv.stretched)));
             }
         }

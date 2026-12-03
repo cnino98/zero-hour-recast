@@ -43,6 +43,7 @@ pub struct WeatherView {
     generation: Option<u32>,
 }
 impl WeatherView {
+    #[cfg(local_validation)]
     pub(crate) fn capture_state(&self) -> (u32, f32, u64) {
         let hash = self
             .noise

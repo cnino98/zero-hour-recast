@@ -1,4 +1,7 @@
 //! Native partition dirty, cell-member and contact ordering for live objects.
+// PartitionManager.cpp PartitionContactList_SOCKET_COUNT and TINY_DIST.
+const CONTACT_LIST_SOCKET_COUNT: usize = 5381;
+const TRANSFORM_CHANGE_TOLERANCE: f32 = 0.01;
 
 use super::Skirmish;
 use crate::collision_geometry::{Body, coverage, intersects};
@@ -42,7 +45,7 @@ struct ContactList {
 impl ContactList {
     fn new() -> Self {
         Self {
-            heads: vec![None; 5381],
+            heads: vec![None; CONTACT_LIST_SOCKET_COUNT],
             contacts: Vec::new(),
         }
     }
@@ -124,8 +127,10 @@ impl Partition {
             let changed = position
                 .iter()
                 .zip(record.position)
-                .any(|(current, previous)| (*current - previous).abs() > 0.01)
-                || (angle - record.angle).abs() > 0.01;
+                .any(|(current, previous)| {
+                    (*current - previous).abs() > TRANSFORM_CHANGE_TOLERANCE
+                })
+                || (angle - record.angle).abs() > TRANSFORM_CHANGE_TOLERANCE;
             // Object::reactToTransformChange compares consecutive transforms,
             // including changes too small to invalidate partition coverage.
             record.position = position;
@@ -303,8 +308,8 @@ impl Skirmish {
         let changed = position
             .iter()
             .zip(actor.drawable.transform_position)
-            .any(|(new, old)| (*new - old).abs() > 0.01)
-            || (actor.facing - actor.drawable.transform_angle).abs() > 0.01;
+            .any(|(new, old)| (*new - old).abs() > TRANSFORM_CHANGE_TOLERANCE)
+            || (actor.facing - actor.drawable.transform_angle).abs() > TRANSFORM_CHANGE_TOLERANCE;
         self.entities[id].drawable.transform_angle = self.entities[id].facing;
         if changed {
             self.containment_transform_changed(id);
@@ -330,7 +335,7 @@ impl Skirmish {
         let changed = position
             .iter()
             .zip(actor.drawable.transform_position)
-            .any(|(new, old)| (*new - old).abs() > 0.01);
+            .any(|(new, old)| (*new - old).abs() > TRANSFORM_CHANGE_TOLERANCE);
         actor.drawable.transform_position = position;
         if changed {
             let extent = self.playable_extent;

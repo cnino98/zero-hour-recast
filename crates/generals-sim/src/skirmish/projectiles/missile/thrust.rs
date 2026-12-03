@@ -1,4 +1,6 @@
 use super::{Missile, MissileRules};
+use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::projectiles::Motion;
 use crate::skirmish::projectiles::direction_axes;
 
@@ -144,7 +146,8 @@ impl Missile {
         // Source applies even a zero motive force before dispatching appearance.
         motion.motive_force([0.0; 3], &rules.physics, frame);
         if rules.thrust.airborne_motive
-            || motion.position[2] - surface <= -9.0 * rules.physics.gravity
+            || motion.position[2] - surface
+                <= AIRBORNE_HEIGHT_GRAVITY_FACTOR * rules.physics.gravity
         {
             self.thrust(
                 motion,
@@ -163,7 +166,9 @@ impl Missile {
         self.locomotor_flags = (self.locomotor_flags & !super::IS_BRAKING) | was_braking;
         if was_braking != 0 {
             let distance = length(delta);
-            let speed = length(motion.velocity).max(10.0 / 30.0).min(distance);
+            let speed = length(motion.velocity)
+                .max(10.0 / LOGIC_FRAMES_PER_SECOND_REAL)
+                .min(distance);
             if distance > 0.001 {
                 let inverse = 1.0 / distance;
                 for (position, component) in motion.position.iter_mut().zip(delta) {

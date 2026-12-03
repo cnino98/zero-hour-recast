@@ -1,5 +1,6 @@
 //! `ActionManager::canEnterObject` modes used by Chinook's native virtual commands.
 use super::Skirmish;
+use crate::skirmish::object_state::OBJECT_STATUS_DECK_HEIGHT_OFFSET;
 impl Skirmish {
     pub(in crate::skirmish) fn action_enter_admits(
         &self,
@@ -42,7 +43,8 @@ impl Skirmish {
                 .filter(|producer| producer.exists())
                 .and_then(|producer| self.catalog[producer.type_index].parking.as_ref())
                 .map_or(0.0, |rules| rules.deck_height);
-            if actor.object_status & (1 << 29) != 0 && deck >= self.object_position(id)[2]
+            if actor.object_status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0
+                && deck >= self.object_position(id)[2]
                 || self.height_above_ground(id) <= 0.0
             {
                 return false;

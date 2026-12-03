@@ -1,5 +1,7 @@
 //! `ChinookAIStateMachine`'s fourteen registered primary states.
 use super::{Flight, Phase, Skirmish};
+use crate::skirmish::locomotor::LOCOMOTOR_NO_LIMIT;
+use crate::skirmish::object_state::OBJECT_STATUS_RIDER8;
 use crate::skirmish::{Order, ai_goals::MainState, ground_movement::MoveResult, locomotor};
 
 impl Phase {
@@ -111,7 +113,7 @@ impl Skirmish {
                     MoveResult::Success
                 }
                 Phase::HeadOffMap => {
-                    self.entities[id].object_status |= 1 << 37;
+                    self.entities[id].object_status |= OBJECT_STATUS_RIDER8;
                     let position = self.entities[id]
                         .chinook
                         .as_ref()
@@ -334,7 +336,7 @@ impl Skirmish {
             };
             self.set_flight_precision(id, false, false);
             if !self.entities[id].is_effectively_dead() {
-                self.set_flight_lift_limit(id, 99999.0);
+                self.set_flight_lift_limit(id, LOCOMOTOR_NO_LIMIT);
             }
             if phase.landing() {
                 self.choose_locomotor_set(id, locomotor::set::TAXI);

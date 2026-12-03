@@ -1,5 +1,6 @@
 //! Original `OptionsMenu` edits a snapshot and applies only on Accept.
 use super::{Action, Layer, Menu, ReleaseButton, UiData, at, text};
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::{
     input::Mouse,
     options_preferences::{Draft, Preferences},
@@ -14,7 +15,8 @@ use bevy::{
 };
 
 mod display;
-mod slider;
+pub(super) mod slider;
+#[cfg(any(test, local_validation))]
 pub mod verification;
 use slider::Slider;
 
@@ -128,17 +130,10 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
                 ZIndex(62),
             ))
             .with_children(|parent| {
-                parent
-                    .spawn(text(&label.text, label.font_size))
-                    .insert(TextFont {
-                        font: if label.serif {
-                            data.serif_handle.clone().into()
-                        } else {
-                            data.font_handle.clone().into()
-                        },
-                        font_size: FontSize::Px(label.font_size),
-                        ..default()
-                    });
+                parent.spawn((
+                    text(&label.text, data.window_fonts.window(&label.name).points),
+                    data.window_fonts.window(&label.name),
+                ));
             });
     }
     for (action, name, label) in [
@@ -153,7 +148,7 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
             Layer::Options,
             data.options.area(name),
             data.label(label),
-            15.0,
+            data.window_fonts.window(&format!("OptionsMenu.wnd:{name}")),
         );
         commands.entity(entity).insert(ZIndex(65));
     }
@@ -236,6 +231,9 @@ fn checkboxes(commands: &mut Commands, data: &UiData) {
 
 fn checkbox(commands: &mut Commands, data: &UiData, kind: Checkbox, action: Action, label: &str) {
     let area = data.options.area(kind.name());
+    let font = data
+        .window_fonts
+        .window(&format!("OptionsMenu.wnd:{}", kind.name()));
     commands
         .spawn((
             Layer::Options,
@@ -257,7 +255,7 @@ fn checkbox(commands: &mut Commands, data: &UiData, kind: Checkbox, action: Acti
                 })
                 .with_children(|parent| {
                     parent
-                        .spawn(text(data.label(label), 14.0))
+                        .spawn((text(data.label(label), font.points), font))
                         .insert(TextLayout::justify(Justify::Left).with_no_wrap());
                 });
         });
@@ -276,6 +274,20 @@ pub struct Input<'w, 's> {
     key_state: ResMut<'w, ButtonInput<KeyCode>>,
 }
 
+fn slider_input_ready(editor: &mut Editor, data: &UiData, scale: Vec2) -> bool {
+    let drawable = scale.min_element() > 0.0;
+    if !drawable
+        || editor
+            .focused
+            .is_some_and(|slider| !slider::drawable(slider::scale(slider.area(data), scale)))
+    {
+        editor.dragging = None;
+        editor.track = None;
+        editor.focused = None;
+    }
+    drawable
+}
+
 pub fn pointer(mut input: Input) {
     if !input.menu.options_open {
         input.editor.dragging = None;
@@ -286,7 +298,13 @@ pub fn pointer(mut input: Input) {
         return;
     }
     let (window_entity, window) = *input.window;
-    let scale = window.physical_size().as_vec2() / Vec2::new(800.0, 600.0);
+    let scale = window.physical_size().as_vec2() / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
+    if !slider_input_ready(&mut input.editor, &input.data, scale) {
+        input.buttons.clear();
+        input.keys.clear();
+        input.wheel.clear();
+        return;
+    }
     let point = window
         .cursor_position()
         .map(|point| (point * window.scale_factor()).trunc());
@@ -315,7 +333,11 @@ pub fn pointer(mut input: Input) {
         if event.state == ButtonState::Pressed {
             for slider in Slider::ALL {
                 let area = slider::scale(slider.area(&input.data), scale);
-                let thumb = slider::thumb(area, slider.value(&input.editor.draft), slider.bounds());
+                let Some(thumb) =
+                    slider::thumb(area, slider.value(&input.editor.draft), slider.bounds())
+                else {
+                    continue;
+                };
                 if thumb.contains(point) {
                     input.editor.dragging = Some((slider, point.x - thumb.min.x));
                     input.editor.focused = Some(slider);
@@ -329,13 +351,14 @@ pub fn pointer(mut input: Input) {
                 && let Some(slider) = input.editor.track.take()
             {
                 let area = slider::scale(slider.area(&input.data), scale);
-                let value = slider::page(
+                if let Some(value) = slider::page(
                     area,
                     slider.value(&input.editor.draft),
                     point.x,
                     slider.bounds(),
-                );
-                slider.set(&mut input.editor.draft, value);
+                ) {
+                    slider.set(&mut input.editor.draft, value);
+                }
             }
             input.editor.track = None;
         }
@@ -344,13 +367,16 @@ pub fn pointer(mut input: Input) {
         && let Some(point) = point
     {
         if input.held.pressed(MouseButton::Left) {
-            let value = slider::drag(
+            if let Some(value) = slider::drag(
                 slider::scale(slider.area(&input.data), scale),
                 point.x - offset,
                 point.x,
                 slider.bounds(),
-            );
-            slider.set(&mut input.editor.draft, value);
+            ) {
+                slider.set(&mut input.editor.draft, value);
+            } else {
+                input.editor.dragging = None;
+            }
         } else {
             input.editor.dragging = None;
         }
@@ -418,6 +444,8 @@ type CheckFilter = (
 
 #[derive(SystemParam)]
 pub struct Presentation<'w, 's> {
+    commands: Commands<'w, 's>,
+    window_entity: Single<'w, 's, Entity, With<PrimaryWindow>>,
     editor: ResMut<'w, Editor>,
     menu: ResMut<'w, Menu>,
     data: Res<'w, UiData>,
@@ -463,7 +491,17 @@ pub fn update(mut view: Presentation) {
         &mut view.display_visibility,
     );
     let window = &*view.window;
-    let scale = window.physical_size().as_vec2() / Vec2::new(800.0, 600.0);
+    let scale = window.physical_size().as_vec2() / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
+    if window.physical_size().min_element() == 0 {
+        for (_, _, _, mut visibility) in &mut view.boxes {
+            *visibility = Visibility::Hidden;
+        }
+        for (_, _, mut visibility) in &mut view.thumbs {
+            *visibility = Visibility::Hidden;
+        }
+        return;
+    }
+
     let cursor = window
         .cursor_position()
         .map(|point| point * window.scale_factor());
@@ -501,14 +539,15 @@ pub fn update(mut view: Presentation) {
         }
     }
     for (part, mut node, mut visibility) in &mut view.thumbs {
-        *node = at(slider::scale(
-            slider::thumb(
-                slider::scale(part.0.area(&view.data), scale),
-                part.0.value(&view.editor.draft),
-                part.0.bounds(),
-            ),
-            Vec2::ONE / scale,
-        ));
+        let Some(thumb) = slider::thumb(
+            slider::scale(part.0.area(&view.data), scale),
+            part.0.value(&view.editor.draft),
+            part.0.bounds(),
+        ) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        *node = at(slider::scale(thumb, Vec2::ONE / scale));
         let hovered = cursor
             .is_some_and(|point| slider::scale(part.0.area(&view.data), scale).contains(point));
         *visibility = if view.menu.options_open && hovered {
@@ -543,6 +582,8 @@ fn restore_resolution(
     editor: &mut Editor,
     preferences: &mut Preferences,
     window: &mut Window,
+    entity: Entity,
+    commands: &mut Commands,
 ) -> bool {
     let Some(previous) = editor.display.previous.take() else {
         return true;
@@ -550,9 +591,7 @@ fn restore_resolution(
     let mut draft = preferences.draft();
     draft.resolution = previous;
     match preferences.save(&draft) {
-        Ok(_) => window
-            .resolution
-            .set_physical_resolution(previous[0], previous[1]),
+        Ok(_) => super::window_geometry::request_resolution(commands, entity, window, previous),
         Err(error) => {
             editor.display.previous = Some(previous);
             error!("Unable to revert display options: {error}");
@@ -560,6 +599,21 @@ fn restore_resolution(
         }
     }
     true
+}
+
+fn accept_resolution(view: &mut Presentation, resolution: [u32; 2]) {
+    let previous = view.window.physical_size().to_array();
+    if view.editor.display.enabled && resolution != previous {
+        super::window_geometry::request_resolution(
+            &mut view.commands,
+            *view.window_entity,
+            &mut view.window,
+            resolution,
+        );
+        view.editor.display.previous = Some(previous);
+    } else {
+        view.menu.options_open = false;
+    }
 }
 
 fn requests(view: &mut Presentation) -> bool {
@@ -595,7 +649,13 @@ fn requests(view: &mut Presentation) -> bool {
                 view.menu.options_open = false;
             }
             Request::Back | Request::RevertResolution => {
-                if !restore_resolution(&mut view.editor, preferences, &mut view.window) {
+                if !restore_resolution(
+                    &mut view.editor,
+                    preferences,
+                    &mut view.window,
+                    *view.window_entity,
+                    &mut view.commands,
+                ) {
                     return false;
                 }
                 view.editor.display.open = false;
@@ -645,16 +705,7 @@ fn requests(view: &mut Presentation) -> bool {
                         if let Some(battle) = view.battle.as_deref_mut() {
                             battle.simulation.set_retaliation(0, values.retaliation);
                         }
-                        let previous = view.window.physical_size().to_array();
-                        if view.editor.display.enabled && values.resolution != previous {
-                            view.window.resolution.set_physical_resolution(
-                                values.resolution[0],
-                                values.resolution[1],
-                            );
-                            view.editor.display.previous = Some(previous);
-                        } else {
-                            view.menu.options_open = false;
-                        }
+                        accept_resolution(view, values.resolution);
                     }
                     Err(error) => error!("Unable to save original options: {error}"),
                 }
@@ -664,5 +715,10 @@ fn requests(view: &mut Presentation) -> bool {
     true
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/options/tests.rs"
+    ));
+}

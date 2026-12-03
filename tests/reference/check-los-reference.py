@@ -69,7 +69,9 @@ struct BaseHeightMapRenderObjClass {
 
 def rust_source(cases):
     source = RUST.read_text()
-    text = native_real_reference.rust() + "struct Terrain {width:u16,height:u16,origin:[f32;2],samples:Vec<f32>}\nimpl Terrain {\n"
+    scale = reference_support.rust_constant(
+        (PROJECT / "crates/generals-sim/src/terrain.rs").read_text(), "INVERSE_MAP_XY_FACTOR")
+    text = native_real_reference.rust() + scale + "\nstruct Terrain {width:u16,height:u16,origin:[f32;2],samples:Vec<f32>}\nimpl Terrain {\n"
     text += turret.function(source, "pub(in crate::skirmish) fn line_of_sight(").replace("pub(in crate::skirmish) ", "") + "}\n"
     text += turret.function(source, "pub(super) fn bounded_index(").replace("pub(super) ", "")
     text += turret.function(source, "fn signed_index(")

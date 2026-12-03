@@ -1,6 +1,9 @@
 //! PartitionManager.cpp3795–4060, default `FindPositionOptions`.
 use crate::collision_geometry::{Body, Geometry, Shape};
 use crate::grid::LayerCell;
+use crate::skirmish::startup::{
+    POSITION_SEARCH_ANGULAR_SECTORS, POSITION_SEARCH_PROBE_RADIUS, POSITION_SEARCH_RING_STEP,
+};
 use crate::skirmish::{Skirmish, UnitAiUpdate, partition::Identity, startup};
 use crate::terrain::CellType;
 use num_traits::ToPrimitive;
@@ -40,7 +43,8 @@ impl Skirmish {
             let spacing = if distance == 0.0 {
                 TAU
             } else {
-                (5.0 / (distance + 1.0)) * (TAU / 6.0)
+                (POSITION_SEARCH_RING_STEP / (distance + 1.0))
+                    * (TAU / POSITION_SEARCH_ANGULAR_SECTORS)
             };
             let samples = crate::native_real::ceil((TAU / spacing) / 2.0);
             for index in 0..samples {
@@ -58,7 +62,7 @@ impl Skirmish {
                     }
                 }
             }
-            distance += 5.0;
+            distance += POSITION_SEARCH_RING_STEP;
         }
         None
     }
@@ -98,9 +102,9 @@ impl Skirmish {
         let geometry = Geometry {
             shape: Shape::Sphere,
             is_small: true,
-            major: 5.0,
-            minor: 5.0,
-            height: 5.0,
+            major: POSITION_SEARCH_PROBE_RADIUS,
+            minor: POSITION_SEARCH_PROBE_RADIUS,
+            height: POSITION_SEARCH_PROBE_RADIUS,
         };
         let probe = Body {
             geometry: &geometry,

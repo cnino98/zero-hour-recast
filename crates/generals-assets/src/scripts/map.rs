@@ -15,6 +15,11 @@ use crate::{
 
 use super::{ScriptList, read_list};
 
+const MAX_MAP_SIDES: usize = 16;
+const MAX_BUILD_LIST_ENTRIES: usize = 100_000;
+const MAX_MAP_TEAMS: usize = 100_000;
+const MAX_SCRIPT_LISTS: usize = 16;
+
 /// Parsed `SidesList` metadata. Raw team dictionaries retain singleton flags
 /// and other source fields so callers can distinguish native defaults.
 pub struct MapScripts {
@@ -85,12 +90,15 @@ fn read_sides(
         return Err(AssetError::Invalid("unsupported SidesList version"));
     }
     let mut reader = Reader::new(bytes);
-    let side_count = bounded_count(&mut reader, 16, "invalid SidesList side count")?;
+    let side_count = bounded_count(&mut reader, MAX_MAP_SIDES, "invalid SidesList side count")?;
     let mut sides = Vec::with_capacity(side_count);
     for _ in 0..side_count {
         let properties = read_dict(&mut reader, symbols)?;
-        let build_count =
-            bounded_count(&mut reader, 100_000, "invalid SidesList build-list count")?;
+        let build_count = bounded_count(
+            &mut reader,
+            MAX_BUILD_LIST_ENTRIES,
+            "invalid SidesList build-list count",
+        )?;
         let mut build_list = Vec::with_capacity(build_count);
         for _ in 0..build_count {
             let building_name = ascii(&mut reader)?;
@@ -130,7 +138,7 @@ fn read_sides(
         });
     }
     let teams = if version >= 2 {
-        let count = bounded_count(&mut reader, 100_000, "invalid SidesList team count")?;
+        let count = bounded_count(&mut reader, MAX_MAP_TEAMS, "invalid SidesList team count")?;
         let mut teams = Vec::with_capacity(count);
         for _ in 0..count {
             teams.push(read_dict(&mut reader, symbols)?);
@@ -152,7 +160,8 @@ fn read_sides(
     let mut script_lists = Vec::new();
     while !nested_reader.is_empty() {
         let list = read_chunk(&mut nested_reader, symbols)?;
-        if list.name != "ScriptList" || list.version != 1 || script_lists.len() >= 16 {
+        if list.name != "ScriptList" || list.version != 1 || script_lists.len() >= MAX_SCRIPT_LISTS
+        {
             return Err(AssetError::Invalid("invalid SidesList script list"));
         }
         script_lists.push(read_list(list.bytes, symbols)?);
@@ -329,24 +338,9 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "requires original game installation"]
-    fn installed_zero_hour_map_sides_metadata_is_readable() {
-        use crate::virtual_assets::VirtualAssets;
-        let game_data = crate::game_root().unwrap().join("GameData");
-        let assets = VirtualAssets::for_zero_hour(
-            game_data.join("Command and Conquer Generals"),
-            game_data.join("Command and Conquer Generals Zero Hour"),
-        )
-        .expect("installed Generals and Zero Hour archives");
-        let asset = assets
-            .read("Maps/Alpine Assault/Alpine Assault.map")
-            .expect("installed Alpine Assault map");
-        let parsed = map_scripts(&asset.bytes).expect("installed map side metadata");
-        assert!(
-            !parsed.sides.is_empty(),
-            "{} should contain a side list",
-            asset.path
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/assets/map_scripts_installed.rs"
+    ));
 }

@@ -5,7 +5,14 @@ except ModuleNotFoundError:
     fcntl = None
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
+import stat
+import tempfile
+
+
+RETAINED_PAYLOAD_RUNS = 3
 
 
 def fingerprint(path):
@@ -14,7 +21,7 @@ def fingerprint(path):
 
 
 class Payloads:
-    """Only registered, unchanged files may expire; manifests/logs are never registered."""
+    """Expire unchanged published payloads and owned staging; retain manifests/logs."""
     def __init__(self, directory):
         self.directory = directory
         self.lock = (directory / ".payload-lock").open("xb")
@@ -32,12 +39,53 @@ class Payloads:
         self.files[str(path.relative_to(self.directory))] = identity or fingerprint(path)
         self.record()
 
+    def copy(self, source, destination, identity):
+        """Publish a verified copy; unfinished staging is disposable, never evidence."""
+        if ".." in destination.relative_to(self.directory).parts:
+            raise ValueError("Payload destination escapes the run directory")
+        for path in (destination, *destination.parents):
+            if path.is_symlink():
+                raise ValueError(f"Payload copy rejects symlinked paths: {path}")
+        if destination.exists():
+            raise FileExistsError(destination)
+        descriptor, name = tempfile.mkstemp(prefix=".payload-copy-", dir=self.directory)
+        staged = Path(name)
+        with os.fdopen(descriptor, "wb") as stream:
+            info = os.fstat(stream.fileno())
+        pending = {"pending": True, "device": info.st_dev, "inode": info.st_ino}
+        self.files[staged.name] = pending
+        self.record()
+        try:
+            shutil.copy2(source, staged)
+            if fingerprint(staged) != identity:
+                raise ValueError("Staged payload differs from the expected source")
+            self.add(destination, identity)
+            staged.replace(destination)
+        finally:
+            if pending_copy(staged, pending):
+                staged.unlink()
+            self.files.pop(staged.name)
+            self.record()
+
     def close(self):
         self.lock.close()
         retain_payloads(self.directory.parent)
 
 
-def retain_payloads(parent, keep=3):
+def pending_copy(path, identity):
+    """Only the recorded inode in the reserved staging namespace is disposable."""
+    if (not path.name.startswith(".payload-copy-") or not isinstance(identity, dict)
+            or set(identity) != {"pending", "device", "inode"} or identity["pending"] is not True):
+        return False
+    try:
+        info = path.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_dev == identity["device"]
+                and info.st_ino == identity["inode"])
+    except OSError:
+        return False
+
+
+def retain_payloads(parent, keep=RETAINED_PAYLOAD_RUNS):
     """Keep three inactive runs' payloads, including failed or abandoned runs.
 
     Unknown historical directories, modified files and active locked runs survive.
@@ -76,7 +124,8 @@ def retain_payloads(parent, keep=3):
                         continue
                     if any(part.is_symlink() for part in (path, *path.parents)):
                         continue
-                    if path.is_file() and fingerprint(path) == identity:
+                    if ((len(Path(relative).parts) == 1 and pending_copy(path, identity))
+                            or path.is_file() and isinstance(identity, str) and fingerprint(path) == identity):
                         path.unlink()
         except (OSError, ValueError, TypeError):
             continue

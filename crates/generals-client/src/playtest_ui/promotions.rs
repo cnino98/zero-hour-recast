@@ -3,6 +3,7 @@ use crate::playtest::Match;
 use bevy::{
     prelude::*, ui::FocusPolicy, ui_render::ui_material::MaterialNode, window::PrimaryWindow,
 };
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
 #[derive(Component)]
 pub struct SerifFont;
@@ -42,7 +43,7 @@ pub(super) fn activate(
         Action::Promotions => {
             if battle.started
                 && !battle.paused
-                && battle.simulation.player_active(0)
+                && battle.local_player_active()
                 && battle.simulation.end_game_at.is_none()
             {
                 transition.toggle(battle);
@@ -55,7 +56,7 @@ pub(super) fn activate(
             if battle.started
                 && !battle.paused
                 && battle.promotions_open
-                && faction == faction_index(battle.simulation.players[0].faction)
+                && faction == data.source_faction_index(battle.simulation.players[0].faction)
                 && battle.simulation.can_purchase_science(0, science)
             {
                 crate::input::commands::enqueue(
@@ -93,6 +94,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, icons: &mut Assets<P
                     super::ReleaseButton { armed: false },
                     Layer::Promotions,
                     MaterialNode(icons.add(data.icon(&button.image))),
+                    super::window_geometry::WindowRect(area),
                     at(area),
                     ZIndex(13),
                 ))
@@ -105,6 +107,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, icons: &mut Assets<P
                 },
                 Layer::Promotions,
                 data.image("Cameo_hilited"),
+                super::window_geometry::WindowRect(area),
                 at(area),
                 FocusPolicy::Pass,
                 ZIndex(14),
@@ -139,6 +142,9 @@ fn setup_panel(commands: &mut Commands, data: &UiData) {
         PanelText::Rank,
         Layer::Promotions,
         text("", 14.0),
+        data.window_fonts
+            .window("GeneralsExpPoints.wnd:StaticTextTitle"),
+        super::window_geometry::WindowRect(data.windows["GeneralsExpPoints.wnd:StaticTextTitle"]),
         at(data.windows["GeneralsExpPoints.wnd:StaticTextTitle"]),
         ZIndex(14),
     ));
@@ -147,6 +153,11 @@ fn setup_panel(commands: &mut Commands, data: &UiData) {
         SerifFont,
         Layer::Promotions,
         text("", 14.0),
+        data.window_fonts
+            .window("GeneralsExpPoints.wnd:StaticTextRankPointsAvailable"),
+        super::window_geometry::WindowRect(
+            data.windows["GeneralsExpPoints.wnd:StaticTextRankPointsAvailable"],
+        ),
         at(data.windows["GeneralsExpPoints.wnd:StaticTextRankPointsAvailable"]),
         ZIndex(14),
     ));
@@ -154,6 +165,8 @@ fn setup_panel(commands: &mut Commands, data: &UiData) {
         commands.spawn((
             Layer::Promotions,
             text(&label.label, label.size),
+            data.window_fonts.window(&label.name),
+            super::window_geometry::WindowRect(label.area),
             at(label.area),
             ZIndex(14),
         ));
@@ -163,6 +176,7 @@ fn setup_panel(commands: &mut Commands, data: &UiData) {
         .spawn((
             Button,
             ClosePanel,
+            super::window_geometry::WindowRect(data.windows["GeneralsExpPoints.wnd:ButtonExit"]),
             Action::ClosePromotions,
             Layer::Promotions,
             super::ReleaseButton { armed: false },
@@ -178,6 +192,7 @@ fn setup_panel(commands: &mut Commands, data: &UiData) {
                 .spawn((
                     CloseText,
                     text(&data.promotions.close_label, 12.0),
+                    data.window_fonts.window("GeneralsExpPoints.wnd:ButtonExit"),
                     TextShadow {
                         offset: Vec2::ONE,
                         color: Color::BLACK,
@@ -212,7 +227,7 @@ pub fn update(
 ) {
     let battle = battle.into_inner();
     let data = data.into_inner();
-    let faction = faction_index(battle.simulation.players[0].faction);
+    let faction = data.source_faction_index(battle.simulation.players[0].faction);
     for (action, _, icon, mut node) in &mut buttons {
         let Action::Science {
             faction: button_faction,
@@ -383,7 +398,9 @@ pub fn transition(
     }
     if state.open {
         // TransitionGroup::update and FramePacer's 5fps floor, independent of logic time.
-        let step = 30.0 * time.delta_secs().min(0.2) * data.promotions.transition_speed;
+        let step = LOGIC_FRAMES_PER_SECOND_REAL
+            * time.delta_secs().min(0.2)
+            * data.promotions.transition_speed;
         state.frame = (state.frame + step).min(10.0);
     } else {
         state.open = true;

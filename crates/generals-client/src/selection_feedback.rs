@@ -1,6 +1,7 @@
 //! Source selection flash and health display (`SuperHackers` 2bfaea60).
 //! See Drawable.cpp:computeHealthRegion/drawHealthBar/TintEnvelope and
 //! Object.cpp:getHealthBoxPosition/getHealthBoxDimensions.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     input::Mouse,
     playtest::{CameraRig, Match},
@@ -15,6 +16,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
 };
+
+// Native health-bar and insignia geometry width bounds.
+pub const MIN_HEALTH_GEOMETRY_WIDTH: f32 = 20.0;
+pub const MAX_HEALTH_GEOMETRY_WIDTH: f32 = 150.0;
 
 #[derive(Resource)]
 pub struct Feedback {
@@ -34,6 +39,13 @@ pub struct Feedback {
     ocl_opacities: BTreeMap<usize, f32>,
     generation: u32,
 }
+
+// Drawable.cpp TintEnvelope::FADE_RATE_EPSILON.
+const FADE_RATE_EPSILON: f32 = 0.001;
+// Drawable.h SUSTAIN_INDEFINITELY and Drawable.cpp status tint ramp arguments.
+const SUSTAIN_INDEFINITELY: f64 = 4_294_967_294.0;
+const STATUS_TINT_RAMP_FRAMES: f32 = 30.0;
+const SUBDUAL_TINT_RAMP_FRAMES: f32 = 150.0;
 
 enum FlashPhase {
     Attack,
@@ -71,7 +83,7 @@ impl Flash {
         self.attack = (peak - self.current) * (1.0 / attack.max(1.0));
         self.decay = peak * (-1.0 / decay.max(1.0));
         self.sustain = sustain;
-        self.phase = if (self.current - peak).length() <= 0.001 {
+        self.phase = if (self.current - peak).length() <= FADE_RATE_EPSILON {
             FlashPhase::Sustain
         } else {
             FlashPhase::Attack
@@ -83,7 +95,9 @@ impl Flash {
         match self.phase {
             FlashPhase::Decay => {
                 let decrement = self.decay * time_scale;
-                if decrement.length() > self.current.length() || self.current.length() <= 0.001 {
+                if decrement.length() > self.current.length()
+                    || self.current.length() <= FADE_RATE_EPSILON
+                {
                     return false;
                 }
                 self.current += decrement;
@@ -91,7 +105,7 @@ impl Flash {
             FlashPhase::Attack => {
                 let increment = self.attack * time_scale;
                 let delta = self.current - self.peak;
-                if increment.length() > delta.length() || delta.length() <= 0.001 {
+                if increment.length() > delta.length() || delta.length() <= FADE_RATE_EPSILON {
                     self.phase = if self.sustain == 0.0 {
                         FlashPhase::Decay
                     } else {
@@ -343,7 +357,12 @@ fn update_disabled(feedback: &mut Feedback, game: &generals_sim::skirmish::Skirm
                     .status_tints
                     .entry(index)
                     .or_insert_with(|| Flash::new(Vec3::ZERO))
-                    .play_timed(Vec3::new(-0.2, -0.2, 0.8), 150.0, 150.0, 4_294_967_294.0);
+                    .play_timed(
+                        Vec3::new(-0.2, -0.2, 0.8),
+                        SUBDUAL_TINT_RAMP_FRAMES,
+                        SUBDUAL_TINT_RAMP_FRAMES,
+                        SUSTAIN_INDEFINITELY,
+                    );
             } else if frenzy {
                 let infantry = game.catalog[actor.type_index]
                     .kind_of
@@ -358,7 +377,12 @@ fn update_disabled(feedback: &mut Feedback, game: &generals_sim::skirmish::Skirm
                     .status_tints
                     .entry(index)
                     .or_insert_with(|| Flash::new(Vec3::ZERO))
-                    .play_timed(color, 30.0, 30.0, 4_294_967_294.0);
+                    .play_timed(
+                        color,
+                        STATUS_TINT_RAMP_FRAMES,
+                        STATUS_TINT_RAMP_FRAMES,
+                        SUSTAIN_INDEFINITELY,
+                    );
             } else if let Some(tint) = feedback.status_tints.get_mut(&index) {
                 tint.phase = FlashPhase::Decay;
             }
@@ -367,6 +391,7 @@ fn update_disabled(feedback: &mut Feedback, game: &generals_sim::skirmish::Skirm
 }
 
 impl Feedback {
+    #[cfg(any(test, local_validation))]
     pub(crate) fn status_released(&self, target: usize, generation: u32) -> bool {
         self.generation == generation
             && !self.disabled.contains(&target)
@@ -397,7 +422,12 @@ impl Feedback {
                     .entry(index)
                     .or_insert_with(|| Flash::new(Vec3::ZERO));
                 // Drawable::DARK_GRAY_DISABLED_COLOR and SUSTAIN_INDEFINITELY.
-                tint.play_timed(Vec3::splat(-0.5), 30.0, 30.0, 4_294_967_294.0);
+                tint.play_timed(
+                    Vec3::splat(-0.5),
+                    STATUS_TINT_RAMP_FRAMES,
+                    STATUS_TINT_RAMP_FRAMES,
+                    SUSTAIN_INDEFINITELY,
+                );
             }
         } else if self.disabled.remove(&index)
             && let Some(tint) = self.status_tints.get_mut(&index)
@@ -717,10 +747,14 @@ pub fn health_region(battle: &Match, index: usize, view: &HealthView) -> Option<
             battle.simulation.object_position(index),
             bounds.max_height,
         );
-        Vec3::new(position[0] * 0.1, position[2] * 0.1, -position[1] * 0.1)
+        Vec3::new(
+            position[0] * SOURCE_TO_RENDER,
+            position[2] * SOURCE_TO_RENDER,
+            -position[1] * SOURCE_TO_RENDER,
+        )
     } else {
         playtest_view::unit_position(&battle.simulation, index)
-            + Vec3::Y * (bounds.max_height + 10.0) * 0.1
+            + Vec3::Y * (bounds.max_height + 10.0) * SOURCE_TO_RENDER
     };
     let point = camera.world_to_viewport(transform, position).ok()?;
     if !camera.logical_viewport_rect()?.contains(point) {
@@ -728,7 +762,10 @@ pub fn health_region(battle: &Match, index: usize, view: &HealthView) -> Option<
     }
     let point = point * view.scale;
     let zoom = view.zoom;
-    let width = 2.0 * (geometry.major + geometry.minor).clamp(20.0, 150.0) / zoom;
+    let width = 2.0
+        * (geometry.major + geometry.minor)
+            .clamp(MIN_HEALTH_GEOMETRY_WIDTH, MAX_HEALTH_GEOMETRY_WIDTH)
+        / zoom;
     let x = (point.x.trunc() - width * 0.45).trunc();
     let y = (point.y.trunc() - 1.5).trunc();
     Some(Rect::new(x, y, (x + width).trunc(), y + 3.0))
@@ -1352,6 +1389,7 @@ mod capture_tests {
     }
 }
 
+#[cfg(local_validation)]
 type CapturedTintPart = (
     &'static ChildOf,
     &'static MeshMaterial3d<SourceMaterial>,
@@ -1361,6 +1399,7 @@ type CapturedTintPart = (
 );
 
 #[derive(SystemParam)]
+#[cfg(local_validation)]
 pub struct CaptureTintInspection<'w, 's> {
     feedback: Res<'w, Feedback>,
     materials: Res<'w, Assets<SourceMaterial>>,
@@ -1376,13 +1415,14 @@ pub struct CaptureTintInspection<'w, 's> {
     parts: Query<'w, 's, CapturedTintPart>,
 }
 
+#[cfg(local_validation)]
 impl CaptureTintInspection<'_, '_> {
     pub fn visible(&self, target: usize, generation: u32) -> bool {
         if !self
             .feedback
             .flashes
             .get(&target)
-            .is_some_and(|flash| flash.current.length() > 0.001)
+            .is_some_and(|flash| flash.current.length() > FADE_RATE_EPSILON)
         {
             return false;
         }
@@ -1423,32 +1463,14 @@ impl CaptureTintInspection<'_, '_> {
 #[cfg(test)]
 mod sabotage_tests {
     use super::*;
+    #[cfg(local_validation)]
     use bevy::ecs::system::RunSystemOnce;
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn crate_flash_survives_first_render_generation_reset_and_uses_selection_color() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let mut feedback = load(&assets).unwrap();
-        let target = crate::skirmish_verification::friendly_entity(
-            &battle.simulation,
-            generals_sim::skirmish::Kind::CommandCenter,
-            0,
-        )
-        .unwrap();
-        let expected = battle.simulation.player_colors[0]
-            .map_or(Vec3::ONE, |index| feedback.flash_colors[index]);
-        feedback.flash_as_selected(&battle, target);
-        assert_eq!(feedback.flashes[&target].peak, expected);
-        assert_eq!(feedback.flashes[&target].decay, expected * -0.25);
-        let mut world = World::new();
-        world.insert_resource(feedback);
-        world.insert_resource(battle);
-        world.insert_resource(Time::<Virtual>::default());
-        world.insert_resource(Time::<Fixed>::from_hz(30.0));
-        world.run_system_once(update_flashes).unwrap();
-        assert!(world.resource::<Feedback>().flashes.contains_key(&target));
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/selection_feedback/sabotage_tests/installed_items.rs"
+    ));
     #[test]
     fn mob_health_box_uses_child_centroid_and_original_extra_twenty_height() {
         let position = mob_health_position([240.0, 260.0, 20.0], [200.0, 200.0, 10.0], 1.0);

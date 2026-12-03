@@ -1,5 +1,6 @@
 //! `AIPathfind.cpp:7460–8145`: native hierarchical search, SH 2bfaea60.
 //! Raw zone construction and equivalence tables belong to `zones`.
+use self::zones::BLOCK_SIZE;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -184,8 +185,8 @@ impl Search<'_> {
 
 const fn block(cell: Cell) -> Cell {
     Cell {
-        x: cell.x / 10,
-        y: cell.y / 10,
+        x: cell.x / BLOCK_SIZE,
+        y: cell.y / BLOCK_SIZE,
     }
 }
 
@@ -221,8 +222,8 @@ pub(super) fn group_passable(grid: &Grid, corridor: Option<&BTreeSet<Cell>>, cel
     [[3, 3], [-3, 3], [3, -3], [-3, -3]]
         .into_iter()
         .any(|[horizontal, vertical]| {
-            let block_x = (i32::from(cell.x) + horizontal) / 10;
-            let block_y = (i32::from(cell.y) + vertical) / 10;
+            let block_x = (i32::from(cell.x) + horizontal) / i32::from(BLOCK_SIZE);
+            let block_y = (i32::from(cell.y) + vertical) / i32::from(BLOCK_SIZE);
             block_x >= 0
                 && block_y >= 0
                 && block_x < i32::from(extent.x)

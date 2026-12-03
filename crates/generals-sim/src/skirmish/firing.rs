@@ -1,5 +1,10 @@
 //! `FiringTracker::shotFired/update` and `WeaponTemplate::getDelayBetweenShots`.
 //! The pinned source's strict thresholds and post-shot bonus changes matter here.
+// Weapon.h NO_MAX_SHOTS_LIMIT and Weapon.cpp's independent ammo/fire-clock sentinels.
+pub(super) const NO_MAX_SHOTS_LIMIT: u32 = 0x7fff_ffff;
+pub(super) const UNLIMITED_AMMO: u32 = 0x7fff_ffff;
+pub(super) const NO_NEXT_SHOT_FRAME: u64 = 0x7fff_ffff;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
 use super::ai_dispatch::{WeaponStatus, native_frame};
 use num_traits::ToPrimitive;
@@ -42,7 +47,7 @@ impl WeaponState {
             possible_next_shot: 0,
             last_reload_started: 0,
             max_shots: None,
-            clip_remaining: if clip == 0 { 0x7fff_ffff } else { clip },
+            clip_remaining: if clip == 0 { UNLIMITED_AMMO } else { clip },
             last_shot: None,
             aiming: false,
             barrel: 0,
@@ -68,7 +73,7 @@ impl super::Entity {
             let rate = self.weapon_rate_for(weapon, extra);
             let frames = match self.weapon_status(slot, unit, native_frame(frame)) {
                 Some(WeaponStatus::Reloading) => super::progression::real_unsigned(
-                    ((weapon.reload_seconds * 30.0).ceil() / rate).floor(),
+                    ((weapon.reload_seconds * LOGIC_FRAMES_PER_SECOND_REAL).ceil() / rate).floor(),
                 ),
                 Some(WeaponStatus::BetweenShots) => weapon.sample_shot_delay(random, rate),
                 _ => continue,
@@ -98,7 +103,7 @@ impl super::Entity {
         let slot = self.weapon_slot();
         let weapon = self.active_weapon(unit);
         let rate = self.weapon_rate_for(weapon, extra);
-        let delay = ((weapon.delay * 30.0).ceil() / rate).floor();
+        let delay = ((weapon.delay * LOGIC_FRAMES_PER_SECOND_REAL).ceil() / rate).floor();
         self.weapon_set.weapons[slot].cooldown = delay.max(1.0);
         self.weapon_set.weapons[slot].last_reload_started = frame;
         self.weapon_set.weapons[slot].possible_next_shot =
@@ -109,16 +114,17 @@ impl super::Entity {
             && matches!(weapon.reload, super::ClipReload::Automatic)
         {
             self.weapon_set.weapons[self.weapon_set.current].cooldown =
-                ((weapon.reload_seconds * 30.0).ceil() / rate)
+                ((weapon.reload_seconds * LOGIC_FRAMES_PER_SECOND_REAL).ceil() / rate)
                     .floor()
                     .max(1.0);
-            let delay = ((weapon.reload_seconds * 30.0).ceil() / rate).floor();
+            let delay =
+                ((weapon.reload_seconds * LOGIC_FRAMES_PER_SECOND_REAL).ceil() / rate).floor();
             self.weapon_set.weapons[slot].possible_next_shot = u64::from(
                 native_frame(frame).wrapping_add(super::progression::real_unsigned(delay)),
             );
             self.weapon_set.weapons[self.weapon_set.current].clip_remaining =
                 if weapon.clip_size == 0 {
-                    0x7fff_ffff
+                    UNLIMITED_AMMO
                 } else {
                     weapon.clip_size
                 };
@@ -126,7 +132,7 @@ impl super::Entity {
             self.weapon_set.weapons[self.weapon_set.current].scatter_targets = None;
         }
         if self.weapon_set.weapons[slot].clip_remaining == 0 {
-            self.weapon_set.weapons[slot].possible_next_shot = 0x7fff_ffff;
+            self.weapon_set.weapons[slot].possible_next_shot = NO_NEXT_SHOT_FRAME;
             self.weapon_set.weapons[slot].status = WeaponStatus::OutOfAmmo;
         }
         if let Some(count) = &mut self.weapon_set.weapons[slot].max_shots {
@@ -242,7 +248,7 @@ impl super::Skirmish {
         let actor = &self.entities[id];
         let weapon = self.allocated_weapon(id, slot)?;
         let rate = actor.weapon_rate_for(weapon, self.passenger_bonus_flags(id));
-        Some(((weapon.reload_seconds * 30.0).ceil() / rate).floor())
+        Some(((weapon.reload_seconds * LOGIC_FRAMES_PER_SECOND_REAL).ceil() / rate).floor())
     }
 
     // ControlBarCommand GUI_COMMAND_FIRE_WEAPON uses the actual lazy status

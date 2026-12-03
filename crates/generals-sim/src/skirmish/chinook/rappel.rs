@@ -1,5 +1,9 @@
 //! `ChinookCombatDropState`, selected CRC=0 bypasses door reservation.
+// ChinookAIUpdate maximum simultaneous ropes and five-second release lifetime.
+const MAX_RAPPEL_ROPES: u32 = 32;
+const RELEASED_ROPE_LIFETIME_FRAMES: u32 = 150;
 use super::{Flight, Skirmish};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{ai_goals::COMMAND_FROM_AI, ground_movement::MoveResult};
 
 pub(super) struct Rope {
@@ -63,7 +67,7 @@ impl Skirmish {
             .as_ref()
             .unwrap()
             .drop;
-        let maximum = rules.ropes.min(32);
+        let maximum = rules.ropes.min(MAX_RAPPEL_ROPES);
         let mut bones = Vec::new();
         for number in 1..=maximum {
             let Some(start) = self.logical_bone_position(id, &format!("RopeStart{number:02}"))
@@ -240,7 +244,9 @@ impl Skirmish {
                 }
             }
         }
-        let expires = self.update_frame().wrapping_add(150);
+        let expires = self
+            .update_frame()
+            .wrapping_add(RELEASED_ROPE_LIFETIME_FRAMES);
         let maximum_speed = self.catalog[self.entities[id].type_index]
             .chinook
             .as_ref()
@@ -255,7 +261,7 @@ impl Skirmish {
                 .find(|draw| draw.id == rope.drawable)
             {
                 drawable.released = Some(Release {
-                    speed: self.gravity * 30.0,
+                    speed: self.gravity * LOGIC_FRAMES_PER_SECOND_REAL,
                     maximum_speed,
                     acceleration: self.gravity,
                     expires,

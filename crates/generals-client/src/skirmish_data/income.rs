@@ -73,25 +73,9 @@ mod tests {
         assert_eq!(rules.variation.to_bits(), 0.0_f32.to_bits());
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn imported_original_hacker_module_retains_frame_rounding_and_rank_amounts() {
-        let file = content::scan(Asset {
-            path: "ChinaInfantry.ini".into(),
-            origin: "Installed original Hacker AI fixture".into(),
-            bytes: std::fs::read(
-                generals_assets::game_root()
-                    .unwrap()
-                    .join("test-fixtures/hacker.ini"),
-            )
-            .unwrap(),
-        })
-        .unwrap();
-        let rules = load(&file.declarations[0]).unwrap().unwrap();
-        assert_eq!((rules.unpack, rules.pack, rules.delay), (219, 154, 60));
-        assert_eq!(rules.contained_delay, 54);
-        assert_eq!(rules.amounts, [5, 6, 8, 10]);
-        assert_eq!(rules.experience, 1);
-        assert_eq!(rules.variation.to_bits(), 0.5_f32.to_bits());
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/income/tests/installed_tests.rs"
+    ));
 }

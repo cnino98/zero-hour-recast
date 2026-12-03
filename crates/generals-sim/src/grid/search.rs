@@ -2,6 +2,14 @@
 //! `examineCellsCallback`, `examineNeighboringCells`, `PathfindCell::costSoFar`,
 //! `iterateCellsAlongLine` and `Path::optimize`. See docs/PATHFINDING.md for the
 //! source profile and the terrain/occupancy systems not yet represented here.
+// AIPathfind::findPath closest-screen fallback pruning, matching its layer variant.
+const CLOSEST_SCREEN_DISTANCE_FACTOR: f32 = 4.0;
+const CLOSEST_SCREEN_NEIGHBOR_LIMIT: u32 = 2000;
+const CLOSEST_SCREEN_DISTANCE_SQUARED: f32 = 1000.0;
+
+// AIPathfind.cpp findClosestPath CELL_LIMIT.
+const CLOSEST_PATH_CELL_LIMIT: u32 = 2000;
+use crate::skirmish::CELL_SIZE;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
 
@@ -195,8 +203,10 @@ fn closest_scored(
                 closest_score = score;
             }
         }
-        if distance > closest_screen * 4.0
-            && (units.corridor.is_none() || neighbor_count > 2000 || closest_screen < 1000.0)
+        if distance > closest_screen * CLOSEST_SCREEN_DISTANCE_FACTOR
+            && (units.corridor.is_none()
+                || neighbor_count > CLOSEST_SCREEN_NEIGHBOR_LIMIT
+                || closest_screen < CLOSEST_SCREEN_DISTANCE_SQUARED)
         {
             continue;
         }
@@ -316,7 +326,7 @@ pub(super) fn patch_counted(
             search.listed -= 1;
             return search.result(Some(search.optimize(raw, query.blocked)));
         }
-        if allocations < 2000 {
+        if allocations < CLOSEST_PATH_CELL_LIMIT {
             allocations += search.expand_neighbors_toward(current, None);
         }
     }
@@ -519,8 +529,8 @@ impl<'a> Search<'a> {
             previous = to;
             let occupied = self.occupied(to);
             if !super::hierarchy::passable(self.units.corridor.as_ref(), to)
-                || self.grid.cliffs.contains(&to)
-                || self.grid.pinched.contains(&to)
+                || self.grid.cliffs.contains(to)
+                || self.grid.pinched.contains(to)
                 || self.has(to, flags::BLOCKED)
                 || !self.within_footprint_bounds(to)
                 || occupied.enemy
@@ -593,7 +603,7 @@ impl<'a> Search<'a> {
             if !movement_valid && !self.tunneling {
                 continue;
             }
-            if movement_valid && !self.grid.pinched.contains(&cell) {
+            if movement_valid && !self.grid.pinched.contains(cell) {
                 self.tunneling = false;
             }
             let mut cost = self.node(parent).cost
@@ -746,8 +756,8 @@ impl<'a> Search<'a> {
 pub(super) fn cell_position(cell: Cell, centered: bool) -> [f32; 2] {
     let offset = if centered { 0.5 } else { 0.05 };
     [
-        (f32::from(cell.x) + offset) * 10.0,
-        (f32::from(cell.y) + offset) * 10.0,
+        (f32::from(cell.x) + offset) * CELL_SIZE,
+        (f32::from(cell.y) + offset) * CELL_SIZE,
     ]
 }
 

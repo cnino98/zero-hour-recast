@@ -1,4 +1,5 @@
 //! `CrateCollide`'s original `MoneyPickUp` world animation, separate from cash text.
+use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     control_bar::UiData,
     playtest::{CameraRig, Match},
@@ -10,6 +11,7 @@ use crate::{
 use bevy::{ecs::system::SystemParam, prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 use generals_assets::{content, virtual_assets::VirtualAssets};
 use generals_sim::skirmish::visibility::Status;
+use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
 use std::error::Error;
 
 #[derive(Resource)]
@@ -91,7 +93,7 @@ pub fn record(
         if rules.animation.is_empty() {
             continue;
         }
-        let duration = (rules.animation_seconds * 30.0)
+        let duration = (rules.animation_seconds * LOGIC_FRAMES_PER_SECOND_REAL)
             .trunc()
             .to_string()
             .parse::<u64>()
@@ -100,7 +102,8 @@ pub fn record(
             CashAnimation {
                 generation: battle.generation,
                 expires: event.frame + duration,
-                position: Vec3::new(event.position[0], event.position[2], -event.position[1]) * 0.1,
+                position: Vec3::new(event.position[0], event.position[2], -event.position[1])
+                    * SOURCE_TO_RENDER,
                 map_position: [event.position[0], event.position[1]],
                 frame: 0,
                 last_update: 0,
@@ -166,17 +169,25 @@ pub fn animations(
         }
         if !battle.paused {
             let rise = animation.rise;
-            let distance = rise / 30.0 * (time.delta_secs() * 30.0) * 0.1;
+            let distance = rise / LOGIC_FRAMES_PER_SECOND_REAL
+                * (time.delta_secs() * LOGIC_FRAMES_PER_SECOND_REAL)
+                * SOURCE_TO_RENDER;
             animation.position.y += distance;
         }
         *image = data.image(&feedback.images[animation.frame]);
-        let remaining = u8::try_from(animation.expires.saturating_sub(game.tick).min(30))
-            .expect("bounded world animation fade");
-        image.color =
-            Color::WHITE.with_alpha((255.0 * f32::from(remaining) / 30.0).trunc() / 255.0);
+        let remaining = u8::try_from(
+            animation
+                .expires
+                .saturating_sub(game.tick)
+                .min(u64::from(LOGIC_FRAMES_PER_SECOND)),
+        )
+        .expect("bounded world animation fade");
+        image.color = Color::WHITE.with_alpha(
+            (255.0 * f32::from(remaining) / LOGIC_FRAMES_PER_SECOND_REAL).trunc() / 255.0,
+        );
         node.display = Display::None;
         if !matches!(
-            game.visibility_cell(battle.observer_player.unwrap_or(0), animation.map_position),
+            game.visibility_cell(battle.viewed_player(), animation.map_position),
             Status::Clear
         ) {
             continue;
@@ -204,21 +215,10 @@ pub fn animations(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_money_pickup_uses_all_thirty_one_original_sprite_frames() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let feedback = super::load(&assets).unwrap();
-        assert_eq!(feedback.images.len(), 31);
-        assert_eq!(feedback.images.first().unwrap(), "SCPDollar000");
-        assert_eq!(feedback.images.last().unwrap(), "SCPDollar030");
-        assert_eq!(feedback.delay, 1);
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/income/map_crates/tests.rs"
+    ));
 }

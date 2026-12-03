@@ -1,5 +1,6 @@
 //! `JetOrHeliReloadAmmoState` and `Weapon::setClipPercentFull`.
 use super::super::{Entity, Skirmish, UnitType, progression};
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
 pub(super) struct Reload {
     frames: u32,
@@ -15,7 +16,7 @@ impl Reload {
         let frames = (0..actor.weapon_set.weapons.len())
             .filter_map(|slot| {
                 let weapon = unit.weapon_template(actor.weapon_index(slot))?;
-                let reload = ((weapon.reload_seconds * 30.0).ceil()
+                let reload = ((weapon.reload_seconds * LOGIC_FRAMES_PER_SECOND_REAL).ceil()
                     / actor.weapon_rate_for(weapon, extra))
                 .floor();
                 let mut reload = progression::real_unsigned(reload);

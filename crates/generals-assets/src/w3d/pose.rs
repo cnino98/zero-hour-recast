@@ -265,9 +265,9 @@ impl Model {
             });
             if index == selected || descendant {
                 if hidden {
-                    mesh.attributes |= 0x1000;
+                    mesh.attributes |= super::MESH_FLAG_HIDDEN;
                 } else {
-                    mesh.attributes &= !0x1000;
+                    mesh.attributes &= !super::MESH_FLAG_HIDDEN;
                 }
             }
         }

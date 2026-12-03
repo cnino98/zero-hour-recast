@@ -265,7 +265,11 @@ impl Skirmish {
         self.special_power_ready_at_ordinal(id, ordinal)
     }
 
-    fn special_power_ready_at_ordinal(&mut self, id: usize, ordinal: usize) -> bool {
+    pub(in crate::skirmish) fn special_power_ready_at_ordinal(
+        &mut self,
+        id: usize,
+        ordinal: usize,
+    ) -> bool {
         let rules = &self.catalog[self.entities[id].type_index].special_powers[ordinal];
         let unpaused = rules.timer.shared
             || self.entities[id].behaviors.special_powers[ordinal].paused_count == 0;

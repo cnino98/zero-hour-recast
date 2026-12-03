@@ -460,3 +460,86 @@ fn salvage_replaces_secondary_air_weapon_and_restores_its_clip() {
         assert!(actor.active_weapon(&game.catalog[6]).name.ends_with("Air"));
     }
 }
+
+fn manual_suicide_weapon() -> WeaponRules {
+    WeaponRules {
+        name: "TerroristSuicideNotARealWeapon".into(),
+        clip_size: 1,
+        reload: crate::skirmish::ClipReload::None,
+        damage_type: crate::skirmish::DamageType::Explosion,
+        death_type: crate::skirmish::DeathType::Suicided,
+        area: Some(crate::skirmish::AreaDamage {
+            at_source: true,
+            primary_radius: 0.0,
+            secondary_radius: 0.0,
+            secondary_damage: 0.0,
+            affects: 32,
+        }),
+        ..WeaponRules::unarmed()
+    }
+}
+
+fn manual_suicide_crate_sets(unit: &mut crate::skirmish::UnitType) {
+    unit.tertiary_weapon = Some(manual_suicide_weapon());
+    // Legacy primary indices3/4 stay fixed; tertiary conditional instances
+    // follow them in the complete source three-slot template namespace.
+    for (set, index) in [(0, 2), (1, 7), (2, 8)] {
+        unit.weapon_set_rules.replacements[set].weapons[2] = Some(index);
+        if set != 0 {
+            unit.weapon_set_rules
+                .templates
+                .push(crate::skirmish::ConditionalWeapon {
+                    flags: if set == 1 { 2 } else { 4 },
+                    slot: 2,
+                    rules: manual_suicide_weapon(),
+                });
+        }
+    }
+}
+
+#[test]
+fn real_salvage_collisions_preserve_tertiary_self_weapon_at_both_crate_levels() {
+    for level in 0..=2 {
+        let (mut game, _, crate_type) = setup();
+        manual_suicide_crate_sets(&mut game.catalog[6]);
+        let tank = game.spawn(6, 0, [400.0, 200.0], true);
+        for _ in 0..level {
+            let position = game.entities[tank].position;
+            let crate_id = item(&mut game, crate_type, position);
+            assert!(game.can_salvage(tank, crate_id));
+            assert!(game.salvage_contact(tank, crate_id));
+            assert!(!game.entities[crate_id].crate_present());
+        }
+        assert_eq!(game.entities[tank].salvage_level(), level);
+        assert_eq!(
+            game.entities[tank].weapon_index(0),
+            match level {
+                0 => 0,
+                1 => 3,
+                _ => 4,
+            }
+        );
+        assert_eq!(
+            game.entities[tank].weapon_index(2),
+            match level {
+                0 => 2,
+                1 => 7,
+                _ => 8,
+            }
+        );
+        assert!(game.weapon_slot_present(tank, 2));
+        game.fire_weapon_at_self(0, tank, 2).unwrap();
+        assert!(game.entities[tank].alive());
+        for _ in 0..120 {
+            game.step();
+            if !game.entities[tank].alive() {
+                break;
+            }
+        }
+        assert!(!game.entities[tank].alive());
+        assert!(matches!(
+            game.entities[tank].damage_state.death_type,
+            crate::skirmish::DeathType::Suicided
+        ));
+    }
+}

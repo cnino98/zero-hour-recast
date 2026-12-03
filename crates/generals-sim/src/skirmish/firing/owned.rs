@@ -1,5 +1,7 @@
 //! SH Weapon.cpp: separately allocated module weapons retain real ammo and deadlines.
 use super::WeaponState;
+use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+use crate::skirmish::firing::{NO_NEXT_SHOT_FRAME, UNLIMITED_AMMO};
 use crate::skirmish::{
     ClipReload, WeaponRules,
     ai_dispatch::{WeaponStatus, native_frame},
@@ -42,7 +44,7 @@ impl WeaponState {
             return false;
         }
         self.clip_remaining = if rules.clip_size == 0 {
-            0x7fff_ffff
+            UNLIMITED_AMMO
         } else {
             rules.clip_size
         };
@@ -51,7 +53,7 @@ impl WeaponState {
             0
         } else {
             crate::skirmish::progression::real_unsigned(
-                ((rules.reload_seconds * 30.0).ceil() / rate).floor(),
+                ((rules.reload_seconds * LOGIC_FRAMES_PER_SECOND_REAL).ceil() / rate).floor(),
             )
         };
         self.last_reload_started = u64::from(now);
@@ -146,7 +148,7 @@ impl WeaponState {
                 };
             }
             self.status = WeaponStatus::OutOfAmmo;
-            self.possible_next_shot = 0x7fff_ffff;
+            self.possible_next_shot = NO_NEXT_SHOT_FRAME;
             return ShotCompletion {
                 reloaded: false,
                 shared: None,

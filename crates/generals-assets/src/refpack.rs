@@ -3,6 +3,20 @@ use crate::{
     binary::{Reader, usize_from_u32},
 };
 
+// RefPack header flags and command prefix ranges; packet bit fields below retain
+// their native shifts and length/distance biases.
+const SIGNATURE_MASK: u8 = 0x7e;
+const SIGNATURE: u8 = 0x10;
+const SIGNATURE_SECOND_BYTE: u8 = 0xfb;
+const LONG_SIZE_FLAG: u8 = 0x80;
+const COMPRESSED_SIZE_FLAG: u8 = 1;
+const SHORT_MATCH_LAST: usize = 0x7f;
+const MEDIUM_MATCH_FIRST: usize = 0x80;
+const MEDIUM_MATCH_LAST: usize = 0xbf;
+const LONG_MATCH_FIRST: usize = 0xc0;
+const LONG_MATCH_LAST: usize = 0xdf;
+const LITERAL_RUN_FIRST: usize = 0xe0;
+const LITERAL_RUN_LAST: usize = 0xfb;
 const MAX_DECOMPRESSED_BYTES: u32 = 128 * 1024 * 1024;
 
 /// Decode an EAR-wrapped or bare EA `RefPack` stream, with a 128 MiB output limit.
@@ -43,11 +57,11 @@ fn read_length(reader: &mut Reader<'_>, count: usize) -> Result<u32, AssetError>
 fn decode(bytes: &[u8]) -> Result<Vec<u8>, AssetError> {
     let mut reader = Reader::new(bytes);
     let flags = reader.byte()?;
-    if flags & 0x7e != 0x10 || reader.byte()? != 0xfb {
+    if flags & SIGNATURE_MASK != SIGNATURE || reader.byte()? != SIGNATURE_SECOND_BYTE {
         return Err(AssetError::Invalid("unsupported RefPack signature"));
     }
-    let size_bytes = if flags & 0x80 == 0 { 3 } else { 4 };
-    if flags & 1 != 0 {
+    let size_bytes = if flags & LONG_SIZE_FLAG == 0 { 3 } else { 4 };
+    if flags & COMPRESSED_SIZE_FLAG != 0 {
         reader.take(size_bytes)?;
     }
     let limit = check_length(read_length(&mut reader, size_bytes)?)?;
@@ -76,7 +90,7 @@ impl Command {
     fn read(reader: &mut Reader<'_>) -> Result<Self, AssetError> {
         let first = usize::from(reader.byte()?);
         let (literals, distance, length, end) = match first {
-            0x00..=0x7f => {
+            0..=SHORT_MATCH_LAST => {
                 let second = usize::from(reader.byte()?);
                 (
                     first & 3,
@@ -85,7 +99,7 @@ impl Command {
                     false,
                 )
             }
-            0x80..=0xbf => {
+            MEDIUM_MATCH_FIRST..=MEDIUM_MATCH_LAST => {
                 let second = usize::from(reader.byte()?);
                 let third = usize::from(reader.byte()?);
                 (
@@ -95,7 +109,7 @@ impl Command {
                     false,
                 )
             }
-            0xc0..=0xdf => {
+            LONG_MATCH_FIRST..=LONG_MATCH_LAST => {
                 let second = usize::from(reader.byte()?);
                 let third = usize::from(reader.byte()?);
                 let fourth = usize::from(reader.byte()?);
@@ -106,7 +120,7 @@ impl Command {
                     false,
                 )
             }
-            0xe0..=0xfb => (((first & 0x1f) << 2) + 4, 0, 0, false),
+            LITERAL_RUN_FIRST..=LITERAL_RUN_LAST => (((first & 0x1f) << 2) + 4, 0, 0, false),
             _ => (first & 3, 0, 0, true),
         };
         Ok(Self {

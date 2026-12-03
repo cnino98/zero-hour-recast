@@ -1,6 +1,7 @@
 //! Authored rifle Tracer FX: `FXList`, `W3DTracerDraw` and `Line3DClass`.
 //! EA GPL-3.0-or-later; pinned `SuperHackers` 2bfaea60. Particle/light nuggets
 //! and their client RNG consumption are handled by the shared particle module.
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 mod data;
 mod line;
 mod rope;
@@ -13,6 +14,7 @@ use crate::{
 };
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 pub use data::load;
+#[cfg(local_validation)]
 pub use rope::RopeSegment;
 pub use rope::update as update_ropes;
 pub use tracer::TracerVisual;
@@ -27,8 +29,8 @@ struct TracerRules {
 }
 
 struct Rifle {
-    normal: TracerRules,
-    heroic: TracerRules,
+    normal: Option<TracerRules>,
+    heroic: Option<TracerRules>,
     weapon_speed: f32,
 }
 
@@ -60,7 +62,6 @@ pub struct RecordedEffects<'w> {
     structures: ResMut<'w, crate::structure_view::Structures>,
     audio: ResMut<'w, crate::source_audio::SourceAudio>,
     selection: ResMut<'w, crate::selection_feedback::Feedback>,
-    time: Res<'w, Time>,
     trees: ResMut<'w, crate::tree_buffer::Trees>,
     world: Res<'w, crate::playtest_view::WorldObjects>,
     emitters: Option<ResMut<'w, crate::w3d_emitter::Emitters>>,
@@ -83,7 +84,7 @@ pub fn record(
         recorded
             .effects
             .begin_recording(battle.generation, battle.simulation.tick, events.len());
-    let viewer = battle.observer_player.unwrap_or(0);
+    let viewer = battle.viewed_player();
     for event in &events[start..] {
         recorded.particles.flush_effect_sounds(&mut recorded.audio);
         recorded
@@ -269,7 +270,10 @@ impl RecordedEffects<'_> {
                     &mut self.animations,
                     &mut self.particles,
                     visuals,
-                    self.time.elapsed(),
+                    self.clock
+                        .as_ref()
+                        .expect("laser scene requires WW3D clock")
+                        .milliseconds(),
                 );
             }
             WeaponFxEvent::Shot(index) => record_shot(
@@ -284,6 +288,7 @@ impl RecordedEffects<'_> {
                 self.particles.projectile_event(
                     &battle.simulation,
                     battle.generation,
+                    battle.viewed_player(),
                     event,
                     event
                         .object
@@ -314,7 +319,7 @@ fn record_shot(
     if !matches!(
         battle
             .simulation
-            .visibility_cell(0, [position[0], position[1]]),
+            .visibility_cell(battle.viewed_player(), [position[0], position[1]]),
         generals_sim::skirmish::visibility::Status::Clear
     ) {
         return;
@@ -369,6 +374,9 @@ impl WeaponFx {
         } else {
             &rifle.normal
         };
+        let Some(rules) = rules.as_ref() else {
+            return;
+        };
         // The original draws even for Probability=1, before testing positions.
         if rules.probability <= animations.effect_random(generation) {
             return;
@@ -378,6 +386,7 @@ impl WeaponFx {
             rifle.weapon_speed,
             position,
             shot.target_position,
+            #[cfg(any(test, local_validation))]
             shot.source,
             game.tick,
             generation,
@@ -426,8 +435,13 @@ fn shot_position(
 fn attachment_fire_position(offset: [f32; 3], transform: &Transform) -> [f32; 3] {
     // DependencyModelDraw has already resolved the parent drawable's animated
     // bone; the portable weapon's own animated muzzle uses that full matrix.
-    let point = transform.transform_point(Vec3::new(offset[0], offset[2], -offset[1]) * 0.1);
-    [point.x * 10.0, -point.z * 10.0, point.y * 10.0]
+    let point =
+        transform.transform_point(Vec3::new(offset[0], offset[2], -offset[1]) * SOURCE_TO_RENDER);
+    [
+        point.x * RENDER_TO_SOURCE,
+        -point.z * RENDER_TO_SOURCE,
+        point.y * RENDER_TO_SOURCE,
+    ]
 }
 
 fn fire_position(offset: Option<[f32; 3]>, shot: &generals_sim::skirmish::Shot) -> [f32; 3] {

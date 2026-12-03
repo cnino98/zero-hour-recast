@@ -1,7 +1,6 @@
 //! Paid Sentry research, original deployment, concealment and actual gun effects.
 mod commands;
-#[cfg(test)]
-mod tests;
+
 mod view;
 
 use crate::{
@@ -36,6 +35,28 @@ struct Check {
     target_health: f32,
 }
 
+impl Check {
+    const fn new(target_health: f32, setup: sentry_verification::Setup) -> Self {
+        Self {
+            target_health,
+            setup,
+            stage: Stage::Cloak,
+            began: None,
+            research: 0,
+            research_balance: None,
+            command_issued: None,
+            command_dispatched: None,
+            transitions: [None; 4],
+            next: [0.0; 2],
+            moved: false,
+            animation: None,
+            animated: false,
+            sounds: [false; 2],
+            shots: Vec::new(),
+        }
+    }
+}
+
 enum Stage {
     Cloak,
     FactorySelection,
@@ -57,31 +78,7 @@ struct Shot {
     position: [f32; 3],
 }
 
-pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = sentry_verification::prepare(&mut battle.simulation)?;
-    battle.select_objects(&[setup.drone], true);
-    app.insert_resource(Check {
-        target_health: battle.simulation.entities[setup.target].health,
-        setup,
-        stage: Stage::Cloak,
-        began: None,
-        research: 0,
-        research_balance: None,
-        command_issued: None,
-        command_dispatched: None,
-        transitions: [None; 4],
-        next: [0.0; 2],
-        moved: false,
-        animation: None,
-        animated: false,
-        sounds: [false; 2],
-        shots: Vec::new(),
-    });
-    // Allow native StealthUpdate events to reach the client cloak renderer.
-    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
-    Ok(())
-}
-
+#[cfg(local_validation)]
 pub fn register(app: &mut App) {
     let check = app.world().resource::<Check>();
     let game = &app.world().resource::<Match>().simulation;
@@ -218,12 +215,34 @@ fn inspect(mut check: ResMut<Check>, view: View, mut control: Control) {
     }
 }
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/sentry_capture/installed.rs"
+));
+
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/sentry_capture/tests.rs"
+    ));
+}
+
 #[cfg(test)]
 mod schedule_tests {
     #[test]
     fn actual_capture_graph_initializes_after_current_tick_effects() {
         crate::playtest::schedule_tests::assert_capture_graph(
-            super::register_systems,
+            |app| {
+                let setup = super::sentry_verification::Setup {
+                    drone: 0,
+                    factory: 1,
+                    target: 2,
+                };
+                app.insert_resource(super::Check::new(100.0, setup));
+                super::register_systems(app);
+            },
             "sentry_capture::record",
         );
     }

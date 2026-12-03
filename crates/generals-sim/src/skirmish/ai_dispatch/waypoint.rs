@@ -1,4 +1,7 @@
 //! SH `AIWanderState` / `AIPanicState`, with `ALLOW_BACKTRACK` waypoint links.
+// AIWanderState adds an object-ID stagger to its ten-frame wait.
+const WANDER_WAIT_BASE_FRAMES: i32 = 10;
+
 use crate::skirmish::{
     AiWaypoint, CELL_SIZE, Order, Skirmish, ai_goals::MainState, ground_movement::MoveResult,
     path_service,
@@ -102,7 +105,8 @@ impl Skirmish {
     fn reset_waypoint_timer(&mut self, id: usize, which: usize) {
         let state = &mut self.entities[id].ai.command.wander[which];
         state.timer = 0;
-        state.wait_frames = 10 + i32::try_from(id & 7).expect("native object id low bits");
+        state.wait_frames =
+            WANDER_WAIT_BASE_FRAMES + i32::try_from(id & 7).expect("native object id low bits");
     }
 
     fn randomize_waypoint_offset(&mut self, id: usize, which: usize) {

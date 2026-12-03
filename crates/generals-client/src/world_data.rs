@@ -31,6 +31,12 @@ mod obstacles;
 #[cfg(test)]
 mod tests;
 
+// MapObject.h MAP_XY_FACTOR: a native ten-unit terrain cell is one render unit.
+/// Bevy world units for one native game world unit.
+pub const SOURCE_TO_RENDER: f32 = 0.1;
+/// Native game world units for one Bevy world unit.
+pub const RENDER_TO_SOURCE: f32 = 10.0;
+
 pub struct CameraSettings {
     pub pitch: f32,
     pub yaw: f32,
@@ -94,8 +100,8 @@ pub fn camera_settings(
     Ok(CameraSettings {
         pitch: number(global, "CameraPitch", 0.0)?.to_radians(),
         yaw: number(global, "CameraYaw", 0.0)?.to_radians(),
-        min_height: number(global, "MinCameraHeight", 0.0)? * 0.1,
-        max_height: number(global, "MaxCameraHeight", 0.0)? * 0.1,
+        min_height: number(global, "MinCameraHeight", 0.0)? * SOURCE_TO_RENDER,
+        max_height: number(global, "MaxCameraHeight", 0.0)? * SOURCE_TO_RENDER,
         viewport_height: number(global, "ViewportHeightScale", 0.8)?,
         adjust_cliffs: value(global, "AdjustCliffTextures")
             .is_some_and(|text| text.eq_ignore_ascii_case("Yes")),
@@ -170,7 +176,9 @@ fn load_with_admission(
         if !settings.use_trees && kind.iter().any(|kind| kind == "SHRUBBERY") {
             continue;
         }
-        let ground = terrain.sample(Vec2::new(record.position[0], record.position[1]) * 0.1) * 10.0;
+        let ground = terrain
+            .sample(Vec2::new(record.position[0], record.position[1]) * SOURCE_TO_RENDER)
+            * RENDER_TO_SOURCE;
         let native_index = layout.world_objects.len();
         let supply = place_simulation_object(&mut layout, base, &chain, record, ground, settings)?;
         let native_object = (layout.world_objects.len() > native_index).then_some(native_index);
@@ -194,16 +202,7 @@ fn load_with_admission(
                     model_indices.insert(key.clone(), draws);
                 }
                 Err(error) => {
-                    if supply.is_some()
-                        || skirmish_data::blocks(&visual_template.lines, 0, "Draw")?
-                            .iter()
-                            .any(|draw| {
-                                draw[0]
-                                    .tokens
-                                    .get(1)
-                                    .is_some_and(|name| name == "W3DTreeDraw")
-                            })
-                    {
+                    if supply.is_some() || has_tree_draw(visual_template)? {
                         return Err(format!("{} supply draw: {error}", record.template).into());
                     }
                     omitted.insert(format!("{}: {error}", record.template));
@@ -230,6 +229,17 @@ fn load_with_admission(
         eprintln!("Unported map draw: {reason}");
     }
     Ok((layout, WorldObjects(placed)))
+}
+
+fn has_tree_draw(object: &Declaration) -> Result<bool, Box<dyn Error>> {
+    Ok(skirmish_data::blocks(&object.lines, 0, "Draw")?
+        .iter()
+        .any(|draw| {
+            draw[0]
+                .tokens
+                .get(1)
+                .is_some_and(|name| name == "W3DTreeDraw")
+        }))
 }
 
 fn placed_draw(

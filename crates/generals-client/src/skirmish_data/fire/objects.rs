@@ -1,6 +1,7 @@
 use super::{OBJECTS, duration, optional};
 use crate::skirmish_data::{blocks, field, scalar};
 use generals_assets::content::{ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::fire::{Body, Rules, Storm, geometry};
 use std::error::Error;
 
@@ -87,7 +88,8 @@ fn storm(module: &[ContentLine]) -> Result<Storm, Box<dyn Error>> {
     }
     Ok(Storm {
         geometry,
-        interval: optional(module, "DelayBetweenDamageFrames", 0.0)? * (30.0 / 1000.0),
+        interval: optional(module, "DelayBetweenDamageFrames", 0.0)?
+            * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0),
         damage: optional(module, "DamageAmount", 0.0)?,
         height: optional(module, "MaxHeightForDamage", 20.0)?,
         particles,

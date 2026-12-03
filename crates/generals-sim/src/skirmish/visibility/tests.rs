@@ -333,3 +333,187 @@ fn particle_beam_reveal_leaves_owner_fog_without_an_allied_looker() {
     game.visibility.expire(151);
     assert!(matches!(game.visibility.cell(0, point), Status::Fogged));
 }
+
+#[test]
+fn separate_observer_view_reveals_without_mutating_any_combat_player() {
+    let game = super::super::tests::game();
+    let observer = game.observer_viewer();
+    assert_eq!(observer, game.players.len());
+    assert_ne!(observer, game.neutral_owner());
+    assert!(!game.player_active(observer));
+    assert!(game.has_radar(observer));
+    let before = game.visibility.cells.clone();
+    assert!(
+        game.visibility_cells(observer)
+            .all(|(_, status, _)| matches!(status, Status::Clear))
+    );
+    for (owner, cells) in before.iter().enumerate().take(game.players.len()) {
+        assert!(!game.defeated[owner]);
+        assert_eq!(*cells, game.visibility.cells[owner]);
+    }
+    for (id, actor) in game.entities.iter().enumerate() {
+        assert!(matches!(
+            game.visibility_status(observer, id),
+            Status::Clear
+        ));
+        assert!(matches!(
+            game.visibility_cell(observer, actor.position),
+            Status::Clear
+        ));
+        assert!(game.logically_visible(observer, id));
+    }
+    assert_eq!(before, game.visibility.cells);
+}
+
+#[test]
+fn separate_observer_event_visibility_preserves_each_followed_players_mask() {
+    let game = super::super::tests::game();
+    assert!(game.presentation_visible(0, game.observer_viewer()));
+    assert!(game.presentation_visible(1, game.observer_viewer()));
+    assert!(!game.presentation_visible(0, 0));
+    assert!(!game.presentation_visible(0, 1));
+    assert!(game.presentation_visible(1, 0));
+    assert!(!game.presentation_visible(1, 1));
+    assert!(!game.presentation_visible(2, 0));
+    assert!(game.presentation_visible(2, 1));
+}
+
+#[test]
+fn finalized_mobile_visibility_retires_once_without_losing_delayed_unlook() {
+    let mut game = super::super::tests::game();
+    for unit in &mut game.catalog {
+        unit.sight.clearing_range = 0.0;
+    }
+    game.catalog[5].sight.clearing_range = 80.0;
+    game.configure_visibility(VisibilityRules {
+        enable_player_observer: true,
+        cell_size: 40.0,
+        unlook_persist_frames: 2,
+        use_shroud: true,
+    })
+    .unwrap();
+    let point = [705.0, 505.0];
+    let object = game.spawn(5, 0, point, true);
+    game.update_visibility();
+    assert!(game.visibility.records[object].is_some());
+    assert!(matches!(game.visibility_cell(0, point), Status::Clear));
+    let random = game.random;
+    let scores = |game: &Skirmish| {
+        game.players
+            .iter()
+            .map(|player| {
+                let score = &player.statistics;
+                [
+                    player.cash,
+                    score.units_built,
+                    score.units_lost,
+                    score.units_destroyed,
+                    score.buildings_built,
+                    score.buildings_lost,
+                    score.buildings_destroyed,
+                    score.money_earned,
+                    score.money_spent,
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    let statistics = scores(&game);
+    game.destroy_maintenance_object(object);
+    assert!(
+        game.entities[object].exists(),
+        "queueing destruction is not final deletion"
+    );
+    game.process_update_destruction();
+    assert!(!game.entities[object].exists());
+    assert!(game.visibility.records[object].is_none());
+    let pending = game.visibility.pending.len();
+    assert!(pending > 0);
+    game.observe_visibility(object);
+    assert_eq!(
+        game.visibility.pending.len(),
+        pending,
+        "no duplicate unlook on retained ID"
+    );
+    assert!(game.visibility.records[object].is_none());
+    game.tick = 2;
+    game.update_visibility();
+    assert!(matches!(game.visibility_cell(0, point), Status::Clear));
+    game.tick = 3;
+    game.update_visibility();
+    assert!(matches!(game.visibility_cell(0, point), Status::Fogged));
+    assert!(game.visibility.records[object].is_none());
+    assert_eq!(game.random, random);
+    assert_eq!(scores(&game), statistics);
+}
+
+#[test]
+fn finalized_immobile_visibility_keeps_only_each_unrevealed_ghost_memory() {
+    let mut game = super::super::tests::game();
+    for unit in &mut game.catalog {
+        unit.sight.clearing_range = 0.0;
+    }
+    game.catalog[5].sight.clearing_range = 100.0;
+    game.catalog[0].sight.immobile = true;
+    game.configure_visibility(VisibilityRules {
+        enable_player_observer: true,
+        cell_size: 40.0,
+        unlook_persist_frames: 0,
+        use_shroud: true,
+    })
+    .unwrap();
+    let point = [705.0, 505.0];
+    let building = game.spawn(0, 1, point, true);
+    let scouts = [game.spawn(5, 0, point, true), game.spawn(5, 1, point, true)];
+    game.update_visibility();
+    for owner in 0..2 {
+        assert!(matches!(
+            game.visibility_status(owner, building),
+            Status::Clear
+        ));
+    }
+    for scout in scouts {
+        game.entities[scout].position = [50.0, 50.0];
+        game.observe_visibility(scout);
+    }
+    game.tick += 1;
+    game.update_visibility();
+    for owner in 0..2 {
+        assert!(matches!(
+            game.visibility_status(owner, building),
+            Status::Fogged
+        ));
+    }
+    // A retained corpse/rubble remains an actual object and retains ordinary visibility.
+    game.entities[building].health = 0.0;
+    game.observe_visibility(building);
+    assert!(game.entities[building].exists());
+    assert!(game.visibility.records[building].is_some());
+    game.destroy_maintenance_object(building);
+    game.process_update_destruction();
+    assert!(!game.entities[building].exists());
+    assert!(game.visibility.records[building].is_some());
+    game.entities[scouts[0]].position = point;
+    game.observe_visibility(scouts[0]);
+    game.update_visibility();
+    assert!(matches!(game.visibility_status(0, building), Status::Clear));
+    assert!(matches!(
+        game.visibility_status(1, building),
+        Status::Fogged
+    ));
+    game.entities[scouts[0]].position = [50.0, 50.0];
+    game.observe_visibility(scouts[0]);
+    game.tick += 1;
+    game.update_visibility();
+    assert!(
+        matches!(game.visibility_status(0, building), Status::Shrouded),
+        "a revealed deleted building cannot gain a new snapshot on refog"
+    );
+    assert!(matches!(
+        game.visibility_status(1, building),
+        Status::Fogged
+    ));
+    game.entities[scouts[1]].position = point;
+    game.observe_visibility(scouts[1]);
+    game.update_visibility();
+    assert!(game.visibility.records[building].is_none());
+}

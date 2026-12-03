@@ -148,34 +148,10 @@ mod tests {
             ["Stump"]
         );
     }
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_ordinary_tree_and_lamp_keep_the_original_behavior_and_draw_modules() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let files = super::super::source_files(&assets).unwrap();
-        let tree = definition(&files, "Object", "GenericTree").unwrap();
-        let tree_rules = load(&files, tree).unwrap();
-        assert_eq!(tree_rules.len(), 1);
-        assert_eq!(tree_rules[0].stump.as_deref(), Some("TreeSpruceStump"));
-        assert_eq!(sway_updates(tree).unwrap(), 1);
-        assert!(!super::super::has_flag(
-            &tree.lines,
-            "KindOf",
-            "OPTIMIZED_TREE"
-        ));
-        let lamp = definition(&files, "Object", "StreetLamp").unwrap();
-        assert_eq!(load(&files, lamp).unwrap().len(), 1);
-        assert_eq!(sway_updates(lamp).unwrap(), 0);
-        let optimized = definition(&files, "Object", "TreeFir01B").unwrap();
-        assert!(super::super::has_flag(
-            &optimized.lines,
-            "KindOf",
-            "OPTIMIZED_TREE"
-        ));
-    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/toppling/tests/installed_tests.rs"
+    ));
 }

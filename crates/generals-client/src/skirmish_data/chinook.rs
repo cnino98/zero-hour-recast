@@ -1,5 +1,6 @@
 use super::{blocks, definition, field, locomotor, optional_number, scalar, selected_pair};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::chinook::{DropRules, Rules};
 use std::error::Error;
 
@@ -32,7 +33,7 @@ pub(super) fn load(
     if z != "SURFACE_RELATIVE_HEIGHT" || !friction.eq_ignore_ascii_case("Yes") {
         return Err("Chinook Z behavior or airborne friction is not translated".into());
     }
-    let scale = (1.0_f32 / 30.0) * (1.0_f32 / 30.0);
+    let scale = (1.0_f32 / LOGIC_FRAMES_PER_SECOND_REAL) * (1.0_f32 / LOGIC_FRAMES_PER_SECOND_REAL);
     let lift = optional_number(normal, "Lift", 0.0)?;
     let damage = locomotor::signed_real(normal, 0, "LiftDamaged", -1.0)?;
     let gravity = if field(globals, 0, "Gravity").is_some() {
@@ -46,7 +47,7 @@ pub(super) fn load(
         gravity,
         damping: optional_number(normal, "PreferredHeightDamping", 1.0)?,
         speed_limit_z: if field(normal, 0, "SpeedLimitZ").is_some() {
-            optional_number(normal, "SpeedLimitZ", 0.0)? * (1.0 / 30.0)
+            optional_number(normal, "SpeedLimitZ", 0.0)? * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL)
         } else {
             999_999.0
         },
@@ -104,7 +105,7 @@ fn drop_rules(lines: &[ContentLine], gravity: f32) -> Result<DropRules, Box<dyn 
     let real = |key, default| locomotor::signed_real(lines, 1, key, default);
     let velocity = |key, default| {
         if field(lines, 1, key).is_some() {
-            Ok(real(key, 0.0)? * (1.0 / 30.0))
+            Ok(real(key, 0.0)? * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL))
         } else {
             Ok::<_, Box<dyn Error>>(default)
         }
@@ -137,13 +138,18 @@ fn drop_rules(lines: &[ContentLine], gravity: f32) -> Result<DropRules, Box<dyn 
         wobble_length: real("RopeWobbleLen", 10.0)?,
         wobble_amplitude: real("RopeWobbleAmplitude", 1.0)?,
         wobble_rate: if field(lines, 1, "RopeWobbleRate").is_some() {
-            real("RopeWobbleRate", 0.0)? * (std::f32::consts::PI / 180.0) * (1.0 / 30.0)
+            real("RopeWobbleRate", 0.0)?
+                * (std::f32::consts::PI / 180.0)
+                * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL)
         } else {
             0.1
         },
         final_height: real("RopeFinalHeight", 0.0)?,
         drop_speed: velocity("RopeDropSpeed", 1e10)?,
-        rappel_speed: velocity("RappelSpeed", gravity.abs() * 30.0 * 0.5)?,
+        rappel_speed: velocity(
+            "RappelSpeed",
+            gravity.abs() * LOGIC_FRAMES_PER_SECOND_REAL * 0.5,
+        )?,
         delay: [duration("PerRopeDelayMin")?, duration("PerRopeDelayMax")?],
         min_height: real("MinDropHeight", 30.0)?,
         wait_for_ropes: match name(lines, "WaitForRopesToDrop", "Yes")?
@@ -211,78 +217,9 @@ mod tests {
         assert_eq!(rules.wobble_rate.to_bits(), 0.1_f32.to_bits());
     }
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_paid_chinook_combat_drop_uses_rope_transforms_and_ranger_landing() {
-        use crate::skirmish_data::reinforcement_runtime_tests::original_game;
-        use generals_sim::skirmish::{WeaponFxEvent, chinook::VisualEvent};
-
-        let (mut game, _) = original_game("Maps\\Fallen Empire\\Fallen Empire.map");
-        let (host, riders) = crate::transport_verification::chinook::prepare(&mut game).unwrap();
-        let rappellers: Vec<_> = riders
-            .iter()
-            .copied()
-            .filter(|&rider| {
-                game.catalog[game.entities[rider].type_index]
-                    .kind_of
-                    .iter()
-                    .any(|flag| flag == "CAN_RAPPEL")
-            })
-            .collect();
-        assert!(!rappellers.is_empty() && rappellers.len() < riders.len());
-        let target = game.object_position(host);
-        game.combat_drop(host, None, target).unwrap();
-        let mut seen = vec![false; rappellers.len()];
-        let mut altitude = vec![f32::NEG_INFINITY; rappellers.len()];
-        let mut flagged = vec![false; rappellers.len()];
-        let mut held = false;
-        let mut rope_created = false;
-        crate::skirmish_verification::advance_until(
-            &mut game,
-            3_000,
-            "paid Chinook combat drop and actual Ranger landings",
-            |game| {
-                held |= game.entities[host].disabled_held();
-                rope_created |= game.presentation.weapon_fx.iter().any(|event| {
-                    matches!(event, WeaponFxEvent::Chinook(VisualEvent::RopeCreated(_)))
-                });
-                for (slot, &rider) in rappellers.iter().enumerate() {
-                    let actor = &game.entities[rider];
-                    let unit = &game.catalog[actor.type_index];
-                    if actor.contained_by().is_none() {
-                        let height = game.height_above_ground(rider);
-                        let rappelling = game
-                            .model_flags(actor, unit.body_damage_thresholds)
-                            .contains("RAPPELLING");
-                        altitude[slot] = altitude[slot].max(height);
-                        flagged[slot] |= rappelling;
-                        seen[slot] |= height > 0.0 && rappelling;
-                    }
-                }
-                held && !game.entities[host].disabled_held()
-                    && rappellers.iter().all(|&rider| {
-                        let actor = &game.entities[rider];
-                        actor.alive()
-                            && actor.contained_by().is_none()
-                            && game.height_above_ground(rider) <= 0.0
-                    })
-            },
-        )
-        .unwrap();
-        assert!(
-            seen.iter().all(|&observed| observed),
-            "airborne rappel not observed for all Rangers: riders={rappellers:?} combined={seen:?} airborne_heights={altitude:?} rappel_flags={flagged:?}; ropes={} host={:?}",
-            game.rope_drawables.drawables.len(),
-            game.object_position(host)
-        );
-        assert!(game.entities[riders[0]].contained_by() == Some(host));
-        assert!(rope_created);
-        assert!(!game.rope_drawables.drawables.is_empty());
-        assert!(
-            game.rope_drawables
-                .drawables
-                .iter()
-                .all(|rope| rope.released.is_some())
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/skirmish_data/chinook/tests/installed_tests.rs"
+    ));
 }

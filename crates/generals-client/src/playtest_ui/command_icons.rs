@@ -124,6 +124,16 @@ pub(super) fn available(battle: &mut Match, command: &Command) -> bool {
             .iter()
             .any(|&id| battle.simulation.can_detonate_fake(0, id));
     }
+    if let CommandAction::FireWeaponAtSelf(slot) = command.action {
+        return (0..battle.selected.len()).any(|index| {
+            let id = battle.selected[index];
+            command
+                .required_upgrade
+                .as_ref()
+                .is_none_or(|upgrade| required_upgrade_met(&battle.simulation, id, upgrade))
+                && battle.simulation.player_weapon_ready(0, id, slot)
+        });
+    }
     if let Some(power) = command.action.power() {
         return battle
             .selected
@@ -167,6 +177,7 @@ fn targeted_ready(battle: &mut Match, command: &Command) -> Option<bool> {
             | CommandAction::Hack(_)
             | CommandAction::DisableBuilding
             | CommandAction::FireWeapon(_)
+            | CommandAction::FireWeaponAtObject(_)
             | CommandAction::ClearMines(_)
             | CommandAction::SnipeVehicle(_)
             | CommandAction::BurtonKnife
@@ -198,6 +209,9 @@ fn targeted_ready(battle: &mut Match, command: &Command) -> Option<bool> {
             }
             CommandAction::DisableBuilding => battle.simulation.disable_building_ready(id),
             CommandAction::FireWeapon(slot) => battle.simulation.location_weapon_ready(id, slot),
+            CommandAction::FireWeaponAtObject(slot) => {
+                battle.simulation.player_weapon_ready(0, id, slot)
+            }
             CommandAction::ClearMines(slot) => battle.simulation.mine_clearing_ready(id, slot),
             CommandAction::SnipeVehicle(slot) => battle.simulation.pilot_weapon_ready(id, slot),
             CommandAction::BurtonKnife => battle.simulation.burton_knife_ready(id),
@@ -243,6 +257,10 @@ fn selection_disabled(battle: &Match, command: &Command) -> bool {
 pub(super) fn visible(battle: &Match, command: &Command) -> bool {
     match command.action {
         crate::control_bar::CommandAction::ExitContainer(slot) => transport::visible(battle, slot),
+        crate::control_bar::CommandAction::Produce(index) => !matches!(
+            battle.simulation.catalog[index].build_rules.status,
+            generals_sim::skirmish::Buildable::No | generals_sim::skirmish::Buildable::OnlyByAi
+        ),
         _ => true,
     }
 }
@@ -291,25 +309,21 @@ pub fn update(
         if icons.get(&handle.0).is_none() {
             continue;
         }
-        let mut icon = data.icon(command_image(battle, data, command));
+        let image = command_image(battle, data, command);
+        // Native setControlCommand changes an image only when the command has
+        // one. A null authored image retains the button's previous artwork.
+        let mut icon = if image.is_empty() {
+            icons.get(&handle.0).expect("existing command icon").clone()
+        } else {
+            data.icon(image)
+        };
         update_state(&mut icon, battle, data, command);
         super::promotion_icon::update(&mut icons, &handle.0, icon);
     }
     for (overlay, mut image, mut node) in &mut overlays {
         let command = selected_command(battle, data, overlay.slot);
         if overlay.rank {
-            let rank = command.and_then(|command| match command.action {
-                crate::control_bar::CommandAction::ExitContainer(slot) => {
-                    let rider = transport::passenger(battle, slot)?;
-                    match battle.simulation.entities[rider].veterancy {
-                        1 => Some("SSChevron1L"),
-                        2 => Some("SSChevron2L"),
-                        3 => Some("SSChevron3L"),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            });
+            let rank = passenger_rank(battle, command);
             node.reborrow()
                 .map_unchanged(|node| &mut node.display)
                 .set_if_neq(if rank.is_some() {
@@ -334,6 +348,10 @@ pub fn update(
                         .iter()
                         .all(|&id| battle.simulation.entities[id].weapon_slot() == slot)
             }
+            crate::control_bar::CommandAction::Overcharge => battle
+                .selected
+                .iter()
+                .any(|&id| battle.simulation.entities[id].overcharge_active()),
             crate::control_bar::CommandAction::BattlePlan(plan) => {
                 battle.selected.first().is_some_and(|&id| {
                     battle.simulation.entities[id].battle_plan_desired() == Some(plan)
@@ -359,6 +377,21 @@ pub fn update(
             }),
         );
     }
+}
+
+fn passenger_rank(battle: &Match, command: Option<&Command>) -> Option<&'static str> {
+    command.and_then(|command| match command.action {
+        crate::control_bar::CommandAction::ExitContainer(slot) => {
+            let rider = transport::passenger(battle, slot)?;
+            match battle.simulation.entities[rider].veterancy {
+                1 => Some("SSChevron1L"),
+                2 => Some("SSChevron2L"),
+                3 => Some("SSChevron3L"),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
 }
 
 fn update_state(icon: &mut PromotionIcon, battle: &mut Match, data: &UiData, command: &Command) {
@@ -529,7 +562,7 @@ fn winning_science<'a>(
         .take_while(|science| player.has_science(science))
         .last();
     best.and_then(|science| {
-        data.promotions.buttons[faction_index(player.faction)]
+        data.promotions.buttons[data.source_faction_index(player.faction)]
             .iter()
             .find(|button| &button.science == science)
     })
@@ -567,435 +600,10 @@ mod capture_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
-    use super::*;
-    use crate::skirmish_verification::advance_until;
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn ordinary_build_buttons_do_not_require_aircraft_parking() {
-        use crate::skirmish_verification::friendly_entity;
-        use generals_sim::skirmish::Kind;
-
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let data = crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let builder = friendly_entity(&battle.simulation, Kind::Builder, 0).unwrap();
-        let center = friendly_entity(&battle.simulation, Kind::CommandCenter, 0).unwrap();
-        let power = battle.simulation.type_for(0, Kind::PowerPlant).unwrap();
-        let factory = battle.simulation.type_for(0, Kind::Factory).unwrap();
-        let builder_type = battle.simulation.entities[builder].type_index;
-        let power_command = data
-            .commands(&battle.simulation, builder)
-            .iter()
-            .find(|command| command.action.product() == Some(power))
-            .unwrap();
-        let builder_command = data
-            .commands(&battle.simulation, center)
-            .iter()
-            .find(|command| command.action.product() == Some(builder_type))
-            .unwrap();
-        assert!(battle.simulation.catalog[builder_type].parking.is_none());
-        assert!(
-            battle.simulation.catalog[battle.simulation.entities[center].type_index]
-                .parking
-                .is_none()
-        );
-        assert!(battle.simulation.prerequisites_met(0, power));
-        assert!(
-            battle
-                .simulation
-                .construction_admission(builder, power)
-                .is_ok()
-        );
-        battle.select_objects(&[builder], true);
-        assert!(available(&mut battle, power_command));
-        let factory_command = data
-            .commands(&battle.simulation, builder)
-            .iter()
-            .find(|command| command.action.product() == Some(factory))
-            .unwrap();
-        assert!(!battle.simulation.prerequisites_met(0, factory));
-        assert!(!available(&mut battle, factory_command));
-        let cash = battle.simulation.players[0].cash;
-        battle.simulation.players[0].cash = battle.simulation.build_cost(0, power) - 1;
-        assert!(!available(&mut battle, power_command));
-        battle.simulation.players[0].cash = cash;
-        assert!(available(&mut battle, power_command));
-        battle.select_objects(&[center], true);
-        assert!(available(&mut battle, builder_command));
-        battle.simulation.train(center, builder_type).unwrap();
-        assert_eq!(
-            battle.simulation.players[0].cash,
-            cash - battle.simulation.build_cost(0, builder_type)
-        );
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn china_dozer_and_gla_worker_offer_their_starting_buildings() {
-        use generals_sim::skirmish::{Faction, Kind};
-
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let data = crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        for (faction, name) in [
-            (Faction::China, "ChinaPowerPlant"),
-            (Faction::Gla, "GLABarracks"),
-        ] {
-            battle.simulation.reset_sandbox(faction).unwrap();
-            let builder =
-                crate::skirmish_verification::friendly_entity(&battle.simulation, Kind::Builder, 0)
-                    .unwrap();
-            let product = crate::strategy_verification::template(&battle.simulation, name).unwrap();
-            let command = data
-                .commands(&battle.simulation, builder)
-                .iter()
-                .find(|button| button.action.product() == Some(product))
-                .unwrap();
-            battle.select_objects(&[builder], true);
-            assert!(available(&mut battle, command), "{name}");
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn original_airfield_buttons_track_queued_hangar_reservations_and_cancellation() {
-        use crate::skirmish_verification::{construct, construct_type, friendly_entity};
-        use crate::strategy_verification::template;
-        use generals_sim::skirmish::{Faction, Kind};
-
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        // Use the supported skirmish cash option to keep affordability independent
-        // of the four paid aircraft reservations throughout this test.
-        battle.simulation.set_match_options(50_000, 0);
-        battle
-            .simulation
-            .reset(Faction::Usa, Faction::China)
-            .unwrap();
-        let builder = friendly_entity(&battle.simulation, Kind::Builder, 0).unwrap();
-        construct(&mut battle.simulation, builder, Kind::PowerPlant, 0).unwrap();
-        construct(&mut battle.simulation, builder, Kind::SupplyCenter, 0).unwrap();
-        let airfield_type = template(&battle.simulation, "AmericaAirfield").unwrap();
-        let airfield = construct_type(&mut battle.simulation, builder, airfield_type, 0).unwrap();
-        let raptor = template(&battle.simulation, "AmericaJetRaptor").unwrap();
-        advance_until(
-            &mut battle.simulation,
-            30,
-            "completed Airfield parking initialization",
-            |game| game.parking_available(airfield, raptor),
-        )
-        .unwrap();
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let data = crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let raptor_command = data
-            .commands(&battle.simulation, airfield)
-            .iter()
-            .find(|command| command.name == "Command_ConstructAmericaJetRaptor")
-            .unwrap();
-        let comanche_command = data
-            .commands(&battle.simulation, airfield)
-            .iter()
-            .find(|command| command.name == "Command_ConstructAmericaVehicleComanche")
-            .unwrap();
-        assert_eq!(raptor_command.action.product(), Some(raptor));
-        battle.select_objects(&[airfield], true);
-        let cash = battle.simulation.players[0].cash;
-        let cost = battle.simulation.build_cost(0, raptor);
-        for queued in 0..4 {
-            assert!(available(&mut battle, raptor_command));
-            battle.simulation.train(airfield, raptor).unwrap();
-            assert_eq!(battle.simulation.entities[airfield].queue.len(), queued + 1);
-        }
-        assert_eq!(battle.simulation.players[0].cash, cash - 4 * cost);
-        assert!(battle.simulation.players[0].cash >= cost);
-        assert!(battle.simulation.prerequisites_met(0, raptor));
-        assert!(!available(&mut battle, raptor_command));
-        assert!(available(&mut battle, comanche_command));
-        assert!(battle.simulation.train(airfield, raptor).is_err());
-        assert_eq!(battle.simulation.players[0].cash, cash - 4 * cost);
-        // No logic frame runs between train and cancel: no aircraft has exited,
-        // so CRC0's partial-batch cancellation restriction does not apply.
-        let cancelled = battle.simulation.entities[airfield].queue[1].id;
-        battle
-            .simulation
-            .cancel_production(0, airfield, cancelled)
-            .unwrap();
-        assert_eq!(battle.simulation.entities[airfield].queue.len(), 3);
-        assert!(
-            battle.simulation.entities[airfield]
-                .queue
-                .iter()
-                .all(|entry| entry.id != cancelled)
-        );
-        assert_eq!(battle.simulation.players[0].cash, cash - 3 * cost);
-        assert!(available(&mut battle, raptor_command));
-        battle.simulation.train(airfield, raptor).unwrap();
-        assert_eq!(battle.simulation.entities[airfield].queue.len(), 4);
-        assert_eq!(battle.simulation.players[0].cash, cash - 4 * cost);
-        assert!(!available(&mut battle, raptor_command));
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn required_upgrade_scope_uses_completed_player_or_selected_object_research() {
-        use crate::control_bar::{CommandAction, RequiredUpgrade};
-        use generals_sim::skirmish::{Kind, Research};
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        let producer = crate::skirmish_verification::friendly_entity(
-            &battle.simulation,
-            Kind::CommandCenter,
-            0,
-        )
-        .unwrap();
-        let sibling =
-            crate::skirmish_verification::friendly_entity(&battle.simulation, Kind::Builder, 0)
-                .unwrap();
-        let enemy =
-            crate::skirmish_verification::friendly_entity(&battle.simulation, Kind::Builder, 1)
-                .unwrap();
-        let kind = battle.simulation.entities[producer].type_index;
-        let first = battle.simulation.catalog[kind].maintenance.research.len();
-        for (name, player) in [
-            ("Upgrade_UIPlayerRequirement", true),
-            ("Upgrade_UIObjectRequirement", false),
-        ] {
-            battle.simulation.catalog[kind]
-                .maintenance
-                .research
-                .push(Research {
-                    name: name.into(),
-                    cost: 10,
-                    frames: 1,
-                    player,
-                    sciences: Vec::new(),
-                    ignores_underpowered: false,
-                });
-        }
-        let mut command = Command {
-            name: "Command_RequirementFixture".into(),
-            slot: 1,
-            action: CommandAction::Stop,
-            accelerator: None,
-            multi_select: true,
-            image: String::new(),
-            label: String::new(),
-            description: String::new(),
-            sciences: Vec::new(),
-            required_upgrade: Some(RequiredUpgrade::Player(
-                "Upgrade_UIPlayerRequirement".into(),
-            )),
-        };
-        battle.select_objects(&[sibling], true);
-        assert!(!available(&mut battle, &command));
-        battle.simulation.queue_upgrade(producer, first).unwrap();
-        assert!(!available(&mut battle, &command));
-        advance_until(
-            &mut battle.simulation,
-            120,
-            "player requirement research",
-            |game| game.has_upgrade(0, "Upgrade_UIPlayerRequirement"),
-        )
-        .unwrap();
-        assert!(available(&mut battle, &command));
-        battle.selected = vec![enemy];
-        assert!(!available(&mut battle, &command));
-        command.required_upgrade = Some(RequiredUpgrade::Object(
-            "Upgrade_UIObjectRequirement".into(),
-        ));
-        battle.select_objects(&[producer], true);
-        assert!(!available(&mut battle, &command));
-        battle
-            .simulation
-            .queue_upgrade(producer, first + 1)
-            .unwrap();
-        advance_until(
-            &mut battle.simulation,
-            120,
-            "object requirement research",
-            |game| game.object_has_upgrade(producer, "Upgrade_UIObjectRequirement"),
-        )
-        .unwrap();
-        assert!(available(&mut battle, &command));
-        battle.select_objects(&[sibling], true);
-        assert!(!available(&mut battle, &command));
-        // GameLogic::selectObject rejects a structure added after the dozer.
-        // Its completed object research must not enable the dozer's button.
-        battle.select_objects(&[sibling, producer], true);
-        assert_eq!(battle.selected, vec![sibling]);
-        assert_eq!(battle.logic_selection, vec![sibling]);
-        assert!(!available(&mut battle, &command));
-        battle.select_objects(&[producer, sibling], true);
-        assert_eq!(battle.selected.len(), 2);
-        assert!(battle.selected.contains(&producer) && battle.selected.contains(&sibling));
-        assert!(available(&mut battle, &command));
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn targeted_weapon_requires_the_same_objects_completed_upgrade() {
-        use crate::control_bar::{CommandAction, RequiredUpgrade};
-        use crate::skirmish_verification::{construct, friendly_entity, produce};
-        use generals_sim::skirmish::{Kind, Research};
-        let (_, mut battle) = crate::cleanup_verification::tests::installed();
-        let game = &mut battle.simulation;
-        let builder = friendly_entity(game, Kind::Builder, 0).unwrap();
-        construct(game, builder, Kind::PowerPlant, 0).unwrap();
-        let barracks = construct(game, builder, Kind::Barracks, 0).unwrap();
-        let ranger_type = game
-            .catalog
-            .iter()
-            .position(|unit| unit.name == "AmericaInfantryRanger")
-            .unwrap();
-        game.catalog[ranger_type].location_weapons |= 1;
-        let ranger = produce(game, barracks, Kind::Infantry, 0).unwrap();
-        let kind = game.entities[barracks].type_index;
-        let research = game.catalog[kind].maintenance.research.len();
-        game.catalog[kind].maintenance.research.push(Research {
-            name: "Upgrade_TargetButtonPlayer".into(),
-            cost: 10,
-            frames: 1,
-            player: true,
-            sciences: Vec::new(),
-            ignores_underpowered: false,
-        });
-        game.catalog[kind].maintenance.research.push(Research {
-            name: "Upgrade_TargetButtonObject".into(),
-            cost: 10,
-            frames: 1,
-            player: false,
-            sciences: Vec::new(),
-            ignores_underpowered: false,
-        });
-        assert!(game.location_weapon_ready(ranger, 0));
-        let mut command = Command {
-            name: "Command_RequiredGroundWeapon".into(),
-            slot: 1,
-            action: CommandAction::FireWeapon(0),
-            accelerator: None,
-            multi_select: true,
-            image: String::new(),
-            label: String::new(),
-            description: String::new(),
-            sciences: Vec::new(),
-            required_upgrade: Some(RequiredUpgrade::Player("Upgrade_TargetButtonPlayer".into())),
-        };
-        battle.select_objects(&[ranger], true);
-        assert!(!available(&mut battle, &command));
-        battle.simulation.queue_upgrade(barracks, research).unwrap();
-        assert!(!available(&mut battle, &command));
-        advance_until(
-            &mut battle.simulation,
-            120,
-            "targeted player requirement",
-            |game| game.has_upgrade(0, "Upgrade_TargetButtonPlayer"),
-        )
-        .unwrap();
-        assert!(available(&mut battle, &command));
-        command.required_upgrade =
-            Some(RequiredUpgrade::Object("Upgrade_TargetButtonObject".into()));
-        battle
-            .simulation
-            .queue_upgrade(barracks, research + 1)
-            .unwrap();
-        advance_until(
-            &mut battle.simulation,
-            120,
-            "targeted object requirement",
-            |game| game.object_has_upgrade(barracks, "Upgrade_TargetButtonObject"),
-        )
-        .unwrap();
-        battle.select_objects(&[ranger, barracks], true);
-        // The ready Ranger cannot borrow the Barracks' object upgrade.
-        assert!(!available(&mut battle, &command));
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn shared_primary_reload_does_not_draw_a_zero_reload_pilot_button_clock() {
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        let kind =
-            crate::strategy_verification::template(&battle.simulation, "GLAInfantryJarmenKell")
-                .unwrap();
-        // Allocate a paid custom-map variant before either weapon is used.
-        let unit = &mut battle.simulation.catalog[kind];
-        unit.weapon.clip_size = 1;
-        unit.weapon.reload_seconds = 4.0;
-        unit.secondary_weapon.as_mut().unwrap().reload_seconds = 0.0;
-        unit.weapon_set_rules.share_reload = true;
-        let setup = crate::jarmen_verification::prepare(&mut battle.simulation).unwrap();
-        let point = battle.simulation.entities[setup.sniper].position;
-        battle.simulation.move_to(setup.infantry, point).unwrap();
-        advance_until(
-            &mut battle.simulation,
-            18_000,
-            "infantry entering rifle range",
-            |game| {
-                let target = game.entities[setup.infantry].position;
-                (target[0] - point[0]).hypot(target[1] - point[1]) < 275.0
-            },
-        )
-        .unwrap();
-        battle.simulation.stop(setup.infantry).unwrap();
-        let previous_shots = battle.simulation.presentation.shots.len();
-        battle
-            .simulation
-            .attack(setup.sniper, setup.infantry)
-            .unwrap();
-        advance_until(
-            &mut battle.simulation,
-            1500,
-            "shared rifle reload",
-            |game| {
-                game.presentation
-                    .shots
-                    .iter()
-                    .skip(previous_shots)
-                    .any(|shot| shot.source == setup.sniper && shot.weapon_slot == 0)
-            },
-        )
-        .unwrap();
-        battle.simulation.stop(setup.sniper).unwrap();
-        battle.select_objects(&[setup.sniper], true);
-        // The generic Weapon percent query must retain the shared reload interval.
-        assert!(
-            battle
-                .simulation
-                .weapon_reload_progress(setup.sniper, 1)
-                .is_some()
-        );
-        let options = generals_assets::game_root()
-            .unwrap()
-            .join("UserData/Options.ini");
-        let mut data =
-            crate::control_bar::load(&assets, &battle.simulation.catalog, &options).unwrap();
-        let mut images = Assets::<Image>::default();
-        for (name, image) in std::mem::take(&mut data.textures) {
-            data.handles.insert(name, images.add(image));
-        }
-        let command = selected_command(&battle, &data, 1).unwrap();
-        assert!(matches!(
-            command.action,
-            crate::control_bar::CommandAction::SnipeVehicle(1)
-        ));
-        let mut icon = data.icon(command_image(&battle, &data, command));
-        assert_eq!(icon.state.z.to_bits(), (-1.0_f32).to_bits());
-        update_state(&mut icon, &mut battle, &data, command);
-        assert!(available(&mut battle, command));
-        assert_eq!(icon.state.x.to_bits(), 0.0_f32.to_bits());
-        assert_eq!(icon.state.z.to_bits(), (-1.0_f32).to_bits());
-        assert!(
-            battle
-                .simulation
-                .weapon_reload_progress(setup.sniper, 1)
-                .is_some()
-        );
-    }
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/command_icons/tests.rs"
+    ));
 }

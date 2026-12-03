@@ -92,64 +92,32 @@ impl Pending {
             wheels: BTreeMap::new(),
             tanks: BTreeMap::new(),
         };
-        let files = [
-            "object/americamiscunit",
-            "object/americavehicle",
-            "object/chinaair",
-            "object/chinavehicle",
-            "object/glavehicle",
-            "object/system",
-            "object/americainfantry",
-            "object/chinainfantry",
-            "object/glainfantry",
-            "object/civilianbuilding",
-            "object/factionbuilding",
-            "object/weaponobjects",
-            "object/natureprop",
-        ]
-        .into_iter()
-        .map(|name| content::scan(assets.read(&format!("data/ini/{name}.ini"))?))
-        .collect::<Result<Vec<_>, generals_assets::AssetError>>()?;
-        for (index, unit) in types.iter().enumerate().filter(|(_, unit)| {
-            unit.structure_death.is_some()
-                || unit.fake_building()
-                || crate::skirmish_data::REAL_FAKE_REPLACEMENTS.contains(&unit.name.as_str())
-                || unit.combat_bike.is_some()
-                || matches!(
-                    unit.name.as_str(),
-                    "GenericTree"
-                        | "BurningEmber"
-                        | "GLAVehicleToxinTruck"
-                        | "GLAVehicleCombatBike"
-                        | "GLAVehicleBombTruck"
-                        | "ChinaJetMIG"
-                        | "ChinaVehicleHelix"
-                        | "ChinaHelixGattlingCannon"
-                        | "ChinaHelixPropagandaTower"
-                        | "ChinaHelixBattleBunker"
-                        | "AmericaVehicleDozer"
-                        | "ChinaVehicleDozer"
-                        | "FlamingInfantry"
-                        | "AmericaInfantryPathfinder"
-                        | "ChinaInfantryBlackLotus"
-                        | "GLAInfantryJarmenKell"
-                        | "CountermeasureFlare"
-                        | "ChinaStandardMine"
-                        | "ChinaEMPMine"
-                        | "ChinaClusterMine"
-                        | "Frenzy_InvisibleMarker_Level1"
-                        | "Frenzy_InvisibleMarker_Level2"
-                        | "Frenzy_InvisibleMarker_Level3"
-                )
-        }) {
+        let selected: Vec<_> = types.iter().map(|unit| unit.name.as_str()).collect();
+        let (files, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
+        for (index, unit) in types.iter().enumerate() {
             let object = definition(&files, "Object", &unit.name)?;
             let blocks = blocks(&object.lines, 0, "Draw")?;
-            if (unit.combat_bike.is_some() || unit.name == "GLAVehicleBombTruck")
+            if (unit.combat_bike.is_some()
+                || unit
+                    .live_physics
+                    .as_ref()
+                    .is_some_and(|rules| rules.truck_suspension))
                 && let Some(draw) = blocks
                     .first()
                     .filter(|lines| lines[0].tokens[1] == "W3DTruckDraw")
             {
                 result.wheels.insert(index, wheels::Names::load(draw)?);
+            }
+            // W3DModelDraw starts the selected state's authored systems, independent of
+            // object template identity. Keep module positions for drawable attachment.
+            if !blocks.iter().any(|draw| {
+                draw.iter().any(|line| {
+                    line.tokens
+                        .first()
+                        .is_some_and(|key| key == "ParticleSysBone")
+                })
+            }) {
+                continue;
             }
             let draws = blocks
                 .into_iter()
@@ -241,20 +209,36 @@ impl Pending {
                 .insert(unit, wheel.resolve(templates)?);
         }
         for (unit, draws) in self.bindings {
-            let draws = draws.into_iter().map(|draw| {
-                let states = draw.states.into_iter().map(|names| {
-                    names.into_iter().map(|name| {
-                        let index = templates.iter().position(|template| template.name == name)
-                            .ok_or_else(|| format!("missing required model-state ParticleSystem {name}"))?;
-                        let template = &templates[index];
-                        if template.slave.is_some() || template.attached.is_some() {
-                            return Err(format!("{name}: model-state particle children are not translated").into());
-                        }
-                        Ok(index)
-                    }).collect::<Result<_, Box<dyn Error>>>()
-                }).collect::<Result<_, _>>()?;
-                Ok(Draw { states, bones: draw.bones, animated: draw.animated })
-            }).collect::<Result<_, Box<dyn Error>>>()?;
+            let draws = draws
+                .into_iter()
+                .map(|draw| {
+                    let states = draw
+                        .states
+                        .into_iter()
+                        .map(|names| {
+                            names
+                                .into_iter()
+                                .map(|name| {
+                                    let index = templates
+                                        .iter()
+                                        .position(|template| template.name == name)
+                                        .ok_or_else(|| {
+                                            format!(
+                                                "missing required model-state ParticleSystem {name}"
+                                            )
+                                        })?;
+                                    Ok(index)
+                                })
+                                .collect::<Result<_, Box<dyn Error>>>()
+                        })
+                        .collect::<Result<_, _>>()?;
+                    Ok(Draw {
+                        states,
+                        bones: draw.bones,
+                        animated: draw.animated,
+                    })
+                })
+                .collect::<Result<_, Box<dyn Error>>>()?;
             result.bindings.insert(unit, draws);
         }
         Ok(result)
@@ -280,44 +264,6 @@ pub(super) struct DrawState {
     offsets: Vec<Option<Pose>>,
     wheels: Option<wheels::Sample>,
     tank: Option<tanks::Sample>,
-}
-
-#[cfg(test)]
-impl Particles {
-    pub(crate) fn draw_order_fixture(types: &[usize]) -> Self {
-        let mut template = super::tests::template("draw order");
-        template.initial_delay = super::Range {
-            low: 10.0,
-            high: 20.0,
-        };
-        let mut result = super::tests::system(vec![template]);
-        for &kind in types {
-            result.model_states.bindings.insert(
-                kind,
-                (0..2)
-                    .map(|_| Draw {
-                        states: vec![vec![0]],
-                        bones: vec![vec!["None".into()]],
-                        animated: false,
-                    })
-                    .collect(),
-            );
-        }
-        result
-    }
-    pub(crate) fn draw_order_delays(&self) -> Vec<((usize, usize), f32)> {
-        self.emitters
-            .iter()
-            .map(|emitter| {
-                (
-                    emitter
-                        .drawable_attachment
-                        .expect("draw fixture attachment"),
-                    emitter.delay,
-                )
-            })
-            .collect()
-    }
 }
 
 fn model_pose(game: &Skirmish, id: usize, pose: Option<&DrawPose>) -> Pose {
@@ -364,11 +310,10 @@ impl<'a> DrawFrame<'a> {
         particles.prepare_fire_drawables(game, &|id| {
             crate::model_animation::draw_visibility::hidden(visibility, battle, id)
         });
-        let projectiles = particles.fire_projectile_draws(
-            game,
-            battle.observer_player.unwrap_or(0),
-            &|id, raw| projectile_hidden(visibility, battle, id, raw),
-        );
+        let projectiles =
+            particles.fire_projectile_draws(game, battle.viewed_player(), &|id, raw| {
+                projectile_hidden(visibility, battle, id, raw)
+            });
         let fires = particles.fire_object_draws(game);
         let retired: Vec<_> = particles
             .model_states
@@ -467,7 +412,7 @@ impl<'a> DrawFrame<'a> {
                 self.visibility.map_or_else(
                     || {
                         !matches!(
-                            game.visibility_status(self.battle.observer_player.unwrap_or(0), id),
+                            game.visibility_status(self.battle.viewed_player(), id),
                             Status::Clear | Status::Partial
                         )
                     },
@@ -517,7 +462,7 @@ impl<'a> DrawFrame<'a> {
             let hidden = super::effects::attached_pose_for_player(
                 game,
                 projectile,
-                self.battle.observer_player.unwrap_or(0),
+                self.battle.viewed_player(),
             )
             .is_none_or(|(_, raw)| projectile_hidden(self.visibility, self.battle, id, raw));
             particles.sync_fire_projectile(game, projectile, self.region, hidden, &mut random);
@@ -837,14 +782,8 @@ impl Particles {
         };
         // Native destroy stops new emission; existing particles keep their world
         // positions and normal lifespan. A state alias retains the same IDs.
-        for emitter in &mut self.emitters {
-            if active
-                .systems
-                .as_ref()
-                .is_some_and(|systems| systems.contains(&emitter.id))
-            {
-                emitter.lifecycle.destroyed = true;
-            }
+        for system in active.systems.unwrap_or_default() {
+            self.destroy(system);
         }
     }
 
@@ -943,6 +882,12 @@ fn drawable_pose(game: &Skirmish, id: usize) -> Pose {
         axes: [[cosine, sine, 0.0], [-sine, cosine, 0.0], [0.0, 0.0, 1.0]],
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/client/particles/model_states/installed_tests.rs"
+));
 
 #[cfg(test)]
 mod tests;

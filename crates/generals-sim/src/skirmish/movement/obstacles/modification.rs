@@ -1,5 +1,6 @@
 //! `internal_classifyObjectFootprint`: local post-zone removal and pinched flags.
 use super::{BTreeSet, Cell, Claims, Grid, LayerCell};
+use crate::skirmish::CELL_SIZE;
 use crate::{
     grid::ZoneCellChange,
     terrain::{CellType, TerrainMap},
@@ -7,7 +8,7 @@ use crate::{
 use num_traits::ToPrimitive;
 
 pub(super) fn bounds(position: [f32; 2], sampled: &BTreeSet<Cell>, fence: bool) -> [[i32; 2]; 2] {
-    let center = position.map(|coordinate| (coordinate + 0.5) / 10.0);
+    let center = position.map(|coordinate| (coordinate + 0.5) / CELL_SIZE);
     let low = center.map(|coordinate| coordinate.floor().to_i32().expect("native map coordinate"));
     let high = if fence {
         center.map(|coordinate| coordinate.ceil().to_i32().expect("native map coordinate"))

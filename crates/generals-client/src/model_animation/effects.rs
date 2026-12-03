@@ -97,42 +97,11 @@ fn effect_series(draws: &[&[BoneControl]], prefix: &str) -> Vec<BoneControl> {
 mod tests {
     use super::*;
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn current_fx_bones_keep_last_rendered_turret_pose_until_next_draw() {
-        let (mut battle, animations, players, actor) =
-            super::super::laser_snapshot_tests::cached_gattling();
-        let before = players.effect_bones("Muzzle");
-        assert!(!before.is_empty());
-        battle.simulation.entities[actor].ai.turret.angle += 0.8;
-        battle.simulation.entities[actor].ai.turret.pitch -= 0.2;
-        let retained = players.effect_bones("Muzzle");
-        assert_eq!(
-            before
-                .iter()
-                .map(|bone| bone.translation.map(f32::to_bits))
-                .collect::<Vec<_>>(),
-            retained
-                .iter()
-                .map(|bone| bone.translation.map(f32::to_bits))
-                .collect::<Vec<_>>()
-        );
-        let recomputed = animations
-            .effect_bones(&battle.simulation.entities[actor], &players, "Muzzle")
-            .unwrap();
-        assert_ne!(
-            before
-                .iter()
-                .map(|bone| bone.axes.map(|axis| axis.map(f32::to_bits)))
-                .collect::<Vec<_>>(),
-            recomputed
-                .iter()
-                .map(|bone| bone.axes.map(|axis| axis.map(f32::to_bits)))
-                .collect::<Vec<_>>()
-        );
-        assert!(players.effect_bones("ABSENT_FIREPOINT").is_empty());
-        assert!(Players(Vec::new()).effect_bones("Muzzle").is_empty());
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/effects/tests/installed_items.rs"
+    ));
 
     fn bone(name: &str) -> BoneControl {
         BoneControl {

@@ -1,4 +1,5 @@
 //! Native ten-cell raw zones and block/global surface equivalence tables.
+use crate::terrain::LAST_PATH_LAYER;
 #[cfg(test)]
 mod reference_tests;
 
@@ -83,7 +84,7 @@ impl Zones {
         let block_height = usize::from(grid.height.div_ceil(BLOCK_SIZE));
         let (raw, mut maximum) = raw_zones(grid);
         let mut upper = std::collections::BTreeMap::new();
-        for layer in 0..=15 {
+        for layer in 0..=LAST_PATH_LAYER {
             upper.insert(layer, maximum);
             maximum += 1;
         }
@@ -104,11 +105,11 @@ impl Zones {
                 let mut combines = Combiners::identity(first, last - first + 1);
                 for cell in cells {
                     for adjacent in [
-                        (usize::from(cell.x) > bx * 10).then(|| Cell {
+                        (usize::from(cell.x) > bx * usize::from(BLOCK_SIZE)).then(|| Cell {
                             x: cell.x - 1,
                             ..cell
                         }),
-                        (usize::from(cell.y) > by * 10).then(|| Cell {
+                        (usize::from(cell.y) > by * usize::from(BLOCK_SIZE)).then(|| Cell {
                             y: cell.y - 1,
                             ..cell
                         }),
@@ -154,7 +155,8 @@ impl Zones {
         for (_, ends) in grid.active_bridge_endpoints() {
             for cell in ends {
                 if grid.contains(cell) {
-                    let index = usize::from(cell.x / 10) * block_height + usize::from(cell.y / 10);
+                    let index = usize::from(cell.x / BLOCK_SIZE) * block_height
+                        + usize::from(cell.y / BLOCK_SIZE);
                     zones.blocks[index].bridge = true;
                 }
             }
@@ -191,24 +193,24 @@ impl Zones {
                         grid.hierarchy_fence(adjacent),
                     );
                     if from.1 == to.1 {
-                        merge(&mut self.hierarchical, zone, other);
+                        apply_zone(&mut self.hierarchical, zone, other);
                         continue;
                     }
                     let terrain = terrain_kind(from.1) == terrain_kind(to.1);
                     let crusher = crusher_ground(from, to);
                     if terrain {
-                        merge(&mut self.terrain, zone, other);
+                        apply_zone(&mut self.terrain, zone, other);
                     }
                     if crusher {
-                        merge(&mut self.global.crusher, zone, other);
+                        apply_zone(&mut self.global.crusher, zone, other);
                     }
                     if !terrain && !crusher {
                         if water_ground(from.1, to.1) {
-                            merge(&mut self.global.water, zone, other);
+                            apply_zone(&mut self.global.water, zone, other);
                         } else if clear_pair(from.1, to.1, 3) {
-                            merge(&mut self.global.rubble, zone, other);
+                            apply_zone(&mut self.global.rubble, zone, other);
                         } else if clear_pair(from.1, to.1, 2) {
-                            merge(&mut self.global.cliff, zone, other);
+                            apply_zone(&mut self.global.cliff, zone, other);
                         }
                     }
                 }
@@ -251,12 +253,15 @@ impl Zones {
             (hi[0] + 1).min(i32::from(grid.width) - 1),
             (hi[1] + 1).min(i32::from(grid.height) - 1),
         ];
-        for bx in 0..grid.width.div_ceil(10) {
-            for by in 0..grid.height.div_ceil(10) {
-                let minimum = [lo[0].max(i32::from(bx) * 10), lo[1].max(i32::from(by) * 10)];
+        for bx in 0..grid.width.div_ceil(BLOCK_SIZE) {
+            for by in 0..grid.height.div_ceil(BLOCK_SIZE) {
+                let minimum = [
+                    lo[0].max(i32::from(bx) * i32::from(BLOCK_SIZE)),
+                    lo[1].max(i32::from(by) * i32::from(BLOCK_SIZE)),
+                ];
                 let maximum = [
-                    hi[0].min(i32::from(bx) * 10 + 9),
-                    hi[1].min(i32::from(by) * 10 + 9),
+                    hi[0].min(i32::from(bx) * i32::from(BLOCK_SIZE) + 9),
+                    hi[1].min(i32::from(by) * i32::from(BLOCK_SIZE) + 9),
                 ];
                 if minimum[0] > maximum[0] || minimum[1] > maximum[1] {
                     continue;
@@ -361,8 +366,8 @@ impl Zones {
         if surfaces & 8 != 0 || surfaces & 7 == 7 {
             return 1;
         }
-        let block =
-            &self.blocks[usize::from(cell.x / 10) * self.block_height + usize::from(cell.y / 10)];
+        let block = &self.blocks[usize::from(cell.x / BLOCK_SIZE) * self.block_height
+            + usize::from(cell.y / BLOCK_SIZE)];
         if block.count < 2 || zone < block.first || zone >= block.first + block.count {
             return block.first;
         }
@@ -380,8 +385,12 @@ fn raw_zones(grid: &Grid) -> (Vec<u32>, u32) {
     let mut equivalent = vec![0_u32];
     for bx in 0..block_width {
         for by in 0..block_height {
-            for y in by * 10..((by + 1) * 10).min(usize::from(grid.height)) {
-                for x in bx * 10..((bx + 1) * 10).min(width) {
+            for y in by * usize::from(BLOCK_SIZE)
+                ..((by + 1) * usize::from(BLOCK_SIZE)).min(usize::from(grid.height))
+            {
+                for x in
+                    bx * usize::from(BLOCK_SIZE)..((bx + 1) * usize::from(BLOCK_SIZE)).min(width)
+                {
                     let current = y * width + x;
                     let cell = Cell {
                         x: u16::try_from(x).expect("bounded cell"),
@@ -389,11 +398,11 @@ fn raw_zones(grid: &Grid) -> (Vec<u32>, u32) {
                     };
                     let kind = grid.hierarchy_kind(cell);
                     for adjacent in [
-                        (x > bx * 10).then(|| Cell {
+                        (x > bx * usize::from(BLOCK_SIZE)).then(|| Cell {
                             x: cell.x - 1,
                             ..cell
                         }),
-                        (y > by * 10).then(|| Cell {
+                        (y > by * usize::from(BLOCK_SIZE)).then(|| Cell {
                             y: cell.y - 1,
                             ..cell
                         }),
@@ -409,7 +418,7 @@ fn raw_zones(grid: &Grid) -> (Vec<u32>, u32) {
                         if raw[current] == 0 {
                             raw[current] = source;
                         } else {
-                            merge(&mut equivalent, raw[current], source);
+                            apply_zone(&mut equivalent, raw[current], raw[adjacent]);
                         }
                     }
                     if raw[current] == 0 {
@@ -441,12 +450,15 @@ fn cell_index(grid: &Grid, cell: Cell) -> usize {
     usize::from(cell.y) * usize::from(grid.width) + usize::from(cell.x)
 }
 fn block_cells(grid: &Grid, bx: usize, by: usize) -> Vec<Cell> {
-    (by * 10..((by + 1) * 10).min(usize::from(grid.height)))
+    (by * usize::from(BLOCK_SIZE)
+        ..((by + 1) * usize::from(BLOCK_SIZE)).min(usize::from(grid.height)))
         .flat_map(|y| {
-            (bx * 10..((bx + 1) * 10).min(usize::from(grid.width))).map(move |x| Cell {
-                x: u16::try_from(x).expect("cell"),
-                y: u16::try_from(y).expect("cell"),
-            })
+            (bx * usize::from(BLOCK_SIZE)
+                ..((bx + 1) * usize::from(BLOCK_SIZE)).min(usize::from(grid.width)))
+                .map(move |x| Cell {
+                    x: u16::try_from(x).expect("cell"),
+                    y: u16::try_from(y).expect("cell"),
+                })
         })
         .collect()
 }
@@ -465,6 +477,17 @@ const fn water_ground(first: u8, second: u8) -> bool {
 const fn crusher_ground(first: (u32, u8, bool), second: (u32, u8, bool)) -> bool {
     (first.1 == 4 && first.2 && second.1 == 0) || (second.1 == 4 && second.2 && first.1 == 0)
 }
+// AIPathfind.cpp::applyZone maps both cells before deciding whether resolveZones
+// is needed. Keep flattenZones' direct resolve call separate: its arrays can
+// contain intermediate equivalence chains while they are flattened in order.
+fn apply_zone(table: &mut [u32], first: u32, second: u32) {
+    let first = table[index(first)];
+    let second = table[index(second)];
+    if first != second {
+        merge(table, first, second);
+    }
+}
+
 fn merge(table: &mut [u32], first: u32, second: u32) {
     let first = table[index(first)];
     let second = table[index(second)];
@@ -478,6 +501,10 @@ fn merge(table: &mut [u32], first: u32, second: u32) {
 fn merge_block(table: &mut [u32], first: u32, second: u32) {
     let first = table[index(first)];
     let second = table[index(second)];
+    // AIPathfind.cpp::applyBlockZone skips already equivalent cell zones.
+    if first == second {
+        return;
+    }
     let final_zone = first.min(second);
     for zone in table {
         if *zone == first || *zone == second {

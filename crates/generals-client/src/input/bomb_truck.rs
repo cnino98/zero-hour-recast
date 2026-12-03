@@ -5,8 +5,13 @@ use crate::{
     source_audio::{Voice, VoiceRequest},
 };
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, local_validation))]
+mod tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/input/bomb_truck/tests.rs"
+    ));
+}
 
 pub fn can_target(battle: &mut Match, target: usize) -> bool {
     let game = &mut battle.simulation;

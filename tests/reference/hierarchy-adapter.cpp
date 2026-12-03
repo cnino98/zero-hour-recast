@@ -11,6 +11,11 @@ using Int=int; using UnsignedInt=unsigned; using Real=float; using Bool=bool;
 using PathfindLayerEnum=int; using LocomotorSurfaceTypeMask=int; using zoneStorageType=unsigned;
 constexpr int LAYER_GROUND=1,LAYER_LAST=3,COST_ORTHOGONAL=10,LOCOMOTORSURFACE_GROUND=1;
 constexpr float PATHFIND_CELL_SIZE_F=10,HUGE_DIST=1000000;
+// Synthetic three-zone corridor used by the independent reference cases.
+constexpr int TEST_GRID_WIDTH=30,TEST_GRID_HEIGHT=10,TEST_INFO_CAPACITY=30000;
+constexpr int TEST_BRIDGE_LAYER=2;
+constexpr unsigned TEST_BRIDGE_ZONE=4;
+constexpr float TEST_MAX_WORLD_X=299.0f,TEST_MAX_WORLD_Y=99.0f;
 #define FALSE false
 #define TRUE true
 #define RTS_GENERALS 0
@@ -40,7 +45,7 @@ struct PathfindCellList {
 };
 struct PathfindCell {
  enum {CELL_CLEAR,CELL_CLIFF};
- int layer=1,x=0,y=0;unsigned zone=0;bool pinched=false,retained=false;
+ int layer=LAYER_GROUND,x=0,y=0;unsigned zone=0;bool pinched=false,retained=false;
  Info storage,*m_info=nullptr;PathfindCell* parent=nullptr;
  static int available;static std::map<Key,Info> cleanup;
  Key key()const{return {layer,x,y};}
@@ -60,9 +65,9 @@ struct PathfindCell {
  void removeFromOpenList(PathfindCellList& list){list.cells.remove(this);m_info->m_open=false;}
  void putOnClosedList(PathfindCellList& list){m_info->m_closed=true;list.cells.push_front(this);}
 };
-int PathfindCell::available=30000;std::map<Key,Info> PathfindCell::cleanup;
+int PathfindCell::available=TEST_INFO_CAPACITY;std::map<Key,Info> PathfindCell::cleanup;
 struct PathNode {
- Coord3D position;int layer=1;
+ Coord3D position;int layer=LAYER_GROUND;
  Coord3D* getPosition(){return &position;}int getLayer(){return layer;}
  void setLayer(int value){layer=value;}void setCanOptimize(bool){}
 };
@@ -83,24 +88,24 @@ struct PathfindZoneManager {
  bool disconnected=false;
  unsigned getEffectiveZone(int,bool,unsigned zone){return disconnected&&zone==3?2:1;}
  unsigned getBlockZone(int,bool,int x,int y,PathfindCell** map){return map[x][y].getZone();}
- bool interactsWithBridge(int x,int y){return bridge.contains({x/10,y/10});}
- void getExtent(ICoord2D& out){out={3,1};}
- void setPassable(int x,int y,bool){passable.insert({x/10,y/10});}
+ bool interactsWithBridge(int x,int y){return bridge.contains({x/ZONE_BLOCK_SIZE,y/ZONE_BLOCK_SIZE});}
+ void getExtent(ICoord2D& out){out={TEST_GRID_WIDTH/ZONE_BLOCK_SIZE,TEST_GRID_HEIGHT/ZONE_BLOCK_SIZE};}
+ void setPassable(int x,int y,bool){passable.insert({x/ZONE_BLOCK_SIZE,y/ZONE_BLOCK_SIZE});}
 };
-struct Terrain {int getLayerForDestination(const Coord3D* pos){return pos->z>0?2:1;}};
+struct Terrain {int getLayerForDestination(const Coord3D* pos){return pos->z>0?TEST_BRIDGE_LAYER:LAYER_GROUND;}};
 Terrain terrain,*TheTerrainLogic=&terrain;
 struct Pathfinder {
- PathfindCell ground[30][10],upper[30][10];PathfindCell* m_map[30];
- Layer m_layers[4];PathfindZoneManager m_zoneManager;PathfindCellList m_openList,m_closedList;
+ PathfindCell ground[TEST_GRID_WIDTH][TEST_GRID_HEIGHT],upper[TEST_GRID_WIDTH][TEST_GRID_HEIGHT];PathfindCell* m_map[TEST_GRID_WIDTH];
+ Layer m_layers[LAYER_LAST+1];PathfindZoneManager m_zoneManager;PathfindCellList m_openList,m_closedList;
  bool m_isMapReady=true,m_isTunneling=false;int m_cumulativeCellsAllocated=0;
- Region m_extent{{0,0},{29,9}},logical{{0,0},{29,9}};
- Pathfinder(){for(int x=0;x<30;x++){m_map[x]=ground[x];for(int y=0;y<10;y++){ground[x][y].x=x;ground[x][y].y=y;ground[x][y].zone=x/10+1;upper[x][y].x=x;upper[x][y].y=y;upper[x][y].layer=2;upper[x][y].zone=4;}}}
- void worldToCell(const Coord3D* pos,ICoord2D* out){*out={std::clamp(int(std::floor(pos->x/10)),0,29),std::clamp(int(std::floor(pos->y/10)),0,9)};}
- void clip(Coord3D* from,Coord3D* to){from->x=std::clamp(from->x,0.0f,299.0f);from->y=std::clamp(from->y,0.0f,99.0f);to->x=std::clamp(to->x,0.0f,299.0f);to->y=std::clamp(to->y,0.0f,99.0f);}
- PathfindCell* getCell(int layer,int x,int y){if(x<0||y<0||x>=30||y>=10)return nullptr;return layer==2&&m_layers[2].active?&upper[x][y]:&ground[x][y];}
+ Region m_extent{{0,0},{TEST_GRID_WIDTH-1,TEST_GRID_HEIGHT-1}},logical{{0,0},{TEST_GRID_WIDTH-1,TEST_GRID_HEIGHT-1}};
+ Pathfinder(){for(int x=0;x<TEST_GRID_WIDTH;x++){m_map[x]=ground[x];for(int y=0;y<TEST_GRID_HEIGHT;y++){ground[x][y].x=x;ground[x][y].y=y;ground[x][y].zone=x/PathfindZoneManager::ZONE_BLOCK_SIZE+1;upper[x][y].x=x;upper[x][y].y=y;upper[x][y].layer=TEST_BRIDGE_LAYER;upper[x][y].zone=TEST_BRIDGE_ZONE;}}}
+ void worldToCell(const Coord3D* pos,ICoord2D* out){*out={std::clamp(int(std::floor(pos->x/PATHFIND_CELL_SIZE_F)),0,TEST_GRID_WIDTH-1),std::clamp(int(std::floor(pos->y/PATHFIND_CELL_SIZE_F)),0,TEST_GRID_HEIGHT-1)};}
+ void clip(Coord3D* from,Coord3D* to){from->x=std::clamp(from->x,0.0f,TEST_MAX_WORLD_X);from->y=std::clamp(from->y,0.0f,TEST_MAX_WORLD_Y);to->x=std::clamp(to->x,0.0f,TEST_MAX_WORLD_X);to->y=std::clamp(to->y,0.0f,TEST_MAX_WORLD_Y);}
+ PathfindCell* getCell(int layer,int x,int y){if(x<0||y<0||x>=TEST_GRID_WIDTH||y>=TEST_GRID_HEIGHT)return nullptr;return layer==TEST_BRIDGE_LAYER&&m_layers[TEST_BRIDGE_LAYER].active?&upper[x][y]:&ground[x][y];}
  PathfindCell* getClippedCell(int layer,Coord3D* pos){ICoord2D cell;worldToCell(pos,&cell);return getCell(layer,cell.x,cell.y);}
  bool checkCellOutsideExtents(ICoord2D cell){return cell.x<logical.lo.x||cell.y<logical.lo.y||cell.x>logical.hi.x||cell.y>logical.hi.y;}
- void adjustCoordToCell(int x,int y,bool,Coord3D& pos,int layer){pos={x*10.0f+5,y*10.0f+5,layer==1?0.0f:10.0f};}
+ void adjustCoordToCell(int x,int y,bool,Coord3D& pos,int layer){pos={x*PATHFIND_CELL_SIZE_F+5,y*PATHFIND_CELL_SIZE_F+5,layer==LAYER_GROUND?0.0f:PATHFIND_CELL_SIZE_F};}
  void cleanOpenAndClosedLists(){for(auto* list:{&m_openList,&m_closedList}){for(auto* cell:list->cells){++m_cumulativeCellsAllocated;cell->m_info->m_open=false;cell->m_info->m_closed=false;cell->releaseInfo();}list->reset();}}
  void prependCells(Path*,const Coord3D*,PathfindCell*,bool);
  Path* buildHierarchicalPath(const Coord3D*,PathfindCell*);

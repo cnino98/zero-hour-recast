@@ -1,9 +1,14 @@
+#[cfg(local_validation)]
 use bevy::prelude::*;
+#[cfg(local_validation)]
 use generals_sim::skirmish::Faction;
 
+#[cfg(local_validation)]
 use super::{SourceAudio, playback};
+#[cfg(local_validation)]
 use crate::playtest::Match;
 
+#[cfg(local_validation)]
 const SPEECH_EVENTS: [&str; 7] = [
     "EvaChina_Defeat",
     "EvaChina_Victory",
@@ -13,17 +18,22 @@ const SPEECH_EVENTS: [&str; 7] = [
     "EvaUSA_Victory",
     "UI_AllCheerSound",
 ];
+#[cfg(local_validation)]
 const EVENT_COUNT: usize = 4 + SPEECH_EVENTS.len();
 
-#[derive(Resource)]
+#[cfg_attr(local_validation, derive(Resource))]
 struct Verification {
+    #[cfg(local_validation)]
     index: usize,
     requested_at: Option<f64>,
     music_due_at: Option<f64>,
+    #[cfg(local_validation)]
     finished: bool,
+    #[cfg(local_validation)]
     settled_frames: u8,
 }
 
+#[cfg(local_validation)]
 pub fn enable_verification(app: &mut App) {
     app.insert_resource(Verification {
         index: 0,
@@ -35,6 +45,7 @@ pub fn enable_verification(app: &mut App) {
     .add_systems(First, (update, update_music).chain());
 }
 
+#[cfg(local_validation)]
 fn update(
     mut verification: ResMut<Verification>,
     mut audio: ResMut<SourceAudio>,
@@ -118,6 +129,7 @@ fn update(
     }
 }
 
+#[cfg(local_validation)]
 fn update_music(
     mut verification: ResMut<Verification>,
     mut battle: ResMut<Match>,
@@ -170,6 +182,7 @@ fn update_music(
     }
 }
 
+#[cfg(local_validation)]
 fn music(
     verification: &mut Verification,
     battle: &mut Match,
@@ -244,6 +257,7 @@ fn music_ready(verification: &mut Verification, tick: u64, now: f64) -> Result<b
     Ok(true)
 }
 
+#[cfg(local_validation)]
 fn event_name(audio: &SourceAudio, index: usize) -> Option<&str> {
     let object = match index {
         0 => return Some("GUIClick"),
@@ -266,13 +280,22 @@ fn event_name(audio: &SourceAudio, index: usize) -> Option<&str> {
 mod tests {
     const fn music_verification() -> super::Verification {
         super::Verification {
+            #[cfg(local_validation)]
             index: super::EVENT_COUNT,
             requested_at: Some(0.0),
             music_due_at: None,
+            #[cfg(local_validation)]
             finished: false,
+            #[cfg(local_validation)]
             settled_frames: 0,
         }
     }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/verification/remaining_installed.rs"
+    ));
 
     #[test]
     fn slow_render_wall_time_does_not_expire_a_source_timer_or_extend_backend_wait() {
@@ -291,70 +314,5 @@ mod tests {
         let mut frozen = music_verification();
         assert!(!super::music_ready(&mut frozen, 1, 90.0).unwrap());
         assert!(super::music_ready(&mut frozen, 1, 90.001).is_err());
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_initial_music_requests_match_the_source_timer_readiness_boundary() {
-        use super::super::music_scripts::{self, Change};
-        use generals_sim::skirmish::Faction;
-        let (assets, mut battle) = crate::cleanup_verification::tests::installed();
-        for (faction, expected) in [
-            (Faction::Usa, "Game_USA_01"),
-            (Faction::China, "Game_CHI_01"),
-            (Faction::Gla, "Game_GLA_01"),
-        ] {
-            battle.start(faction);
-            let mut program = music_scripts::load(&assets).unwrap();
-            let mut check = music_verification();
-            for frame in 0..=300 {
-                assert_eq!(battle.simulation.tick, frame);
-                let changes = program.advance(&battle.simulation, None);
-                let tracks: Vec<_> = changes
-                    .iter()
-                    .filter_map(|change| {
-                        if let Change::Track { name, .. } = change {
-                            Some(name.as_str())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                if frame < 300 {
-                    assert!(tracks.is_empty());
-                } else {
-                    assert_eq!(tracks, [expected]);
-                }
-                assert!(!super::music_ready(&mut check, frame, 25.0).unwrap());
-                battle.simulation.step();
-            }
-            assert!(super::music_ready(&mut check, battle.simulation.tick, 25.0).unwrap());
-        }
-    }
-
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn native_speech_inventory_keeps_results_and_cheer_when_other_events_are_admitted() {
-        let (assets, battle) = crate::cleanup_verification::tests::installed();
-        let audio = super::super::load(
-            &assets,
-            &battle.simulation.catalog,
-            std::path::Path::new(""),
-        )
-        .unwrap();
-        assert!(audio.events.contains_key("EvaChina_CashStolen"));
-        assert!(audio.samples["echcashs.wav"].is_none());
-        for (index, name) in super::SPEECH_EVENTS.into_iter().enumerate() {
-            assert_eq!(super::event_name(&audio, index + 4), Some(name));
-            let event = &audio.events[name];
-            assert!(event.speech);
-            assert!(
-                event
-                    .sounds
-                    .iter()
-                    .all(|sample| audio.samples[sample].is_some())
-            );
-        }
-        assert_eq!(super::event_name(&audio, super::EVENT_COUNT), None);
     }
 }

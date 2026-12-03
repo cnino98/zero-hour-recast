@@ -1,4 +1,7 @@
 //! Native radar tile mip colors, height modulation and nine-sample averaging.
+use crate::radar::{LAST_RASTER_PIXEL, RASTER_SIZE};
+use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
+use generals_assets::HeightMap;
 
 use super::Terrain;
 use crate::source_texture;
@@ -6,6 +9,13 @@ use bevy::{prelude::Vec2, render::render_resource::TextureFormat};
 use generals_assets::{content, map::PolygonTrigger, virtual_assets::VirtualAssets};
 use num_traits::ToPrimitive;
 use std::{collections::BTreeMap, error::Error};
+
+const SOURCE_TO_CELL: f32 = 1.0 / HeightMap::CELL_SIZE;
+
+// Radar::newMap samples every second raster point for average terrain height.
+const AVERAGE_HEIGHT_SAMPLES: u16 = 64;
+// Source terrain tile pixel dimension, unrelated to average-height sample count.
+const TILE_TEXELS: u16 = 64;
 
 pub struct RadarSamples {
     colors: Vec<[f32; 3]>,
@@ -25,8 +35,10 @@ impl Terrain {
     ) -> [f32; 3] {
         let corners = geometry.corners;
         let height = (corners[0][2] + corners[1][2] + corners[2][2] + corners[3][2]) / 4.0;
-        let low = f32::from(*self.heights.iter().min().expect("loaded terrain heights")) * 0.625;
-        let high = f32::from(*self.heights.iter().max().expect("loaded terrain heights")) * 0.625;
+        let low = f32::from(*self.heights.iter().min().expect("loaded terrain heights"))
+            * HeightMap::HEIGHT_SCALE;
+        let high = f32::from(*self.heights.iter().max().expect("loaded terrain heights"))
+            * HeightMap::HEIGHT_SCALE;
         height_color(color, height, average, high, low)
     }
 
@@ -36,28 +48,32 @@ impl Terrain {
         water: &[PolygonTrigger],
     ) -> Result<RadarSamples, Box<dyn Error>> {
         let tile_colors = self.radar_tile_colors(assets)?;
-        let sample = Vec2::new(f32::from(self.width), f32::from(self.height)) * 10.0 / 128.0;
-        let mut heights = Vec::with_capacity(128 * 128);
-        for y in 0..128_u16 {
-            for x in 0..128_u16 {
+        let sample = Vec2::new(f32::from(self.width), f32::from(self.height))
+            * HeightMap::CELL_SIZE
+            / f32::from(RASTER_SIZE);
+        let mut heights = Vec::with_capacity(usize::from(RASTER_SIZE).pow(2));
+        for y in 0..RASTER_SIZE {
+            for x in 0..RASTER_SIZE {
                 let world = Vec2::new(f32::from(x) * sample.x, f32::from(y) * sample.y);
-                let height = self.sample(world * 0.1) * 10.0;
+                let height = self.sample(world * SOURCE_TO_RENDER) * RENDER_TO_SOURCE;
                 heights.push(height);
             }
         }
         let average = self.radar_average_height(water, sample)?;
-        let low = f32::from(*self.heights.iter().min().ok_or("empty radar heights")?) * 0.625;
-        let high = f32::from(*self.heights.iter().max().ok_or("empty radar heights")?) * 0.625;
+        let low = f32::from(*self.heights.iter().min().ok_or("empty radar heights")?)
+            * HeightMap::HEIGHT_SCALE;
+        let high = f32::from(*self.heights.iter().max().ok_or("empty radar heights")?)
+            * HeightMap::HEIGHT_SCALE;
         let water_color = load_water_color(assets)?;
-        let mut samples = Vec::with_capacity(128 * 128);
-        for y in 0..128_u16 {
-            for x in 0..128_u16 {
-                let index = usize::from(y) * 128 + usize::from(x);
-                let raw_x = (f32::from(x) * sample.x * 0.1)
+        let mut samples = Vec::with_capacity(usize::from(RASTER_SIZE).pow(2));
+        for y in 0..RASTER_SIZE {
+            for x in 0..RASTER_SIZE {
+                let index = usize::from(y) * usize::from(RASTER_SIZE) + usize::from(x);
+                let raw_x = (f32::from(x) * sample.x * SOURCE_TO_CELL)
                     .to_u16()
                     .expect("sample within map")
                     + self.border;
-                let raw_y = (f32::from(y) * sample.y * 0.1)
+                let raw_y = (f32::from(y) * sample.y * SOURCE_TO_CELL)
                     .to_u16()
                     .expect("sample within map")
                     + self.border;
@@ -89,10 +105,10 @@ impl Terrain {
         let mut point = Vec2::ZERO;
         let increment = sample * 2.0;
         let (mut total, mut count) = (0.0, 0_u16);
-        for _ in 0..64 {
+        for _ in 0..AVERAGE_HEIGHT_SAMPLES {
             point.x = 0.0;
-            for _ in 0..64 {
-                let height = self.sample(point * 0.1) * 10.0;
+            for _ in 0..AVERAGE_HEIGHT_SAMPLES {
+                let height = self.sample(point * SOURCE_TO_RENDER) * RENDER_TO_SOURCE;
                 if water_sample(water, point)?.is_none_or(|water| height >= water) {
                     total += height;
                     count += 1;
@@ -120,17 +136,17 @@ impl Terrain {
             let image = source_texture::load_terrain(
                 assets,
                 &format!("art/terrain/{name}"),
-                u32::from(class.width) * 64,
+                u32::from(class.width) * u32::from(TILE_TEXELS),
             )?;
             let bytes =
                 rgba_pixels(&image).map_err(|error| format!("radar terrain {name}: {error}"))?;
-            let extent = usize::from(class.width) * 64;
+            let extent = usize::from(class.width) * usize::from(TILE_TEXELS);
             for tile in 0..class.tile_count {
-                let left = usize::from(tile % class.width) * 64;
-                let bottom = usize::from(tile / class.width) * 64;
-                let mut pixels = Vec::with_capacity(64 * 64);
-                for y in 0..64 {
-                    for x in 0..64 {
+                let left = usize::from(tile % class.width) * usize::from(TILE_TEXELS);
+                let bottom = usize::from(tile / class.width) * usize::from(TILE_TEXELS);
+                let mut pixels = Vec::with_capacity(usize::from(TILE_TEXELS).pow(2));
+                for y in 0..usize::from(TILE_TEXELS) {
+                    for x in 0..usize::from(TILE_TEXELS) {
                         let index = ((extent - 1 - bottom - y) * extent + left + x) * 4;
                         pixels.push([bytes[index], bytes[index + 1], bytes[index + 2]]);
                     }
@@ -151,23 +167,24 @@ impl RadarSamples {
         &self,
         mut water: impl FnMut(Vec2) -> Result<Option<f32>, &'static str>,
     ) -> Result<Vec<u8>, &'static str> {
-        let mut waters = Vec::with_capacity(128 * 128);
-        for y in 0..128_u16 {
-            for x in 0..128_u16 {
+        let mut waters = Vec::with_capacity(usize::from(RASTER_SIZE).pow(2));
+        for y in 0..RASTER_SIZE {
+            for x in 0..RASTER_SIZE {
                 let point = Vec2::new(f32::from(x) * self.step.x, f32::from(y) * self.step.y);
-                let index = usize::from(y) * 128 + usize::from(x);
+                let index = usize::from(y) * usize::from(RASTER_SIZE) + usize::from(x);
                 waters.push(water(point)?.filter(|&level| self.heights[index] < level));
             }
         }
-        let mut pixels = vec![0; 128 * 128 * 4];
-        for y in 0..128_u16 {
-            for x in 0..128_u16 {
-                let index = usize::from(y) * 128 + usize::from(x);
+        let mut pixels = vec![0; usize::from(RASTER_SIZE).pow(2) * 4];
+        for y in 0..RASTER_SIZE {
+            for x in 0..RASTER_SIZE {
+                let index = usize::from(y) * usize::from(RASTER_SIZE) + usize::from(x);
                 let mut color = [0.0; 3];
                 let mut count = 0_u16;
-                for row in y.saturating_sub(1)..=(y + 1).min(127) {
-                    for column in x.saturating_sub(1)..=(x + 1).min(127) {
-                        let sample = usize::from(row) * 128 + usize::from(column);
+                for row in y.saturating_sub(1)..=(y + 1).min(LAST_RASTER_PIXEL) {
+                    for column in x.saturating_sub(1)..=(x + 1).min(LAST_RASTER_PIXEL) {
+                        let sample =
+                            usize::from(row) * usize::from(RASTER_SIZE) + usize::from(column);
                         if waters[index].is_none() || waters[sample].is_some() {
                             let sample_color = waters[index].map_or_else(
                                 || self.colors[sample],
@@ -188,7 +205,9 @@ impl RadarSamples {
                         }
                     }
                 }
-                let index = (usize::from(127 - y) * 128 + usize::from(x)) * 4;
+                let index = (usize::from(LAST_RASTER_PIXEL - y) * usize::from(RASTER_SIZE)
+                    + usize::from(x))
+                    * 4;
                 for (channel, value) in color.into_iter().enumerate() {
                     pixels[index + channel] = byte(value / f32::from(count.max(1)) * 255.0);
                 }
@@ -222,7 +241,7 @@ fn rgba_pixels(image: &bevy::prelude::Image) -> Result<&[u8], &'static str> {
 }
 
 fn mip(mut pixels: Vec<[u8; 3]>) -> [u8; 3] {
-    let mut width = 64;
+    let mut width = usize::from(TILE_TEXELS);
     while width > 1 {
         let mut next = Vec::with_capacity(pixels.len() / 4);
         for y in (0..width).step_by(2) {

@@ -1,6 +1,12 @@
 //! Native starting-money combo, superweapon checkbox and horizontal speed gadget.
 use super::{Action, Dropdown, Layer, Menu, ReleaseButton, UiData, at, text};
-use bevy::{prelude::*, window::PrimaryWindow};
+use crate::playtest_ui::{
+    NativeList,
+    options::slider,
+    window_geometry::{WindowRect, render_rect},
+};
+use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
+use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 
 #[derive(Component)]
 pub enum OptionText {
@@ -13,19 +19,23 @@ pub struct Checkbox;
 
 #[derive(Component)]
 pub struct SpeedBox {
-    index: u16,
-    width: f32,
+    index: usize,
 }
 
 #[derive(Component)]
-pub struct SpeedHighlight;
+pub struct SpeedHighlight {
+    index: usize,
+}
+
+#[derive(Component)]
+pub struct SpeedSlider;
 
 #[derive(Component)]
 pub struct SpeedThumb;
 
 #[derive(Resource, Default)]
 pub struct SpeedInput {
-    dragging: bool,
+    dragging: Option<f32>,
     focused: bool,
 }
 
@@ -38,6 +48,9 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
     commands.spawn((
         Layer::SkirmishUnderlying,
         text(data.label("GUI:GameSpeed"), 10.0),
+        data.window_fonts
+            .window("SkirmishGameOptionsMenu.wnd:StaticTextBattleHonors1"),
+        WindowRect(data.windows["SkirmishGameOptionsMenu.wnd:StaticTextBattleHonors1"]),
         at(data.windows["SkirmishGameOptionsMenu.wnd:StaticTextBattleHonors1"]),
         ZIndex(34),
     ));
@@ -51,6 +64,9 @@ fn cash_setup(commands: &mut Commands, data: &UiData) {
     commands.spawn((
         Layer::SkirmishUnderlying,
         text(data.label("GUI:StartingMoney"), 10.0),
+        data.window_fonts
+            .label("SkirmishGameOptionsMenu.wnd", "GUI:StartingMoney"),
+        WindowRect(Rect::new(360.0, 334.0, 453.0, 358.0)),
         at(Rect::new(360.0, 334.0, 453.0, 358.0)),
         ZIndex(34),
     ));
@@ -61,21 +77,22 @@ fn cash_setup(commands: &mut Commands, data: &UiData) {
             Action::ToggleDropdown(Dropdown::StartingCash),
             ReleaseButton { armed: false },
             Layer::SkirmishUnderlying,
+            WindowRect(area),
             at(area),
             ZIndex(35),
         ))
         .id();
-    super::combo_art(commands, data, parent, Dropdown::StartingCash, area);
+    super::combo_art(commands, data, parent, Dropdown::StartingCash);
+    let clip = super::super::artwork::entry_clip(commands, parent);
     let child = commands
         .spawn((
             OptionText::Cash,
+            super::super::artwork::EntryLabel { parent, clip },
             text("", 10.0),
+            data.window_fonts
+                .window("SkirmishGameOptionsMenu.wnd:ComboBoxStartingCash"),
             Node {
-                position_type: PositionType::Absolute,
-                left: percent(5.0 / area.width() * 100.0),
-                top: percent(5.0 / area.height() * 100.0),
-                width: percent((area.width() - 31.0) / area.width() * 100.0),
-                overflow: Overflow::clip(),
+                width: percent(100),
                 ..default()
             },
             ZIndex(1),
@@ -84,12 +101,12 @@ fn cash_setup(commands: &mut Commands, data: &UiData) {
     commands
         .entity(child)
         .insert(TextLayout::justify(Justify::Left).with_no_wrap());
-    commands.entity(parent).add_child(child);
+    commands.entity(clip).add_child(child);
     commands.spawn((
         Button,
         Action::CloseDropdown,
         Layer::Dropdown(Dropdown::StartingCash),
-        at(Rect::new(0.0, 0.0, 800.0, 600.0)),
+        at(Rect::new(0.0, 0.0, UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT)),
         ZIndex(43),
     ));
     let mut choices = data.starting_cash.clone();
@@ -105,6 +122,8 @@ fn cash_setup(commands: &mut Commands, data: &UiData) {
     let bottom = area.max.y + list_height + 4.0;
     commands.spawn((
         Layer::Dropdown(Dropdown::StartingCash),
+        NativeList(Dropdown::StartingCash),
+        FocusPolicy::Block,
         Node {
             border: UiRect::all(px(1)),
             ..at(Rect::new(area.min.x, area.max.y, area.max.x, bottom))
@@ -135,6 +154,7 @@ fn checkbox_setup(commands: &mut Commands, data: &UiData) {
             Action::ToggleSuperweaponLimit,
             ReleaseButton { armed: false },
             Layer::SkirmishUnderlying,
+            WindowRect(area),
             at(area),
             ZIndex(35),
         ))
@@ -156,6 +176,8 @@ fn checkbox_setup(commands: &mut Commands, data: &UiData) {
     let child = commands
         .spawn((
             text(data.label("GUI:LimitSuperweapons"), 10.0),
+            data.window_fonts
+                .window("SkirmishGameOptionsMenu.wnd:CheckboxLimitSuperweapons"),
             Node {
                 position_type: PositionType::Absolute,
                 left: percent(area.height() / area.width() * 100.0),
@@ -170,83 +192,61 @@ fn checkbox_setup(commands: &mut Commands, data: &UiData) {
 fn speed_setup(commands: &mut Commands, data: &UiData) {
     commands.spawn((
         OptionText::Speed,
+        crate::playtest_ui::static_text::StaticTextEnabled(true),
+        TextShadow {
+            offset: Vec2::ONE,
+            color: Color::BLACK,
+        },
         Layer::SkirmishUnderlying,
         text("", 10.0),
+        data.window_fonts
+            .window("SkirmishGameOptionsMenu.wnd:StaticTextGameSpeed"),
+        WindowRect(data.windows["SkirmishGameOptionsMenu.wnd:StaticTextGameSpeed"]),
         at(data.windows["SkirmishGameOptionsMenu.wnd:StaticTextGameSpeed"]),
         ZIndex(35),
     ));
     let area = data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"];
-    let width = data.image_size("hilightedbox").x;
-    let mut count = 0_u16;
-    let mut end = width;
-    loop {
-        if end >= area.width() {
-            break;
-        }
-        count += 1;
-        end += width + 2.0;
-    }
-    let offset = ((area.width() - (end - width)) / 2.0).trunc();
-    for index in 0..=count {
-        let stride = width + 2.0;
-        let half_stride = (stride / 2.0).trunc();
-        let box_offset = f32::from(index) * stride;
-        let x = area.min.x + offset - half_stride + box_offset;
-        commands.spawn((
-            SpeedHighlight,
+    let parent = commands
+        .spawn((
+            SpeedSlider,
             Layer::SkirmishUnderlying,
-            data.image("linebox"),
-            at(Rect::new(
-                x,
-                area.min.y + (width / 3.0).trunc(),
-                x + width + 2.0,
-                area.min.y + (width / 3.0).trunc() + width + 2.0,
-            )),
-            ZIndex(34),
-        ));
-    }
-    for index in 0..count {
-        let box_offset = f32::from(index) * (width + 2.0);
-        let x = area.min.x + offset + box_offset;
-        commands.spawn((
-            SpeedBox { index, width },
-            Layer::SkirmishUnderlying,
-            data.image("dehilightedbox"),
-            at(Rect::new(x, area.min.y, x + width, area.min.y + width)),
+            WindowRect(area),
+            at(area),
             ZIndex(35),
-        ));
-    }
-    commands.spawn((
-        SpeedThumb,
-        Layer::SkirmishUnderlying,
-        data.image("arrow"),
-        at(Rect::new(
-            area.min.x,
-            area.min.y + 10.0,
-            area.min.x + 13.0,
-            area.min.y + 26.0,
-        )),
-        ZIndex(36),
-    ));
+        ))
+        .id();
+    let thumb = commands
+        .spawn((SpeedThumb, data.image("arrow"), Node::default(), ZIndex(2)))
+        .id();
+    commands.entity(parent).add_child(thumb);
 }
 
-fn thumb_position(area: Rect, speed: u8) -> f32 {
-    (f32::from(speed - 15) * (area.width() - 13.0) / 46.0).trunc()
+fn speed_bounds() -> [i32; 2] {
+    [
+        i32::from(crate::skirmish_preferences::MIN_GAME_SPEED),
+        i32::from(crate::skirmish_preferences::UNLIMITED_GAME_SPEED),
+    ]
 }
 
-fn dragged_speed(area: Rect, x: f32) -> u8 {
-    if x < area.min.x + 6.0 {
-        return 15;
+fn local_node(rect: Rect, parent: Rect, dpi: f32) -> Node {
+    let rect = Rect::from_corners((rect.min - parent.min) / dpi, (rect.max - parent.min) / dpi);
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(rect.min.x),
+        top: px(rect.min.y),
+        width: px(rect.width()),
+        height: px(rect.height()),
+        ..default()
     }
-    if x > area.max.x - 6.0 {
-        return 61;
-    }
-    // GadgetHorizontalSliderSystem: integer cursor coordinate and truncated ticks.
-    let delta = (x - area.min.x - 6.0).trunc();
-    let position = (delta / ((area.width() - 13.0) / 46.0)).trunc() + 15.0;
-    (15_u8..=61)
-        .find(|&value| f32::from(value) >= position)
-        .unwrap_or(61)
+}
+
+fn thumb_position(area: Rect, speed: u8) -> Option<f32> {
+    slider::thumb(area, i32::from(speed), speed_bounds()).map(|thumb| thumb.min.x - area.min.x)
+}
+
+fn dragged_speed(area: Rect, left: f32, mouse: f32) -> Option<u8> {
+    slider::drag(area, left, mouse, speed_bounds())
+        .map(|speed| u8::try_from(speed).expect("source speed range"))
 }
 
 fn speed_input(
@@ -258,9 +258,10 @@ fn speed_input(
     cursor: Option<Vec2>,
     active: bool,
 ) {
+    let active = active && slider::drawable(area);
     let hovered = cursor.is_some_and(|cursor| area.contains(cursor));
     if !active {
-        input.dragging = false;
+        input.dragging = None;
         input.focused = false;
     }
     if active && menu.open.is_none() {
@@ -271,7 +272,9 @@ fn speed_input(
             if keys.just_pressed(KeyCode::ArrowRight) && menu.game_speed > 16 {
                 menu.game_speed -= 2;
             }
-            if keys.just_pressed(KeyCode::ArrowLeft) && menu.game_speed < 60 {
+            if keys.just_pressed(KeyCode::ArrowLeft)
+                && menu.game_speed < crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED
+            {
                 menu.game_speed += 2;
             }
             if keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::Escape) {
@@ -280,33 +283,35 @@ fn speed_input(
         }
         if buttons.just_pressed(MouseButton::Left) && hovered {
             let x = cursor.expect("hovered cursor").x - area.min.x;
-            let thumb = thumb_position(area, menu.game_speed);
-            input.dragging = (thumb..=thumb + 13.0).contains(&x);
+            let thumb = thumb_position(area, menu.game_speed).expect("active source slider travel");
+            input.dragging = (thumb..=thumb + 13.0).contains(&x).then_some(x - thumb);
         }
-        if input.dragging && buttons.pressed(MouseButton::Left) {
-            if let Some(cursor) = cursor {
-                menu.game_speed = dragged_speed(area, cursor.x);
+        if let Some(offset) = input.dragging {
+            if buttons.pressed(MouseButton::Left)
+                && let Some(cursor) = cursor
+                && let Some(speed) = dragged_speed(area, cursor.x - offset, cursor.x)
+            {
+                menu.game_speed = speed;
             }
-        } else if buttons.just_released(MouseButton::Left) && hovered && !input.dragging {
-            let center = thumb_position(area, menu.game_speed) + 6.0;
-            let x = cursor.expect("hovered cursor").x - area.min.x;
-            let click = if x >= center {
-                (center + (area.width() / 5.0).trunc()).min(x)
-            } else {
-                (center - (area.width() / 5.0).trunc()).max(x)
-            };
-            menu.game_speed = dragged_speed(area, area.min.x + click);
+        } else if buttons.just_released(MouseButton::Left)
+            && hovered
+            && let Some(speed) = slider::page(
+                area,
+                i32::from(menu.game_speed),
+                cursor.expect("hovered cursor").x,
+                speed_bounds(),
+            )
+        {
+            menu.game_speed = u8::try_from(speed).expect("source speed range");
         }
     }
     if buttons.just_released(MouseButton::Left) {
-        input.dragging = false;
+        input.dragging = None;
     }
 }
 
 fn pointer(window: &Window) -> Option<Vec2> {
-    window
-        .cursor_position()
-        .map(|cursor| cursor / Vec2::new(window.width(), window.height()) * Vec2::new(800.0, 600.0))
+    window.physical_cursor_position()
 }
 
 pub fn update(
@@ -324,30 +329,54 @@ pub fn update(
     let battle = battle.map(Res::into_inner);
     let active = battle.as_ref().is_none_or(|battle| !battle.started)
         && matches!(menu.page, super::super::Page::Skirmish);
-    let area = data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"];
-    let cursor = windows.single().ok().and_then(pointer);
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let area = render_rect(
+        data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"],
+        window.physical_size().as_vec2(),
+    );
+    let cursor = pointer(window);
     speed_input(&mut menu, &mut input, buttons, keys, area, cursor, active);
 }
 
-pub fn labels(
-    menu: Res<Menu>,
-    data: Res<UiData>,
-    mut labels: Query<(&OptionText, &mut Text, &mut TextColor)>,
-) {
+type OptionLabels<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static OptionText,
+        &'static mut Text,
+        &'static mut TextColor,
+        Option<&'static mut crate::playtest_ui::static_text::StaticTextEnabled>,
+        Option<&'static mut TextShadow>,
+    ),
+>;
+
+pub fn labels(menu: Res<Menu>, data: Res<UiData>, mut labels: OptionLabels) {
     let menu = menu.into_inner();
     let data = data.into_inner();
-    for (field, mut label, mut color) in &mut labels {
+    for (field, mut label, mut color, enabled, shadow) in &mut labels {
         let value = match field {
             OptionText::Cash => {
                 cash_label(data.label("GUI:StartingMoneyFormat"), menu.starting_cash)
             }
             OptionText::Speed => {
-                color.set_if_neq(TextColor(if menu.game_speed == data.default_game_speed {
-                    Color::srgba_u8(255, 255, 255, 231)
-                } else {
-                    Color::srgb_u8(255, 254, 252)
-                }));
-                if menu.game_speed > 60 {
+                let active = menu.game_speed > crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED
+                    || menu.game_speed != data.default_game_speed;
+                if let Some(mut enabled) = enabled {
+                    enabled.0 = active;
+                }
+                let draw = data
+                    .window_fonts
+                    .window("SkirmishGameOptionsMenu.wnd:StaticTextGameSpeed")
+                    .static_draw
+                    .expect("native speed static draw data")
+                    .colors(Some(active));
+                color.set_if_neq(TextColor(draw.text));
+                if let Some(mut shadow) = shadow {
+                    shadow.color = draw.text_border;
+                }
+                if menu.game_speed > crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED {
                     "--".into()
                 } else {
                     format!("{:2}", menu.game_speed)
@@ -382,43 +411,154 @@ pub fn checkbox(
     }
 }
 
+type BoxNodes<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SpeedBox,
+        &'static mut Node,
+        &'static mut ImageNode,
+    ),
+    Without<SpeedHighlight>,
+>;
+type HighlightNodes<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SpeedHighlight,
+        &'static mut Node,
+        &'static mut Visibility,
+    ),
+    Without<SpeedBox>,
+>;
+
 pub fn boxes(
-    menu: Res<Menu>,
-    data: Res<UiData>,
-    battle: Option<Res<crate::playtest::Match>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mut boxes: Query<(&SpeedBox, &mut ImageNode)>,
-    mut highlights: Query<&mut Visibility, With<SpeedHighlight>>,
+    mut commands: Commands,
+    resources: (Res<Menu>, Res<UiData>, Option<Res<crate::playtest::Match>>),
+    window: Single<&Window, With<PrimaryWindow>>,
+    parent: Single<Entity, With<SpeedSlider>>,
+    mut pieces: (BoxNodes, HighlightNodes),
 ) {
-    let menu = menu.into_inner();
-    let data = data.into_inner();
-    let area = data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"];
-    let battle = battle.map(Res::into_inner);
+    let (menu, data, battle) = resources;
+    let window = window.into_inner();
+    let parent = parent.into_inner();
+    let area = render_rect(
+        data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"],
+        window.physical_size().as_vec2(),
+    );
     let hovered = battle.as_ref().is_none_or(|battle| !battle.started)
         && matches!(menu.page, super::super::Page::Skirmish)
-        && windows
-            .single()
-            .ok()
-            .and_then(pointer)
-            .is_some_and(|cursor| area.contains(cursor));
-    let selected_x = (f32::from(menu.game_speed - 15) / 46.0 * area.width()).trunc();
-    for (part, mut image) in &mut boxes {
-        let selected =
-            menu.game_speed != 15 && f32::from(part.index) * (part.width + 2.0) <= selected_x;
+        && pointer(window).is_some_and(|cursor| area.contains(cursor));
+    let geometry = slider::boxes(
+        area,
+        window.physical_size().as_vec2().x / UI_DESIGN_WIDTH,
+        data.image_size("hilightedbox").x,
+        i32::from(menu.game_speed),
+        speed_bounds(),
+    );
+    let old_boxes = pieces.0.iter().count();
+    let old_highlights = pieces.1.iter().count();
+    for (entity, part, mut node, mut image) in &mut pieces.0 {
+        let Some(rect) = geometry.box_rect(part.index) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        node.set_if_neq(local_node(rect, area, window.scale_factor()));
         image.image = data
-            .image(if selected {
+            .image(if part.index < geometry.selected {
                 "hilightedbox"
             } else {
                 "dehilightedbox"
             })
             .image;
     }
-    for mut visibility in &mut highlights {
-        *visibility = if hovered {
+    for (entity, part, mut node, mut visibility) in &mut pieces.1 {
+        let Some(rect) = geometry.highlight(part.index) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        node.set_if_neq(local_node(rect, area, window.scale_factor()));
+        visibility.set_if_neq(if hovered {
             Visibility::Inherited
         } else {
             Visibility::Hidden
+        });
+    }
+    spawn_boxes(
+        &mut commands,
+        &data,
+        parent,
+        &geometry,
+        area,
+        window.scale_factor(),
+        old_boxes,
+    );
+    spawn_highlights(
+        &mut commands,
+        &data,
+        parent,
+        &geometry,
+        area,
+        (window.scale_factor(), hovered),
+        old_highlights,
+    );
+}
+
+fn spawn_boxes(
+    commands: &mut Commands,
+    data: &UiData,
+    parent: Entity,
+    geometry: &slider::Boxes,
+    area: Rect,
+    dpi: f32,
+    first: usize,
+) {
+    for index in first..geometry.count {
+        let child = commands
+            .spawn((
+                SpeedBox { index },
+                data.image(if index < geometry.selected {
+                    "hilightedbox"
+                } else {
+                    "dehilightedbox"
+                }),
+                local_node(geometry.box_rect(index).expect("box index"), area, dpi),
+                ZIndex(1),
+            ))
+            .id();
+        commands.entity(parent).add_child(child);
+    }
+}
+
+fn spawn_highlights(
+    commands: &mut Commands,
+    data: &UiData,
+    parent: Entity,
+    geometry: &slider::Boxes,
+    area: Rect,
+    state: (f32, bool),
+    first: usize,
+) {
+    let (dpi, hovered) = state;
+    for index in first..=geometry.count {
+        let Some(rect) = geometry.highlight(index) else {
+            continue;
         };
+        let child = commands
+            .spawn((
+                SpeedHighlight { index },
+                data.image("linebox"),
+                local_node(rect, area, dpi),
+                if hovered {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+            ))
+            .id();
+        commands.entity(parent).add_child(child);
     }
 }
 
@@ -431,18 +571,23 @@ pub fn thumb(
 ) {
     let menu = menu.into_inner();
     let data = data.into_inner();
-    let area = data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"];
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let area = render_rect(
+        data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"],
+        window.physical_size().as_vec2(),
+    );
     let battle = battle.map(Res::into_inner);
     let hovered = battle.as_ref().is_none_or(|battle| !battle.started)
         && matches!(menu.page, super::super::Page::Skirmish)
-        && windows
-            .single()
-            .ok()
-            .and_then(pointer)
-            .is_some_and(|cursor| area.contains(cursor));
+        && pointer(window).is_some_and(|cursor| area.contains(cursor));
     for (mut node, mut visibility) in &mut thumbs {
-        let x = area.min.x + thumb_position(area, menu.game_speed);
-        *node = at(Rect::new(x, area.min.y + 10.0, x + 13.0, area.min.y + 26.0));
+        let Some(thumb) = slider::thumb(area, i32::from(menu.game_speed), speed_bounds()) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        node.set_if_neq(local_node(thumb, area, window.scale_factor()));
         *visibility = if hovered {
             Visibility::Inherited
         } else {
@@ -455,32 +600,86 @@ pub fn thumb(
 mod tests {
     use super::*;
 
-    #[ignore = "requires original game installation"]
-    #[test]
-    fn installed_unsigned_starting_money_format_draws_selected_amount() {
-        let root = &generals_assets::game_root().unwrap();
-        let assets = generals_assets::virtual_assets::VirtualAssets::for_zero_hour(
-            root.join("GameData/Command and Conquer Generals"),
-            root.join("GameData/Command and Conquer Generals Zero Hour"),
-        )
-        .unwrap();
-        let labels =
-            crate::control_bar::strings(&assets.read("data/english/generals.csf").unwrap().bytes)
-                .unwrap();
-        assert_eq!(labels["gui:startingmoneyformat"], "$%u");
-        assert_eq!(
-            cash_label(&labels["gui:startingmoneyformat"], 20_000),
-            "$20000"
-        );
-    }
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_ui/menu/skirmish/options/tests/installed_items.rs"
+    ));
 
     #[test]
     fn native_speed_drag_preserves_bounds_and_truncated_thumb_coordinates() {
         let area = Rect::new(176.0, 344.0, 266.0, 371.0);
-        assert_eq!(dragged_speed(area, 170.0), 15);
-        assert_eq!(dragged_speed(area, 270.0), 61);
-        assert_eq!(dragged_speed(area, 207.0), 29);
-        assert_eq!(thumb_position(area, 30).to_bits(), 25.0_f32.to_bits());
-        assert_eq!(thumb_position(area, 61).to_bits(), 77.0_f32.to_bits());
+        assert_eq!(dragged_speed(area, 164.0, 170.0), Some(15));
+        assert_eq!(dragged_speed(area, 264.0, 270.0), Some(61));
+        assert_eq!(dragged_speed(area, 201.0, 207.0), Some(29));
+        assert_eq!(
+            thumb_position(area, 30).unwrap().to_bits(),
+            25.0_f32.to_bits()
+        );
+        assert_eq!(
+            thumb_position(area, 61).unwrap().to_bits(),
+            77.0_f32.to_bits()
+        );
+    }
+
+    #[test]
+    fn source_speed_geometry_uses_integer_render_boxes_and_two_pixel_gaps() {
+        let authored = Rect::new(176.0, 344.0, 266.0, 371.0);
+        for (viewport, count, first, last_thumb_x) in [
+            (
+                Vec2::new(800.0, 600.0),
+                7,
+                Rect::new(176.0, 344.0, 187.0, 355.0),
+                266.0_f32,
+            ),
+            (
+                Vec2::new(1600.0, 1200.0),
+                7,
+                Rect::new(358.0, 688.0, 380.0, 710.0),
+                532.0,
+            ),
+            (
+                Vec2::new(3600.0, 2260.0),
+                7,
+                Rect::new(816.0, 1295.0, 865.0, 1344.0),
+                1197.0,
+            ),
+            (
+                Vec2::new(1111.0, 777.0),
+                7,
+                Rect::new(247.0, 445.0, 262.0, 460.0),
+                368.0,
+            ),
+            (
+                Vec2::new(317.0, 239.0),
+                6,
+                Rect::new(69.0, 137.0, 73.0, 141.0),
+                105.0,
+            ),
+        ] {
+            let area = render_rect(authored, viewport);
+            let geometry = slider::boxes(area, viewport.x / 800.0, 11.0, 30, [15, 61]);
+            assert_eq!(geometry.count, count);
+            assert_eq!(geometry.box_rect(0), Some(first));
+            let next = geometry.box_rect(1).unwrap();
+            assert_eq!((next.min.x - first.max.x).to_bits(), 2.0_f32.to_bits());
+            assert!(geometry.box_rect(count).is_none());
+            let thumb = slider::thumb(area, 61, [15, 61]).unwrap();
+            assert_eq!(thumb.width().to_bits(), 13.0_f32.to_bits());
+            // Native f32 ticks then integer truncation can stop one pixel short.
+            assert_eq!(thumb.max.x.to_bits(), last_thumb_x.to_bits());
+            for dpi in [1.0, 1.25, 2.0] {
+                let node = local_node(first, area, dpi);
+                let (Val::Px(width), Val::Px(left)) = (node.width, node.left) else {
+                    panic!("render-space slider rectangles require logical pixel dimensions");
+                };
+                // Taffy rounds logical geometry back to physical pixel edges.
+                assert_eq!((width * dpi).round().to_bits(), first.width().to_bits());
+                assert_eq!(
+                    (left * dpi).round().to_bits(),
+                    (first.min.x - area.min.x).to_bits()
+                );
+            }
+        }
     }
 }

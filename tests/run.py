@@ -29,6 +29,41 @@ def external(path):
     return resolved
 
 
+def empty_source_directories(project, prune=False):
+    """Inspect real source descendants; optional rmdir never removes source roots."""
+    project = project.resolve()
+    crates = project / "crates"
+    if crates.is_symlink() or not crates.is_dir() or crates.resolve() != crates:
+        return []
+    found = []
+    for crate in sorted(crates.iterdir()):
+        if (crate.name.startswith(".") or crate.is_symlink() or not crate.is_dir()
+                or crate.resolve() != crate):
+            continue
+        for name in ("src", "tests"):
+            source = crate / name
+            if source.is_symlink() or not source.is_dir() or source.resolve() != source:
+                continue
+            directories = []
+            for base, children, _files in os.walk(source, followlinks=False):
+                children[:] = sorted(child for child in children
+                                     if not child.startswith(".")
+                                     and not (Path(base) / child).is_symlink()
+                                     and (Path(base) / child).resolve() == Path(base) / child)
+                if Path(base) != source:
+                    directories.append(Path(base))
+            for directory in reversed(directories):
+                # Recheck aliases before touching a previously enumerated path.
+                if directory.is_symlink() or directory.resolve() != directory:
+                    continue
+                if not directory.is_dir() or any(directory.iterdir()):
+                    continue
+                found.append(directory)
+                if prune:
+                    directory.rmdir()
+    return found
+
+
 def environment(runtime, output):
     env = os.environ.copy()
     for key, name in (("CARGO_HOME", "cargo"), ("CARGO_TARGET_DIR", "target"),
@@ -101,6 +136,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", action="store_true", help="Run ignored installed tests, references and every runtime acceptance case")
     parser.add_argument("--references", action="store_true", help="Also run comparisons against the external pinned source checkout")
+    parser.add_argument("--prune-empty-source-dirs", action="store_true",
+                        help="Remove only empty real descendants of crates/*/src and crates/*/tests before checks")
     parser.add_argument("--runtime-root", type=Path, default=Path(os.environ.get("GENERALS_GAME_ROOT", PROJECT.parent / "private")))
     parser.add_argument("--output", type=Path, help="External test result directory; every run creates a new child")
     parser.add_argument("--executable", type=Path, help="Explicit private runtime candidate; by default export the freshly built release")
@@ -111,6 +148,12 @@ def main():
         parser.error("Private full acceptance currently requires a POSIX desktop")
     if args.full and not os.environ.get("GENERALS_LOCAL_VALIDATION"):
         parser.error("--full requires the local harness; set GENERALS_LOCAL_VALIDATION to its root")
+    empty = empty_source_directories(PROJECT, args.prune_empty_source_dirs)
+    if empty and not args.prune_empty_source_dirs:
+        raise ValueError("Empty source directories; remove them or use --prune-empty-source-dirs:\n"
+                         + "\n".join(str(path.relative_to(PROJECT)) for path in empty))
+    if empty:
+        print(f"Pruned {len(empty)} empty source directories", flush=True)
     runtime = external(args.runtime_root)
     output = external(args.output or os.environ.get("GENERALS_TEST_OUTPUT", runtime / "test-results"))
     env = environment(runtime, output)

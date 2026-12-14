@@ -12,6 +12,12 @@ GitHub Actions runs these checks on every pull request and push to `main`, acros
 
 On POSIX hosts, generated executables and captures are kept for the latest three inactive runs under each result parent. Reuse that parent across retries. Manifests and diagnostic logs are retained. Normal play keeps forty completed session logs, plus protected crash evidence.
 
+The runner checks for empty directories below `crates/*/src` and `crates/*/tests`
+before running gates. After moving or removing source files, opt into
+`python3 -B tests/run.py --prune-empty-source-dirs` to prune empty directory chains
+and continue normal checks. The runner uses bottom-up `rmdir` and preserves source roots, hidden
+folders, symlinks, nonempty entries and paths outside those source trees.
+
 ## Reference checks
 
 Run `python3 -B tests/run.py --references` to include differential checks against the pinned C++ engine source. To run just those comparisons, use `python3 -B tests/reference/run.py`. Both commands require the external checkout and compilers described in the [reference guide](reference/PROVENANCE.md).

@@ -20,6 +20,71 @@ class EntryTests(unittest.TestCase):
         self.scratch = Path(os.environ.get("GENERALS_TEST_OUTPUT", PROJECT.parent / "private/test-results")) / "tmp"
         self.scratch.mkdir(parents=True, exist_ok=True)
 
+    def test_empty_source_check_is_read_only_and_prune_removes_empty_chains(self):
+        with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+            root = Path(directory)
+            source = root / "crates/example/src"
+            nested = source / "obsolete/empty"
+            nested.mkdir(parents=True)
+            tests = root / "crates/example/tests"
+            tests.mkdir()
+            unused_test = tests / "obsolete"
+            unused_test.mkdir()
+            kept = source / "working"
+            kept.mkdir()
+            (kept / "code.rs").write_text("fn working() {}")
+            hidden = source / ".retained/empty"
+            hidden.mkdir(parents=True)
+            unrelated = root / "output/empty"
+            unrelated.mkdir(parents=True)
+            self.assertEqual(set(ENTRY.empty_source_directories(root)), {nested, unused_test})
+            self.assertTrue(nested.is_dir())
+            removed = ENTRY.empty_source_directories(root, prune=True)
+            self.assertEqual(set(removed), {nested, nested.parent, unused_test})
+            self.assertLess(removed.index(nested), removed.index(nested.parent))
+            self.assertTrue(source.is_dir())
+            self.assertTrue(tests.is_dir())
+            self.assertTrue(hidden.is_dir())
+            self.assertTrue(unrelated.is_dir())
+            self.assertEqual((kept / "code.rs").read_text(), "fn working() {}")
+            self.assertEqual(ENTRY.empty_source_directories(root), [])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory symlinks")
+    def test_empty_source_pruning_never_follows_directory_aliases(self):
+        with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+            root = Path(directory)
+            external = root / "external"
+            external.mkdir()
+            (external / "empty").mkdir()
+            source = root / "project/crates/example/src"
+            source.mkdir(parents=True)
+            (source / "alias").symlink_to(external, target_is_directory=True)
+            # A directory containing a symlink is nonempty and must survive too.
+            holder = source / "holder"
+            holder.mkdir()
+            (holder / "alias").symlink_to(external, target_is_directory=True)
+            (source.parent / "tests").symlink_to(external, target_is_directory=True)
+            (source.parents[1] / "aliased-crate").symlink_to(external, target_is_directory=True)
+            self.assertEqual(ENTRY.empty_source_directories(root / "project", prune=True), [])
+            self.assertTrue((external / "empty").is_dir())
+            self.assertTrue((source / "alias").is_symlink())
+            self.assertTrue(holder.is_dir())
+            alias_project = root / "alias-project"
+            alias_project.mkdir()
+            (alias_project / "crates").symlink_to(external, target_is_directory=True)
+            self.assertEqual(ENTRY.empty_source_directories(alias_project, prune=True), [])
+            self.assertTrue((external / "empty").is_dir())
+
+    def test_default_empty_source_guard_stops_before_output_setup(self):
+        empty = PROJECT / "crates/example/src/obsolete"
+        with patch.object(ENTRY.sys, "argv", ["tests/run.py"]), \
+                patch.object(ENTRY, "empty_source_directories", return_value=[empty]) as inspect, \
+                patch.object(ENTRY, "environment") as environment:
+            with self.assertRaisesRegex(ValueError, "Empty source directories"):
+                ENTRY.main()
+            inspect.assert_called_once_with(PROJECT, False)
+            environment.assert_not_called()
+
     def test_successful_cargo_exit_with_zero_matching_tests_is_incomplete(self):
         self.assertFalse(ENTRY.scaling_complete("test result: ok. 0 passed; 0 failed; 0 ignored; 500 filtered out;\n"))
         self.assertFalse(ENTRY.scaling_complete("test result: ok. 0 passed; 0 failed; 1 ignored; 499 filtered out;\n"))

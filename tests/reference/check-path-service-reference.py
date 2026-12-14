@@ -9,7 +9,6 @@ import reference_support
 import importlib.util
 import os
 import sys
-import tempfile
 import native_real_reference
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -226,9 +225,7 @@ def main():
     for path in [SOURCE, reference.FIND_HEADER]:
         if run(['git', '-C', str(UPSTREAM), 'status', '--porcelain', '--', path]):
             raise RuntimeError(f'Reference modified: {path}')
-    cache = reference_support.CACHE / 'path-service-reference'
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='run-', dir=cache) as directory:
+    with reference_support.scratch_directory("path-service-reference") as directory:
         work = Path(directory)
         env = os.environ.copy()
         env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work/'xdg'), CLANG_MODULE_CACHE_PATH=str(work/'modules'))

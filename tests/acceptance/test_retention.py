@@ -17,6 +17,67 @@ class PayloadRetentionTests(unittest.TestCase):
         self.scratch = Path(os.environ.get("GENERALS_TEST_OUTPUT", project.parent / "private/test-results")) / "tmp"
         self.scratch.mkdir(parents=True, exist_ok=True)
 
+    def test_expired_bundle_parents_are_pruned_only_inside_an_inactive_owned_run(self):
+        with tempfile.TemporaryDirectory(dir=self.scratch) as temporary:
+            parent = Path(temporary).resolve()
+            run = parent / "run"
+            run.mkdir()
+            payloads = Payloads(run)
+            binary = run / "runtime/Zero Hour Recast.app/Contents/MacOS/generals-client"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"verified executable")
+            payloads.add(binary)
+            unknown = run / "unregistered-empty"
+            unknown.mkdir()
+            (run / "manifest.json").write_text("retained receipt")
+            (run / "session.log").write_text("retained diagnostics")
+            try:
+                retain_payloads(parent, keep=0)
+                self.assertTrue(binary.is_file())  # Active owner prevents all expiry.
+            finally:
+                payloads.lock.close()
+            retain_payloads(parent, keep=0)
+            self.assertFalse((run / "runtime").exists())
+            self.assertTrue(run.is_dir())
+            self.assertTrue(unknown.is_dir())
+            self.assertTrue((run / ".payloads.json").is_file())
+            self.assertTrue((run / ".payload-lock").is_file())
+            self.assertEqual((run / "manifest.json").read_text(), "retained receipt")
+            self.assertEqual((run / "session.log").read_text(), "retained diagnostics")
+
+    def test_bundle_metadata_modified_payloads_and_redirected_parents_survive_expiry(self):
+        with tempfile.TemporaryDirectory(dir=self.scratch) as temporary:
+            parent = Path(temporary).resolve()
+            run = parent / "run"
+            run.mkdir()
+            payloads = Payloads(run)
+            binary = run / "app/Contents/MacOS/runtime"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"generated executable")
+            payloads.add(binary)
+            metadata = binary.parent.parent / "Info.plist"
+            metadata.write_bytes(b"unregistered metadata")
+            modified = run / "changed/runtime"
+            modified.parent.mkdir()
+            modified.write_bytes(b"original")
+            payloads.add(modified)
+            modified.write_bytes(b"user replacement")
+            outside = parent / "outside"
+            outside.mkdir()
+            external = outside / "runtime"
+            external.write_bytes(b"external data")
+            alias = run / "redirected"
+            alias.symlink_to(outside, target_is_directory=True)
+            payloads.files["redirected/runtime"] = fingerprint(external)
+            payloads.record()
+            payloads.lock.close()
+            retain_payloads(parent, keep=0)
+            self.assertFalse(binary.parent.exists())
+            self.assertEqual(metadata.read_bytes(), b"unregistered metadata")
+            self.assertEqual(modified.read_bytes(), b"user replacement")
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(external.read_bytes(), b"external data")
+
     def test_killed_partial_copy_expires_without_publishing_unverified_evidence(self):
         with tempfile.TemporaryDirectory(dir=self.scratch) as temporary:
             parent = Path(temporary).resolve()

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 PROJECT = Path(__file__).resolve().parents[2]
 UPSTREAM = Path(os.environ.get("GENERALS_REFERENCE_SOURCE",
@@ -14,6 +15,12 @@ for name, path in (("reference checkout", UPSTREAM), ("test output", CACHE)):
     if path == PROJECT or PROJECT in path.parents:
         raise ValueError(f"The {name} must be outside the repository: {path}")
 COMMIT = "2bfaea60b3b9d5a798a0d0a1aff7ea61b6cee3ed"
+
+
+def scratch_directory(name):
+    """Give each run a unique workspace without leaving per-check folders behind."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=f"{name}-", dir=CACHE)
 
 
 def rust_constant(source, name):

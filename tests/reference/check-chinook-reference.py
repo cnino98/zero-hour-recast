@@ -4,7 +4,6 @@ from pathlib import Path
 import reference_support
 import importlib.util
 import os
-import tempfile
 
 PROJECT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("turret", PROJECT / "tests/reference/check-turret-reference.py")
@@ -68,9 +67,7 @@ def main():
     if reference.run(["git", "-C", str(reference.UPSTREAM), "status", "--porcelain", "--", SOURCE]):
         raise RuntimeError("Modified source reference")
     fixtures = cases()
-    cache = reference_support.CACHE / "chinook-reference"
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as directory:
+    with reference_support.scratch_directory("chinook-reference") as directory:
         work = Path(directory)
         env = os.environ.copy()
         env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / "xdg"), CLANG_MODULE_CACHE_PATH=str(work / "modules"))

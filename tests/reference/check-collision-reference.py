@@ -9,7 +9,6 @@ import reference_support
 import importlib.util
 import json
 import os
-import tempfile
 import native_real_reference
 
 
@@ -246,9 +245,7 @@ def main():
             raise RuntimeError(f"Reference source is modified: {path}")
     fixtures = cases()
     fills = coverage_cases()
-    cache = reference_support.CACHE / "collision-reference"
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as directory:
+    with reference_support.scratch_directory("collision-reference") as directory:
         work = Path(directory)
         env = os.environ.copy()
         env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / "xdg"), CLANG_MODULE_CACHE_PATH=str(work / "modules"))

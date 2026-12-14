@@ -10,7 +10,6 @@ import reference_support
 import importlib.util
 import os
 import sys
-import tempfile
 
 sys.dont_write_bytecode = True
 PROJECT = Path(__file__).resolve().parents[2]
@@ -95,9 +94,7 @@ def main():
         raise RuntimeError("Unexpected pinned source revision")
     if run(["git", "-C", str(reference.UPSTREAM), "status", "--porcelain", "--", RANDOM, LOCOMOTOR, MACROS]):
         raise RuntimeError("Reference source modified")
-    cache = reference_support.CACHE / "locomotor-rng"
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as directory:
+    with reference_support.scratch_directory("locomotor-rng") as directory:
         work = Path(directory)
         env = dict(os.environ, TMPDIR=str(work), XDG_CACHE_HOME=str(work / "xdg"),
                    CLANG_MODULE_CACHE_PATH=str(work / "modules"))

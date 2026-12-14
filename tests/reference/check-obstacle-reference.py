@@ -14,7 +14,6 @@ import os
 import random
 import struct
 import sys
-import tempfile
 import native_real_reference
 
 
@@ -236,9 +235,7 @@ def main():
         if run(["git", "-C", str(reference.UPSTREAM), "status", "--porcelain", "--", path]):
             raise RuntimeError(f"Modified native obstacle dependency: {path}")
     fixtures = cases()
-    cache = reference_support.CACHE / "obstacle-reference"
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as directory:
+    with reference_support.scratch_directory("obstacle-reference") as directory:
         work = Path(directory)
         env = os.environ.copy()
         env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / "xdg"), CLANG_MODULE_CACHE_PATH=str(work / "modules"))

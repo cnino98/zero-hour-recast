@@ -10,7 +10,6 @@ import importlib.util
 import json
 import os
 import struct
-import tempfile
 
 PROJECT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("reference", PROJECT / "tests/reference/check-path-reference.py")
@@ -208,9 +207,7 @@ def main():
         if reference.run(["git", "-C", str(UPSTREAM), "status", "--porcelain", "--", path]):
             raise RuntimeError(f"Reference source modified: {path}")
     cases = fixtures()
-    cache = reference_support.CACHE / "missile-reference"
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as directory:
+    with reference_support.scratch_directory("missile-reference") as directory:
         work = Path(directory)
         env = os.environ.copy()
         env.update(TMPDIR=str(work),XDG_CACHE_HOME=str(work / "xdg"),CLANG_MODULE_CACHE_PATH=str(work / "modules"))

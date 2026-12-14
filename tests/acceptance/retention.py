@@ -85,6 +85,20 @@ def pending_copy(path, identity):
         return False
 
 
+def prune_payload_parents(path, run):
+    """After verified expiry, remove only that payload's empty real parent chain."""
+    boundary = run.absolute()
+    directory = path.parent.absolute()
+    while directory != boundary and directory.is_relative_to(boundary):
+        try:
+            if directory.is_symlink() or directory.resolve() != directory:
+                break
+            directory.rmdir()
+        except OSError:
+            break  # Nonempty, replaced or unreadable directories remain intact.
+        directory = directory.parent
+
+
 def retain_payloads(parent, keep=RETAINED_PAYLOAD_RUNS):
     """Keep three inactive runs' payloads, including failed or abandoned runs.
 
@@ -127,5 +141,6 @@ def retain_payloads(parent, keep=RETAINED_PAYLOAD_RUNS):
                     if ((len(Path(relative).parts) == 1 and pending_copy(path, identity))
                             or path.is_file() and isinstance(identity, str) and fingerprint(path) == identity):
                         path.unlink()
+                        prune_payload_parents(path, directory)
         except (OSError, ValueError, TypeError):
             continue

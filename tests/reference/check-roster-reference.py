@@ -10,7 +10,6 @@ import reference_support
 import json
 import os
 import subprocess
-import tempfile
 
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -185,9 +184,7 @@ def main():
     for path in [GUI, PERSONA, STRING]:
         if run(["git", "-C", str(UPSTREAM), "status", "--porcelain", "--", path]):
             raise RuntimeError(f"reference source is modified: {path}")
-    cache = reference_support.CACHE / "roster-reference"
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as directory:
+    with reference_support.scratch_directory("roster-reference") as directory:
         work = Path(directory)
         env = os.environ.copy()
         env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / "xdg"),

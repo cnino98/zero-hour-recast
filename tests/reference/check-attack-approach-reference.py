@@ -11,7 +11,6 @@ import os
 import random
 import struct
 import sys
-import tempfile
 
 PROJECT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
@@ -74,9 +73,7 @@ def main():
         raise RuntimeError("Pinned source changed")
     if run(["git", "-C", str(upstream), "status", "--porcelain", "--", SOURCE]):
         raise RuntimeError("Native AIStates.cpp was modified")
-    cache = reference_support.CACHE / "attack-approach-reference"
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as directory:
+    with reference_support.scratch_directory("attack-approach-reference") as directory:
         work = Path(directory)
         env = os.environ.copy()
         env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / "xdg"), CLANG_MODULE_CACHE_PATH=str(work / "modules"))

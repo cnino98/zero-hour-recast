@@ -2,9 +2,9 @@
 //! and the separate INFO pool. `Search` owns allocation limits and list ordering.
 use super::{LayerCell, Node};
 
-const PAGE_SIZE: usize = 64;
+use crate::grid::QUERY_PAGE_SIZE;
 const EMPTY: u32 = u32::MAX;
-type Page = Box<[u32; PAGE_SIZE]>;
+type Page = Box<[u32; QUERY_PAGE_SIZE]>;
 
 pub(super) struct Pages {
     width: u16,
@@ -31,9 +31,9 @@ impl Pages {
         let page = self
             .layers
             .get(usize::from(key.layer))?
-            .get(cell / PAGE_SIZE)?
+            .get(cell / QUERY_PAGE_SIZE)?
             .as_ref()?;
-        let index = page[cell % PAGE_SIZE];
+        let index = page[cell % QUERY_PAGE_SIZE];
         (index != EMPTY).then(|| usize::try_from(index).expect("stored search index"))
     }
 
@@ -58,11 +58,12 @@ impl Pages {
         }
         let cell = usize::from(key.cell.y) * usize::from(self.width) + usize::from(key.cell.x);
         let pages = &mut self.layers[layer];
-        if pages.len() <= cell / PAGE_SIZE {
-            pages.resize_with(cell / PAGE_SIZE + 1, || None);
+        if pages.len() <= cell / QUERY_PAGE_SIZE {
+            pages.resize_with(cell / QUERY_PAGE_SIZE + 1, || None);
         }
-        let page = pages[cell / PAGE_SIZE].get_or_insert_with(|| Box::new([EMPTY; PAGE_SIZE]));
-        let index = &mut page[cell % PAGE_SIZE];
+        let page =
+            pages[cell / QUERY_PAGE_SIZE].get_or_insert_with(|| Box::new([EMPTY; QUERY_PAGE_SIZE]));
+        let index = &mut page[cell % QUERY_PAGE_SIZE];
         if *index == EMPTY {
             *index = u32::try_from(self.records.len()).expect("bounded search records");
             self.records.push((key, node));

@@ -3,11 +3,13 @@ use super::{
     Skirmish, UnitType, ai_goals::COMMAND_FROM_PLAYER, combat::attack::Goal, weapons::Lock,
 };
 
+#[derive(serde::Serialize)]
 pub struct Replacement {
     pub upgrade: String,
     pub object: String,
 }
 
+#[derive(serde::Serialize)]
 pub struct CommandSet {
     pub upgrade: String,
     pub alternate: Option<(String, String)>,
@@ -15,6 +17,7 @@ pub struct CommandSet {
     pub removes: Vec<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ReplacementEvent {
     pub frame: u64,
     pub previous: usize,

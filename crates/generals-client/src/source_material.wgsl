@@ -24,6 +24,7 @@ struct Parameters {
     detail_color:u32,
     detail_alpha:u32,
     shroud_mode:u32,
+    terrain_noise:vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> material:Parameters;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var color_texture:texture_2d<f32>;
@@ -33,6 +34,11 @@ struct Parameters {
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var detail_texture:texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(6) var detail_sampler:sampler;
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var clouds:texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var cloud_sampler:sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(9) var macro_texture:texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(10) var macro_sampler:sampler;
 
 struct SourceVertexOutput {
     @builtin(position) position:vec4<f32>,
@@ -49,7 +55,18 @@ fn vertex(vertex:Vertex)->SourceVertexOutput {
     let world_from_local=mesh_functions::get_world_from_local(vertex.instance_index);
     out.world_position=mesh_functions::mesh_position_local_to_world(world_from_local,vec4<f32>(vertex.position,1.0));
     out.position=position_world_to_clip(out.world_position.xyz);
-    let world_normal=mesh_functions::mesh_normal_local_to_world(vertex.normal,vertex.instance_index);
+    let instance_tag=mesh_functions::get_tag(vertex.instance_index);
+    var lighting_normal:vec3<f32>;
+    // Native HLOD child MeshClass ObjectScale stays 1: setting the HLOD root's
+    // ObjectScale does not propagate it. Use the full inverse transpose without
+    // normalization, including nonuniform/sheared bones and scaled roots.
+    if((instance_tag&2u)!=0u){
+        let local_from_world=mesh_functions::get_local_from_world(vertex.instance_index);
+        lighting_normal=(transpose(local_from_world)*vec4<f32>(vertex.normal,0.0)).xyz;
+    } else {
+        let world_normal=mesh_functions::mesh_normal_local_to_world(vertex.normal,vertex.instance_index);
+        lighting_normal=normalize(world_normal);
+    }
     out.uv=vertex.uv*material.uv_transform.xy+material.uv_transform.zw;
     out.detail_uv=vec2<f32>(0.0);
 #ifdef VERTEX_UVS_B
@@ -73,7 +90,7 @@ fn vertex(vertex:Vertex)->SourceVertexOutput {
             }
             point_ambient+=material.point_ambient[index].xyz*attenuation;
         }
-        diffuse+=material.light_color[index].xyz*max(dot(normalize(world_normal),direction),0.0)*attenuation;
+        diffuse+=material.light_color[index].xyz*max(dot(lighting_normal,direction),0.0)*attenuation;
     }
     // W3DDisplay::setTimeOfDay installs zero specular for each directional light.
     // MeshMatDescClass::Configure_Material selects COLOR1 when the pass has DCG.
@@ -90,7 +107,7 @@ fn vertex(vertex:Vertex)->SourceVertexOutput {
     // ShaderClass::Apply, GRADIENT_DISABLE with texturing: select texture RGBA.
     // Keep the drawable opacity override independent of material/vertex alpha.
     if(material.primary_gradient==0u){out.color=vec4<f32>(1.0);}
-    out.clear_drawable=mesh_functions::get_tag(vertex.instance_index);
+    out.clear_drawable=instance_tag&1u;
     out.color.a*=material.opacity;
     return out;
 }
@@ -109,6 +126,19 @@ fn fragment(input:SourceVertexOutput)->@location(0) vec4<f32> {
         let detail=textureSample(detail_texture,detail_sampler,input.detail_uv);
         color=combine_detail(color,detail,material.detail_color,material.detail_alpha);
     }
+    // TerrainShader2Stage::STRETCH_FACTOR covers 63/2 ten-unit map cells.
+    let noise_uv=vec2<f32>(input.world_position.x,-input.world_position.z)*(RENDER_TO_SOURCE/315.0);
+    if(material.terrain_noise.z!=0.0){
+        let cloud=textureSample(clouds,cloud_sampler,noise_uv+material.terrain_noise.xy);
+        color*=cloud;
+    }
+    if(material.terrain_noise.w!=0.0){
+#ifdef TERRAIN_MACRO_BASE
+        color*=terrain_macro(noise_uv);
+#else
+        color*=textureSample(macro_texture,macro_sampler,noise_uv);
+#endif
+    }
     if(color.a<material.alpha_test){discard;}
     // RTS3DScene only installs the projected shroud pass on non-clear drawables.
     if(material.shroud_mode==0u && material.vertex_diffuse!=3u && input.clear_drawable==0u){
@@ -118,6 +148,24 @@ fn fragment(input:SourceVertexOutput)->@location(0) vec4<f32> {
     // Bevy converts once when compositing that framebuffer into the display.
     return color;
 }
+
+#ifdef TERRAIN_MACRO_BASE
+// D3D terrain macro: MIN=POINT, MAG=LINEAR, MIP=NONE. Metal's zero-LOD
+// sampler clamp selects MAG even for a minifying footprint. Preserve the
+// pre-clamp footprint decision explicitly, without sampling allocated mips.
+fn terrain_macro(uv:vec2<f32>)->vec4<f32>{
+    let size=vec2<f32>(textureDimensions(macro_texture,0));
+    let texels=uv*size;
+    let horizontal=dpdx(texels);
+    let vertical=dpdy(texels);
+    let footprint=max(dot(horizontal,horizontal),dot(vertical,vertical));
+    if(footprint>1.0){
+        let wrapped=vec2<i32>(floor(fract(uv)*size));
+        return textureLoad(macro_texture,wrapped,0);
+    }
+    return textureSampleLevel(macro_texture,macro_sampler,uv,0.0);
+}
+#endif
 
 // ShaderClass::Apply usually binds stage-one TEXTURE as arg1 and CURRENT as arg2.
 // MODALPHAADDCOLOR specifically binds CURRENT as arg1.

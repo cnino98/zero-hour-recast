@@ -1,6 +1,7 @@
 //! Original civilian collapse/topple module data. Gameplay and presentation share
 //! the ordinary content snapshot; no reference-copy data is installed here.
 use super::{blocks, definition, duration_frames, field, scalar};
+use crate::skirmish_data::fields::module_number;
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
@@ -8,7 +9,7 @@ use generals_sim::skirmish::{
     structure_death::{CollapseRules, Module, Phase, Rules, ToppleRules},
 };
 use std::error::Error;
-mod transitions;
+pub(super) mod transitions;
 
 pub(super) fn load(
     files: &[ContentFile],
@@ -76,32 +77,6 @@ pub(super) fn load(
     }))
 }
 
-pub(super) fn damage_transitions(
-    files: &[ContentFile],
-    object: &Declaration,
-) -> Result<Vec<generals_sim::skirmish::structure_death::TransitionRules>, Box<dyn Error>> {
-    if matches!(
-        object.name.as_str(),
-        "AmericaVehicleHumvee"
-            | "AmericaVehicleHumveeDeadHull"
-            | "GLAVehicleCombatBike"
-            | "GLAVehicleBombTruck"
-    ) || super::combat_bike::truck_suspension(files, object)?
-        || super::fake_buildings::FAKE_TEMPLATES.contains(&object.name.as_str())
-        || super::REAL_FAKE_REPLACEMENTS.contains(&object.name.as_str())
-        || blocks(&object.lines, 0, "Behavior")?.iter().any(|module| {
-            matches!(
-                module[0].tokens.get(1).map(String::as_str),
-                Some("StructureCollapseUpdate" | "StructureToppleUpdate" | "TechBuildingBehavior")
-            )
-        })
-    {
-        transitions::load(&object.lines)
-    } else {
-        Ok(Vec::new())
-    }
-}
-
 fn validate_fields(module: &[ContentLine], collapse: bool) -> Result<(), Box<dyn Error>> {
     for line in module.iter().filter(|line| line.depth == Some(1)) {
         let key = line.tokens[0].as_str();
@@ -167,8 +142,8 @@ fn collapse_rules(
             .transpose()?
             .unwrap_or("0")
             .parse()?,
-        damping: real(module, "CollapseDamping", 0.0)?,
-        shudder: real(module, "MaxShudder", 0.0)?,
+        damping: module_number(module, "CollapseDamping", 0.0)?,
+        shudder: module_number(module, "MaxShudder", 0.0)?,
         gravity: super::locomotor::per_frame(
             global,
             0,
@@ -217,8 +192,8 @@ fn topple_rules(
     Ok(ToppleRules {
         delay: range(module, "MinToppleDelay", "MaxToppleDelay", 0)?,
         burst_delay: range(module, "MinToppleBurstDelay", "MaxToppleBurstDelay", 0)?,
-        integrity: real(module, "StructuralIntegrity", 0.1)?,
-        decay: real(module, "StructuralDecay", 0.0)?,
+        integrity: module_number(module, "StructuralIntegrity", 0.1)?,
+        decay: module_number(module, "StructuralDecay", 0.0)?,
         suppress_water_fx,
         start_effect: effect(module, "ToppleStartFX")?,
         delay_effect: effect(module, "ToppleDelayFX")?,
@@ -240,38 +215,12 @@ fn range(
         field(module, 1, maximum).map_or(Ok(default), duration_frames)?,
     ])
 }
-fn real(module: &[ContentLine], key: &str, default: f32) -> Result<f32, Box<dyn Error>> {
-    field(module, 1, key).map_or(Ok(default), |line| super::finite_number(scalar(line)?))
-}
 fn effect(module: &[ContentLine], key: &str) -> Result<String, Box<dyn Error>> {
     Ok(field(module, 1, key)
         .map(scalar)
         .transpose()?
         .unwrap_or("")
         .into())
-}
-
-/// Native resolveBoneLocations asks pristine rubble draw geometry; missing bones
-/// retain the constructor's zero vector rather than inventing a surface point.
-pub fn bind_bones(
-    catalog: &mut [generals_sim::skirmish::UnitType],
-    models: &[generals_assets::w3d::Model],
-    animations: &crate::model_animation::Animations,
-) {
-    for (index, unit) in catalog.iter_mut().enumerate() {
-        for transition in &mut unit.behavior.damage_transitions {
-            for (state, particles) in transition.particles.iter_mut().enumerate() {
-                let flag = [None, Some("DAMAGED"), Some("REALLYDAMAGED"), Some("RUBBLE")][state];
-                for particle in particles {
-                    if !particle.random_bone {
-                        particle.position = animations
-                            .logical_bone_position(models, index, flag, &particle.bone)
-                            .unwrap_or([0.0; 3]);
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

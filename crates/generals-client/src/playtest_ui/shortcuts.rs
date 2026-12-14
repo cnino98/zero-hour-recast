@@ -143,10 +143,13 @@ mod tests {
             slot,
             action: CommandAction::Produce(product),
             accelerator: Some('R'),
+            label_hotkey: None,
             multi_select: false,
             image: String::new(),
             label: String::new(),
             description: String::new(),
+            purchased_description: String::new(),
+            conflicting_description: String::new(),
             sciences: Vec::new(),
             required_upgrade: None,
         }

@@ -13,13 +13,13 @@ use num_traits::ToPrimitive;
 use std::f32::consts::TAU;
 
 /// Callbacks copy immutable template data before they create more objects.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct List {
     pub name: String,
     pub objects: Vec<Object>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Object {
     pub names: Vec<String>,
     pub count: i32,
@@ -40,6 +40,7 @@ pub struct Object {
     pub fade_sound: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Fade {
     start: u64,
     duration: u32,

@@ -27,6 +27,7 @@ pub fn geometry_materials(
                     .unwrap()
                     .into_iter()
                     .map(|part| PreparedPart {
+                        rigid_mesh: part.rigid_mesh.map(prepared_meshes::RigidMesh::new),
                         light_bounds: part.light_bounds,
                         submission: part.submission,
                         order: part.order,

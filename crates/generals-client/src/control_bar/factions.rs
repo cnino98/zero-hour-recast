@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, error::Error};
 pub struct FactionChoice {
     pub faction: Faction,
     pub label: String,
+    pub tooltip: String,
 }
 
 pub(super) fn load(
@@ -108,6 +109,12 @@ fn choices(
         choices.push(FactionChoice {
             faction,
             label: translate(labels, &format!("SIDE:{}", player.side))?,
+            tooltip: optional_value(
+                &find(templates, "PlayerTemplate", &player.name)?.lines,
+                "ArmyTooltip",
+            )?
+            .map(|tag| super::tooltips::fetch(labels, tag))
+            .unwrap_or_default(),
         });
     }
     Ok((choices, random_factions))

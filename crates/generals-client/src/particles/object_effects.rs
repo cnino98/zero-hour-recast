@@ -15,6 +15,7 @@ use generals_sim::{
 use num_traits::ToPrimitive;
 use std::{collections::BTreeSet, error::Error};
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Attachments(BTreeSet<usize>);
 
 impl Attachments {
@@ -168,7 +169,7 @@ impl Particles {
     fn attach_particle_event(
         &mut self,
         event: &generals_sim::skirmish::helicopter_death::ParticleAttachment,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         let Some(template) = self
             .templates
@@ -203,13 +204,14 @@ impl Particles {
             else {
                 continue;
             };
-            self.create(template, Pose::at([0.0; 3]), None, &mut |low, high| {
-                rng::real(random, low, high)
-            });
+            self.create(
+                template,
+                Pose::at([0.0; 3]),
+                None,
+                &mut rng::ParticleRandom(random),
+            );
             let rules = &game.catalog[game.entities[target].type_index];
-            let offset = footprint(&rules.geometry, &mut |low, high| {
-                rng::real(random, low, high)
-            });
+            let offset = footprint(&rules.geometry, &mut rng::ParticleRandom(random));
             let emitter = self.emitters.last_mut().expect("created disable shower");
             emitter.object_attachment = Some((target, Pose::at(offset)));
             emitter.remaining =
@@ -291,9 +293,12 @@ impl Particles {
                     .position(|template| template.name == name)
                 {
                     let local = Pose::at(point);
-                    self.create(template, local.clone(), None, &mut |low, high| {
-                        rng::real(random, low, high)
-                    });
+                    self.create(
+                        template,
+                        local.clone(),
+                        None,
+                        &mut rng::ParticleRandom(random),
+                    );
                     self.emitters
                         .last_mut()
                         .expect("created attached particle system")
@@ -332,18 +337,18 @@ fn object_pose(game: &Skirmish, id: usize, offset: [f32; 3]) -> Pose {
     pose
 }
 
-fn footprint(geometry: &Geometry, random: &mut impl FnMut(f32, f32) -> f32) -> [f32; 3] {
+fn footprint(geometry: &Geometry, random: &mut impl crate::particles::Random) -> [f32; 3] {
     if matches!(geometry.shape, Shape::Box) {
         return [
-            random(-geometry.major, geometry.major),
-            random(-geometry.minor, geometry.minor),
+            random.real(-geometry.major, geometry.major),
+            random.real(-geometry.minor, geometry.minor),
             0.0,
         ];
     }
     let radius_squared = geometry.major * geometry.major;
     loop {
-        let x = random(-geometry.major, geometry.major);
-        let y = random(-geometry.major, geometry.major);
+        let x = random.real(-geometry.major, geometry.major);
+        let y = random.real(-geometry.major, geometry.major);
         let squared = [x * x, y * y];
         if squared[0] + squared[1] <= radius_squared {
             return [x, y, 0.0];
@@ -418,7 +423,7 @@ mod tests {
             height: 5.0,
             is_small: false,
         };
-        let offset = footprint(&geometry, &mut |low, high| {
+        let offset = footprint(&geometry, &mut |low: f32, high: f32| {
             assert_eq!(
                 [low.to_bits(), high.to_bits()],
                 [(-10.0_f32).to_bits(), 10.0_f32.to_bits()]
@@ -442,7 +447,7 @@ mod tests {
             is_small: false,
         };
         let mut calls = Vec::new();
-        let offset = footprint(&geometry, &mut |low, high| {
+        let offset = footprint(&geometry, &mut |low: f32, high: f32| {
             calls.push([low, high]);
             high
         });

@@ -1,17 +1,21 @@
 use super::MapSelection;
 use crate::playtest_ui::window_geometry::WindowRect;
-use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::{
     control_bar::UiData,
     playtest_ui::{Action, Layer, ReleaseButton, at, menu_button, text},
 };
 use bevy::prelude::*;
 
+mod list;
+use list::{badge, render_row, rows, setup as list};
+
 pub(super) const ROWS: usize = 9;
 pub(super) const ROW_HEIGHT: f32 = 16.0;
 
 #[derive(Component)]
 pub enum Part {
+    Content,
+    Badge(usize),
     Row(usize),
     RowArt(usize, &'static str),
     Preview,
@@ -149,119 +153,6 @@ fn radios(commands: &mut Commands, data: &UiData) {
     }
 }
 
-fn list(commands: &mut Commands, data: &UiData) {
-    let window = |name: &str| data.windows[&format!("SkirmishMapSelectMenu.wnd:{name}")];
-    let list = window("ListboxMap");
-    commands.spawn((
-        Layer::MapSelect,
-        WindowRect(list),
-        Node {
-            border: UiRect::all(px(1)),
-            ..at(list)
-        },
-        BackgroundColor(Color::srgba_u8(0, 0, 0, 126)),
-        BorderColor::all(Color::srgb_u8(49, 55, 168)),
-        ZIndex(47),
-    ));
-    let content = commands
-        .spawn((
-            Layer::MapSelect,
-            Node {
-                overflow: Overflow::clip(),
-                ..at(Rect::new(
-                    list.min.x + 2.0,
-                    list.min.y + 2.0,
-                    list.max.x - 23.0,
-                    list.max.y - 2.0,
-                ))
-            },
-            ZIndex(48),
-        ))
-        .id();
-    rows(commands, data, list, content);
-    scrollbar(commands, data, list);
-}
-
-fn rows(commands: &mut Commands, data: &UiData, list: Rect, content: Entity) {
-    for row in 0..=ROWS {
-        let top = f32::from(u16::try_from(row).expect("original visible rows")) * ROW_HEIGHT;
-        let parent = commands
-            .spawn((
-                // GadgetListBoxInput selects on GWM_LEFT_UP.
-                Part::Row(row),
-                Layer::MapSelect,
-                Button,
-                Action::MapRow(0),
-                ReleaseButton { armed: false },
-                data.image("ListBoxHiliteSelectedItemRepeatingCenter"),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: percent(0),
-                    top: percent(top / (list.height() - 4.0) * 100.0),
-                    width: percent(100),
-                    height: percent(ROW_HEIGHT / (list.height() - 4.0) * 100.0),
-                    ..default()
-                },
-                ZIndex(48),
-            ))
-            .id();
-        commands.entity(content).add_child(parent);
-        let label = commands
-            .spawn((
-                text("", 13.0),
-                data.window_fonts
-                    .window("SkirmishMapSelectMenu.wnd:ListboxMap"),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: percent(5),
-                    width: percent(95),
-                    height: percent(100),
-                    overflow: Overflow::clip(),
-                    ..default()
-                },
-                ZIndex(1),
-            ))
-            .insert(TextLayout::justify(Justify::Left).with_no_wrap())
-            .id();
-        commands.entity(parent).add_child(label);
-        row_art(commands, data, parent, row);
-    }
-}
-
-fn row_art(commands: &mut Commands, data: &UiData, parent: Entity, row: usize) {
-    use crate::playtest_ui::artwork::{Section, Strip, piece};
-    let caps = Vec2::new(
-        data.image_size("ListBoxHiliteItemLeftEnd").x,
-        data.image_size("ListBoxHiliteItemRightEnd").x,
-    );
-    for (part, section) in [
-        ("LeftEnd", Section::Left),
-        ("RepeatingCenter", Section::Center),
-        ("SmallRepeatingCenter", Section::Remainder),
-        ("RightEnd", Section::Right),
-    ] {
-        let image = format!("ListBoxHiliteItem{part}");
-        let child = piece(
-            commands,
-            data,
-            parent,
-            std::array::from_fn(|_| image.clone()),
-            Strip::new(
-                parent,
-                section,
-                caps,
-                0.0,
-                data.image_size("ListBoxHiliteItemRepeatingCenter").x,
-                crate::playtest_ui::artwork::Family::ListBox,
-            ),
-        );
-        commands
-            .entity(child)
-            .remove::<crate::playtest_ui::MenuButtonPart>()
-            .insert((Part::RowArt(row, part), Layer::MapSelect));
-    }
-}
-
 fn scrollbar(commands: &mut Commands, data: &UiData, list: Rect) {
     for (delta, top, image) in [
         (-1, list.min.y + 2.0, "VSliderUpButtonEnabled"),
@@ -318,9 +209,13 @@ type PartView = (
     Option<&'static mut BorderColor>,
 );
 
+type Labels<'w, 's> =
+    Query<'w, 's, (&'static mut Text, &'static mut TextColor, &'static mut Node), Without<Part>>;
+
 type Presentation<'w, 's> = (
-    Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    Single<'w, 's, (Entity, &'static Window), With<bevy::window::PrimaryWindow>>,
     Res<'w, ButtonInput<MouseButton>>,
+    Option<Res<'w, crate::playtest_ui::Releases>>,
     Query<'w, 's, (&'static Action, &'static Interaction), Without<Part>>,
 );
 
@@ -330,40 +225,30 @@ pub fn update(
     data: Res<UiData>,
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     mut parts: Query<PartView>,
-    mut labels: Query<(&mut Text, &mut TextColor)>,
+    mut labels: Labels,
     presentation: Presentation,
 ) {
     let data = data.into_inner();
     let Some(mut selection) = selection else {
         return;
     };
-    for event in keys.read() {
-        selection.key(event.key_code, event.state);
-    }
+    let (view, held, releases, interactions) = presentation;
+    let (window_entity, view) = view.into_inner();
+    selection.configure_view(data, view);
+    prepare_rows(&mut commands, data, &selection, &parts);
+    read_keys(&mut selection, &mut keys, window_entity, view);
     let selected = selection
-        .highlighted
+        .previewed
         .and_then(|index| selection.maps.get(index));
-    let window = data.windows["SkirmishMapSelectMenu.wnd:WinMapPreview"];
     sync_markers(&mut commands, data, selected, &parts);
-    let start_rects = selected.map(|map| {
-        super::preview::starts(
-            window,
-            map.extent,
-            &map.starts,
-            data.windows["SkirmishMapSelectMenu.wnd:ButtonMapStartPosition0"].size(),
-        )
-    });
-    let (view, held, interactions) = presentation;
-    let view = view.into_inner();
+    let start_rects = selected.map(|map| preview_starts(data, map));
     let held = held.into_inner();
-    let cursor = view.cursor_position().map(|point| {
-        point
-            * Vec2::new(
-                UI_DESIGN_WIDTH / view.width(),
-                UI_DESIGN_HEIGHT / view.height(),
-            )
-    });
-    let hovered_row = hovered_row(&parts, &selection);
+    let cursor = view.physical_cursor_position();
+    let hovered_row = releases
+        .as_deref()
+        .is_none_or(crate::playtest_ui::Releases::pointer_highlights)
+        .then(|| hovered_row(&parts, &selection))
+        .flatten();
     for (_, part, mut node, mut visibility, mut image, action, children, interaction, border) in
         &mut parts
     {
@@ -372,11 +257,19 @@ pub fn update(
             continue;
         }
         match *part {
+            Part::Content => {
+                *node = content_node(&selection);
+                *visibility = Visibility::Visible;
+            }
+            Part::Badge(row) => {
+                if badge(row, &selection, data, &mut node, &mut image) {
+                    *visibility = Visibility::Inherited;
+                }
+            }
             Part::Row(row) => {
                 if render_row(
                     row,
                     &selection,
-                    data,
                     (&mut node, &mut image),
                     (action, children),
                     &mut labels,
@@ -397,12 +290,13 @@ pub fn update(
                     &mut node,
                     &mut image,
                     start_rects.as_deref().unwrap_or(&[]),
+                    view,
                 ) {
                     *visibility = Visibility::Visible;
                 }
             }
             Part::Thumb | Part::Track => {
-                scrollbar_part(part, data, &selection, &mut node, (cursor, border));
+                scrollbar_part(part, &selection, &mut node, (cursor, border));
                 scrollbar_image(
                     part,
                     data,
@@ -413,6 +307,7 @@ pub fn update(
                 *visibility = Visibility::Visible;
             }
             Part::Arrow(delta) => {
+                *node = arrow_node(delta, &selection);
                 scrollbar_image(
                     &Part::Arrow(delta),
                     data,
@@ -428,6 +323,91 @@ pub fn update(
             }
         }
     }
+}
+
+fn read_keys(
+    selection: &mut MapSelection,
+    keys: &mut MessageReader<bevy::input::keyboard::KeyboardInput>,
+    window_entity: Entity,
+    view: &Window,
+) {
+    for event in keys.read() {
+        if event.window != window_entity || !view.focused {
+            continue;
+        }
+        selection.key(event.key_code, event.state);
+        if event.state.is_pressed()
+            && let bevy::input::keyboard::Key::Character(text) = &event.logical_key
+        {
+            selection.type_ahead(text);
+        }
+    }
+}
+
+fn preview_starts(data: &UiData, map: &super::MapEntry) -> Vec<Rect> {
+    super::preview::starts(
+        data.windows["SkirmishMapSelectMenu.wnd:WinMapPreview"],
+        map.extent,
+        &map.starts,
+        data.windows["SkirmishMapSelectMenu.wnd:ButtonMapStartPosition0"].size(),
+    )
+}
+
+fn prepare_rows(
+    commands: &mut Commands,
+    data: &UiData,
+    selection: &MapSelection,
+    parts: &Query<PartView>,
+) {
+    if let Some(content) = parts
+        .iter()
+        .find_map(|(entity, part, ..)| matches!(part, Part::Content).then_some(entity))
+    {
+        let existing = parts
+            .iter()
+            .filter(|(_, part, ..)| matches!(part, Part::Row(_)))
+            .count();
+        let wanted = (selection.visible_rows() + 1).min(selection.count());
+        if existing < wanted {
+            rows(
+                commands,
+                data,
+                data.windows["SkirmishMapSelectMenu.wnd:ListboxMap"],
+                content,
+                existing..=wanted - 1,
+            );
+        }
+    }
+}
+
+fn content_node(selection: &MapSelection) -> Node {
+    let geometry = selection.geometry.expect("configured chooser");
+    let area = Rect::from_corners(
+        geometry.list.min + Vec2::ONE,
+        geometry.list.max - Vec2::new(21.0, 1.0),
+    );
+    Node {
+        overflow: Overflow::clip(),
+        ..super::geometry::node(area, geometry.dpi)
+    }
+}
+
+fn arrow_node(delta: isize, selection: &MapSelection) -> Node {
+    let geometry = selection.geometry.expect("configured chooser");
+    let top = if delta < 0 {
+        geometry.list.min.y + 2.0
+    } else {
+        geometry.list.max.y - 24.0
+    };
+    super::geometry::node(
+        Rect::new(
+            geometry.list.max.x - 23.0,
+            top,
+            geometry.list.max.x - 2.0,
+            top + 22.0,
+        ),
+        geometry.dpi,
+    )
 }
 
 fn hovered_row(parts: &Query<PartView>, selection: &MapSelection) -> Option<usize> {
@@ -493,46 +473,6 @@ fn radio_image(
     crate::playtest_ui::set_image(image, next);
 }
 
-fn render_row(
-    row: usize,
-    selection: &MapSelection,
-    data: &UiData,
-    (node, image): (&mut Node, &mut ImageNode),
-    (action, children): (Option<Mut<Action>>, Option<&Children>),
-    labels: &mut Query<(&mut Text, &mut TextColor)>,
-) -> bool {
-    let list = data.windows["SkirmishMapSelectMenu.wnd:ListboxMap"];
-    let top_pixels =
-        f32::from(u16::try_from(selection.top).expect("original list capacity")) * ROW_HEIGHT;
-    let offset = selection.display_pos - top_pixels;
-    let row_pixels = f32::from(u16::try_from(row).expect("visible row")) * ROW_HEIGHT;
-    node.top = percent((row_pixels - offset) / (list.height() - 4.0) * 100.0);
-    let visible_row = selection.top + row;
-    let Some(index) = selection.index(visible_row) else {
-        return false;
-    };
-    let Some(map) = selection.maps.get(index) else {
-        return false;
-    };
-    if let Some(mut action) = action {
-        *action = Action::MapRow(visible_row);
-    }
-    image.color = Color::NONE;
-    if let Some(children) = children {
-        for child in children.iter() {
-            if let Ok((mut text, mut color)) = labels.get_mut(child) {
-                text.0.clone_from(&map.title);
-                color.0 = if map.admission.rejection().is_none() {
-                    Color::srgb_u8(254, 254, 254)
-                } else {
-                    Color::srgb_u8(192, 192, 192)
-                };
-            }
-        }
-    }
-    true
-}
-
 fn sync_markers(
     commands: &mut Commands,
     data: &UiData,
@@ -582,6 +522,7 @@ fn preview_part(
     node: &mut Node,
     image: &mut ImageNode,
     starts: &[Rect],
+    view: &Window,
 ) -> bool {
     let Some(map) = selected else {
         return false;
@@ -616,12 +557,14 @@ fn preview_part(
             let Some(&position) = positions.get(index) else {
                 return false;
             };
-            *node = at(super::preview::marker(
-                bounds,
-                map.extent,
-                position,
-                Vec2::splat(super::preview::MARKER_SIZE),
-            ));
+            let physical = crate::playtest_ui::window_geometry::render_rect(
+                window,
+                view.physical_size().as_vec2(),
+            );
+            *node = super::geometry::node(
+                super::preview::additional(physical, map.extent, position),
+                view.scale_factor(),
+            );
         }
         _ => return false,
     }
@@ -638,10 +581,10 @@ fn scrollbar_image(
     let (cursor, held, interaction) = pointer;
     match *part {
         Part::Thumb => {
-            let list = data.windows["SkirmishMapSelectMenu.wnd:ListboxMap"];
+            let list = selection.geometry.expect("configured chooser").list;
             let track = super::pointer::track(list);
-            let max = super::pointer::maximum(selection.count(), list);
-            let thumb = super::pointer::thumb(track, selection.display_pos, max);
+            let max = selection.maximum();
+            let thumb = super::pointer::thumb(track, selection.thumb_display(), max);
             let hovered = cursor.is_some_and(|cursor| thumb.contains(cursor));
             let state = if hovered && held {
                 "HiliteSelected"
@@ -667,12 +610,12 @@ fn scrollbar_image(
 
 fn scrollbar_part(
     part: &Part,
-    data: &UiData,
     selection: &MapSelection,
     node: &mut Node,
     (cursor, border): (Option<Vec2>, Option<Mut<BorderColor>>),
 ) {
-    let list = data.windows["SkirmishMapSelectMenu.wnd:ListboxMap"];
+    let geometry = selection.geometry.expect("configured chooser");
+    let list = geometry.list;
     let track = super::pointer::track(list);
     if let Some(mut border) = border {
         let hovered = cursor.is_some_and(|point| track.contains(point));
@@ -682,15 +625,15 @@ fn scrollbar_part(
             Color::srgb_u8(47, 55, 168)
         });
     }
-    let max = super::pointer::maximum(selection.count(), list);
+    let max = selection.maximum();
     let rect = if matches!(part, Part::Track) {
         track
     } else {
-        super::pointer::thumb(track, selection.display_pos, max)
+        super::pointer::thumb(track, selection.thumb_display(), max)
     };
-    *node = at(rect);
+    *node = super::geometry::node(rect, geometry.dpi);
     if matches!(part, Part::Track) {
-        node.border = UiRect::all(Val::Px(1.0));
+        node.border = UiRect::all(Val::Px(1.0 / geometry.dpi));
     }
 }
 

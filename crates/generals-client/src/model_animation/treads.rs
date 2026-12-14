@@ -46,17 +46,33 @@ impl Rules {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Tread {
     mesh: usize,
     side: i8,
     offset: f32,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     model: Option<usize>,
     direction: [f32; 2],
     treads: Vec<Tread>,
 }
 impl State {
+    pub(super) fn valid_saved(&self, models: &[Model]) -> bool {
+        self.direction.iter().all(|value| value.is_finite())
+            && self.treads.len() <= 4
+            && self.model.is_none_or(|model| {
+                models.get(model).is_some_and(|model| {
+                    self.treads.iter().all(|tread| {
+                        tread.mesh < model.meshes.len()
+                            && tread.offset.is_finite()
+                            && matches!(tread.side, -1..=1)
+                    })
+                })
+            })
+    }
+
     pub(super) const fn new() -> Self {
         Self {
             model: None,

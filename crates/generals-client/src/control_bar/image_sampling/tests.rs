@@ -128,6 +128,7 @@ fn every_loaded_mapped_region_is_cached_without_a_control_name_whitelist() {
                 Picture {
                     texture: "fixture.tga".into(),
                     rect: Rect::new(1.0, 1.0, 5.0, 3.0),
+                    uv: Rect::new(1.0 / 6.0, 0.25, 5.0 / 6.0, 0.75),
                     status: "NONE".into(),
                 },
             )
@@ -146,6 +147,35 @@ fn every_loaded_mapped_region_is_cached_without_a_control_name_whitelist() {
         let cropped = &textures[&key(name)];
         assert_exact_pixels(&original, cropped, UVec2::new(1, 1));
         assert_eq!(cropped.size(), UVec2::new(4, 2));
+    }
+}
+
+#[test]
+fn declared_atlas_dimensions_preserve_half_texel_uvs_on_smaller_dds() {
+    let source = atlas();
+    let picture = Picture {
+        texture: "fixture.tga".into(),
+        rect: Rect::new(1.0, 1.0, 9.0, 7.0),
+        uv: Rect::new(1.0 / 12.0, 1.0 / 8.0, 9.0 / 12.0, 7.0 / 8.0),
+        status: "NONE".into(),
+    };
+    let region = picture.atlas_rect(source.size_f32());
+    assert_eq!(region, Rect::new(0.5, 0.5, 4.5, 3.5));
+    assert_eq!(picture.rect.size(), Vec2::new(8.0, 6.0));
+    let cropped = crop(&source, region).unwrap();
+    assert_eq!(cropped.size(), UVec2::new(5, 4));
+    assert_exact_pixels(&source, &cropped, UVec2::ZERO);
+    let rect = picture.sampling_rect(source.size_f32());
+    assert_eq!(rect, Rect::new(0.5, 0.5, 4.5, 3.5));
+    // Normalizing by different texture widths can differ by a float ULP.
+    // Compare the resulting eight-bit UI pixels, retaining exact copied texels and UV bounds above.
+    for u in [0.0, 0.125, 0.5, 0.875, 1.0] {
+        let offset = u * rect.width();
+        let x = rect.min.x + offset;
+        assert_eq!(
+            sample_row(&cropped, 1, x / 5.0).round().as_uvec4(),
+            sample_row(&source, 1, x / 6.0).round().as_uvec4()
+        );
     }
 }
 

@@ -35,6 +35,18 @@ def chunk(symbols, name, version, body):
 
 
 class ProducerTests(unittest.TestCase):
+    def test_dictionary_reassigns_a_key_in_stream_order_and_consumes_every_value(self):
+        symbols = {2: "waypointName", 3: "waypointID"}
+        raw = struct.pack("<HIi", 3, 2 << 8 | 1, 5)
+        raw += struct.pack("<I", 2 << 8 | 3) + string("Player_1_Start")
+        raw += struct.pack("<Ii", 3 << 8 | 1, 17)
+        reader = FIXTURES.Reader(raw)
+        self.assertEqual(reader.dictionary(symbols),
+                         {"waypointName": "Player_1_Start", "waypointID": 17})
+        self.assertEqual(reader.position, len(raw))
+        with self.assertRaisesRegex(ValueError, "Truncated"):
+            FIXTURES.Reader(raw[:-1]).dictionary(symbols)
+
     def test_clear_title_preserves_other_fields_and_chunks(self):
         symbols = {1: "WorldInfo", 2: "mapName", 3: "other"}
         body = dictionary(symbols, {"other": 73, "mapName": "MAP:Original"})
@@ -74,9 +86,14 @@ class ProducerTests(unittest.TestCase):
 
     def test_water_adds_declared_actors_and_timed_scripts_only(self):
         symbols = dict(enumerate(["ObjectsList", "Object", "SidesList", "PlayerScriptsList",
-                                  "ScriptList", "Unchanged"], 1))
-        lists = chunk(symbols, "ScriptList", 1, b"")
-        sides = struct.pack("<ii", 0, 0) + chunk(symbols, "PlayerScriptsList", 1, lists)
+                                  "ScriptList", "Unchanged", "playerName", "playerFaction"], 1))
+        lists = chunk(symbols, "ScriptList", 1, b"") * 2
+        side_data = struct.pack("<i", 2)
+        for name, faction in [("", ""), ("PlyrCivilian", "FactionCivilian")]:
+            side_data += dictionary(symbols, {"playerName": name, "playerFaction": faction})
+            side_data += struct.pack("<i", 0)
+        side_data += struct.pack("<i", 0)
+        sides = side_data + chunk(symbols, "PlayerScriptsList", 1, lists)
         source = [("ObjectsList", 1, b""), ("SidesList", 2, sides), ("Unchanged", 7, b"terrain")]
         names, result = FIXTURES.parse_map(FIXTURES.water_fixture(symbols, source))
         self.assertEqual(result[-1], source[-1])
@@ -91,9 +108,12 @@ class ProducerTests(unittest.TestCase):
                          [("WaterStart", [900., 1100.]), ("WaterGoal", [900., 700.]),
                           ("WaterFocus", [1000., 1200.])])
         reader = FIXTURES.Reader(result[1][2])
-        self.assertEqual(reader.take(8), struct.pack("<ii", 0, 0))
+        self.assertEqual(reader.take(len(side_data)), side_data)
         _, _, lists = reader.chunk(names)
-        _, _, scripts = FIXTURES.Reader(lists).chunk(names)
+        lists = FIXTURES.Reader(lists)
+        self.assertEqual(lists.chunk(names), ("ScriptList", 1, b""))
+        _, _, scripts = lists.chunk(names)
+        self.assertEqual(lists.position, len(lists.data))
         reader, script_names = FIXTURES.Reader(scripts), []
         while reader.position < len(scripts):
             name, version, body = reader.chunk(names)

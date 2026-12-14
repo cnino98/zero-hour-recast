@@ -1,4 +1,5 @@
 //! Retained ground routes connected to the translated ground locomotors.
+use crate::grid::occupancy as claims;
 use crate::terrain::WALL_LAYER;
 
 use crate::grid::Grid;
@@ -305,8 +306,9 @@ impl Skirmish {
                                 .as_ref()
                                 .and_then(|layers| layers.get(&cell.layer))
                                 .is_some_and(|units| {
-                                    units.transient_allies.contains(&cell.cell)
-                                        || units.transient_enemies.contains(&cell.cell)
+                                    units.cell_flags(cell.cell)
+                                        & (claims::TRANSIENT_ALLY | claims::TRANSIENT_ENEMY)
+                                        != 0
                                 })
                     },
                     radius,
@@ -535,6 +537,9 @@ impl Skirmish {
             .drawable
             .model_conditions
             .set_flag(crate::skirmish::ModelConditions::MOVING, false);
+        if !self.entities[id].ai.motion.movement_active {
+            self.stop_move_audio(id);
+        }
     }
 
     fn set_ground_path_extra_distance(&mut self, id: usize) {

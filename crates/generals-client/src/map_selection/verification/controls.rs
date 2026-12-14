@@ -1,5 +1,4 @@
 use super::{Check, MapSelection};
-use crate::control_bar::UiData;
 use bevy::{
     input::{
         ButtonState,
@@ -21,16 +20,16 @@ pub(super) fn scroll(world: &mut World, check: &mut Check) -> Result<bool, &'sta
         let (entity, window) = windows
             .single(world)
             .map_err(|_| "native primary window missing")?;
-        (
-            entity,
-            Vec2::new(window.width() / 800.0, window.height() / 600.0),
-        )
+        (entity, Vec2::splat(1.0 / window.scale_factor()))
     };
-    let list = world.resource::<UiData>().windows["SkirmishMapSelectMenu.wnd:ListboxMap"];
-    let track = super::super::pointer::track(list);
     let selection = world.resource::<MapSelection>();
-    let max = super::super::pointer::maximum(selection.count(), list);
-    let thumb = super::super::pointer::thumb(track, selection.display_pos, max);
+    let list = selection
+        .geometry
+        .ok_or("native chooser view not configured")?
+        .list;
+    let track = super::super::pointer::track(list);
+    let max = selection.maximum();
+    let thumb = super::super::pointer::thumb(track, selection.thumb_display(), max);
     match check.controls {
         0 => {
             check.scroll_top = selection.top;
@@ -51,7 +50,7 @@ pub(super) fn scroll(world: &mut World, check: &mut Check) -> Result<bool, &'sta
         2 => {
             if selection.top
                 != (check.scroll_top + 1)
-                    .min(selection.count().saturating_sub(super::super::ui::ROWS))
+                    .min(selection.count().saturating_sub(selection.visible_rows()))
             {
                 return Err("original wheel down did not move one list row");
             }
@@ -83,7 +82,7 @@ pub(super) fn scroll(world: &mut World, check: &mut Check) -> Result<bool, &'sta
                 .set_cursor_position(Some(point * scale));
         }
         9 => {
-            if selection.display_pos.to_bits() != max.to_bits() {
+            if selection.display_pos.to_bits() != (max - 2.0).max(0.0).to_bits() {
                 return Err("held original thumb did not reach lower pixel endpoint");
             }
         }

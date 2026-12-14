@@ -437,7 +437,14 @@ impl Particles {
                             game.presentation_visible(event.clear_cells, viewer),
                         );
                     } else {
-                        audio.fx(name, position);
+                        audio.fx(
+                            name,
+                            position,
+                            matches!(
+                                game.visibility_cell(viewer, [position[0], position[1]]),
+                                generals_sim::skirmish::visibility::Status::Clear
+                            ),
+                        );
                     }
                 },
                 clear: &|position| {
@@ -660,7 +667,7 @@ mod tests {
                 &[],
                 &|_| 0.0,
                 &mut super::super::effects::Output {
-                    random: &mut rng::real_only(|low, high| {
+                    random: &mut rng::real_only(|low: f32, high: f32| {
                         draws.push([low, high].map(f32::to_bits));
                         low
                     }),

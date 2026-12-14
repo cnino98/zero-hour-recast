@@ -10,6 +10,7 @@ pub(super) const FAST: u32 = 1 << 3;
 // FiringTracker uses a signed unreachable shot threshold when no bonus is configured.
 const DISABLED_CONTINUOUS_FIRE_THRESHOLD: i32 = 0x7fff_ffff;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct FiringTracker {
     pub(in crate::skirmish) veterancy_flags: u8,
     pub(in crate::skirmish) painted_target: bool,

@@ -6,6 +6,7 @@ const ZERO_SEGMENT_LENGTH: f32 = 0.01;
 const CACHE_POSITION_TOLERANCE: f32 = 0.1;
 const CORNER_BLEND_DISTANCE: f32 = 30.0;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Node {
     pub position: [f32; 3],
     pub layer: u8,
@@ -14,12 +15,14 @@ pub(super) struct Node {
     pub can_optimize: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Sample {
     pub position: [f32; 3],
     pub distance: f32,
     pub layer: u8,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Path {
     nodes: Vec<Node>,
     segments: Vec<Segment>,
@@ -28,11 +31,13 @@ pub(super) struct Path {
     recent_start: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Segment {
     direction: [f32; 2],
     length: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Cache {
     input: [f32; 3],
     output: Sample,

@@ -9,8 +9,14 @@ fn generated(up: bool, origin: [f32; 3]) -> (Particle, Template) {
     let mut particles = system(vec![rules]);
     let mut random = |low, _| low;
     particles.create(0, Pose::at(origin), None, &mut random);
-    let particle =
-        particles.emitters[0].generate(&particles.templates[0], 1.0, 1, 1, 0, &mut random);
+    let particle = particles.emitters[0].generate(
+        &particles.templates[0],
+        1.0,
+        (1, 1),
+        0,
+        &mut particles.velocity_scratch,
+        &mut random,
+    );
     // The emitter can move or disappear; existing particles keep its birth
     // position. Returning the particle exercises that independent lifetime.
     (particle, particles.templates.remove(0))

@@ -15,10 +15,15 @@ use bevy::{
 };
 
 mod display;
+pub mod graphics;
 pub(super) mod slider;
 #[cfg(any(test, local_validation))]
 pub mod verification;
 use slider::Slider;
+
+// The shell and match register separate, conditionally active Options handlers.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ApplyOptions;
 
 pub enum Request {
     Open,
@@ -34,6 +39,7 @@ pub enum Request {
 #[derive(Resource)]
 pub struct Editor {
     display: display::Selection,
+    graphics: graphics::Edit,
     request: Option<Request>,
     draft: Draft,
     focused: Option<Slider>,
@@ -41,7 +47,13 @@ pub struct Editor {
     track: Option<Slider>,
 }
 
-pub const fn activate(action: &Action, editor: &mut Editor) -> bool {
+impl Editor {
+    pub const fn confirming_resolution(&self) -> bool {
+        self.display.previous.is_some()
+    }
+}
+
+pub fn activate(action: &Action, editor: &mut Editor) -> bool {
     if editor.display.previous.is_some() {
         return matches!(
             action,
@@ -53,6 +65,23 @@ pub const fn activate(action: &Action, editor: &mut Editor) -> bool {
                 | Action::OptionsRetaliation
                 | Action::OptionsDoubleClickAttackMove
         );
+    }
+    if let Action::Graphics(action) = action {
+        if matches!(action, graphics::Action::Open(_)) {
+            editor.focused = None;
+        }
+        let resolution = editor
+            .graphics
+            .resolution_choice(*action)
+            .and_then(|row| editor.display.modes.get(row).copied());
+        editor.graphics.activate(*action);
+        if let Some(resolution) = resolution {
+            editor.draft.resolution = resolution;
+        }
+        return true;
+    }
+    if editor.graphics.advanced() {
+        return true;
     }
     editor.request = Some(match action {
         Action::Options => Request::Open,
@@ -102,6 +131,7 @@ impl Checkbox {
 pub fn setup(commands: &mut Commands, data: &UiData) {
     commands.insert_resource(Editor {
         display: display::Selection::new(),
+        graphics: graphics::Edit::default(),
         request: None,
         draft: Draft {
             resolution: [800, 600],
@@ -120,9 +150,14 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
     });
     backdrop(commands, data);
     for label in &data.options.labels {
+        let font = label.font_tag.as_ref().map_or_else(
+            || data.window_fonts.window(&label.name),
+            |tag| data.window_fonts.label("OptionsMenu.wnd", tag),
+        );
         commands
             .spawn((
                 Layer::Options,
+                super::window_geometry::WindowRect(label.area),
                 Node {
                     align_items: AlignItems::Center,
                     ..at(label.area)
@@ -130,10 +165,7 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
                 ZIndex(62),
             ))
             .with_children(|parent| {
-                parent.spawn((
-                    text(&label.text, data.window_fonts.window(&label.name).points),
-                    data.window_fonts.window(&label.name),
-                ));
+                parent.spawn((text(&label.text, font.points), font));
             });
     }
     for (action, name, label) in [
@@ -175,7 +207,7 @@ pub fn setup(commands: &mut Commands, data: &UiData) {
                     } else {
                         "dehilightedbox"
                     }),
-                    ZIndex(if highlight { 61 } else { 62 }),
+                    ZIndex(if highlight { 63 } else { 62 }),
                 ));
             }
         }
@@ -197,6 +229,8 @@ fn backdrop(commands: &mut Commands, data: &UiData) {
     ));
     commands.spawn((
         Layer::Options,
+        super::window_geometry::WindowRect(data.options.area("OptionsMenuParentOld")),
+        super::window_geometry::WindowBorder,
         Node {
             border: UiRect::all(px(1)),
             ..at(data.options.area("OptionsMenuParentOld"))
@@ -267,11 +301,6 @@ pub struct Input<'w, 's> {
     menu: Res<'w, Menu>,
     data: Res<'w, UiData>,
     window: Single<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
-    buttons: MessageReader<'w, 's, MouseButtonInput>,
-    keys: MessageReader<'w, 's, KeyboardInput>,
-    held: Res<'w, ButtonInput<MouseButton>>,
-    wheel: MessageReader<'w, 's, bevy::input::mouse::MouseWheel>,
-    key_state: ResMut<'w, ButtonInput<KeyCode>>,
 }
 
 fn slider_input_ready(editor: &mut Editor, data: &UiData, scale: Vec2) -> bool {
@@ -289,138 +318,163 @@ fn slider_input_ready(editor: &mut Editor, data: &UiData, scale: Vec2) -> bool {
 }
 
 pub fn pointer(mut input: Input) {
-    if !input.menu.options_open {
+    let (_, window) = *input.window;
+    let scale = window.physical_size().as_vec2() / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
+    if !input.menu.options_open
+        || !window.focused
+        || !slider_input_ready(&mut input.editor, &input.data, scale)
+    {
         input.editor.dragging = None;
         input.editor.track = None;
-        input.buttons.clear();
-        input.keys.clear();
-        input.wheel.clear();
-        return;
+        input.editor.graphics.cancel_drag();
     }
-    let (window_entity, window) = *input.window;
-    let scale = window.physical_size().as_vec2() / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
-    if !slider_input_ready(&mut input.editor, &input.data, scale) {
-        input.buttons.clear();
-        input.keys.clear();
-        input.wheel.clear();
-        return;
-    }
-    let point = window
-        .cursor_position()
-        .map(|point| (point * window.scale_factor()).trunc());
-    for event in input.buttons.read() {
-        if event.window != window_entity || event.button != MouseButton::Left {
-            continue;
-        }
-        let Some(point) = point else {
-            continue;
-        };
-        if input.editor.display.previous.is_some() {
-            if event.state == ButtonState::Released {
-                input.editor.request = display::confirmation_request(&input.data, point / scale);
-            }
-            continue;
-        }
-        if event.state == ButtonState::Released {
-            let editor = &mut *input.editor;
-            if editor
-                .display
-                .click(&input.data, point / scale, &mut editor.draft.resolution)
-            {
-                continue;
-            }
-        }
-        if event.state == ButtonState::Pressed {
-            for slider in Slider::ALL {
-                let area = slider::scale(slider.area(&input.data), scale);
-                let Some(thumb) =
-                    slider::thumb(area, slider.value(&input.editor.draft), slider.bounds())
-                else {
-                    continue;
-                };
-                if thumb.contains(point) {
-                    input.editor.dragging = Some((slider, point.x - thumb.min.x));
-                    input.editor.focused = Some(slider);
-                } else if area.contains(point) {
-                    input.editor.track = Some(slider);
-                    input.editor.focused = Some(slider);
-                }
-            }
-        } else {
-            if input.editor.dragging.take().is_none()
-                && let Some(slider) = input.editor.track.take()
-            {
-                let area = slider::scale(slider.area(&input.data), scale);
-                if let Some(value) = slider::page(
-                    area,
-                    slider.value(&input.editor.draft),
-                    point.x,
-                    slider.bounds(),
-                ) {
-                    slider.set(&mut input.editor.draft, value);
-                }
-            }
-            input.editor.track = None;
-        }
-    }
-    if let Some((slider, offset)) = input.editor.dragging
-        && let Some(point) = point
-    {
-        if input.held.pressed(MouseButton::Left) {
-            if let Some(value) = slider::drag(
-                slider::scale(slider.area(&input.data), scale),
-                point.x - offset,
-                point.x,
-                slider.bounds(),
-            ) {
-                slider.set(&mut input.editor.draft, value);
-            } else {
-                input.editor.dragging = None;
-            }
-        } else {
-            input.editor.dragging = None;
-        }
-    }
-    for event in input.wheel.read() {
-        if input.editor.display.open {
-            input.editor.display.scroll(event.y < 0.0);
-        }
-    }
-    keyboard(&mut input, window_entity);
 }
 
-fn keyboard(input: &mut Input, window_entity: Entity) {
-    for event in input.keys.read() {
-        if event.window != window_entity {
-            continue;
+pub(super) fn pointer_event(
+    event: &super::release_input::PointerEvent,
+    editor: &mut Editor,
+    data: &UiData,
+    window: &Window,
+) {
+    use super::release_input::PointerEvent;
+    let scale = window.physical_size().as_vec2() / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
+    if !slider_input_ready(editor, data, scale) {
+        return;
+    }
+    match event {
+        PointerEvent::Button(event, point) => {
+            mouse_event(event, *point, editor, data, window, scale);
         }
-        if event.key_code == KeyCode::Escape && event.state == ButtonState::Released {
-            input.editor.request = Some(if input.editor.display.previous.is_some() {
-                Request::RevertResolution
-            } else {
-                Request::Back
-            });
-            input.key_state.clear_just_pressed(KeyCode::Escape);
-            input.key_state.clear_just_released(KeyCode::Escape);
-        } else if event.state == ButtonState::Pressed && input.editor.display.open {
-            if matches!(event.key_code, KeyCode::ArrowDown | KeyCode::ArrowUp) {
-                input
-                    .editor
-                    .display
-                    .scroll(event.key_code == KeyCode::ArrowDown);
+        PointerEvent::Move(point) => drag(*point, true, editor, data, window),
+        PointerEvent::Blur => {
+            editor.dragging = None;
+            editor.track = None;
+            editor.graphics.cancel_drag();
+        }
+        PointerEvent::Wheel(y, point) => {
+            editor.graphics.wheel_at(*y < 0.0, *point, data, window);
+        }
+    }
+}
+
+fn mouse_event(
+    event: &MouseButtonInput,
+    point: Option<Vec2>,
+    editor: &mut Editor,
+    data: &UiData,
+    window: &Window,
+    scale: Vec2,
+) {
+    if editor.graphics.mouse(event, point, data, window) {
+        return;
+    }
+    if event.button != MouseButton::Left {
+        return;
+    }
+    let Some(point) = point else {
+        return;
+    };
+    if editor.display.previous.is_some() {
+        if event.state == ButtonState::Released {
+            editor.request = display::confirmation_request(data, point / scale);
+        }
+        return;
+    }
+    if event.state == ButtonState::Pressed {
+        for slider in Slider::ALL {
+            let area = slider::scale(slider.area(data), scale);
+            let Some(thumb) = slider::thumb(area, slider.value(&editor.draft), slider.bounds())
+            else {
+                continue;
+            };
+            if thumb.contains(point) {
+                editor.dragging = Some((slider, point.x - thumb.min.x));
+                editor.focused = Some(slider);
+            } else if area.contains(point) {
+                editor.track = Some(slider);
+                editor.focused = Some(slider);
             }
-        } else if event.state == ButtonState::Pressed
-            && input.editor.display.previous.is_none()
-            && let Some(slider) = input.editor.focused
+        }
+    } else {
+        if editor.dragging.take().is_none()
+            && let Some(slider) = editor.track.take()
         {
-            let value = slider.value(&input.editor.draft);
-            let [min, max] = slider.bounds();
-            // Native horizontal-slider arrows are reversed and move by two.
-            if event.key_code == KeyCode::ArrowRight && value > min + 1 {
-                slider.set(&mut input.editor.draft, value - 2);
-            } else if event.key_code == KeyCode::ArrowLeft && value < max - 1 {
-                slider.set(&mut input.editor.draft, value + 2);
+            let area = slider::scale(slider.area(data), scale);
+            if let Some(value) =
+                slider::page(area, slider.value(&editor.draft), point.x, slider.bounds())
+            {
+                slider.set(&mut editor.draft, value);
             }
+        }
+        editor.track = None;
+    }
+}
+
+pub(super) fn drag(
+    point: Option<Vec2>,
+    held: bool,
+    editor: &mut Editor,
+    data: &UiData,
+    window: &Window,
+) {
+    editor.graphics.drag(point, held, data, window);
+    let scale = window.physical_size().as_vec2() / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
+    if let Some((kind, offset)) = editor.dragging
+        && let Some(point) = point
+    {
+        if held {
+            if let Some(value) = slider::drag(
+                slider::scale(kind.area(data), scale),
+                point.x - offset,
+                point.x,
+                kind.bounds(),
+            ) {
+                kind.set(&mut editor.draft, value);
+            }
+        } else {
+            editor.dragging = None;
+        }
+    }
+}
+
+pub(super) fn key_event(
+    event: &KeyboardInput,
+    editor: &mut Editor,
+    data: &UiData,
+    key_state: &mut ButtonInput<KeyCode>,
+) {
+    let selected = editor.graphics.selected_mode();
+    if editor.graphics.key(event, data) {
+        if selected != editor.graphics.selected_mode()
+            && let Some(mode) = editor.display.modes.get(editor.graphics.selected_mode())
+        {
+            editor.draft.resolution = *mode;
+        }
+        if event.key_code == KeyCode::Escape {
+            key_state.clear_just_pressed(KeyCode::Escape);
+            key_state.clear_just_released(KeyCode::Escape);
+        }
+        return;
+    }
+    if event.key_code == KeyCode::Escape && event.state == ButtonState::Released {
+        editor.request = Some(if editor.display.previous.is_some() {
+            Request::RevertResolution
+        } else {
+            Request::Back
+        });
+        key_state.clear_just_pressed(KeyCode::Escape);
+        key_state.clear_just_released(KeyCode::Escape);
+    } else if event.state == ButtonState::Pressed
+        && editor.display.previous.is_none()
+        && let Some(slider) = editor.focused
+    {
+        let value = slider.value(&editor.draft);
+        let [min, max] = slider.bounds();
+        // Native horizontal-slider arrows are reversed and move by two.
+        if event.key_code == KeyCode::ArrowRight && value > min + 1 {
+            slider.set(&mut editor.draft, value - 2);
+        } else if event.key_code == KeyCode::ArrowLeft && value < max - 1 {
+            slider.set(&mut editor.draft, value + 2);
         }
     }
 }
@@ -451,6 +505,7 @@ pub struct Presentation<'w, 's> {
     data: Res<'w, UiData>,
     visible: Local<'s, bool>,
     preferences: Option<ResMut<'w, Preferences>>,
+    lod: Option<Res<'w, crate::graphics_settings::GameLod>>,
     audio: Option<ResMut<'w, SourceAudio>>,
     mouse: Option<ResMut<'w, Mouse>>,
     camera: Option<ResMut<'w, CameraRig>>,
@@ -490,6 +545,7 @@ pub fn update(mut view: Presentation) {
         &mut view.display_texts,
         &mut view.display_visibility,
     );
+    let base_open = view.menu.options_open && !view.editor.confirming_resolution();
     let window = &*view.window;
     let scale = window.physical_size().as_vec2() / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
     if window.physical_size().min_element() == 0 {
@@ -522,7 +578,7 @@ pub fn update(mut view: Presentation) {
         } else {
             None
         };
-        *visibility = if view.menu.options_open && rect.is_some() {
+        *visibility = if base_open && rect.is_some() {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -550,12 +606,16 @@ pub fn update(mut view: Presentation) {
         *node = at(slider::scale(thumb, Vec2::ONE / scale));
         let hovered = cursor
             .is_some_and(|point| slider::scale(part.0.area(&view.data), scale).contains(point));
-        *visibility = if view.menu.options_open && hovered {
+        *visibility = if base_open && hovered {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
     }
+    present_checks(&mut view, scale, cursor);
+}
+
+fn present_checks(view: &mut Presentation, scale: Vec2, cursor: Option<Vec2>) {
     for (kind, mut node, mut image) in &mut view.checks {
         let area = slider::scale(view.data.options.area(kind.name()), scale);
         let size = area.height() - 6.0;
@@ -616,6 +676,24 @@ fn accept_resolution(view: &mut Presentation, resolution: [u32; 2]) {
     }
 }
 
+fn initialize_editor(
+    editor: &mut Editor,
+    preferences: &Preferences,
+    lod: Option<&crate::graphics_settings::GameLod>,
+    data: &UiData,
+    monitor: Option<&bevy::window::Monitor>,
+    window: &Window,
+    enabled: bool,
+) {
+    editor.draft = preferences.draft();
+    editor.graphics.load(preferences, lod, enabled, data);
+    let current = window.physical_size().to_array();
+    editor.draft.resolution = current;
+    editor.display.load(monitor, current, enabled);
+    editor.graphics.set_modes(&editor.display.modes, current);
+    editor.focused = None;
+}
+
 fn requests(view: &mut Presentation) -> bool {
     if let Some(request) = view.editor.request.take() {
         let Some(preferences) = view.preferences.as_deref_mut() else {
@@ -628,20 +706,20 @@ fn requests(view: &mut Presentation) -> bool {
         }
         match request {
             Request::Open => {
-                view.editor.draft = preferences.draft();
-                let current = view.window.physical_size().to_array();
-                view.editor.draft.resolution = current;
                 let monitor = view
                     .current_monitor
                     .iter()
                     .next()
                     .and_then(|id| view.monitors.get(id.0).ok());
-                view.editor.display.load(
+                initialize_editor(
+                    &mut view.editor,
+                    preferences,
+                    view.lod.as_deref(),
+                    &view.data,
                     monitor,
-                    current,
-                    view.battle.as_ref().is_none_or(|battle| !battle.started),
+                    &view.window,
+                    view.battle.as_ref().is_none_or(|battle| !battle.in_game()),
                 );
-                view.editor.focused = None;
                 view.menu.options_open = true;
             }
             Request::KeepResolution => {
@@ -658,7 +736,7 @@ fn requests(view: &mut Presentation) -> bool {
                 ) {
                     return false;
                 }
-                view.editor.display.open = false;
+                view.editor.graphics.close_list();
                 view.menu.options_open = false;
                 view.editor.dragging = None;
             }
@@ -678,13 +756,14 @@ fn requests(view: &mut Presentation) -> bool {
                     !view.editor.draft.double_click_attack_move;
             }
             Request::Accept => {
-                view.editor.display.open = false;
+                view.editor.graphics.close_list();
                 view.editor.dragging = None;
                 view.editor.track = None;
                 if !view.editor.display.enabled {
                     view.editor.draft.resolution = view.window.physical_size().to_array();
                 }
-                match preferences.save(&view.editor.draft) {
+                match preferences.save_graphics(&view.editor.draft, &view.editor.graphics.fields())
+                {
                     Ok(values) => {
                         if let Some(audio) = view.audio.as_deref_mut() {
                             audio.apply_volumes(

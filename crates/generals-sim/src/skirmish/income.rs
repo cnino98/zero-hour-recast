@@ -1,6 +1,7 @@
 //! `HackInternetAIUpdate` and its three original states, outdoors or contained.
 use super::{Entity, Order, Skirmish, startup};
 
+#[derive(serde::Serialize)]
 pub struct HackerRules {
     pub unpack: u32,
     pub pack: u32,
@@ -15,6 +16,7 @@ use super::ai_dispatch::stored_command::{Command, Kind as CommandKind};
 use super::ai_goals::{COMMAND_FROM_AI, COMMAND_FROM_PLAYER, MainState};
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Idle,
     Unpack,
@@ -22,6 +24,7 @@ enum Phase {
     Pack,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     phase: Phase,
     remaining: u32,
@@ -30,6 +33,12 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(in crate::skirmish) fn validate_saved_waypoints(&self) -> Result<(), &'static str> {
+        if let Some(command) = &self.pending {
+            command.validate_saved_waypoint()?;
+        }
+        Ok(())
+    }
     pub(super) const fn new() -> Self {
         Self {
             phase: Phase::Idle,
@@ -40,6 +49,7 @@ impl State {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Effect {
     Unpack,
     Pack,
@@ -51,6 +61,7 @@ pub enum Effect {
     },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub object: usize,
     pub frame: u64,

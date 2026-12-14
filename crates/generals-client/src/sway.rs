@@ -4,12 +4,15 @@ use bevy::prelude::*;
 use generals_sim::skirmish::{map_scripts::Breeze, physical_ocl::transform::pre_rotate};
 use std::{collections::BTreeMap, f32::consts::PI};
 
+pub mod saved;
+
 #[derive(Resource, Default)]
 pub struct Sway {
     generation: Option<u32>,
     states: BTreeMap<usize, Vec<State>>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct State {
     delta: f32,
     value: f32,
@@ -18,6 +21,32 @@ struct State {
     lean: f32,
     swaying: bool,
     version: i16,
+}
+
+impl Sway {
+    fn admit(&mut self, game: &generals_sim::skirmish::Skirmish, generation: u32, tree_sway: bool) {
+        if self.generation != Some(generation) {
+            self.states.clear();
+            self.generation = Some(generation);
+        }
+        for (id, actor) in game.entities.iter().enumerate() {
+            if !actor.exists() || !actor.has_drawable() {
+                continue;
+            }
+            let unit = &game.catalog[actor.type_index];
+            if unit.sway_updates == 0 {
+                continue;
+            }
+            // Drawable's constructor omits only SHRUBBERY SwayClientUpdate.
+            // An empty entry retains that creation decision across option changes.
+            self.states.entry(id).or_insert_with(|| {
+                let suppressed = !tree_sway && unit.kind_of.iter().any(|flag| flag == "SHRUBBERY");
+                (0..if suppressed { 0 } else { unit.sway_updates })
+                    .map(|_| State::new())
+                    .collect()
+            });
+        }
+    }
 }
 
 impl State {
@@ -76,24 +105,33 @@ impl State {
     }
 }
 
+type Clocks<'w> = (
+    Res<'w, Time<Fixed>>,
+    Res<'w, Time<Virtual>>,
+    Option<Res<'w, crate::graphics_settings::GameLod>>,
+);
+
 pub fn update(
     mut battle: ResMut<Match>,
     mut sway: ResMut<Sway>,
     mut animations: ResMut<Animations>,
-    fixed: Res<Time<Fixed>>,
-    time: Res<Time<Virtual>>,
+    clocks: Clocks,
     roots: Query<(&UnitVisual, &Children)>,
     visible: Query<&ViewVisibility, With<Mesh3d>>,
+    timings: Option<Res<crate::render_performance::Timings>>,
 ) {
+    let _span = timings.map(|timings| timings.into_inner().span("object_sway"));
+    let (fixed, time, detail) = clocks;
     let fixed = fixed.into_inner();
     let time = time.into_inner();
+    let generation = battle.generation;
+    sway.admit(
+        &battle.simulation,
+        generation,
+        detail.is_none_or(|detail| detail.tree_sway),
+    );
     if !battle.started || battle.paused || time.is_paused() {
         return;
-    }
-    let generation = battle.generation;
-    if sway.generation != Some(generation) {
-        sway.states.clear();
-        sway.generation = Some(generation);
     }
     let breeze = battle.simulation.breeze();
     let ratio = (time.delta_secs() / fixed.timestep().as_secs_f32()).min(1.0);
@@ -116,14 +154,9 @@ pub fn update(
             sway.states.remove(&id);
             continue;
         }
-        let count = battle.simulation.catalog[actor.type_index].sway_updates;
-        if count == 0 {
+        let Some(states) = sway.states.get_mut(&id).filter(|states| !states.is_empty()) else {
             continue;
-        }
-        let states = sway
-            .states
-            .entry(id)
-            .or_insert_with(|| (0..count).map(|_| State::new()).collect());
+        };
         let mut matrix = actor.drawable_instance_matrix().unwrap_or([
             [1.0, 0.0, 0.0, 0.0],
             [0.0, 1.0, 0.0, 0.0],
@@ -212,4 +245,13 @@ mod tests {
             retained.map(|row| row.map(f32::to_bits))
         );
     }
+}
+
+#[cfg(all(test, local_validation))]
+mod installed {
+    use super::*;
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/sway_tests.rs"
+    ));
 }

@@ -41,6 +41,7 @@ fn assert_neutral_warehouses(game: &Skirmish, neutral: usize) {
 fn sparse_slots_keep_original_owners_starts_teams_and_neutral_across_resets() {
     let mut game = crate::skirmish::tests::game();
     game.layout.map_sides.push(SideDefinition {
+        color: None,
         name: "PlyrCivilian".into(),
         faction: "FactionCivilian".into(),
         human: false,
@@ -153,6 +154,7 @@ fn trailing_lobby_choices_preserve_eight_civilian_admission_and_restart_rng() {
     let mut game = crate::skirmish::tests::game();
     game.layout.map_sides = (0..8)
         .map(|index| SideDefinition {
+            color: None,
             name: format!("Civilian{index}"),
             faction: "FactionCivilian".into(),
             human: false,

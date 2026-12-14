@@ -12,7 +12,61 @@ comparison = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(comparison)
 
 
+def workload_log(cpu_ms="1.000"):
+    lines = ["render-workload-v1 profile=release counts=250,1000,4000 display_frames=20 logic_frames=10"]
+    for count in (250, 1000, 4000):
+        for mode in ("idle", "motion"):
+            lines.append(f"models count={count} mode={mode} cpu_ms={cpu_ms} hash=0123456789abcdef")
+        for mode in ("flares", "mixed"):
+            lines.append(f"particles emitters={count} mode={mode} cpu_ms={cpu_ms} vertices=4000 hash=0123456789abcdef")
+    return "\n".join(lines)
+
+
 class RenderPerformanceTests(unittest.TestCase):
+    def test_complete_native_inventory_accepts_repeated_logs(self):
+        with patch.object(Path, "read_text", return_value=workload_log()):
+            comparison.validate_profiles(["before", "after"])
+            records = comparison.records(["first", "second"])
+        self.assertEqual(len(records), 12)
+        self.assertTrue(all(len(rows) == 2 for rows in records.values()))
+
+    def test_equal_truncated_logs_cannot_establish_complete_workloads(self):
+        partial = "\n".join(workload_log().splitlines()[:2])
+        with patch.object(Path, "read_text", return_value=partial):
+            comparison.validate_profiles(["before", "after"])
+            for path in ("before", "after"):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Incomplete repeated"):
+                    comparison.records([path])
+
+    def test_duplicate_fields_and_invalid_timing_are_rejected(self):
+        invalid = [workload_log(value) for value in ("nan", "inf", "-inf", "-1")]
+        invalid.append(workload_log().replace("cpu_ms=1.000", "cpu_ms=1.000 cpu_ms=2.000", 1))
+        invalid.append(workload_log().replace("cpu_ms=1.000", "cpu_ms=1.000 p95_ms=nan", 1))
+        for text in invalid:
+            with self.subTest(record=text.splitlines()[1]), patch.object(Path, "read_text", return_value=text):
+                with self.assertRaises(ValueError):
+                    comparison.records(["invalid"])
+
+    def test_matching_logs_need_real_geometry_hashes_and_vertex_counts(self):
+        for original, invalid in [
+            ("hash=0123456789abcdef", "hash="),
+            ("hash=0123456789abcdef", "hash=0123456789abcdeg"),
+            ("vertices=4000", "vertices=-1"),
+            ("vertices=4000", "vertices=missing"),
+        ]:
+            log = workload_log().replace(original, invalid)
+            with self.subTest(invalid=invalid), patch.object(Path, "read_text", return_value=log):
+                with self.assertRaises(ValueError):
+                    comparison.records(["first", "second"])
+
+    def test_zero_measured_time_is_valid_without_dividing_by_zero(self):
+        with patch.object(Path, "read_text", return_value=workload_log("0.000")):
+            zero = comparison.records(["rounded-zero"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            comparison.compare(zero, zero)
+        self.assertEqual(output.getvalue().count("speedup unavailable: zero measured time"), 12)
+
     def test_speedup_cannot_hide_changed_geometry(self):
         key = ("models", 4000, "motion")
         before = {key: [{"cpu_ms": "100", "hash": "original"}]}
@@ -43,7 +97,7 @@ class RenderPerformanceTests(unittest.TestCase):
                 "render-workload-v1 profile=dev-opt1", "render-workload-v1 profile=release"]):
             with self.assertRaisesRegex(ValueError, "build profiles"):
                 comparison.validate_profiles(["before", "after"])
-        line = "models count=250 mode=idle cpu_ms=1 hash=same"
+        line = "models count=250 mode=idle cpu_ms=1 hash=0123456789abcdef"
         with patch.object(Path, "read_text", side_effect=[line, ""]):
             with self.assertRaisesRegex(ValueError, "Incomplete repeated"):
                 comparison.records(["complete", "partial"])

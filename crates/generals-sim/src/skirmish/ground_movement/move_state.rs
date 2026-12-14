@@ -57,6 +57,7 @@ impl Skirmish {
         }
         self.entities[id].ai.command.path_extra_distance = 0.0;
         self.entities[id].ai.command.desired_speed = f32::MAX;
+        self.start_move_audio(id);
         MoveResult::Continue
     }
 

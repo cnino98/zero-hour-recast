@@ -64,20 +64,16 @@ impl Skirmish {
             self.slaved_parent(attacker),
             victim.and_then(|id| self.slaved_parent(id)),
         ];
-        self.grid
-            .line_cells(start, end)
-            .into_iter()
-            .skip(skip)
-            .any(|cell| {
-                self.attack_obstacle(layer, cell).is_some_and(|owner| {
-                    !owner.transparent
-                        && Some(owner.id) != victim_owner
-                        && !ignored
-                            .into_iter()
-                            .flatten()
-                            .any(|id| owner.id == OwnerId::Actor(id))
-                })
+        self.grid.line_cells(start, end).skip(skip).any(|cell| {
+            self.attack_obstacle(layer, cell).is_some_and(|owner| {
+                !owner.transparent
+                    && Some(owner.id) != victim_owner
+                    && !ignored
+                        .into_iter()
+                        .flatten()
+                        .any(|id| owner.id == OwnerId::Actor(id))
             })
+        })
     }
 }
 

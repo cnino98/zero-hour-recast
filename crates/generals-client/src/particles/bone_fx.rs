@@ -14,7 +14,7 @@ impl Particles {
         self.record_bone_event(event, &mut super::random(animations, battle.generation));
     }
 
-    fn record_bone_event(&mut self, event: &Event, random: &mut impl FnMut(f32, f32) -> f32) {
+    fn record_bone_event(&mut self, event: &Event, random: &mut impl crate::particles::Random) {
         match &event.action {
             Action::Clear => {
                 if let Some(systems) = self.bone_systems.remove(&(event.object, event.module)) {

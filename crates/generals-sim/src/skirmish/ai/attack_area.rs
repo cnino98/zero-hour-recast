@@ -5,6 +5,7 @@ const ENEMY_SEARCH_RANGE: f32 = 9999.9;
 
 use crate::skirmish::{AiArea, Order, Skirmish, UnitAiUpdate, startup};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     area: AiArea,
     next_scan: u64,

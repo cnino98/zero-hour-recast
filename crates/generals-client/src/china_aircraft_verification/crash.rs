@@ -65,17 +65,15 @@ pub(super) fn verify(
 ) -> Result<(), Box<dyn Error>> {
     let id = setup.migs[0];
     let point = game.entities[defenders[0]].position;
+    // This phase measures ground-impact FX/OCL after the earlier two combat
+    // sorties. A counterattack sends the armored MiG home across the original
+    // IndustrialBuilding01: native PhysicsUpdate1381 destroys it on that roof,
+    // correctly bypassing JetSlowDeath's ground-impact/hulk phases. An ordinary
+    // flyover Move keeps this separate landing trial over the paid AA site.
     game.move_to(id, point)?;
     let mut seen = [false; 4];
     let mut shots = 0;
-    let mut engaged = false;
     for _ in 0..9000 {
-        engage_visible(game, id, defenders[0], &mut engaged).map_err(|error| {
-            format!(
-                "MiG counterattack on visible Patriot: {error}; {}",
-                details(game, setup)
-            )
-        })?;
         // Powered Patriot AI acquires the aircraft only inside its own original
         // weapon range; another battery's shared vision is not firing range.
         game.step();
@@ -104,6 +102,9 @@ pub(super) fn verify(
                 && actor.physical_present()
                 && game.catalog[actor.type_index].name == "ChinaJetMIGHulk"
         });
+        if game.entities[id].masked() && !seen[2] {
+            return Err(interrupted_crash(game, id, seen).into());
+        }
         if seen.into_iter().all(|value| value)
             && game.entities[id].masked()
             && game
@@ -134,4 +135,34 @@ pub(super) fn verify(
     }
     let defenders = defenders.map(|id| (id, game.entities[id].position, game.entities[id].health));
     Err(format!("Paid MiG crash timed out shots={shots} corpse/initial/ground/hulk={seen:?} Patriots={defenders:?}; {}", details(game, setup)).into())
+}
+
+fn interrupted_crash(game: &Skirmish, id: usize, seen: [bool; 4]) -> String {
+    let struck: Vec<_> = game
+        .entities
+        .iter()
+        .enumerate()
+        .filter(|(_, actor)| actor.last_attacker() == Some(id))
+        .map(|(target, actor)| {
+            (
+                target,
+                game.catalog[actor.type_index].name.as_str(),
+                actor.position,
+                actor.health,
+            )
+        })
+        .collect();
+    let effects: Vec<_> = game
+        .presentation
+        .object_fx_events
+        .iter()
+        .filter(|event| event.object == id)
+        .map(|event| event.effect.as_str())
+        .collect();
+    format!(
+        "MiG removed before terrain hit at frame {}: position={:?}, ground={}, struck={struck:?}, effects={effects:?}, seen={seen:?}",
+        game.tick,
+        game.object_position(id),
+        game.ground_height(game.entities[id].position)
+    )
 }

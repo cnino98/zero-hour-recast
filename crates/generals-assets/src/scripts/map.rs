@@ -3,14 +3,13 @@
 //! This preserves `SidesList::ParseSidesDataChunk` records for admission checks;
 //! it does not execute map scripts or implement build-list behavior.
 
-use std::{borrow::Cow, collections::BTreeMap};
+use std::collections::BTreeMap;
 
 use crate::{
     AssetError,
     binary::Reader,
-    decompress,
     heightmap::read_symbols,
-    map::{MapValue, ascii, finish, integer, read_chunk, read_dict, real},
+    map::{MapValue, ascii, decode, finish, integer, read_chunk, read_dict, real},
 };
 
 use super::{ScriptList, read_list};
@@ -58,15 +57,8 @@ pub struct MapBuildEntry {
 /// Rejects missing or repeated sides chunks, unsupported versions, malformed
 /// records, invalid nested script lists, and truncated input.
 pub fn map_scripts(bytes: &[u8]) -> Result<MapScripts, AssetError> {
-    let decoded = if bytes.starts_with(b"CkMp") {
-        Cow::Borrowed(bytes)
-    } else {
-        Cow::Owned(decompress(bytes)?)
-    };
-    let mut reader = Reader::new(&decoded);
-    if reader.take(4)? != b"CkMp" {
-        return Err(AssetError::Invalid("map does not have a CkMp signature"));
-    }
+    let decoded = decode(bytes)?;
+    let mut reader = Reader::new(&decoded[4..]);
     let symbols = read_symbols(&mut reader)?;
     let mut sides_result = None;
     while !reader.is_empty() {

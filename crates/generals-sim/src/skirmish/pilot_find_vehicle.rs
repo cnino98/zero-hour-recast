@@ -1,12 +1,14 @@
 //! `PilotFindVehicleUpdate.cpp` 79–185, SH 2bfaea60.
 use super::{Skirmish, ai_goals::COMMAND_FROM_AI, movement::distance_squared};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub scan_frames: u32,
     pub scan_range: f32,
     pub min_health: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     did_move_to_base: bool,
 }

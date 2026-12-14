@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -32,6 +32,7 @@ mod fire;
 mod firing;
 mod hacker;
 mod hazards;
+mod lifecycle;
 mod looping;
 mod lotus;
 #[cfg(any(test, local_validation))]
@@ -44,6 +45,7 @@ mod object_fx;
 mod object_sounds;
 mod pilot;
 mod playback;
+mod volumes;
 #[cfg(local_validation)]
 pub use playback::EventInspection;
 mod radar;
@@ -51,6 +53,7 @@ mod random;
 mod research;
 mod sabotage;
 mod salvage;
+mod spatial;
 mod strategy;
 #[cfg(any(test, local_validation))]
 mod verification;
@@ -66,6 +69,7 @@ pub use firing::FiringAudioInspection;
 pub use hacker::HackerAudioInspection;
 #[cfg(local_validation)]
 pub use music::ScoreMusic;
+pub use music::saved::Saved as SavedScripts;
 pub use music::{RetiringMusic, finish_load_screen, tick as music_tick};
 #[cfg(local_validation)]
 pub use music_scripts::verify as verify_result_scripts;
@@ -78,7 +82,20 @@ pub use verification::enable_verification;
 
 pub struct Plugin;
 
+fn handle_stopped(stopped: &[Weak<()>], handle: Option<&Arc<()>>) -> bool {
+    // Retained Weak handles keep allocations distinct even after playback ends.
+    // Compare identity without creating a temporary weak reference per candidate.
+    handle.is_some_and(|handle| {
+        stopped
+            .iter()
+            .any(|old| std::ptr::eq(old.as_ptr(), Arc::as_ptr(handle)))
+    })
+}
+
 pub fn retire_map_players(world: &mut World) {
+    retire_except(world, &[]);
+}
+pub fn retire_except(world: &mut World, keep: &[Entity]) {
     let players: Vec<_> = world
         .query_filtered::<Entity, (
             Without<RetiringMusic>,
@@ -87,7 +104,9 @@ pub fn retire_map_players(world: &mut World) {
         .iter(world)
         .collect();
     for entity in players {
-        world.despawn(entity);
+        if !keep.contains(&entity) {
+            world.despawn(entity);
+        }
     }
 }
 
@@ -339,6 +358,8 @@ struct UnitAudio {
     #[cfg(local_validation)]
     name: String,
     voices: Vec<Binding>,
+    created: [String; 2],
+    movement: [String; 4],
     weapon: Vec<String>,
     weapon_loops: Vec<u32>,
     rapid_fire: String,
@@ -373,11 +394,13 @@ struct Request {
 
 #[derive(Resource)]
 pub struct SourceAudio {
+    eva_enabled: bool,
     speech_disallowed: bool,
     events: BTreeMap<String, data::Event>,
     samples: BTreeMap<String, Option<SamplesBuffer>>,
     units: Vec<UnitAudio>,
     settings: data::Settings,
+    volumes: volumes::Volumes,
     random: Arc<Mutex<random::Random>>,
     aircraft: aircraft::State,
     map_ambient: map_ambient::State,
@@ -393,14 +416,32 @@ pub struct SourceAudio {
     pilot: String,
     object_fx: BTreeMap<String, Vec<String>>,
     object_sounds: object_sounds::State,
+    move_sounds: lifecycle::State,
     research: Vec<Vec<research::Bindings>>,
     requests: Vec<Request>,
     volume_changes: Vec<(String, f32)>,
     listener: Vec3,
+    listener_right: Vec3,
     zoom_volume: f32,
     generation: u32,
     serial: u64,
     music: music::Music,
+}
+
+impl SourceAudio {
+    pub(crate) fn saved_random(&self) -> Result<[u32; 6], String> {
+        self.random
+            .lock()
+            .map(|random| random.0)
+            .map_err(|_| "Audio random lock poisoned".into())
+    }
+
+    pub(crate) fn restore_random(&self, words: [u32; 6]) -> Result<(), String> {
+        self.random
+            .lock()
+            .map(|mut random| random.0 = words)
+            .map_err(|_| "Audio random lock poisoned".into())
+    }
 }
 
 fn load_event_family<'a>(
@@ -423,6 +464,16 @@ fn load_event_family<'a>(
     }
     Ok(())
 }
+
+const COMMON_MATCH_SOUNDS: [&str; 7] = [
+    "GUIClick",
+    "GUIClickDisabled",
+    "GUIGenShortcutClick",
+    "GUIMessageReceived",
+    "NoCanDoSound",
+    "ExplosionRocketBuggyMissile",
+    "ExplosionFlashBang",
+];
 
 pub fn load(
     assets: &VirtualAssets,
@@ -450,15 +501,7 @@ pub fn load(
     let names = units
         .iter()
         .flat_map(UnitAudio::names)
-        .chain([
-            "GUIClick",
-            "GUIClickDisabled",
-            "GUIGenShortcutClick",
-            "GUIMessageReceived",
-            "NoCanDoSound",
-            "ExplosionRocketBuggyMissile",
-            "ExplosionFlashBang",
-        ])
+        .chain(COMMON_MATCH_SOUNDS)
         .chain(aircraft.names())
         .chain(music.speech_names())
         .chain(hacker.sounds.iter().map(String::as_str))
@@ -499,10 +542,17 @@ pub fn load(
         samples.values().flatten().count()
     );
     Ok(SourceAudio {
+        eva_enabled: true,
         speech_disallowed: false,
         events,
         samples,
         units,
+        volumes: volumes::Volumes::new(
+            music.volume(),
+            settings.sound_volume,
+            settings.world_volume,
+            settings.speech_volume,
+        ),
         settings,
         random: Arc::new(Mutex::new(random::Random::new(seed))),
         aircraft,
@@ -519,10 +569,12 @@ pub fn load(
         pilot,
         object_fx,
         object_sounds: object_sounds::State::new(),
+        move_sounds: lifecycle::State::new(),
         research,
         requests: Vec::new(),
         volume_changes: Vec::new(),
         listener: Vec3::ZERO,
+        listener_right: Vec3::X,
         zoom_volume: 1.0,
         generation: 0,
         serial: 0,
@@ -548,12 +600,20 @@ pub fn load_shell(assets: &VirtualAssets, options: &Path) -> Result<SourceAudio,
         events.len(),
         samples.values().flatten().count()
     );
+    let music = music::load_shell(assets, options)?;
     // Shell::showShellMap calls InitRandom(0), including the separate audio stream.
     Ok(SourceAudio {
+        eva_enabled: true,
         speech_disallowed: false,
         events,
         samples,
         units: Vec::new(),
+        volumes: volumes::Volumes::new(
+            music.volume(),
+            settings.sound_volume,
+            settings.world_volume,
+            settings.speech_volume,
+        ),
         settings,
         random: Arc::new(Mutex::new(random::Random::new(0))),
         aircraft: aircraft::State::new(),
@@ -570,14 +630,16 @@ pub fn load_shell(assets: &VirtualAssets, options: &Path) -> Result<SourceAudio,
         pilot: String::new(),
         object_fx: BTreeMap::new(),
         object_sounds: object_sounds::State::new(),
+        move_sounds: lifecycle::State::new(),
         research: Vec::new(),
         requests: Vec::new(),
         volume_changes: Vec::new(),
         listener: Vec3::ZERO,
+        listener_right: Vec3::X,
         zoom_volume: 1.0,
         generation: 0,
         serial: 0,
-        music: music::load_shell(assets, options)?,
+        music,
     })
 }
 
@@ -611,6 +673,8 @@ impl UnitAudio {
         self.voices
             .iter()
             .map(|binding| binding.name.as_str())
+            .chain(self.created.iter().map(String::as_str))
+            .chain(self.movement.iter().map(String::as_str))
             .chain(self.weapon.iter().map(String::as_str))
             .chain(std::iter::once(self.rapid_fire.as_str()))
             .chain(self.wheels.iter().map(String::as_str))
@@ -629,12 +693,6 @@ impl UnitAudio {
 }
 
 impl SourceAudio {
-    pub const fn apply_volumes(&mut self, music: f32, sound: f32, world: f32, voice: f32) {
-        self.settings.sound_volume = sound;
-        self.settings.world_volume = world;
-        self.settings.speech_volume = voice;
-        self.music.set_volume(music);
-    }
     pub fn speech(&mut self, name: &str, allow_overlap: bool) {
         let _ = self.queue(name, None, None, None, !allow_overlap);
     }
@@ -643,9 +701,9 @@ impl SourceAudio {
         let _ = self.queue(name, None, None, None, false);
     }
 
-    pub fn fx(&mut self, name: &str, position: [f32; 3]) {
+    pub fn fx(&mut self, name: &str, position: [f32; 3], clear: bool) {
         let point = Vec3::new(position[0], position[2], -position[1]);
-        let _ = self.queue(name, None, Some(point), None, false);
+        self.queue_visible(name, None, point, clear);
     }
 
     pub fn hacker(
@@ -654,6 +712,7 @@ impl SourceAudio {
         object_id: usize,
         position: Vec3,
         effect: &generals_sim::skirmish::income::Effect,
+        clear: bool,
     ) {
         let index = match effect {
             generals_sim::skirmish::income::Effect::Unpack => 0,
@@ -661,13 +720,23 @@ impl SourceAudio {
             generals_sim::skirmish::income::Effect::Cash { .. } => 2,
         };
         let name = self.units[type_index].hacker[index].clone();
-        let _ = self.queue(
-            &name,
-            Some(object_id),
-            Some(position * RENDER_TO_SOURCE),
-            None,
-            false,
-        );
+        self.queue_visible(&name, Some(object_id), position * RENDER_TO_SOURCE, clear);
+    }
+
+    fn queue_visible(&mut self, name: &str, object: Option<usize>, position: Vec3, clear: bool) {
+        let hidden = self.events.get(name).is_some_and(|event| {
+            event.world
+                && event.priority != 4
+                && event.restrictions & data::ST_GLOBAL == 0
+                && event.restrictions & data::ST_SHROUDED != 0
+                && !clear
+        });
+        let count = self.requests.len();
+        let _ = self.queue(name, object, Some(position), None, false);
+        // SoundManager::canPlayNow runs after filename/play-info generation.
+        if hidden {
+            self.requests.truncate(count);
+        }
     }
 
     fn voice(&mut self, request: &VoiceRequest) {
@@ -734,6 +803,16 @@ impl SourceAudio {
         let mut random = self.random.lock().expect("audio RNG lock");
         let (index, delay, pitch, volume_shift) = play_info(event, &mut random, previous);
         let volume = event.volume_override.unwrap_or(event.volume) * volume_shift;
+        // generatePlayInfo selects both portions before Miles attempts to open
+        // any recording. A missing attack must not skip the decay's RNG draw.
+        let portion_indices = [
+            random.index(event.attack.len()),
+            index,
+            random.index(event.decay.len()),
+        ];
+        if event.volume_override.unwrap_or(event.volume) < self.settings.minimum_volume {
+            return Some(index);
+        }
         let mut samples = Vec::new();
         #[cfg(local_validation)]
         let mut sample_names = Vec::new();
@@ -744,17 +823,20 @@ impl SourceAudio {
             if list.is_empty() {
                 continue;
             }
-            let picked = if section == 1 {
-                index
-            } else {
-                random.index(list.len())
-            };
+            let picked = portion_indices[section];
             let sample = self.samples.get(&list[picked]).and_then(Option::as_ref);
             // Miles opens only the current portion. Later loop portions can be
             // absent: their completion callback fails that file and tries decay.
             let first = usize::from(event.attack.is_empty());
-            if sample.is_none() && (event.control & data::LOOP == 0 || section == first) {
-                return Some(index);
+            if sample.is_none() {
+                if section == first {
+                    return Some(index);
+                }
+                if event.control & data::LOOP == 0 {
+                    // notifyOfAudioCompletion retires a finite event when the
+                    // next file fails. Its already-opened portion still plays.
+                    break;
+                }
             }
             if let Some(sample) = sample {
                 samples.push(sample.clone());
@@ -771,7 +853,12 @@ impl SourceAudio {
             projectile: None,
             orbital: None,
             position,
-            looping: hacker::loop_template(event, &self.samples, index, self.random.clone()),
+            looping: hacker::loop_template(
+                event,
+                &self.samples,
+                portion_indices,
+                self.random.clone(),
+            ),
             samples,
             #[cfg(local_validation)]
             sample_names,
@@ -788,6 +875,7 @@ impl SourceAudio {
         let pivot = pivot * RENDER_TO_SOURCE;
         let camera = camera * RENDER_TO_SOURCE;
         let delta = camera - pivot;
+        self.listener_right = Vec3::new(delta.z, 0.0, -delta.x).normalize_or_zero();
         let fraction = if delta.y <= self.settings.microphone_height || delta.y <= 0.0 {
             self.settings.microphone_fraction
         } else {
@@ -902,15 +990,17 @@ mod helix_tests {
 struct Sequence {
     samples: Vec<SamplesBuffer>,
     looping: Option<looping::Template>,
+    balance: Option<Arc<std::sync::atomic::AtomicU32>>,
 }
 
 impl Decodable for Sequence {
-    type Decoder = looping::Decoder;
+    type Decoder = spatial::Decoder;
     fn decoder(&self) -> Self::Decoder {
-        self.looping.as_ref().map_or_else(
+        let source = self.looping.as_ref().map_or_else(
             || looping::Decoder::Once(rodio::source::from_iter(self.samples.clone())),
             looping::Template::decoder,
-        )
+        );
+        spatial::Decoder::new(source, self.balance.clone())
     }
 }
 

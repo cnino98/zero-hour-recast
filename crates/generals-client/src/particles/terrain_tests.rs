@@ -24,7 +24,7 @@ fn rejected_below_ground_attempt_retains_attribute_rng_and_size_but_not_personal
     let mut admitted_draws = Vec::new();
     rejected.logic(
         0,
-        &mut |low, high| {
+        &mut |low: f32, high: f32| {
             rejected_draws.push((low.to_bits(), high.to_bits()));
             high
         },
@@ -36,7 +36,7 @@ fn rejected_below_ground_attempt_retains_attribute_rng_and_size_but_not_personal
     // Equality is admitted by the original >= comparison.
     admitted.logic(
         0,
-        &mut |low, high| {
+        &mut |low: f32, high: f32| {
             admitted_draws.push((low.to_bits(), high.to_bits()));
             high
         },

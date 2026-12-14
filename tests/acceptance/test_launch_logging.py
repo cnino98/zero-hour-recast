@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -61,6 +62,21 @@ with patch.object(runner.subprocess, "run", return_value=subprocess.CompletedPro
         patch.object(runner, "inventory", return_value=cases):
     sys.exit(runner.run(arguments))
 """
+
+
+class TimeoutValidationTests(unittest.TestCase):
+    def test_invalid_timer_values_fail_before_logs_or_child_launch(self):
+        for value in (float("nan"), float("inf"), float("-inf"), 0, -1, 1e300):
+            with self.subTest(timeout=value), patch.object(LOGGER.subprocess, "Popen") as launch, \
+                    patch.object(Path, "mkdir") as mkdir:
+                with self.assertRaisesRegex(ValueError, "timeout must be"):
+                    LOGGER.run_logged(Path("unused"), Path("unused"), ["unused"], timeout=value)
+                mkdir.assert_not_called()
+                launch.assert_not_called()
+
+    def test_optional_and_supported_positive_timer_values_are_preserved(self):
+        for value in (None, 0.001, 900, LOGGER.threading.TIMEOUT_MAX):
+            self.assertEqual(LOGGER.validate_timeout(value), value)
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX child signals, locks and log retention")

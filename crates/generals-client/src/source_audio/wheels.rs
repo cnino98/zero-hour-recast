@@ -95,6 +95,7 @@ impl SourceAudio {
         );
         let hidden = event.world
             && event.priority != 4
+            && event.restrictions & data::ST_GLOBAL == 0
             && ((event.restrictions & data::ST_SHROUDED != 0 && !clear)
                 || point.distance_squared(self.listener) >= event.max_range * event.max_range);
         let count = self.requests.len();

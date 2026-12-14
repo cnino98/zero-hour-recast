@@ -138,7 +138,7 @@ fn cash_setup(commands: &mut Commands, data: &UiData) {
         super::row(
             commands,
             data,
-            Dropdown::StartingCash,
+            (Dropdown::StartingCash, index),
             Rect::new(area.min.x + 2.0, top, area.max.x - 2.0, top + 14.0),
             Action::ChooseStartingCash(cash),
             &cash_label(data.label("GUI:StartingMoneyFormat"), cash),
@@ -216,7 +216,7 @@ fn speed_setup(commands: &mut Commands, data: &UiData) {
         ))
         .id();
     let thumb = commands
-        .spawn((SpeedThumb, data.image("arrow"), Node::default(), ZIndex(2)))
+        .spawn((SpeedThumb, data.image("arrow"), Node::default(), ZIndex(3)))
         .id();
     commands.entity(parent).add_child(thumb);
 }
@@ -253,7 +253,6 @@ fn speed_input(
     menu: &mut Menu,
     input: &mut SpeedInput,
     buttons: &ButtonInput<MouseButton>,
-    keys: &ButtonInput<KeyCode>,
     area: Rect,
     cursor: Option<Vec2>,
     active: bool,
@@ -267,19 +266,6 @@ fn speed_input(
     if active && menu.open.is_none() {
         if buttons.just_pressed(MouseButton::Left) {
             input.focused = hovered;
-        }
-        if input.focused {
-            if keys.just_pressed(KeyCode::ArrowRight) && menu.game_speed > 16 {
-                menu.game_speed -= 2;
-            }
-            if keys.just_pressed(KeyCode::ArrowLeft)
-                && menu.game_speed < crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED
-            {
-                menu.game_speed += 2;
-            }
-            if keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::Escape) {
-                input.focused = false;
-            }
         }
         if buttons.just_pressed(MouseButton::Left) && hovered {
             let x = cursor.expect("hovered cursor").x - area.min.x;
@@ -318,18 +304,17 @@ pub fn update(
     mut menu: ResMut<Menu>,
     data: Res<UiData>,
     buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     battle: Option<Res<crate::playtest::Match>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     mut input: ResMut<SpeedInput>,
 ) {
     let data = data.into_inner();
     let buttons = buttons.into_inner();
-    let keys = keys.into_inner();
     let battle = battle.map(Res::into_inner);
-    let active = battle.as_ref().is_none_or(|battle| !battle.started)
+    let active = battle.as_ref().is_none_or(|battle| !battle.in_game())
         && matches!(menu.page, super::super::Page::Skirmish);
-    let Ok(window) = windows.single() else {
+    let Ok((window_entity, window)) = windows.single() else {
         return;
     };
     let area = render_rect(
@@ -337,7 +322,46 @@ pub fn update(
         window.physical_size().as_vec2(),
     );
     let cursor = pointer(window);
-    speed_input(&mut menu, &mut input, buttons, keys, area, cursor, active);
+    speed_input(
+        &mut menu,
+        &mut input,
+        buttons,
+        area,
+        cursor,
+        active && window.focused,
+    );
+    for event in keys.read() {
+        if event.window == window_entity
+            && active
+            && window.focused
+            && menu.open.is_none()
+            && input.focused
+        {
+            speed_key(&mut menu, event);
+        }
+    }
+}
+
+// GadgetHorizontalSlider::GWM_CHAR intentionally reverses horizontal keys.
+// Every DOWN, including OS repeats, steps by two. Empty skirmish TabList leaves
+// focus unchanged for Tab/Up/Down; Escape propagates to the parent on release.
+fn speed_key(menu: &mut Menu, event: &bevy::input::keyboard::KeyboardInput) {
+    if !event.state.is_pressed() {
+        return;
+    }
+    match event.key_code {
+        KeyCode::ArrowRight
+            if menu.game_speed > crate::skirmish_preferences::MIN_GAME_SPEED + 1 =>
+        {
+            menu.game_speed -= 2;
+        }
+        KeyCode::ArrowLeft
+            if menu.game_speed < crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED =>
+        {
+            menu.game_speed += 2;
+        }
+        _ => {}
+    }
 }
 
 type OptionLabels<'w, 's> = Query<
@@ -448,7 +472,7 @@ pub fn boxes(
         data.windows["SkirmishGameOptionsMenu.wnd:SliderGameSpeed"],
         window.physical_size().as_vec2(),
     );
-    let hovered = battle.as_ref().is_none_or(|battle| !battle.started)
+    let hovered = battle.as_ref().is_none_or(|battle| !battle.in_game())
         && matches!(menu.page, super::super::Page::Skirmish)
         && pointer(window).is_some_and(|cursor| area.contains(cursor));
     let geometry = slider::boxes(
@@ -542,13 +566,16 @@ fn spawn_highlights(
     first: usize,
 ) {
     let (dpi, hovered) = state;
-    for index in first..=geometry.count {
+    for index in first..geometry.count {
         let Some(rect) = geometry.highlight(index) else {
             continue;
         };
         let child = commands
             .spawn((
                 SpeedHighlight { index },
+                // The aligned outline has a transparent center. Draw its
+                // authored edge above opaque cells and below the thumb.
+                ZIndex(2),
                 data.image("linebox"),
                 local_node(rect, area, dpi),
                 if hovered {
@@ -579,7 +606,7 @@ pub fn thumb(
         window.physical_size().as_vec2(),
     );
     let battle = battle.map(Res::into_inner);
-    let hovered = battle.as_ref().is_none_or(|battle| !battle.started)
+    let hovered = battle.as_ref().is_none_or(|battle| !battle.in_game())
         && matches!(menu.page, super::super::Page::Skirmish)
         && pointer(window).is_some_and(|cursor| area.contains(cursor));
     for (mut node, mut visibility) in &mut thumbs {

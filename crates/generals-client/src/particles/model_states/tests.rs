@@ -194,7 +194,7 @@ fn shared_manager_emits_in_creation_order_across_drawable_and_free_systems() {
     let mut draws = Vec::new();
     particles.advance_frame(
         1,
-        &mut |low, high| {
+        &mut |low: f32, high: f32| {
             let range = [low.to_bits(), high.to_bits()];
             if [[10.0, 11.0_f32], [20.0, 21.0]]
                 .map(|values| values.map(f32::to_bits))
@@ -240,7 +240,7 @@ fn constructor_draws_follow_native_drawable_and_authored_binding_order() {
         },
     );
     let mut ranges = Vec::new();
-    particles.sync_model_states(&states, &mut |low, high| {
+    particles.sync_model_states(&states, &mut |low: f32, high: f32| {
         ranges.push([low.to_bits(), high.to_bits()]);
         high
     });

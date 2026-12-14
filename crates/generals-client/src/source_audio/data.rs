@@ -16,6 +16,8 @@ pub const LOOP: u8 = 1;
 pub const ALL: u8 = 4;
 pub const RANDOM: u8 = 2;
 pub const INTERRUPT: u8 = 16;
+pub const ST_ALLIES: u8 = 1;
+pub const ST_ENEMIES: u8 = 2;
 pub const ST_SHROUDED: u8 = 4;
 pub const ST_PLAYER: u8 = 32;
 pub const ST_GLOBAL: u8 = 128;
@@ -41,7 +43,7 @@ pub struct Event {
     pub voice: bool,
     pub restrictions: u8,
     pub control: u8,
-    pub loop_count: usize,
+    pub loop_count: i32,
     pub unsupported_controls: Vec<String>,
     pub min_range: f32,
     pub max_range: f32,
@@ -252,7 +254,8 @@ fn read_event(
     event.pitch = pair(lines, "PitchShift", event.pitch, true)?;
     event.delay = pair(lines, "Delay", event.delay, false)?;
     event.limit = integer(lines, "Limit", event.limit)?;
-    event.loop_count = integer(lines, "LoopCount", event.loop_count)?;
+    event.loop_count =
+        value(lines, "LoopCount")?.map_or(Ok(event.loop_count), str::parse::<i32>)?;
     event.min_range = numeric(lines, "MinRange", event.min_range)?;
     event.max_range = numeric(lines, "MaxRange", event.max_range)?;
     if let Some(priority) = value(lines, "Priority")? {
@@ -270,6 +273,8 @@ fn read_event(
         event.world = contains(&flags, "world");
         event.voice = contains(&flags, "voice");
         event.restrictions = (u8::from(contains(&flags, "global")) * ST_GLOBAL)
+            | (u8::from(contains(&flags, "allies") && !contains(&flags, "everyone")) * ST_ALLIES)
+            | (u8::from(contains(&flags, "enemies") && !contains(&flags, "everyone")) * ST_ENEMIES)
             | (u8::from(contains(&flags, "player") && !contains(&flags, "everyone")) * ST_PLAYER)
             | (u8::from(contains(&flags, "shrouded") && !contains(&flags, "global")) * ST_SHROUDED)
             | (u8::from(
@@ -383,7 +388,28 @@ pub fn units(
                 .transpose()
                 .map(|name| name.unwrap_or("NoSound").to_owned())
         };
+        let movement = [
+            value(&object.lines, "SoundMoveStart")?
+                .unwrap_or_default()
+                .to_owned(),
+            value(&object.lines, "SoundMoveLoop")?
+                .unwrap_or_default()
+                .to_owned(),
+            value(&object.lines, "SoundMoveStartDamaged")?
+                .unwrap_or_default()
+                .to_owned(),
+            value(&object.lines, "SoundMoveLoopDamaged")?
+                .unwrap_or_default()
+                .to_owned(),
+        ];
         result.push(UnitAudio {
+            created: [
+                value(&object.lines, "VoiceCreated")?
+                    .unwrap_or_default()
+                    .to_owned(),
+                wheel("VoiceCreate")?,
+            ],
+            movement,
             wheels: [wheel("TruckLandingSound")?, wheel("TruckPowerslideSound")?],
             hacker: hacker_sounds(unit, &per_unit)?,
             capture: super::capture::bindings(&object.lines)?,

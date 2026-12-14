@@ -38,11 +38,14 @@ mod hud_command_tests {
 }
 mod idle_workers;
 mod matching;
+#[cfg(target_os = "macos")]
+pub mod modifiers;
 pub mod picking;
 pub mod pilot;
 pub mod placement;
 pub mod sabotage;
 pub mod salvage;
+pub mod saved;
 mod selection;
 mod selection_data;
 mod timing;
@@ -63,6 +66,7 @@ pub struct Mouse {
     pub pending_command: CommandMode,
     pub move_hints: Vec<[f32; 2]>,
     pub voices: Vec<VoiceRequest>,
+    pub(crate) insufficient_funds: bool,
     pub sneak_placement_rejections: Vec<(u64, generals_sim::skirmish::PlacementFailure)>,
     pub idle_workers: Vec<usize>,
     generation: u32,
@@ -131,6 +135,7 @@ impl Mouse {
             self.hovered = None;
             self.move_hints.clear();
             self.voices.clear();
+            self.insufficient_funds = false;
             self.sneak_placement_rejections.clear();
             self.idle_workers.clear();
             self.clicks.clear();
@@ -140,7 +145,7 @@ impl Mouse {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum CommandMode {
     Normal,
     AttackMove,
@@ -165,7 +170,8 @@ pub enum CommandMode {
     Sabotage,
     Power {
         caster: usize,
-        name: &'static str,
+        #[serde(deserialize_with = "commands::snapshot::power")]
+        name: crate::input::commands::snapshot::PowerName,
         target_object: bool,
         specific_source: bool,
     },
@@ -248,6 +254,7 @@ pub fn load(
         pending_command: CommandMode::Normal,
         move_hints: Vec::new(),
         voices: Vec::new(),
+        insufficient_funds: false,
         sneak_placement_rejections: Vec::new(),
         idle_workers: Vec::new(),
         generation: 0,
@@ -321,7 +328,7 @@ impl View<'_, '_> {
         battle: &mut Match,
     ) {
         mouse.reset_generation(battle.generation);
-        if !battle.started
+        if !battle.in_game()
             || battle.paused
             || battle.observing_from_start()
             || battle.simulation.end_game_at.is_some()
@@ -347,8 +354,14 @@ impl View<'_, '_> {
             }
             return;
         };
-        let over_ui =
-            playtest_ui::captures_pointer(battle, &self.window, cursor, &self.ui, &self.promotions);
+        let over_ui = playtest_ui::captures_pointer(
+            battle,
+            &self.window,
+            cursor,
+            &self.ui,
+            &self.promotions,
+            self.bar_visible(),
+        );
         if playtest_ui::over_promotions(battle, &self.window, cursor, &self.ui, &self.promotions) {
             battle.placing = None;
         }
@@ -463,8 +476,14 @@ fn left_pointer(
     );
     let point_selection = area.min == area.max;
     if mouse.clicks.double_left && battle.placing.is_none() {
-        if !playtest_ui::captures_pointer(battle, &view.window, cursor, &view.ui, &view.promotions)
-        {
+        if !playtest_ui::captures_pointer(
+            battle,
+            &view.window,
+            cursor,
+            &view.ui,
+            &view.promotions,
+            view.bar_visible(),
+        ) {
             let selected = point_selection
                 && !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
                 && matching::double_click(
@@ -496,6 +515,7 @@ fn left_pointer(
         cursor,
         &view.ui,
         &view.promotions,
+        view.bar_visible(),
     ) {
         let point = view.world_point(battle, area.min);
         let force_pick = mouse.force_attack_mode()
@@ -524,6 +544,14 @@ fn double_click_guard(
     );
     if !battle.commands.executing {
         commands::enqueue(battle, Some(mouse), commands::Kind::Guard(point));
+        commands::enqueue(
+            battle,
+            Some(mouse),
+            commands::Kind::Academy {
+                owner: 0,
+                event: generals_sim::skirmish::AcademyEvent::DoubleClickAttackMove,
+            },
+        );
         mouse.voices.push(response);
         if let Some(position) = hint {
             mouse.guard_hint = Some((position, 11));
@@ -1322,13 +1350,38 @@ fn actor_context_order(
     Some((rally, result))
 }
 
+// CommandTranslator::evaluateContextCommand uses the same selection-wide
+// precedence for hover hints and orders. A repairable target takes priority.
+pub fn aggressive_entry(
+    battle: &Match,
+    mouse: &Mouse,
+    target: Option<usize>,
+) -> Option<(CommandMode, usize)> {
+    let target = target?;
+    if mouse.waypoint_mode
+        || !matches!(mouse.pending_command, CommandMode::Normal)
+        || battle
+            .selected
+            .iter()
+            .any(|&id| locally_controlled(battle, id) && battle.simulation.can_repair(id, target))
+    {
+        return None;
+    }
+    let mode = if hijacker::can_target(battle, target) {
+        CommandMode::Hijack
+    } else if car_bomb::can_target(battle, target, true) {
+        CommandMode::CarBomb
+    } else if sabotage::can_target(battle, target) {
+        CommandMode::Sabotage
+    } else {
+        return None;
+    };
+    Some((mode, target))
+}
+
 fn special_context(battle: &mut Match, mouse: &mut Mouse, nearest: Option<usize>) -> Option<bool> {
-    let request = if let Some(target) = hijacker::context_target(battle, mouse, nearest) {
-        (CommandMode::Hijack, target)
-    } else if let Some(target) = car_bomb::context_target(battle, mouse, nearest) {
-        (CommandMode::CarBomb, target)
-    } else if let Some(target) = sabotage::context_target(battle, mouse, nearest) {
-        (CommandMode::Sabotage, target)
+    let request = if let Some(entry) = aggressive_entry(battle, mouse, nearest) {
+        entry
     } else if let Some(target) = capture::context_target(battle, mouse, nearest) {
         (CommandMode::Capture, target)
     } else if let Some((target, ability)) = hacker::finite_context_target(battle, mouse, nearest) {
@@ -1381,7 +1434,8 @@ fn board_context(battle: &mut Match, mouse: &mut Mouse, carrier: usize) -> bool 
 }
 
 pub fn locally_controlled(battle: &Match, id: usize) -> bool {
-    !battle.observing_from_start()
+    (!battle.commands.journal.replaying() || battle.commands.executing)
+        && !battle.observing_from_start()
         && battle
             .simulation
             .entities

@@ -60,6 +60,159 @@ fn shared_clock_first_trigger_uses_now_then_recharges_and_script_ready_is_local(
 }
 
 #[test]
+fn replay_observes_lazy_shared_timer_queries_without_viewer_writes() {
+    let (mut live, actor) = fixture(rules(true));
+    let (mut replay, replay_actor) = fixture(rules(true));
+    live.tick = 9;
+    replay.tick = 9;
+    live.set_replay_power_queries(false);
+    replay.set_replay_power_queries(true);
+    let before = crate::skirmish::persistence::digest(&replay).unwrap();
+    assert!(replay.special_power_ready(replay_actor, "Spectre"));
+    assert_eq!(
+        replay
+            .special_power_percent(replay_actor, "Spectre")
+            .to_bits(),
+        1.0_f32.to_bits()
+    );
+    assert!(replay.take_shared_power_queries().is_empty());
+    assert_eq!(
+        crate::skirmish::persistence::digest(&replay).unwrap(),
+        before
+    );
+    assert!(live.special_power_ready(actor, "Spectre"));
+    assert!(live.special_power_ready(actor, "Spectre"));
+    let queries = live.take_shared_power_queries();
+    assert_eq!(queries.len(), 1);
+    replay.apply_shared_power_queries(&queries).unwrap();
+    assert_eq!(
+        crate::skirmish::persistence::digest(&live).unwrap(),
+        crate::skirmish::persistence::digest(&replay).unwrap()
+    );
+    assert!(replay.apply_shared_power_queries(&queries).is_err());
+    replay.set_replay_power_queries(false);
+    live.mark_special_power_triggered(actor, "Spectre", None);
+    replay.mark_special_power_triggered(replay_actor, "Spectre", None);
+    assert_eq!(live.players[0].special_power_ready["Spectre"], 69);
+    assert_eq!(
+        crate::skirmish::persistence::digest(&live).unwrap(),
+        crate::skirmish::persistence::digest(&replay).unwrap()
+    );
+}
+
+#[test]
+fn malformed_shared_timer_observations_are_rejected_atomically() {
+    let (mut game, _) = fixture(rules(true));
+    game.tick = 9;
+    for (owner, name, ready) in [
+        (usize::MAX, "Spectre", 9),
+        (0, "Absent", 9),
+        (0, "Spectre", 10),
+    ] {
+        let queries = [
+            queries::Query {
+                owner: 0,
+                name: "Spectre".into(),
+                ready: 9,
+            },
+            queries::Query {
+                owner,
+                name: name.into(),
+                ready,
+            },
+        ];
+        assert!(game.apply_shared_power_queries(&queries).is_err());
+        assert!(game.players[0].special_power_ready.is_empty());
+    }
+}
+
+#[test]
+fn actual_logic_steps_advance_local_recharge_at_native_integer_second_boundaries() {
+    let (mut game, id) = fixture(rules(false));
+    // The fixture's 60-frame recharge is two native 30 Hz logic seconds.
+    for (frame, remaining, seconds, ready) in [
+        (0, 60, 2, false),
+        (1, 59, 1, false),
+        (29, 31, 1, false),
+        (30, 30, 1, false),
+        (31, 29, 0, false),
+        (59, 1, 0, false),
+        (60, 0, 0, true),
+    ] {
+        while game.tick < frame {
+            game.step();
+        }
+        assert_eq!(game.tick, frame);
+        let actual = game.power_cooldown_remaining(id, "Spectre");
+        assert_eq!(actual, remaining);
+        assert_eq!(actual / 30, seconds);
+        assert_eq!(game.special_power_ready(id, "Spectre"), ready);
+    }
+}
+
+#[test]
+fn actual_logic_steps_keep_overlapping_disabled_recharge_frozen_until_last_clear() {
+    let (mut game, id) = fixture(rules(false));
+    for _ in 0..10 {
+        game.step();
+    }
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 50);
+    game.set_map_script_enabled(id, false);
+    for _ in 0..10 {
+        game.step();
+    }
+    assert_eq!(game.tick, 20);
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 50);
+    game.set_map_script_powered(id, false);
+    for _ in 0..10 {
+        game.step();
+    }
+    game.set_map_script_enabled(id, true);
+    for _ in 0..10 {
+        game.step();
+    }
+    assert_eq!(game.tick, 40);
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 50);
+    assert!(!game.special_power_ready(id, "Spectre"));
+    game.set_map_script_powered(id, true);
+    for _ in 0..49 {
+        game.step();
+    }
+    assert_eq!(game.tick, 89);
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 1);
+    assert!(!game.special_power_ready(id, "Spectre"));
+    game.step();
+    assert_eq!(game.tick, 90);
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 0);
+    assert!(game.special_power_ready(id, "Spectre"));
+}
+
+#[test]
+fn actual_logic_steps_use_current_owners_shared_clock_after_capture() {
+    let (mut game, id) = fixture(rules(true));
+    assert!(game.special_power_ready(id, "Spectre"));
+    game.recharge_special_power(id, 0);
+    for _ in 0..10 {
+        game.step();
+    }
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 50);
+    game.transfer_maintenance_owner(id, 1);
+    assert_eq!(game.entities[id].owner, 1);
+    // Native getOrStart inserts the new owner's absent shared timer at NOW.
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 0);
+    assert!(game.special_power_ready(id, "Spectre"));
+    game.recharge_special_power(id, 0);
+    for _ in 0..10 {
+        game.step();
+    }
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 50);
+    game.transfer_maintenance_owner(id, 0);
+    assert_eq!(game.entities[id].owner, 0);
+    assert_eq!(game.tick, 20);
+    assert_eq!(game.power_cooldown_remaining(id, "Spectre"), 40);
+}
+
+#[test]
 fn local_countdown_nested_pause_extends_once_and_crc_zero_starts_ready_is_honored() {
     let (mut game, id) = fixture(rules(false));
     assert!(!game.special_power_ready(id, "Spectre"));

@@ -2,6 +2,7 @@
 use super::super::{Entity, Skirmish, UnitType, progression};
 use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Reload {
     frames: u32,
     done: u32,

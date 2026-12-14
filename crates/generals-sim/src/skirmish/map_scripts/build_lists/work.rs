@@ -5,6 +5,7 @@ use crate::skirmish::Skirmish;
 // AIPlayer::doTeamBuilding: check production work again in five seconds.
 const TEAM_WORK_RECHECK_FRAMES: i32 = 5 * crate::skirmish::LOGIC_FRAMES_PER_SECOND_SIGNED;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct WorkOrder {
     pub(super) type_index: usize,
     pub(super) producer: Option<usize>,

@@ -1,6 +1,7 @@
 //! Original `AIData`, SCB scripts/teams and map approach routes by player side.
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
 mod defenses;
+mod script_source;
 #[cfg(all(test, local_validation))]
 mod general_tests {
     include!(concat!(
@@ -23,17 +24,14 @@ use generals_sim::skirmish::{
 
 use crate::skirmish_data::{blocks, field, number, scalar, text, unsigned};
 
-pub fn load(assets: &VirtualAssets, map: &MapData) -> Result<OpponentRules, Box<dyn Error>> {
-    load_for_factions(assets, map, &[])
-}
-
 pub fn load_for_factions(
     assets: &VirtualAssets,
     map: &MapData,
     selected: &[Faction],
+    scripts: &mut generals_assets::scripts::MapScripts,
 ) -> Result<OpponentRules, Box<dyn Error>> {
     let lines = ai_data(assets)?;
-    let mut bundle = ScriptBundle::parse(&assets.read("data/scripts/skirmishscripts.scb")?.bytes)?;
+    let mut bundle = script_source::load(assets, scripts)?;
     let templates = content::scan(assets.read("data/ini/playertemplate.ini")?)?;
     let mut choices = vec![Faction::Usa, Faction::China, Faction::Gla];
     for &faction in selected {
@@ -66,8 +64,10 @@ pub fn load_for_factions(
             faction.player_template(),
         )?;
         let side = text(&template.lines, 0, "Side")?;
+        let index = script_source::player(&bundle, &templates, side)?;
         factions.push(faction_rules(
             &mut bundle,
+            index,
             map,
             &lines,
             &defense_templates,
@@ -99,7 +99,7 @@ pub fn load_for_factions(
     })
 }
 
-fn ai_data(assets: &VirtualAssets) -> Result<Vec<ContentLine>, Box<dyn Error>> {
+pub fn ai_data(assets: &VirtualAssets) -> Result<Vec<ContentLine>, Box<dyn Error>> {
     let mut lines = Vec::new();
     for path in ["data/ini/default/aidata.ini", "data/ini/aidata.ini"] {
         let file = content::scan(assets.read(path)?)?;
@@ -129,21 +129,14 @@ fn ai_data(assets: &VirtualAssets) -> Result<Vec<ContentLine>, Box<dyn Error>> {
 
 fn faction_rules(
     bundle: &mut ScriptBundle,
+    index: usize,
     map: &MapData,
     lines: &[ContentLine],
     defense_templates: &[ContentFile],
     faction: Faction,
     side: &str,
 ) -> Result<OpponentFaction, Box<dyn Error>> {
-    // Standard SCB names match the original maps' Skirmish side names.
-    // Player::init matches PlayerTemplate::Side, never BaseSide. Arbitrarily
-    // named map-authored side lists require the separate map script binding.
-    let player = format!("Skirmish{side}");
-    let index = bundle
-        .players
-        .iter()
-        .position(|entry| entry.name == player)
-        .ok_or("Missing SCB player")?;
+    let player = bundle.players[index].name.as_str();
     let list = &mut bundle.lists[index];
     let mut scripts = std::mem::take(&mut list.scripts)
         .into_iter()

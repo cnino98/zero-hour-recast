@@ -113,6 +113,7 @@ const fn blend(smudge: bool) -> BlendState {
 
 pub(super) struct Smudge {
     pub system: u64,
+    pub particle: u64,
     pub position: [f32; 3],
     pub size: f32,
     pub opacity: f32,
@@ -129,8 +130,29 @@ pub(super) struct SmudgeVisual {
 
 #[derive(SystemParam)]
 struct Resources<'w> {
+    detail: Option<Res<'w, crate::graphics_settings::GameLod>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<SceneMaterial>>,
+}
+
+// W3DParticleSys links each frozen Smudge snapshot to its current Particle.
+fn visible_smudges(particles: &Particles) -> Vec<&Smudge> {
+    let visible: std::collections::HashSet<_> = particles
+        .emitters
+        .iter()
+        .flat_map(|emitter| {
+            emitter
+                .particles
+                .iter()
+                .filter(|particle| !particle.culled)
+                .map(|particle| (emitter.id, particle.order))
+        })
+        .collect();
+    particles
+        .smudges
+        .iter()
+        .filter(|smudge| visible.contains(&(smudge.system, smudge.particle)))
+        .collect()
 }
 
 fn update(
@@ -146,15 +168,13 @@ fn update(
     let particles = particles.into_inner();
     let (transform, projection) = camera.into_inner();
     let Resources {
+        detail,
         mut meshes,
         mut materials,
     } = resources;
-    let geometry = if battle.started {
-        mesh(
-            &particles.smudges,
-            transform,
-            projection.get_clip_from_view(),
-        )
+    let visible = visible_smudges(particles);
+    let geometry = if battle.started && detail.is_none_or(|lod| lod.switches[7]) {
+        mesh_visible(&visible, transform, projection.get_clip_from_view())
     } else {
         None
     };
@@ -200,7 +220,16 @@ fn update(
 
 type SmudgeRanges = Vec<(u64, std::ops::Range<usize>)>;
 
+#[cfg(test)]
 fn mesh(smudges: &[Smudge], camera: &Transform, projection: Mat4) -> Option<(Mesh, SmudgeRanges)> {
+    mesh_visible(&smudges.iter().collect::<Vec<_>>(), camera, projection)
+}
+
+fn mesh_visible(
+    smudges: &[&Smudge],
+    camera: &Transform,
+    projection: Mat4,
+) -> Option<(Mesh, SmudgeRanges)> {
     let world = camera.compute_affine();
     let inverse = world.inverse();
     let mut positions = Vec::new();

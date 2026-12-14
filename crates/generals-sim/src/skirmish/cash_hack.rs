@@ -1,6 +1,7 @@
 //! Native `CashHackSpecialPower` after the base targeted power callback.
 use super::{Skirmish, special_ability::FeedbackEffect};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub default_amount: i32,
     pub upgrades: Vec<(String, i32)>,

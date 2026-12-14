@@ -4,6 +4,7 @@ use super::{GeometryBounds, Skirmish};
 use crate::collision_geometry::{Geometry, Shape};
 use crate::skirmish::object_state::OBJECT_STATUS_NO_COLLISIONS;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     geometry: Geometry,
     bounds: GeometryBounds,

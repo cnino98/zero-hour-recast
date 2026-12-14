@@ -16,6 +16,7 @@ use std::collections::VecDeque;
 
 use crate::{Cell, Grid};
 
+pub mod advisor;
 mod ai;
 mod ai_goals;
 mod ai_repair;
@@ -50,6 +51,7 @@ pub mod defenses;
 mod dynamic_water;
 pub mod eject_pilot;
 pub mod neutron_blast;
+pub mod persistence;
 mod terrain_flatten;
 pub mod terrain_movement;
 pub use defenses::AssistedTargeting;
@@ -95,6 +97,7 @@ mod scatter;
 pub mod smart_bomb;
 mod sneak_attack;
 pub use sneak_attack::PlacementFailure;
+pub mod sound_callbacks;
 pub mod special_ability;
 pub mod special_power;
 pub mod special_power_completion;
@@ -136,7 +139,7 @@ pub use weapons::{
 };
 mod maintenance;
 pub use ai_dispatch::dozer::Feedback as DozerFeedback;
-pub use economy::MoneyDepositEvent;
+pub use economy::{MoneyDepositEvent, ProductionTooltipStatus};
 pub use maintenance::{
     ArmorUpgrade, AutoDepositUpgradeLookup, CaptureEffect, CaptureEvent, ConditionUpgrade,
     DepositBoost, DepositEvent, DepositRules, ExperienceUpgrade, HealthUpgrade, HoleExposure,
@@ -151,6 +154,7 @@ mod lifetime;
 pub use healing::{AutoHeal, AutoHealTargets};
 pub mod map_scripts;
 mod neutral_tech;
+mod shell;
 pub use neutral_tech::{NeutralTechRules, ProductionCostModifier, RepairDock, TechBuildingRules};
 mod projectiles;
 pub use projectiles::{
@@ -171,6 +175,7 @@ mod ai_dispatch;
 pub mod deliver_payload;
 pub mod model_bones;
 mod model_flags;
+pub use model_flags::ModelFlags;
 pub mod module_updates;
 mod movement;
 mod object_state;
@@ -182,12 +187,14 @@ pub mod reinforcement_timer;
 mod team_membership;
 pub use opponent::{
     AiArea, AiBuilding, AiCall, AiParameter, AiScript, AiScriptGroup, AiTeam, AiTeamUnit,
-    AiWaypoint, OpponentDifficulty, OpponentFaction, OpponentMap, OpponentRules,
+    AiWaypoint, OpponentDifficulty, OpponentFaction, OpponentMap, OpponentRules, WaypointRules,
 };
 mod production_exit;
 pub use production_exit::FactoryBib;
+mod academy;
 mod progression;
 mod results;
+pub use academy::AcademyEvent;
 mod rubble;
 pub use progression::{
     FactionProgression, PowerDefinition, PowerEffect, PowerTarget, ProgressionRules, Rank,
@@ -236,7 +243,7 @@ pub const MAX_PLAYER_COUNT: usize = 16;
 // Thing::isSignificantlyAboveTerrain: more than three frames of gravity to land.
 const AIRBORNE_HEIGHT_GRAVITY_FACTOR: f32 = -9.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Faction {
     Usa,
     China,
@@ -284,7 +291,7 @@ impl Faction {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Kind {
     Crate,
     CommandCenter,
@@ -318,7 +325,7 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum DamageType {
     ArmorPiercing,
     SmallArms,
@@ -361,7 +368,7 @@ pub enum DamageType {
 }
 
 /// Source lethal damage reason, separate from the unported corpse lifecycle.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum DeathType {
     Normal = 0,
     None = 1,
@@ -386,12 +393,14 @@ pub enum DeathType {
     PoisonedGamma = 20,
 }
 
+#[derive(serde::Serialize)]
 pub enum MovementSurface {
     Ground,
     Air,
 }
 
 /// Source `KindOf` categories used by the two native group-column branches.
+#[derive(serde::Serialize)]
 pub enum GroupKind {
     Infantry,
     Vehicle,
@@ -401,11 +410,13 @@ pub enum GroupKind {
 }
 
 /// Original `MaxSimultaneousOfType` accepts a ushort or the match restriction token.
+#[derive(serde::Serialize)]
 pub enum TypeLimit {
     Count(u16),
     Superweapon,
 }
 
+#[derive(serde::Serialize)]
 pub enum Buildable {
     Yes,
     No,
@@ -413,6 +424,7 @@ pub enum Buildable {
     OnlyByAi,
 }
 
+#[derive(serde::Serialize)]
 pub struct BuildRules {
     pub status: Buildable,
     pub objects: Vec<Vec<String>>,
@@ -421,6 +433,7 @@ pub struct BuildRules {
     pub linked_limit: Option<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GeometryBounds {
     pub center_height: f32,
     pub sphere_radius: f32,
@@ -428,6 +441,7 @@ pub struct GeometryBounds {
 }
 
 /// Concrete Body factory inheritance, including objects without a Body module.
+#[derive(serde::Serialize)]
 pub enum BodyKind {
     Absent,
     Active,
@@ -442,6 +456,7 @@ impl BodyKind {
 }
 
 /// Typed authored `Behavior` module data; order remains in `behavior_modules`.
+#[derive(serde::Serialize)]
 pub struct BehaviorData {
     pub float_updates: Vec<bool>,
     pub particle_uplinks: Vec<particle_uplink::Rules>,
@@ -527,6 +542,7 @@ pub struct BehaviorData {
     pub production_exit: Option<ProductionExit>,
 }
 
+#[derive(serde::Serialize)]
 pub struct UnitType {
     pub command_set: String,
     pub sway_updates: usize,
@@ -602,6 +618,7 @@ pub struct UnitType {
     pub location_weapons: u8,
     pub weapon_set_rules: WeaponSetRules,
     pub weapon_upgrade_triggers: Vec<String>,
+    #[serde(with = "crate::skirmish::persistence::array")]
     pub armor: [f32; DAMAGE_TYPE_COUNT],
     pub damage_fx: Vec<damage_fx::ArmorSet>,
     pub damaged_sound: String,
@@ -644,6 +661,7 @@ impl UnitType {
 }
 
 /// Source crusher/crushable levels and the `SquishCollide` module predicate.
+#[derive(serde::Serialize)]
 pub struct CrushRules {
     pub crusher_level: u8,
     pub crushable_level: u8,
@@ -652,6 +670,7 @@ pub struct CrushRules {
     pub hijacker: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct SourceScoring {
     pub create: bool,
     pub destroy: bool,
@@ -659,6 +678,7 @@ pub struct SourceScoring {
 }
 
 /// `AIUpdateModuleData` fields used by the ground-unit order states.
+#[derive(serde::Serialize)]
 pub struct UnitAi {
     pub update: UnitAiUpdate,
     pub vision_range: f32,
@@ -666,6 +686,7 @@ pub struct UnitAi {
     pub mood_check_frames: u32,
 }
 
+#[derive(serde::Serialize)]
 pub enum UnitAiUpdate {
     Absent,
     Ordinary,
@@ -712,6 +733,7 @@ impl Default for UnitAi {
 }
 
 /// Source `TAiData` constructor defaults, overridden by installed `AIData`.
+#[derive(serde::Serialize)]
 pub struct AiRules {
     pub unit_damaged_threshold: f32,
     pub attack_uses_line_of_sight: bool,
@@ -766,6 +788,7 @@ impl Default for AiRules {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct ProductionExit {
     pub temporary_stealth_frames: u32,
     pub use_spawn_rally_point: bool,
@@ -776,6 +799,7 @@ pub struct ProductionExit {
     pub queue: Option<QueueExit>,
 }
 
+#[derive(serde::Serialize)]
 pub struct QueueExit {
     pub allow_airborne_creation: bool,
     pub delay_frames: u32,
@@ -794,6 +818,7 @@ impl UnitType {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct EconomyRules {
     pub allowed_build_height_variation: f32,
     pub min_build_edge_distance: f32,
@@ -805,6 +830,7 @@ pub struct EconomyRules {
     pub max_low_energy_production_speed: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Player {
     selected_objects: Vec<usize>,
     preordered: bool,
@@ -837,7 +863,7 @@ pub struct Player {
     radar: radar_update::PlayerRadar,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum Order {
     Enter(usize),
     ExitContainer,
@@ -859,7 +885,7 @@ pub enum Order {
     FireAt { position: [f32; 2], weapon: usize },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum ProductionItem {
     Unit(usize),
     Upgrade(usize),
@@ -867,6 +893,7 @@ pub enum ProductionItem {
 
 pub use economy::production_instances::Rules as ProductionRules;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Production {
     quantity: u32,
     produced: u32,
@@ -878,6 +905,7 @@ pub struct Production {
     elapsed_frames: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Entity {
     selectable: bool,
     behaviors: behavior_instances::State,
@@ -972,12 +1000,14 @@ pub struct Entity {
     pub construction_percent: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum ConstructionPhase {
     Approach,
     Build,
 }
 
 /// Original `SupplyCenterDockUpdate` data and pristine model-space docking bones.
+#[derive(serde::Serialize)]
 pub struct SupplyDock {
     pub number_approaches: i32,
     pub approach_bones: usize,
@@ -997,6 +1027,7 @@ pub mod docking_flags {
     pub const ENDING: u8 = 8;
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum ConstructionState {
     Complete,
     Awaiting,
@@ -1012,6 +1043,7 @@ impl Entity {
 }
 
 // Drawable.h TerrainDecalType values selected by the admitted logic consumers.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum TerrainDecal {
     None,
     Crate,
@@ -1023,6 +1055,7 @@ pub enum TerrainDecal {
 }
 
 // The logic-to-drawable adapter retains the last notified pose and model state.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct DrawableState {
     birth: u64,
     present: bool,
@@ -1042,7 +1075,8 @@ struct DrawableState {
     transform_angle: f32,
     instance_matrix: Option<[[f32; 4]; 3]>,
     safe_occlusion_frame: u32,
-    slave_condition: Option<&'static str>,
+    #[serde(deserialize_with = "crate::skirmish::persistence::condition::optional")]
+    slave_condition: Option<crate::skirmish::persistence::condition::Name>,
     model_conditions: ModelConditions,
     sub_objects: Vec<SubObjectOverride>,
 }
@@ -1086,6 +1120,7 @@ impl DrawableState {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ModelConditions {
     preordered: bool,
     flags: u128,
@@ -1108,6 +1143,7 @@ impl ModelConditions {
     const EXPLODED_BOUNCING: u128 = 1 << 90;
     const POST_COLLAPSE: u128 = 1 << 48;
     const MOVING: u128 = 1 << 49;
+    const OVER_WATER: u128 = 1 << 76;
     const PRONE: u128 = 1 << 54;
     const FREEFALL: u128 = 1 << 55;
     const PANICKING: u128 = 1 << 60;
@@ -1227,18 +1263,20 @@ impl Entity {
 }
 
 /// A `SupplyWarehouseDockUpdate` instance. Geometry and lifetime belong to its Object.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Supply {
     pub object: usize,
     pub boxes: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PlayerStart {
     pub position: [f32; 2],
     pub rally: Option<[f32; 2]>,
 }
 
 /// Native drawable bind assignments; None preserves constructor flags when follow is disabled.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ModelEnvironment {
     pub night: Option<bool>,
     pub snow: Option<bool>,
@@ -1253,6 +1291,7 @@ impl Default for ModelEnvironment {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MapLayout {
     pub model_environment: ModelEnvironment,
     pub ambient: Vec<map_ambient::Placement>,
@@ -1307,6 +1346,7 @@ impl MapLayout {
 }
 
 /// Noncatalog original objects retained independently of their drawing and ground admission.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MapWorldObject {
     pub template: String,
     pub kind_of: Vec<String>,
@@ -1317,12 +1357,14 @@ pub struct MapWorldObject {
 }
 
 /// `GameLogic::startGame` ordinary map creation order, before faction starting units.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum MapWorldPlacement {
     Object(usize),
     Neutral(usize),
     Tree(usize),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MapFence {
     pub position: [f32; 2],
     pub angle: f32,
@@ -1331,13 +1373,14 @@ pub struct MapFence {
 }
 
 /// Original map-file order before static footprints and live objects separate.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum MapObstacle {
     Static { index: usize, transparent: bool },
     Neutral(usize),
     Fence { index: usize, transparent: bool },
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Footprint {
     pub position: [f32; 2],
     pub angle: f32,
@@ -1366,6 +1409,7 @@ impl Footprint {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Shot {
     pub weapon_type: usize,
     pub weapon_index: usize,
@@ -1382,6 +1426,7 @@ pub struct Shot {
     pub owner: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Projectile {
     pub object: Option<usize>,
     pub weapon_type: usize,
@@ -1400,6 +1445,7 @@ pub struct Projectile {
     direct: Option<projectiles::DirectHit>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ProjectileFxStage {
     Created,
     Ignition { projectile_type: usize },
@@ -1408,6 +1454,7 @@ pub enum ProjectileFxStage {
     Lasered,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ProjectileFxEvent {
     pub weapon_type: usize,
     pub weapon_index: usize,
@@ -1424,6 +1471,7 @@ pub struct ProjectileFxEvent {
 }
 
 /// Native weapon and projectile callbacks in their logic-phase invocation order.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum WeaponFxEvent {
     BoneFx(usize),
     BodyParticles(usize),
@@ -1449,6 +1497,7 @@ pub enum WeaponFxEvent {
     DestroyAttachedParticles(usize),
     Structure(usize),
     ObjectSound(usize),
+    SoundCallback(usize),
     AttachedParticle(usize),
     Pilot(usize),
     Shot(usize),
@@ -1468,7 +1517,10 @@ pub enum WeaponFxEvent {
 }
 
 /// Ordered presentation callbacks and the payload arrays referenced by their indices.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PresentationEvents {
+    pub sound_callbacks: Vec<sound_callbacks::Event>,
+    pub advisor_events: Vec<advisor::Event>,
     pub bone_fx: Vec<bone_fx::Event>,
     pub body_particles: Vec<body_particles::Event>,
     pub car_bomb_events: Vec<car_bombs::Event>,
@@ -1519,6 +1571,8 @@ pub struct PresentationEvents {
 impl PresentationEvents {
     const fn new() -> Self {
         Self {
+            advisor_events: Vec::new(),
+            sound_callbacks: Vec::new(),
             bone_fx: Vec::new(),
             body_particles: Vec::new(),
             car_bomb_events: Vec::new(),
@@ -1568,9 +1622,13 @@ impl PresentationEvents {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct Skirmish {
+    #[serde(skip)]
+    mode: shell::Mode,
     pub rope_drawables: chinook::RopeDrawables,
     pub presentation: PresentationEvents,
+    #[serde(skip_serializing)]
     delivery_lists: Vec<deliver_payload::Rules>,
     hulk_lifetime_override: Option<u32>,
     playable_extent: [[f32; 2]; 2],
@@ -1579,6 +1637,8 @@ pub struct Skirmish {
     pub spawn_selection_events: Vec<Vec<usize>>,
     pub deselected_objects: Vec<usize>,
     pub slow_death_scale: f32,
+    #[serde(skip)]
+    shared_power_queries: special_power::queries::Queries,
     pub special_power_triggers: Vec<special_power::Trigger>,
     pub completed_special_powers: Vec<special_power::Trigger>,
     pub draw_icon_ui: bool,
@@ -1587,7 +1647,9 @@ pub struct Skirmish {
     projectile_indices: std::collections::BTreeMap<u64, usize>,
     hazard_indices: std::collections::BTreeMap<u64, usize>,
     team_membership: team_membership::Membership,
+    #[serde(skip_serializing)]
     command_buttons: command_button_hunt::Definitions,
+    #[serde(skip_serializing)]
     command_set_products: std::collections::BTreeMap<String, Vec<String>>,
     pub gravity: f32,
     fire_history: std::collections::BTreeMap<String, fire::history::History>,
@@ -1596,6 +1658,7 @@ pub struct Skirmish {
     pub hazards: Vec<hazards::Field>,
     pub projectile_streams: Vec<projectile_stream::Stream>,
     hazard_serial: u64,
+    #[serde(skip_serializing)]
     disabled_sounds: [String; 4],
     pub idle_workers: Vec<(usize, usize)>,
     tunnels: Vec<tunnel::Network>,
@@ -1610,6 +1673,7 @@ pub struct Skirmish {
     radar_event_serial: u64,
     logic_update: bool,
     map_loading: bool,
+    #[serde(skip_serializing)]
     pub catalog: Vec<UnitType>,
     pub entities: Vec<Entity>,
     pub players: Vec<Player>,
@@ -1642,14 +1706,19 @@ pub struct Skirmish {
     occupancy: occupancy::Occupancy,
     partition: partition::Partition,
     visibility: visibility::Visibility,
+    #[serde(skip_serializing)]
     rules: EconomyRules,
     superweapon_limit: u32,
+    #[serde(skip_serializing)]
     ai_rules: AiRules,
     random: [u32; 6],
+    #[serde(skip_serializing)]
     layout: MapLayout,
+    #[serde(skip_serializing)]
     progression: Option<ProgressionRules>,
     repair_markers: Vec<progression::RepairMarker>,
     opponents: Vec<Option<opponent::Opponent>>,
+    #[serde(skip_serializing)]
     opponent_rules: Option<std::sync::Arc<OpponentRules>>,
     attack_priorities: Vec<opponent::priorities::AttackPriority>,
     trigger_state: opponent::map::TriggerState,
@@ -1702,6 +1771,7 @@ impl Skirmish {
         let player_count = layout.starts.len() + 1;
         let extent = [grid.width(), grid.height()].map(|cells| f32::from(cells) * CELL_SIZE);
         Ok(Self {
+            mode: shell::Mode::Skirmish,
             rope_drawables: chinook::RopeDrawables::new(),
             presentation: PresentationEvents::new(),
             delivery_lists: Vec::new(),
@@ -1711,6 +1781,7 @@ impl Skirmish {
             spawn_selection_events: Vec::new(),
             deselected_objects: Vec::new(),
             slow_death_scale: 1.0,
+            shared_power_queries: special_power::queries::Queries::default(),
             special_power_triggers: Vec::new(),
             completed_special_powers: Vec::new(),
             draw_icon_ui: true,
@@ -1809,6 +1880,7 @@ impl Skirmish {
         }
         let wall_pieces: Vec<_> = self.movement_terrain.wall_piece_ids().collect();
         self.movement_terrain = terrain;
+        self.navigation.invalidate_navigation_terrain();
         for id in wall_pieces {
             self.movement_terrain.add_wall_piece(id);
         }
@@ -1841,6 +1913,7 @@ impl Skirmish {
 
     fn clear_match_state(&mut self) {
         self.draw_icon_ui = true;
+        self.shared_power_queries = special_power::queries::Queries::default();
         self.special_power_triggers.clear();
         self.completed_special_powers.clear();
         self.fire_history.clear();
@@ -1890,6 +1963,7 @@ impl Skirmish {
         self.presentation.terrain_movement_events.clear();
         self.presentation.battle_plan_events.clear();
         self.presentation.research_events.clear();
+        self.presentation.advisor_events.clear();
         self.presentation.replacement_events.clear();
         self.presentation.bike_selection_events.clear();
         self.presentation.salvage_events.clear();
@@ -1917,6 +1991,7 @@ impl Skirmish {
         self.presentation.propaganda_events.clear();
         self.presentation.assistance_events.clear();
         self.presentation.weapon_fx.clear();
+        self.presentation.sound_callbacks.clear();
         self.presentation.spectre_strafes.clear();
         self.presentation.particle_uplink_scorches.clear();
         self.presentation.emp_sparks.clear();
@@ -2645,11 +2720,14 @@ impl Skirmish {
         self.process_path_service();
         self.update_map_build_lists();
         self.update_opponent();
+        self.update_academy();
         self.update_native_money_buckets();
         self.update_visibility();
         self.process_update_destruction();
         self.update_direct_weapon_damage();
-        self.update_victory();
+        if !self.is_shell() {
+            self.update_victory();
+        }
         self.expire_hacked();
         self.expire_default_disabled();
         self.expire_emp();
@@ -2658,8 +2736,18 @@ impl Skirmish {
     }
 
     fn update_physics(&mut self, count: usize) {
+        // GameLogic's object list excludes finalized objects. Keep stable IDs
+        // for references, but visit that live list once instead of streaming
+        // the retained object history through each physics phase. New objects
+        // remain outside this frame's count, and callbacks may still delete an
+        // entry, so each phase retains its current-state admission checks.
+        let objects: Vec<_> = self.entities[..count]
+            .iter()
+            .enumerate()
+            .filter_map(|(id, actor)| actor.exists().then_some(id))
+            .collect();
         // Source update phases run every AI before any PhysicsBehavior.
-        for id in 0..count {
+        for &id in &objects {
             // Native projectile controls and Physics are owned by the shared heap.
             if !self.entities[id].exists()
                 || self.registered_physics(id)
@@ -2669,7 +2757,7 @@ impl Skirmish {
             }
             self.update_dead_ground(id);
         }
-        for id in 0..count {
+        for &id in &objects {
             // Native projectile controls and Physics are owned by the shared heap.
             if !self.entities[id].exists()
                 || self.registered_physics(id)
@@ -2690,7 +2778,7 @@ impl Skirmish {
                 self.observe_ground_partition(id);
             }
         }
-        for id in 0..count {
+        for &id in &objects {
             // Native projectile controls and Physics are owned by the shared heap.
             if !self.entities[id].exists()
                 || self.registered_physics(id)
@@ -2709,7 +2797,7 @@ impl Skirmish {
                 }
             }
         }
-        for id in 0..count {
+        for &id in &objects {
             // Native projectile controls and Physics are owned by the shared heap.
             if !self.entities[id].exists()
                 || self.registered_physics(id)
@@ -2753,6 +2841,9 @@ impl Skirmish {
             .research_events
             .retain(|event| event.frame + 1 >= self.tick);
         self.presentation
+            .advisor_events
+            .retain(|event| event.frame + 1 >= self.tick);
+        self.presentation
             .replacement_events
             .retain(|event| event.frame + 1 >= self.tick);
         self.presentation
@@ -2767,6 +2858,7 @@ impl Skirmish {
         self.presentation.propaganda_events.clear();
         self.presentation.assistance_events.clear();
         self.presentation.weapon_fx.clear();
+        self.presentation.sound_callbacks.clear();
         self.presentation
             .slave_welds
             .retain(|event| event.weld.frame + 1 >= self.tick);
@@ -2997,6 +3089,7 @@ impl Skirmish {
         {
             return None;
         }
+        self.stop_move_audio(id);
         self.cancel_hacking(id);
         self.exit_hunt(id);
         self.exit_guard_tunnel(id);
@@ -3169,6 +3262,15 @@ impl Skirmish {
         let entity = self.create_entity(&self.catalog[type_index], type_index, owner, complete);
         let id = self.entities.len();
         self.entities.push(entity);
+        if self.catalog[type_index]
+            .kind_of
+            .iter()
+            .any(|kind| kind == "MINE")
+        {
+            let neutral = self.neutral_owner();
+            self.players[neutral].academy.actions.mines =
+                self.players[neutral].academy.actions.mines.wrapping_add(1);
+        }
         self.renew_drawable_birth(id);
         self.update_objects.push(module_updates::Object::new(id));
         id
@@ -3556,6 +3658,9 @@ const fn new_player(faction: Faction, cash: u32) -> Player {
         power_ready_at: Vec::new(),
         special_power_ready: std::collections::BTreeMap::new(),
         academy: results::AcademyStats {
+            actions: academy::Actions::new(),
+            production: academy::production::Production::new(),
+            timing: academy::timing::Timing::new(),
             special_powers_used: 0,
             units_entered_tunnel: 0,
             mines_cleared: 0,

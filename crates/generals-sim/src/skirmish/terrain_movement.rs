@@ -3,6 +3,7 @@ use super::Skirmish;
 use crate::collision_geometry::Geometry;
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Event {
     TreeAdded(usize),
     Moved {

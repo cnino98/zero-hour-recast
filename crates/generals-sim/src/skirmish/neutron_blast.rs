@@ -1,6 +1,7 @@
 //! SH `NeutronBlastBehavior`: a dormant update and ordered death callback.
 use super::{DeathType, Skirmish, TerrainDecal};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub radius: f32,
     pub affect_airborne: bool,

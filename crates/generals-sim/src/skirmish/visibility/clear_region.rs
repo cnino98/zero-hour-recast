@@ -4,6 +4,7 @@ use crate::skirmish::MAX_PLAYER_COUNT;
 
 /// Owned clear-player masks for a clipped rectangle of partition cells.
 /// Later look/unlook and permanent reveals cannot change a captured FX decision.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ClearRegion {
     cell_size: f32,
     minimum: [u16; 2],

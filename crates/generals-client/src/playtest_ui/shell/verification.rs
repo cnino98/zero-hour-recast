@@ -91,7 +91,7 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     if now - *check.began.get_or_insert(now) > 180.0 {
         return Err("shell traversal timed out");
     }
-    if check.stage <= 18 && world.contains_resource::<Match>() {
+    if check.stage <= 18 && world.get_resource::<Match>().is_some_and(Match::in_game) {
         return Err("a gameplay world was installed before the accepted Start");
     }
     if !world.resource::<Capture>().ready_for_scenario() {
@@ -162,7 +162,7 @@ fn finish(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     let Some(battle) = world.get_resource::<Match>() else {
         return Ok(());
     };
-    if !battle.started {
+    if !battle.in_game() {
         return Err("accepted map did not start its real configured match");
     }
     let resolved = world
@@ -340,7 +340,7 @@ fn plan_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> 
     let build = check.build.as_mut().ok_or("missing fresh builder check")?;
     let mut window_query = world.query_filtered::<&Window, With<PrimaryWindow>>();
     let mut camera_query = world
-        .query_filtered::<(&Camera, &GlobalTransform), With<crate::playtest_view::WorldCamera>>();
+        .query_filtered::<(&Camera, &GlobalTransform, &Projection), With<crate::playtest_view::WorldCamera>>();
     let battle = world.resource::<Match>();
     let placement = battle
         .placing
@@ -355,7 +355,7 @@ fn plan_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> 
     let window = window_query
         .single(world)
         .map_err(|_| "primary window missing")?;
-    let (camera, transform) = camera_query
+    let (camera, transform, projection) = camera_query
         .single(world)
         .map_err(|_| "world camera missing")?;
     let mut nearest: Option<(f32, Vec2, Vec2)> = None;
@@ -373,13 +373,27 @@ fn plan_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> 
                 .as_ivec2()
                 .as_vec2()
                 / window.scale_factor();
-            if super::super::captures_pointer(battle, window, point, data, promotions) {
+            if super::super::captures_pointer(
+                battle,
+                window,
+                point,
+                data,
+                promotions,
+                world
+                    .get_resource::<crate::playtest_ui::replay_controls::Controls>()
+                    .is_none_or(crate::playtest_ui::replay_controls::Controls::bar_visible),
+            ) {
                 continue;
             }
-            let Ok(ray) = camera.viewport_to_world(transform, point) else {
+            let Some(segment) =
+                crate::input::picking::pick_segment((camera, transform, projection), point)
+            else {
                 continue;
             };
-            let Some(site) = terrain.ray_point(ray).map(|point| point * 10.0) else {
+            let Some(site) = terrain
+                .cast_ray(segment)
+                .map(|point| Vec2::new(point.x, -point.z) * 10.0)
+            else {
                 continue;
             };
             if battle.simulation.can_build_facing(

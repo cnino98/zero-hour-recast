@@ -112,12 +112,7 @@ pub(super) fn truck_suspension(
     files: &[ContentFile],
     object: &Declaration,
 ) -> Result<bool, Box<dyn Error>> {
-    if !blocks(&object.lines, 0, "Draw")?.iter().any(|draw| {
-        draw[0]
-            .tokens
-            .get(1)
-            .is_some_and(|name| name == "W3DTruckDraw")
-    }) || !blocks(&object.lines, 0, "Behavior")?.iter().any(|module| {
+    if !blocks(&object.lines, 0, "Behavior")?.iter().any(|module| {
         module[0]
             .tokens
             .get(1)
@@ -134,15 +129,10 @@ pub(super) fn truck_suspension(
         let rules = &definition(files, "Locomotor", name)?.lines;
         if !matches!(
             field(rules, 0, "Appearance").map(scalar).transpose()?,
-            Some("FOUR_WHEELS" | "MOTORCYCLE")
-        ) || field(rules, 0, "HasSuspension")
-            .map(scalar)
-            .transpose()?
-            .is_none_or(|value| !value.eq_ignore_ascii_case("yes"))
-            || locomotor::signed_real(rules, 0, "BounceAmount", 0.0)? != 0.0
-        {
-            // Other source truck consumers retain their existing wheels-only path.
-            // Nonzero bounce suspension is not translated by the current adapter.
+            Some("FOUR_WHEELS" | "MOTORCYCLE" | "TREADS")
+        ) {
+            // The wheel body solver is independent of tire suspension enablement.
+            // Other appearances are handled by their own Drawable body solver.
             return Ok(false);
         }
     }

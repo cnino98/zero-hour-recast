@@ -83,6 +83,8 @@ impl Terrain {
                 .to_u16()
                 .expect("native raw terrain byte");
         }
+        self.minimum_raw_height = *self.heights.iter().min().expect("validated terrain extent");
+        self.maximum_raw_height = *self.heights.iter().max().expect("validated terrain extent");
     }
 }
 

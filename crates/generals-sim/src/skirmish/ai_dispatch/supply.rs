@@ -4,6 +4,7 @@ const DOCK_CLOSE_ENOUGH_SQUARED: f32 = 225.0;
 
 use crate::skirmish::{Skirmish, ai_goals::COMMAND_FROM_PLAYER, economy::DockTarget};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Busy,
     Idle,
@@ -12,6 +13,7 @@ enum Phase {
     Docking,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum WorkerMode {
     Dozer,
     Supply,
@@ -23,6 +25,7 @@ enum Result {
     Failure,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     pub preferred_dock: Option<DockTarget>,
     pub force_wanting: bool,
@@ -254,7 +257,7 @@ impl Skirmish {
         let origin = self.object_position(id);
         let mut closest = None;
         let mut closest_distance = f32::MAX;
-        for target in self.team_membership.player_objects(actor.owner) {
+        for target in self.team_membership.iter_player_objects(actor.owner) {
             if !self.attack_kind(target, kind) {
                 continue;
             }

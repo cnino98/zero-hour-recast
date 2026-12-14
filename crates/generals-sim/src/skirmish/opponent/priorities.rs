@@ -3,6 +3,7 @@ use super::{AiCall, State};
 use crate::skirmish::{Skirmish, movement::distance_squared};
 use std::{cmp::Ordering, collections::BTreeMap};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct AttackPriority {
     name: String,
     default: i32,

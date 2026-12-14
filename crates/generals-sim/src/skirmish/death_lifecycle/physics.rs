@@ -9,6 +9,7 @@ use std::f32::consts::PI;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Body {
     pub(in crate::skirmish) height: f32,
     velocity: [f32; 3],

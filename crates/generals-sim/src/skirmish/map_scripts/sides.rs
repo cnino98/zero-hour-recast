@@ -1,9 +1,10 @@
 //! `SidesList::prepareForMP_or_Skirmish` and retained civilian `Player::init`.
 use crate::skirmish::MAX_PLAYER_COUNT;
-use crate::skirmish::{Faction, Skirmish, new_player};
+use crate::skirmish::{Skirmish, new_player};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct SideState {
-    pub(super) owners: std::collections::BTreeMap<String, usize>,
+    pub(in crate::skirmish) owners: std::collections::BTreeMap<String, usize>,
     relations: [[Option<u8>; MAX_PLAYER_COUNT]; MAX_PLAYER_COUNT],
     pub(super) members: std::collections::BTreeMap<usize, String>,
     pub(super) team_relations:
@@ -96,6 +97,12 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn placed_map_team(&self, name: &str) -> (usize, String) {
+        if self.is_shell()
+            && let Some(team) = self.layout.map_teams.iter().find(|team| team.name == name)
+            && let Some(&owner) = self.map_side_state.owners.get(&team.owner)
+        {
+            return (owner, name.into());
+        }
         // prepareForMP_or_Skirmish clears unqualified authored prototypes.
         // PlayerList::validateTeam falls back to the neutral default in release.
         self.map_side_state
@@ -146,7 +153,7 @@ impl Skirmish {
                 .insert(format!("player{owner}"), owner);
         }
         for side in &self.layout.map_sides {
-            if side.name.is_empty() || side.faction != "FactionCivilian" {
+            if side.name.is_empty() || (!self.is_shell() && side.faction != "FactionCivilian") {
                 continue;
             }
             if self.map_side_state.owners.contains_key(&side.name) {
@@ -162,7 +169,7 @@ impl Skirmish {
                 side.template_money
             };
             self.players.push(new_player(
-                Faction::Civilian,
+                super::super::shell::faction(&side.faction)?,
                 initial.wrapping_add(side.start_money),
             ));
             self.map_side_state.owners.insert(side.name.clone(), owner);
@@ -172,6 +179,9 @@ impl Skirmish {
             }
         }
         self.initialize_map_default_teams();
+        if self.is_shell() {
+            self.initialize_shell_teams()?;
+        }
         for first in 0..self.players.len() {
             for second in 0..self.players.len() {
                 let first_name = self
@@ -214,6 +224,29 @@ impl Skirmish {
         }
         Ok(())
     }
+    fn initialize_shell_teams(&mut self) -> Result<(), &'static str> {
+        for definition in &self.layout.map_teams {
+            let owner = *self
+                .map_side_state
+                .owners
+                .get(&definition.owner)
+                .ok_or("Shell team owner is absent")?;
+            if definition.name == format!("team{}", definition.owner) {
+                continue;
+            }
+            let prototype = self
+                .team_membership
+                .add_prototype(owner, definition.name.clone());
+            self.team_membership
+                .set_prototype_singleton(prototype, definition.singleton);
+            self.team_membership
+                .set_prototype_common_target(prototype, definition.attack_common_target);
+            if definition.singleton {
+                self.team_membership.create_team(prototype);
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -222,6 +255,7 @@ mod tests {
 
     fn side(name: &str, template_money: u32, start_money: u32) -> SideDefinition {
         SideDefinition {
+            color: None,
             gatherers: [0; 3],
             name: name.into(),
             faction: "FactionCivilian".into(),

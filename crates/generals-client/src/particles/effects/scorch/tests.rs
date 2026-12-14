@@ -80,6 +80,7 @@ fn scorch_integer_draw_remains_between_authored_real_nuggets_and_precedes_dedupl
                     requests.push("real");
                     rng::Value::Real(0.0)
                 }
+                rng::Request::Integer(_) => panic!("scorch fixture contains no hollow box"),
                 rng::Request::Scorch => {
                     requests.push("integer");
                     rng::Value::Scorch(3)

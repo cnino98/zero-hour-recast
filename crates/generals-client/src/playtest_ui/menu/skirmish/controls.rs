@@ -145,7 +145,10 @@ pub(super) fn color_list(commands: &mut Commands, data: &UiData, slot: usize, ar
         BorderColor::all(Color::srgb_u8(49, 55, 168)),
         ZIndex(44),
     ));
-    for color in std::iter::once(None).chain((0..data.color_labels.len()).map(Some)) {
+    for (index, color) in std::iter::once(None)
+        .chain((0..data.color_labels.len()).map(Some))
+        .enumerate()
+    {
         let label = color.map_or_else(
             || data.label("GUI:???"),
             |index| data.color_labels[index].as_str(),
@@ -153,7 +156,7 @@ pub(super) fn color_list(commands: &mut Commands, data: &UiData, slot: usize, ar
         let parent = super::row(
             commands,
             data,
-            dropdown,
+            (dropdown, index),
             area,
             Action::ChooseColor { slot, color },
             label,
@@ -204,7 +207,7 @@ pub fn update(
         node.top = percent(list.area.max.y / 6.0);
         node.height = percent(height / 6.0);
     }
-    if battle.as_ref().is_none_or(|battle| !battle.started)
+    if battle.as_ref().is_none_or(|battle| !battle.in_game())
         && matches!(menu.page, super::super::Page::Skirmish)
         && buttons.just_released(MouseButton::Right)
     {

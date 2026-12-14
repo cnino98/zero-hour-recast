@@ -118,7 +118,23 @@ pub fn record(
     for event in std::mem::take(&mut battle.simulation.presentation.hacking_events) {
         let actor = &battle.simulation.entities[event.object];
         let position = playtest_view::unit_position(&battle.simulation, event.object);
-        audio.hacker(actor.type_index, event.object, position, &event.effect);
+        let clear = matches!(
+            battle.simulation.visibility_cell(
+                battle.viewed_player(),
+                [
+                    position.x * crate::world_data::RENDER_TO_SOURCE,
+                    -position.z * crate::world_data::RENDER_TO_SOURCE
+                ]
+            ),
+            generals_sim::skirmish::visibility::Status::Clear
+        );
+        audio.hacker(
+            actor.type_index,
+            event.object,
+            position,
+            &event.effect,
+            clear,
+        );
         let Effect::Cash {
             amount,
             position,

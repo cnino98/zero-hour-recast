@@ -6,6 +6,7 @@ mod construction;
 mod tasks;
 
 /// Native Dozer UI callbacks, retained until the presentation frame consumes them.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Feedback {
     Construction {
         frame: u64,
@@ -23,6 +24,7 @@ pub enum Feedback {
 pub(in crate::skirmish) const BUILD: usize = 0;
 pub(in crate::skirmish) const REPAIR: usize = 1;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Task {
     target: Option<usize>,
     frame: u32,
@@ -39,6 +41,7 @@ impl Task {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Idle,
     Pick,
@@ -46,6 +49,7 @@ enum Phase {
     Action,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum BuildPhase {
     Select,
     Moving,
@@ -58,6 +62,7 @@ enum Result {
     Failure,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     tasks: [Task; 3],
     current: Option<usize>,

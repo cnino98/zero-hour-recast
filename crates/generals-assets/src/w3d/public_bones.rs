@@ -76,6 +76,7 @@ mod tests {
         Model {
             hlod: true,
             emitter: None,
+            shadow_lod: None,
             scene_sphere: None,
             scene_bounds: crate::w3d::Bounds {
                 min: [0.0; 3],

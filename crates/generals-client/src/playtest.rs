@@ -1,6 +1,5 @@
-use crate::world_data::SOURCE_TO_RENDER;
 use generals_assets::HeightMap;
-use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
 #[cfg(all(test, local_validation))]
 mod all_ai_tests {
     include!(concat!(
@@ -17,6 +16,10 @@ pub mod map_fixture {
         "/client/playtest/map_fixture.rs"
     ));
 }
+pub mod camera_controls;
+mod camera_motion;
+pub use camera_motion::State as CameraMotion;
+mod camera_terrain;
 mod maps;
 #[cfg(all(test, local_validation))]
 mod observer_ui_tests {
@@ -32,6 +35,9 @@ mod pad_descent_tests {
         "/client/playtest/pad_descent_tests.rs"
     ));
 }
+pub mod saved_match;
+mod saved_view;
+pub mod shell_map;
 pub mod startup;
 #[cfg(local_validation)]
 pub use maps::verify as verify_maps;
@@ -51,7 +57,7 @@ use crate::{
     waypoint_display,
     world_data::{self, CameraSettings},
 };
-use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*, window::PrimaryWindow};
+use bevy::{prelude::*, window::PrimaryWindow};
 use generals_assets::{map::MapData, virtual_assets::VirtualAssets};
 #[cfg(local_validation)]
 use generals_sim::skirmish::Kind;
@@ -125,6 +131,10 @@ impl Match {
         opponent_faction: Faction,
         difficulty: Option<OpponentDifficulty>,
     ) {
+        if let Err(error) = crate::persistence::finish_for_transition(self) {
+            self.commands.replay_error = Some(error);
+            return;
+        }
         let reset = match difficulty {
             Some(difficulty) => {
                 self.simulation
@@ -139,6 +149,10 @@ impl Match {
     }
 
     pub fn start_slots(&mut self, slots: Vec<PlayerSlot>) {
+        if let Err(error) = crate::persistence::finish_for_transition(self) {
+            self.commands.replay_error = Some(error);
+            return;
+        }
         match self.simulation.reset_slots(slots) {
             Ok(()) => self.begin(),
             Err(error) => eprintln!("Unable to start match: {error}"),
@@ -194,19 +208,42 @@ impl Match {
             .is_some_and(|slot| slot.difficulty.is_some())
     }
 
+    /// Interactive gameplay excludes the live, scripted world behind shell menus.
+    pub const fn in_game(&self) -> bool {
+        self.started && !self.simulation.is_shell()
+    }
+
     pub fn local_player_active(&self) -> bool {
-        !self.observing_from_start() && self.simulation.player_active(0)
+        !self.commands.journal.replaying()
+            && !self.observing_from_start()
+            && self.simulation.player_active(0)
     }
 
     /// Native `ReplayObserver` view, separate from each occupied player's shroud.
     pub fn viewed_player(&self) -> usize {
-        self.observer_player.unwrap_or_else(|| {
-            if self.observing_from_start() {
-                self.simulation.observer_viewer()
-            } else {
-                0
-            }
-        })
+        self.observer_player.unwrap_or_else(|| self.local_player())
+    }
+
+    /// Army whose objects are locally viewed by the tactical renderer.
+    pub fn observed_army(&self) -> Option<usize> {
+        if self.simulation.is_shell() {
+            Some(self.simulation.shell_local_player())
+        } else if self.local_player_active() {
+            Some(0)
+        } else {
+            self.observer_player
+        }
+    }
+
+    /// The actual local player retains its identity while following an army.
+    pub fn local_player(&self) -> usize {
+        if self.simulation.is_shell() {
+            self.simulation.shell_local_player()
+        } else if self.observing_from_start() || self.commands.journal.replaying() {
+            self.simulation.observer_viewer()
+        } else {
+            0
+        }
     }
 
     pub fn resource_owner(&self) -> Option<usize> {
@@ -226,9 +263,16 @@ pub struct CameraRig {
     pub distance: f32,
     pub generation: u32,
     pub settings: CameraSettings,
+    pub motion: CameraMotion,
 }
 
+#[cfg(all(test, local_validation))]
+pub use shell_map::{
+    installed_match as installed_shell_match, installed_world as installed_shell_world,
+};
+
 struct LoadConfiguration<'a> {
+    shell: bool,
     opponent: bool,
     start_match: bool,
     factions: &'a [Faction],
@@ -239,11 +283,26 @@ struct LoadConfiguration<'a> {
 impl<'a> LoadConfiguration<'a> {
     const fn normal(factions: &'a [Faction]) -> Self {
         Self {
+            shell: false,
             opponent: true,
             start_match: false,
             factions,
             #[cfg(local_validation)]
             capture: &ScreenCapture::None,
+        }
+    }
+
+    fn catalog(
+        &self,
+        assets: &VirtualAssets,
+        objects: &[generals_assets::map::MapObject],
+        scripts: &generals_assets::scripts::MapScripts,
+    ) -> Result<skirmish_data::SkirmishData, Box<dyn Error>> {
+        if self.shell {
+            let templates = crate::shell_scripts::templates(scripts)?;
+            skirmish_data::load_for_shell(assets, objects, scripts, &templates)
+        } else {
+            skirmish_data::load_for_factions(assets, objects, self.factions)
         }
     }
 
@@ -256,7 +315,11 @@ impl<'a> LoadConfiguration<'a> {
     ) -> Result<Match, Box<dyn Error>> {
         audio.load_map_ambient(assets, &simulation)?;
         load_feedback(world, assets, &simulation)?;
-        Ok(Match::new(simulation, self.start_match))
+        let mut battle = Match::new(simulation, self.start_match);
+        if self.shell {
+            battle.started = true;
+        }
+        Ok(battle)
     }
 }
 
@@ -268,24 +331,21 @@ fn load_map_configured(
     allow_preview: bool,
 ) -> Result<CameraSettings, Box<dyn Error>> {
     let report = startup::phase_reporter(world, map_name);
-    let (assets, map, metadata, weather) = load_map_inputs(world, root, map_name)?;
+    let (assets, map, mut metadata, weather) = load_map_inputs(world, root, map_name)?;
     report("inputs")?;
     let objects = &map.objects;
     let triggers = &map.triggers;
     let time_of_day = map.lighting.as_ref().map(|lighting| lighting.time_of_day);
-    let mut data = skirmish_data::load_for_factions(&assets, objects, config.factions)?;
+    let mut data = config.catalog(&assets, objects, &metadata)?;
     report("catalog")?;
-    let (settings, preferences, values) = map_settings(world, &assets, root, &mut data.visibility)?;
+    let (mut settings, preferences, values) =
+        map_settings(world, &assets, root, &mut data.visibility)?;
+    settings.observer_position = shell_map::initial_position(objects).truncate().to_array();
 
-    let (opponent, script_map) = load_opponent_map(&assets, &map, config)?;
-    let terrain = Terrain::new(
-        map.heightmap,
-        map.tiles,
-        settings.adjust_cliffs,
-        settings.three_way_blends,
-    )?;
-    let (movement_terrain, regular_bridges) =
-        load_navigation(&assets, &terrain, triggers, objects)?;
+    let (opponent, script_map) = load_opponent_map(&assets, &map, &mut metadata, config)?;
+    let ground = (map.heightmap, map.tiles);
+    let (terrain, navigation, regular_bridges) =
+        load_navigation(&assets, ground, &settings, triggers, objects)?;
     report("navigation")?;
     let (layout, world_objects) = load_map_world(
         &assets,
@@ -294,7 +354,7 @@ fn load_map_configured(
         &terrain,
         &mut data,
         regular_bridges,
-        (&script_map, allow_preview),
+        (&script_map, allow_preview, config.shell),
     )?;
     report("world")?;
     let ui = load_controls(
@@ -310,7 +370,8 @@ fn load_map_configured(
     let mouse = load_mouse(&assets, root, &data.types, &values)?;
     report("controls")?;
     let (mut animations, projectiles) = load_unit_art(&assets, &mut data, &world_objects)?;
-    let mut tracks = crate::model_animation::load_tracks(&assets, root, &animations)?;
+    let detail = world.resource::<crate::graphics_settings::GameLod>();
+    let mut tracks = crate::model_animation::load_tracks(&assets, detail, &animations)?;
     report("animations")?;
     let (mut audio, mut particles, tree_shadows) = load_environment_effects(
         &assets,
@@ -324,9 +385,14 @@ fn load_map_configured(
 
     report("audio_particles")?;
     let effects = load_unit_effects(&assets, &mut data)?;
-    let (models, water, fog, mut radar) = load_world_models(
+    let art = MapArtInputs {
+        catalog: &data,
+        logical: animations.logical_only_models(),
+        layout: &layout,
+    };
+    let mut scene = load_world_models(
         &assets,
-        (&data.models, &animations.logical_only_models()),
+        &art,
         &settings,
         &terrain,
         map.lighting.as_ref(),
@@ -334,40 +400,36 @@ fn load_map_configured(
         triggers,
     )?;
     report("models")?;
-    particles.scorches.set_color(models.scorch_color());
-    particles.scorches.load_placed(objects)?;
-    tracks.set_color(models.track_color());
+    scene.prepare_ground_effects(objects, &mut particles.scorches, &mut tracks)?;
     animations.retain_models(std::mem::take(&mut data.models), layout.random_seed);
     #[cfg(local_validation)]
     config
         .capture
-        .load_world_scene(world, objects, triggers, &terrain, &movement_terrain)?;
-    let mut simulation = prepare_simulation(world, data, movement_terrain, layout, opponent)?;
+        .load_world_scene(world, objects, triggers, &terrain, &navigation)?;
+    let mut simulation =
+        prepare_simulation(world, data, navigation, layout, opponent, config.shell)?;
     terrain.configure_projectiles(&mut simulation, projectiles.partition_cell_size)?;
+    scene.models.add_player_colors(&simulation)?;
     let battle = config.prepare_battle(world, &assets, simulation, &mut audio)?;
-    radar.configure_bridges(&assets, &terrain, &battle.simulation, battle.generation)?;
-    // Prepare every fallible resource before replacing the current map.
+    scene
+        .radar
+        .configure_bridges(&assets, &terrain, &battle.simulation, battle.generation)?;
+    let loaded = saved_match::Loaded::new(root, map_name, config.factions, &assets)?;
     if let Some(preferences) = preferences {
         world.insert_resource(preferences);
     }
     world.insert_resource(battle);
     world.insert_resource(projectiles);
-    world.insert_resource(particles);
+    particles.install(world);
     effects.insert(world);
-    world.insert_resource(fog);
-    world.insert_resource(radar);
+    scene.install(world, terrain, world_objects, tree_shadows, weather);
     world.insert_resource(audio);
-    world.insert_resource(terrain);
-    world.insert_resource(models);
-    world.insert_resource(water);
-    world.insert_resource(weather);
     world.insert_resource(animations);
     world.insert_resource(tracks);
-    world.insert_resource(world_objects);
-    world.insert_resource(tree_shadows);
     world.insert_resource(ui);
     world.insert_resource(mouse);
     world.insert_resource(move_hints);
+    world.insert_resource(loaded);
     report("complete")?;
     Ok(settings)
 }
@@ -375,6 +437,7 @@ fn load_map_configured(
 fn load_opponent_map(
     assets: &VirtualAssets,
     map: &MapData,
+    metadata: &mut generals_assets::scripts::MapScripts,
     configuration: &LoadConfiguration<'_>,
 ) -> Result<
     (
@@ -385,7 +448,9 @@ fn load_opponent_map(
 > {
     let opponent = configuration
         .opponent
-        .then(|| crate::opponent_data::load_for_factions(assets, map, configuration.factions))
+        .then(|| {
+            crate::opponent_data::load_for_factions(assets, map, configuration.factions, metadata)
+        })
         .transpose()?;
     let script_map = crate::opponent_data::map_data(map)?;
     Ok((opponent, script_map))
@@ -409,12 +474,17 @@ fn prepare_simulation(
     movement_terrain: generals_sim::terrain::TerrainMap,
     layout: generals_sim::skirmish::MapLayout,
     opponent: Option<generals_sim::skirmish::OpponentRules>,
+    shell: bool,
 ) -> Result<Skirmish, Box<dyn Error>> {
     let deposit_cache = world.get_resource::<Match>().map_or(
         generals_sim::skirmish::AutoDepositUpgradeLookup::Unresolved,
         |battle| battle.simulation.auto_deposit_upgrade_cache(),
     );
-    let mut simulation = data.into_simulation(movement_terrain, layout)?;
+    let mut simulation = if shell {
+        data.into_shell(movement_terrain, layout)?
+    } else {
+        data.into_simulation(movement_terrain, layout)?
+    };
     simulation.restore_auto_deposit_upgrade_cache(deposit_cache);
     if let Some(opponent) = opponent {
         simulation.configure_opponent(opponent, 1, OpponentDifficulty::Easy)?;
@@ -445,20 +515,28 @@ fn load_map_overrides(
 
 fn load_navigation(
     assets: &VirtualAssets,
-    terrain: &Terrain,
+    (heightmap, tiles): (HeightMap, generals_assets::map::TerrainTiles),
+    settings: &CameraSettings,
     triggers: &[generals_assets::map::PolygonTrigger],
     records: &[generals_assets::map::MapObject],
 ) -> Result<
     (
+        Terrain,
         generals_sim::terrain::TerrainMap,
         Vec<generals_sim::skirmish::RegularBridge>,
     ),
     Box<dyn Error>,
 > {
+    let terrain = Terrain::new(
+        heightmap,
+        tiles,
+        settings.adjust_cliffs,
+        settings.three_way_blends,
+    )?;
     let mut movement = terrain.classify_movement(triggers, records)?;
     terrain.configure_build_restrictions(assets, &mut movement)?;
-    let bridges = world_data::install_bridges(assets, records, terrain, &mut movement)?;
-    Ok((movement, bridges))
+    let bridges = world_data::install_bridges(assets, records, &terrain, &mut movement)?;
+    Ok((terrain, movement, bridges))
 }
 
 fn load_map_world(
@@ -468,7 +546,7 @@ fn load_map_world(
     terrain: &Terrain,
     data: &mut skirmish_data::SkirmishData,
     regular_bridges: Vec<generals_sim::skirmish::RegularBridge>,
-    (script_map, allow_preview): (&generals_sim::skirmish::OpponentMap, bool),
+    (script_map, allow_preview, shell): (&generals_sim::skirmish::OpponentMap, bool, bool),
 ) -> Result<
     (
         generals_sim::skirmish::MapLayout,
@@ -477,7 +555,12 @@ fn load_map_world(
     Box<dyn Error>,
 > {
     crate::skirmish_data::railroad::validate_map(script_map, records, &data.types, terrain)?;
-    let (mut layout, objects) = world_data::load(
+    let load = if shell {
+        world_data::load_shell
+    } else {
+        world_data::load
+    };
+    let (mut layout, objects) = load(
         assets,
         records,
         terrain,
@@ -486,6 +569,18 @@ fn load_map_world(
         map_time,
     )?;
     layout.regular_bridges = regular_bridges;
+    if shell {
+        crate::shell_scripts::load_startup(metadata, &data.types, assets)?.apply(&mut layout);
+        layout.scripts = crate::shell_scripts::load(
+            metadata,
+            records,
+            &data.types,
+            script_map,
+            terrain,
+            assets,
+        )?;
+        return Ok((layout, objects));
+    }
     crate::map_scripts::load_startup(metadata, &data.types, assets)?.apply(&mut layout);
     layout.scripts = load_scripts(
         assets,
@@ -513,7 +608,6 @@ fn load_unit_art(
     let mut animations = crate::model_animation::load(assets, &mut data.models, &data.types)?;
     animations.load_world(assets, &mut data.models, objects)?;
     animations.bind_logical_bones(&mut data.types);
-    crate::skirmish_data::structure_death::bind_bones(&mut data.types, &data.models, &animations);
     let projectiles =
         crate::projectile_data::load(assets, &mut data.types, &data.models, &animations)?;
     Ok((animations, projectiles))
@@ -537,7 +631,6 @@ fn load_environment_effects(
 > {
     let tree_shadows = crate::tree_buffer::shadows::load(
         assets,
-        root,
         world_objects
             .0
             .iter()
@@ -613,26 +706,67 @@ fn load_unit_effects(
     })
 }
 
+struct MapArtInputs<'a> {
+    catalog: &'a skirmish_data::SkirmishData,
+    logical: std::collections::BTreeSet<usize>,
+    layout: &'a generals_sim::skirmish::MapLayout,
+}
+
+struct MapScene {
+    models: playtest_view::Models,
+    water: crate::water_view::WaterView,
+    fog: crate::visibility_view::Fog,
+    radar: crate::radar::Radar,
+    casters: crate::model_shadows::Casters,
+    occlusion: crate::occlusion::Settings,
+}
+
+impl MapScene {
+    fn prepare_ground_effects(
+        &self,
+        objects: &[generals_assets::map::MapObject],
+        scorches: &mut crate::scorch::Scorches,
+        tracks: &mut crate::model_animation::TerrainTracks,
+    ) -> Result<(), Box<dyn Error>> {
+        scorches.set_color(self.models.scorch_color());
+        scorches.load_placed(objects)?;
+        tracks.set_color(self.models.track_color());
+        Ok(())
+    }
+
+    fn install(
+        self,
+        world: &mut World,
+        terrain: Terrain,
+        objects: playtest_view::WorldObjects,
+        shadows: crate::tree_buffer::shadows::Shadows,
+        weather: crate::weather_view::WeatherView,
+    ) {
+        world.insert_resource(terrain);
+        world.insert_resource(objects);
+        world.insert_resource(shadows);
+        world.insert_resource(weather);
+        world.insert_resource(self.models);
+        world.insert_resource(self.water);
+        // Retire the previous map's drawable clear frames before a replay can record this scene.
+        world.insert_resource(crate::model_animation::draw_visibility::DrawVisibility::new());
+        world.insert_resource(self.fog);
+        world.insert_resource(self.radar);
+        world.insert_resource(self.casters);
+        world.insert_resource(self.occlusion);
+    }
+}
+
 fn load_world_models(
     assets: &VirtualAssets,
-    source: (
-        &[generals_assets::w3d::Model],
-        &std::collections::BTreeSet<usize>,
-    ),
+    art: &MapArtInputs,
     settings: &CameraSettings,
     terrain: &Terrain,
     lighting: Option<&generals_assets::map::MapLighting>,
     objects: &[generals_assets::map::MapObject],
     triggers: &[generals_assets::map::PolygonTrigger],
-) -> Result<
-    (
-        playtest_view::Models,
-        crate::water_view::WaterView,
-        crate::visibility_view::Fog,
-        crate::radar::Radar,
-    ),
-    Box<dyn Error>,
-> {
+) -> Result<MapScene, Box<dyn Error>> {
+    let source = (art.catalog.models.as_slice(), &art.logical);
     let fog = crate::visibility_view::Fog::load(assets)?;
     let radar = crate::radar::Radar::load(assets, terrain, triggers)?;
     let mut models =
@@ -646,7 +780,22 @@ fn load_world_models(
         models.water_lighting(),
         &settings.time_of_day,
     )?;
-    Ok((models, water, fog, radar))
+    let occlusion = crate::occlusion::load(assets)?;
+    let casters = crate::model_shadows::load(
+        assets,
+        &art.catalog.types,
+        &art.layout.world_objects,
+        models.shadow_light_position(),
+        lighting.and_then(|light| light.shadow_color),
+    )?;
+    Ok(MapScene {
+        models,
+        water,
+        fog,
+        radar,
+        casters,
+        occlusion,
+    })
 }
 
 fn load_controls(
@@ -688,7 +837,6 @@ fn map_settings(
     ),
     Box<dyn Error>,
 > {
-    world.insert_resource(crate::dynamic_lod::load(assets, root)?);
     let mut settings = world_data::camera_settings(assets, root)?;
     let preferences = if world.contains_resource::<crate::options_preferences::Preferences>() {
         None
@@ -704,6 +852,14 @@ fn map_settings(
     // GlobalData::parseGameDataDefinition applies OptionPreferences after INI overrides.
     visibility.enable_player_observer = selected.player_observer_enabled();
     let values = selected.applied().clone();
+    let presets = crate::graphics_settings::Presets::load(assets)?;
+    let detail = presets.current(
+        selected,
+        world.get_resource::<crate::graphics_settings::GameLod>(),
+    );
+    world.insert_resource(crate::dynamic_lod::load(assets, &detail)?);
+    world.insert_resource(detail);
+    world.insert_resource(presets);
     settings.scroll_factor = values.scroll_factor;
     Ok((settings, preferences, values))
 }
@@ -764,6 +920,7 @@ fn load_map_inputs(
     let overlay = world.get_resource::<crate::content_overlay::ContentOverlay>();
     let assets = crate::content_overlay::assets(root, overlay)?;
     let bytes = assets.read(map_name)?.bytes;
+    let bytes = generals_assets::map::decode(&bytes)?;
     let map = MapData::parse(&bytes)?;
     let scripts = generals_assets::scripts::map_scripts(&bytes)?;
     let previous_weather = world.get_resource::<crate::weather_view::WeatherView>();
@@ -908,6 +1065,7 @@ fn configure_frame_pacing(app: &mut App) {
 
 fn game_speed_pacing(
     battle: Option<Res<Match>>,
+    replay_controls: Option<Res<playtest_ui::replay_controls::Controls>>,
     mut pacing: ResMut<FramePacing>,
     mut fixed: ResMut<Time<Fixed>>,
     mut virtual_time: ResMut<Time<Virtual>>,
@@ -916,10 +1074,23 @@ fn game_speed_pacing(
 ) {
     if let Some(battle) = battle {
         let battle = battle.into_inner();
+        // GameEngine::canUpdateRegularGameLogic advances every display iteration
+        // during replay fast-forward, with the recorded logic step intact.
+        let controls = replay_controls.map(Res::into_inner);
+        let running = battle.started
+            && !battle.paused
+            && !controls.is_some_and(playtest_ui::replay_controls::Controls::logic_paused);
+        let speed = if running
+            && controls.is_some_and(playtest_ui::replay_controls::Controls::fast_forward)
+        {
+            crate::skirmish_preferences::UNLIMITED_GAME_SPEED
+        } else {
+            battle.game_speed
+        };
         pacing.configure(
-            battle.game_speed,
+            speed,
             battle.generation,
-            battle.started && !battle.paused,
+            running,
             &mut fixed,
             &mut virtual_time,
         );
@@ -975,6 +1146,7 @@ fn set_game_speed(fixed: &mut Time<Fixed>, virtual_time: &mut Time<Virtual>, spe
 fn primary_window([width, height]: [u32; 2], diagnostic: bool) -> Window {
     Window {
         title: "Command & Conquer Generals: Zero Hour".into(),
+        present_mode: bevy::window::PresentMode::AutoNoVsync,
         // An override makes bevy_winit request the initial window in physical pixels.
         resolution: bevy::window::WindowResolution::new(width, height)
             .with_scale_factor_override(1.0),
@@ -1026,17 +1198,7 @@ fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
         .resource::<crate::options_preferences::Preferences>()
         .applied()
         .resolution;
-    configure_fixed_update(app);
-    app.add_systems(PreUpdate, maps::reload.run_if(resource_exists::<Match>));
-    app.add_systems(
-        PreUpdate,
-        startup::update.run_if(resource_exists::<startup::Shell>),
-    );
-    app.add_systems(First, game_speed_pacing.before(bevy::time::TimeSystems));
-    app.add_systems(
-        Last,
-        crate::diagnostics::frame_time.run_if(resource_exists::<Match>),
-    );
+    configure_lifecycle(app);
     app.insert_resource(Time::<Fixed>::from_hz(f64::from(LOGIC_FRAMES_PER_SECOND)))
         .insert_resource(crate::model_animation::Clock::new())
         .insert_resource(ClearColor(Color::srgb(0.08, 0.10, 0.12)));
@@ -1044,10 +1206,22 @@ fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
         crate::render_performance::install(app);
     }
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(primary_window(size, profile || diagnostic)),
+        primary_window: Some({
+            let mut window = primary_window(size, profile || diagnostic);
+            if std::env::args_os().any(|arg| arg == "--fullscreen") {
+                window.mode = bevy::window::WindowMode::Fullscreen(
+                    bevy::window::MonitorSelection::Primary,
+                    bevy::window::VideoModeSelection::Current,
+                );
+            }
+            window
+        }),
         ..default()
     }))
-    .add_plugins(crate::source_ui::SourceUiPlugin)
+    .add_plugins((
+        crate::source_ui::SourceUiPlugin,
+        crate::display_gamma::Plugin,
+    ))
     .add_systems(First, restore_monitor_scale)
     .init_resource::<crate::light_environment::Frame>()
     .add_plugins(crate::source_material::SourceMaterialPlugin)
@@ -1056,6 +1230,8 @@ fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
     .add_plugins(crate::water_view::WaterPlugin)
     .add_plugins(crate::weather_view::WeatherPlugin)
     .add_plugins(crate::sorted_view::SortedPlugin)
+    .add_plugins(crate::model_shadow_volume::ShadowVolumePlugin)
+    .add_plugins(crate::occlusion::OcclusionPlugin)
     .add_plugins(crate::model_upload::Plugin)
     .add_systems(
         PostUpdate,
@@ -1091,19 +1267,50 @@ fn initialize_app(app: &mut App, profile: bool, diagnostic: bool) {
         )
             .run_if(resource_exists::<Match>),
     );
+    playtest_view::visibility_traversal::register(app);
     crate::source_material::mappers::register(app);
+    crate::frame_stats::install(app);
     app.add_systems(
         Startup,
         playtest_ui::shell::setup.run_if(startup::shell_active),
     );
 }
 
+fn configure_lifecycle(app: &mut App) {
+    #[cfg(target_os = "macos")]
+    input::modifiers::install(app);
+    configure_fixed_update(app);
+    app.init_resource::<crate::persistence::Requests>()
+        .init_resource::<crate::persistence::Status>()
+        .init_resource::<saved_match::Runtime>();
+    app.add_systems(
+        PreUpdate,
+        saved_match::process
+            .after(startup::update)
+            .after(maps::reload),
+    );
+    app.add_systems(PreUpdate, maps::reload.run_if(startup::playable));
+    app.add_systems(
+        PreUpdate,
+        startup::update.run_if(resource_exists::<startup::Shell>),
+    );
+    app.add_systems(First, game_speed_pacing.before(bevy::time::TimeSystems));
+    app.add_systems(Last, saved_match::finish_on_exit);
+    app.add_systems(
+        Last,
+        crate::diagnostics::frame_time.run_if(resource_exists::<Match>),
+    );
+}
+
 fn configure_fixed_update(app: &mut App) {
+    app.init_resource::<playtest_ui::replay_controls::Controls>()
+        .add_systems(FixedFirst, playtest_ui::replay_controls::fixed_first)
+        .add_systems(FixedLast, playtest_ui::replay_controls::fixed_last);
     app.add_systems(
         FixedUpdate,
         (
-            playtest_ui::result_tick,
-            crate::source_audio::music_tick,
+            playtest_ui::result_tick.run_if(startup::playable),
+            crate::source_audio::music_tick.run_if(startup::playable),
             (crate::weapon_fx::record, step).chain(),
             crate::terrain::changes::update,
             crate::source_audio::burning_tick,
@@ -1117,17 +1324,18 @@ fn configure_fixed_update(app: &mut App) {
             crate::weapon_fx::record,
             crate::laser_beam::record,
             crate::particles::step,
-            crate::notifications::record,
+            crate::notifications::record.run_if(startup::playable),
             crate::sabotage_feedback::record,
             crate::hijacker_feedback::record,
             crate::source_audio::strategy_tick,
         )
             .chain()
-            .run_if(resource_exists::<Match>),
+            .run_if(resource_exists::<Match>)
+            .run_if(playtest_ui::replay_controls::fixed_admitted),
     );
 }
 
-fn configure_app(app: &mut App) {
+fn configure_player_input(app: &mut App) {
     app.add_systems(
         Update,
         (
@@ -1136,8 +1344,9 @@ fn configure_app(app: &mut App) {
                 (
                     crate::map_selection::pointer_input,
                     playtest_ui::options::pointer,
+                    playtest_ui::setup_keyboard,
                     playtest_ui::buttons,
-                    playtest_ui::options::update,
+                    playtest_ui::options::update.in_set(playtest_ui::options::ApplyOptions),
                     playtest_ui::observer::right_buttons,
                     playtest_ui::observer::overlays,
                 )
@@ -1145,88 +1354,135 @@ fn configure_app(app: &mut App) {
                 playtest_ui::setup_controls,
                 playtest_ui::result_keys,
                 keyboard,
+                (
+                    playtest_ui::replay_controls::input,
+                    playtest_ui::replay_controls::drag,
+                )
+                    .chain(),
                 input::keyboard,
                 playtest_ui::command_keys,
                 camera_controls,
-                update_camera,
-                playtest_view::sync_pass_cameras,
-                crate::radar::input,
-                input::pointer,
-                crate::diagnostics::update,
+            )
+                .chain()
+                .run_if(startup::playable),
+            update_camera,
+            playtest_view::sync_pass_cameras,
+            (crate::radar::input, input::pointer)
+                .chain()
+                .run_if(startup::playable),
+            crate::diagnostics::update,
+            (
                 crate::radius_cursor::update,
                 crate::attack_cursor::update,
                 input::draw_region,
                 waypoint_display::update,
-                crate::model_animation::update_clock,
-                crate::move_hint::update,
             )
-                .chain(),
-            (
-                (
-                    crate::weapon_fx::record,
-                    crate::tree_buffer::clear,
-                    crate::laser_beam::update_native,
-                )
-                    .chain(),
-                crate::sway::update,
-                (
-                    playtest_view::render,
-                    crate::model_animation::initialize,
-                    playtest_view::ghosts::update,
-                )
-                    .chain(),
-                (
-                    crate::physical_debris::update,
-                    crate::physical_debris::animation::update,
-                )
-                    .chain()
-                    .after(crate::model_animation::update_clock)
-                    .after(playtest_view::render),
-                (
-                    crate::aircraft_pose::update,
-                    crate::model_animation::update_truck_chassis,
-                )
-                    .chain()
-                    .after(playtest_view::render),
-                crate::projectile_render::update,
-                crate::projectile_stream::update,
-                crate::weapon_fx::update,
-                crate::weapon_fx::update_ropes,
-                crate::scorch::update,
-                (
-                    crate::model_animation::update,
-                    crate::model_animation::treads::update
-                        .after(crate::model_animation::update)
-                        .before(selection_feedback::tint_models),
-                    crate::model_animation::update_tracks,
-                    crate::particles::advance,
-                )
-                    .chain(),
-                (
-                    crate::particles::update,
-                    crate::w3d_emitter::update
-                        .after(crate::weapon_fx::record)
-                        .after(crate::model_animation::update_clock),
-                )
-                    .chain(),
-                crate::model_animation::attachments::update,
-                crate::horde_decal::update,
-                crate::model_animation::update_world,
-                crate::model_animation::garrison::update,
-                crate::laser_beam::update,
-                crate::supply_presentation::update,
-            )
-                .chain(),
+                .chain()
+                .run_if(startup::playable),
+            crate::model_animation::update_clock,
+            crate::move_hint::update.run_if(startup::playable),
         )
             .chain()
             .run_if(resource_exists::<Match>),
     );
+}
+
+fn configure_app(app: &mut App) {
+    configure_player_input(app);
+    app.add_systems(
+        Update,
+        (
+            (
+                crate::weapon_fx::record,
+                crate::tree_buffer::clear,
+                crate::laser_beam::update_native,
+            )
+                .chain(),
+            crate::sway::update.after(crate::graphics_settings::update),
+            (
+                playtest_view::render,
+                crate::model_animation::initialize,
+                crate::model_animation::initialize_world,
+                playtest_view::ghosts::update,
+            )
+                .chain(),
+            (
+                crate::physical_debris::update,
+                crate::physical_debris::animation::update,
+            )
+                .chain()
+                .after(crate::model_animation::update_clock)
+                .after(playtest_view::render),
+            crate::aircraft_pose::update.after(playtest_view::render),
+            crate::projectile_render::update,
+            crate::projectile_stream::update,
+            crate::weapon_fx::update,
+            crate::weapon_fx::update_ropes,
+            crate::scorch::update,
+            (
+                crate::model_animation::update,
+                crate::model_animation::treads::update
+                    .after(crate::model_animation::update)
+                    .before(selection_feedback::tint_models),
+                crate::model_animation::update_tracks.after(crate::graphics_settings::update),
+                crate::particles::advance,
+            )
+                .chain(),
+            (
+                crate::particles::update,
+                crate::w3d_emitter::update
+                    .after(crate::weapon_fx::record)
+                    .after(crate::model_animation::update_clock),
+            )
+                .chain(),
+            crate::model_animation::attachments::update,
+            crate::horde_decal::update,
+            crate::model_animation::update_world,
+            crate::model_animation::garrison::update,
+            crate::laser_beam::update,
+            crate::supply_presentation::update,
+        )
+            .chain()
+            .after(crate::move_hint::update)
+            .run_if(resource_exists::<Match>),
+    );
+    crate::model_shadows::configure(app);
     configure_presentation(app);
     playtest_ui::shell::configure(app);
+    shell_map::configure(app);
     app.add_systems(Update, playtest_view::capture);
 }
 
 fn configure_ui_geometry(app: &mut App) {
+    app.add_systems(
+        Update,
+        crate::graphics_settings::msaa::configure
+            .run_if(resource_exists::<crate::options_preferences::Preferences>),
+    );
+    app.add_systems(
+        Update,
+        crate::graphics_settings::update
+            .after(playtest_ui::options::ApplyOptions)
+            .run_if(resource_exists::<crate::graphics_settings::GameLod>),
+    );
+    app.add_systems(
+        Update,
+        crate::source_texture::levels::update
+            .after(crate::graphics_settings::update)
+            .run_if(resource_exists::<crate::graphics_settings::GameLod>)
+            .run_if(resource_exists::<crate::source_texture::levels::Textures>),
+    );
+    app.add_systems(
+        Update,
+        crate::source_material::terrain::update_noise
+            .after(crate::model_animation::update_clock)
+            .after(crate::graphics_settings::update)
+            .run_if(resource_exists::<crate::source_material::terrain::Noise>)
+            .run_if(resource_exists::<crate::graphics_settings::GameLod>)
+            .run_if(resource_exists::<CameraRig>),
+    );
+    crate::fonts::configure(app);
+    playtest_ui::library::configure(app);
     if cfg!(target_os = "macos") {
         app.add_systems(
             First,
@@ -1238,14 +1494,21 @@ fn configure_ui_geometry(app: &mut App) {
         (
             (
                 playtest_ui::static_text::prepare,
+                playtest_ui::command_tooltip::prepare,
                 playtest_ui::window_geometry::update,
                 playtest_ui::preview_border::update,
             )
                 .chain()
                 .before(bevy::ui::UiSystems::Prepare),
-            playtest_ui::static_text::align.after(bevy::ui::UiSystems::PostLayout),
+            (
+                playtest_ui::static_text::align,
+                playtest_ui::command_tooltip::align,
+            )
+                .chain()
+                .after(bevy::ui::UiSystems::PostLayout),
             (
                 playtest_ui::align_art,
+                playtest_ui::align_command_popup_art,
                 playtest_ui::artwork::align_entry_labels,
             )
                 .chain()
@@ -1255,8 +1518,7 @@ fn configure_ui_geometry(app: &mut App) {
     );
 }
 
-fn configure_presentation(app: &mut App) {
-    configure_ui_geometry(app);
+fn configure_world_effects(app: &mut App) {
     app.add_systems(
         PostUpdate,
         crate::dynamic_lod::update.run_if(resource_exists::<Match>),
@@ -1266,14 +1528,14 @@ fn configure_presentation(app: &mut App) {
         (crate::world_hover::spawn, crate::world_hover::update)
             .chain()
             .after(input::pointer)
-            .run_if(resource_exists::<Match>)
+            .run_if(startup::playable)
             .run_if(resource_exists::<crate::world_hover::Style>),
     );
     app.add_systems(
         Update,
         (
             crate::spectre_decals::update,
-            crate::lockon_cursor::update,
+            crate::lockon_cursor::update.run_if(startup::playable),
             crate::particle_uplink::update.after(crate::model_animation::update_world),
         )
             .run_if(resource_exists::<Match>),
@@ -1295,6 +1557,11 @@ fn configure_presentation(app: &mut App) {
             .before(playtest_view::render)
             .run_if(resource_exists::<Match>),
     );
+}
+
+fn configure_presentation(app: &mut App) {
+    configure_ui_geometry(app);
+    configure_world_effects(app);
     app.add_systems(
         Update,
         (
@@ -1308,18 +1575,29 @@ fn configure_presentation(app: &mut App) {
             )
                 .chain(),
             playtest_view::placement,
-            crate::particles::orientation::update,
             (playtest_ui::observer::update, playtest_ui::pictures).chain(),
             playtest_ui::cancellation_update,
             playtest_ui::ocl_timer_update,
-            playtest_ui::result_update,
+            (
+                playtest_ui::replay_controls::end_playback,
+                playtest_ui::result_update,
+                playtest_ui::replay_controls::present,
+                playtest_ui::replay_controls::speed_text,
+            )
+                .chain(),
             crate::notifications::update,
             playtest_ui::promotion_icons,
             playtest_ui::promotion_panel,
             playtest_ui::update_command_icons,
-            playtest_ui::update,
+            (playtest_ui::update, playtest_ui::update_pause).chain(),
             (
-                playtest_ui::update_options,
+                (
+                    playtest_ui::update_options,
+                    playtest_ui::graphics_update,
+                    playtest_ui::graphics_present,
+                )
+                    .chain(),
+                playtest_ui::update_records,
                 playtest_ui::option_labels,
                 playtest_ui::option_checkbox,
                 playtest_ui::option_boxes,
@@ -1329,8 +1607,12 @@ fn configure_presentation(app: &mut App) {
             playtest_ui::promotion_transition,
             playtest_ui::appearance,
             playtest_ui::name_presentation,
-            crate::map_selection::update,
-            (crate::visibility_view::update, crate::tree_buffer::draw).chain(),
+            (
+                crate::map_selection::update,
+                crate::map_selection::update_setup_markers,
+                playtest_ui::update_tooltips,
+            )
+                .chain(),
             (
                 crate::radar::update,
                 crate::radar::hero_update,
@@ -1338,6 +1620,17 @@ fn configure_presentation(app: &mut App) {
                 crate::radar::event_update,
             )
                 .chain(),
+        )
+            .chain()
+            .after(crate::supply_presentation::update)
+            .run_if(startup::playable),
+    );
+    app.add_systems(
+        Update,
+        (
+            crate::particles::orientation::update,
+            crate::visibility_view::update,
+            crate::tree_buffer::draw.after(crate::graphics_settings::update),
         )
             .chain()
             .after(crate::supply_presentation::update)
@@ -1353,7 +1646,7 @@ fn step(
     mut battle: ResMut<Match>,
     mut mouse: ResMut<input::Mouse>,
     mut audio: ResMut<crate::source_audio::SourceAudio>,
-    mut enemy_buildings: Local<Vec<usize>>,
+    mut enemy_buildings: Local<crate::diagnostics::VictoryStructures>,
     timings: Option<Res<crate::render_performance::Timings>>,
     mut slow_tick: Local<Option<std::time::Instant>>,
 ) {
@@ -1364,6 +1657,13 @@ fn step(
     let _span = timings.map(|timings| timings.span("fixed_step"));
     if battle.started && !battle.paused {
         let started = std::time::Instant::now();
+        // GAME_SHELL runs map scripts, AI and presentation without a player's
+        // command stream, selection or replay recorder.
+        if battle.simulation.is_shell() {
+            battle.simulation.step();
+            audio.map_script_actions(&battle.simulation.take_map_script_audio());
+            return;
+        }
         battle
             .simulation
             .set_retaliation(0, preferences.applied().retaliation);
@@ -1373,7 +1673,7 @@ fn step(
         audio.map_script_actions(&battle.simulation.take_map_script_audio());
         crate::diagnostics::simulation_time(&battle.simulation, started.elapsed(), &mut slow_tick);
         mouse.refresh_idle_workers(&battle.simulation, battle.generation);
-        log_elimination(&battle.simulation, &mut enemy_buildings);
+        enemy_buildings.log_elimination(&battle);
         deselect_sniped_vehicle(&mut battle);
     }
     let battle = battle.into_inner();
@@ -1402,39 +1702,6 @@ fn deselect_sniped_vehicle(battle: &mut Match) {
     });
 }
 
-fn log_elimination(game: &Skirmish, previous: &mut Vec<usize>) {
-    let remaining: Vec<_> = game
-        .entities
-        .iter()
-        .enumerate()
-        .filter_map(|(id, entity)| {
-            (game.enemies(0, entity.owner)
-                && entity.alive()
-                && game.catalog[entity.type_index].scoring.victory)
-                .then_some(id)
-        })
-        .collect();
-    if game.tick > 1 && previous.iter().any(|id| !remaining.contains(id)) {
-        eprintln!(
-            "Enemy victory structures at frame {}: {} remaining; result {:?}",
-            game.tick,
-            remaining.len(),
-            game.outcome
-        );
-        for &id in &remaining {
-            let entity = &game.entities[id];
-            eprintln!(
-                "  {} at {:?}, construction {:.1}%, health {:.1}",
-                game.catalog[entity.type_index].name,
-                entity.position,
-                entity.build_progress * 100.0,
-                entity.health
-            );
-        }
-    }
-    *previous = remaining;
-}
-
 fn keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     mut battle: ResMut<Match>,
@@ -1442,6 +1709,9 @@ fn keyboard(
     mut mouse: ResMut<input::Mouse>,
     promotions: Res<playtest_ui::PromotionTransition>,
 ) {
+    if menu.library_open() {
+        return;
+    }
     let keys = keys.into_inner();
     let promotions = promotions.into_inner();
     if menu.options_open {
@@ -1479,178 +1749,15 @@ fn keyboard(
             KeyCode::AltRight,
         ])
     {
-        let battle = battle.into_inner();
-        for &id in &battle.selected {
-            if battle
-                .simulation
-                .entities
-                .get(id)
-                .is_none_or(|unit| unit.owner != 0)
-            {
-                continue;
-            }
-            if let Err(error) = battle.simulation.stop(id) {
-                eprintln!("Stop command rejected: {error}");
-            }
-        }
+        input::commands::enqueue(
+            &mut battle,
+            Some(&mouse),
+            input::commands::Kind::Action(crate::control_bar::CommandAction::Stop),
+        );
     }
 }
 
-pub fn camera_controls(
-    keys: Res<ButtonInput<KeyCode>>,
-    scroll: Res<AccumulatedMouseScroll>,
-    time: Res<Time<Real>>,
-    mouse: Res<crate::input::Mouse>,
-    battle: Res<Match>,
-    mut rig: ResMut<CameraRig>,
-    window: Single<&Window, With<PrimaryWindow>>,
-) {
-    const MIN_CAMERA_UPDATE_FPS: f32 = 5.0;
-    let keys = keys.into_inner();
-    let scroll = scroll.into_inner();
-    let time = time.into_inner();
-    let mouse = mouse.into_inner();
-    let battle = battle.into_inner();
-    let window = window.into_inner();
-    if rig.generation != battle.generation
-        || (battle.started
-            && !battle.paused
-            && battle.simulation.end_game_at.is_none()
-            && keys.just_pressed(KeyCode::KeyH)
-            && !keys.any_pressed([
-                KeyCode::ControlLeft,
-                KeyCode::ControlRight,
-                KeyCode::ShiftLeft,
-                KeyCode::ShiftRight,
-                KeyCode::AltLeft,
-                KeyCode::AltRight,
-            ]))
-    {
-        if let Some(base) = battle
-            .simulation
-            .entities
-            .iter()
-            .find(|unit| unit.owner == 0)
-        {
-            rig.focus = Vec2::from_array(base.position) * SOURCE_TO_RENDER;
-        }
-        if rig.generation != battle.generation {
-            rig.generation = battle.generation;
-            rig.distance = rig.settings.max_height;
-        }
-    }
-    if !battle.started || battle.paused || battle.simulation.end_game_at.is_some() || mouse.dragging
-    {
-        return;
-    }
-    let mut direction = Vec2::ZERO;
-    if keys.pressed(KeyCode::ArrowUp) {
-        direction.y += 1.0;
-    }
-    if keys.pressed(KeyCode::ArrowDown) {
-        direction.y -= 1.0;
-    }
-    if keys.pressed(KeyCode::ArrowLeft) {
-        direction.x -= 1.0;
-    }
-    if keys.pressed(KeyCode::ArrowRight) {
-        direction.x += 1.0;
-    }
-    let physical_size = window.physical_size().as_vec2();
-    if let Some(cursor) = window.physical_cursor_position() {
-        if cursor.x < 3.0 {
-            direction.x -= 1.0;
-        }
-        if cursor.x >= physical_size.x - 3.0 {
-            direction.x += 1.0;
-        }
-        if cursor.y < 3.0 {
-            direction.y += 1.0;
-        }
-        if cursor.y >= physical_size.y - 3.0 {
-            direction.y -= 1.0;
-        }
-    }
-    // LookAtTranslator's 200-unit key/edge amount and 30 Hz frame ratio,
-    // followed by W3DView::scrollBy's 250-unit device-to-view conversion.
-    // FramePacer::getBaseOverUpdateFpsRatio uses wall time and floors update
-    // FPS at five, independently of the game-speed-limited logic clock.
-    let frame_ratio =
-        LOGIC_FRAMES_PER_SECOND_REAL * time.delta_secs().min(1.0 / MIN_CAMERA_UPDATE_FPS);
-    let device_scroll = 200.0 * rig.settings.scroll_factor * frame_ratio;
-    let view_scale = 2.0 * (50.0_f32.to_radians() * 0.5).tan() / physical_size.x.max(1.0);
-    let speed = device_scroll * 250.0 * view_scale * SOURCE_TO_RENDER;
-    let screen_delta =
-        direction * Vec2::new(rig.settings.horizontal_scroll, rig.settings.vertical_scroll) * speed;
-    let rotation = Mat2::from_angle(rig.settings.yaw);
-    rig.focus += rotation * screen_delta;
-    rig.distance = scroll
-        .delta
-        .y
-        .mul_add(-1.0, rig.distance)
-        .clamp(rig.settings.min_height, rig.settings.max_height);
-}
-
-pub fn update_camera(
-    terrain: Res<Terrain>,
-    particles: Res<crate::particles::Particles>,
-    rig: ResMut<CameraRig>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<
-        (&mut Transform, &mut Projection, &mut Camera),
-        With<playtest_view::WorldCamera>,
-    >,
-    mut audio: ResMut<crate::source_audio::SourceAudio>,
-) {
-    let particles = particles.into_inner();
-    let terrain = terrain.into_inner();
-    let rig = rig.into_inner();
-    let window = window.into_inner();
-    let (mut transform, mut projection, mut camera) = camera.into_inner();
-    // W3DView::setWidth/setHeight use 50 degrees horizontally and the original
-    // control-bar viewport scale. Bevy's perspective field is vertical.
-    let viewport_size = (window.resolution.physical_size().as_vec2()
-        * Vec2::new(1.0, rig.settings.viewport_height))
-    .as_uvec2();
-    camera.viewport = Some(bevy::camera::Viewport {
-        physical_position: UVec2::ZERO,
-        physical_size: viewport_size,
-        depth: 0.0..1.0,
-    });
-    if viewport_size.x == 0 || viewport_size.y == 0 {
-        return;
-    }
-    let aspect = window.width() / (window.height() * rig.settings.viewport_height);
-    let half_fov = ((50.0_f32.to_radians() * 0.5).tan() / aspect).atan();
-    if let Projection::Perspective(projection) = &mut *projection {
-        projection.fov = 2.0 * half_fov;
-        projection.near = 1.0;
-        projection.far = 1000.0;
-    }
-    // W3DView::buildCameraPosition, normal user camera, then source [x,z,-y].
-    let horizontal = rig.distance / rig.settings.pitch.tan();
-    // W3DView::calcCameraAreaOffset: intersect the centre and bottom-centre
-    // rays with the focus-height plane, then apply the SuperHackers 0.85 factor.
-    let bottom_distance = rig.distance / (rig.settings.pitch + half_fov).tan();
-    let extent = Vec2::new(f32::from(terrain.width), f32::from(terrain.height));
-    let margin = ((horizontal - bottom_distance).abs() * 0.85)
-        .min(extent.x * 0.5)
-        .min(extent.y * 0.5);
-    let lower = Vec2::splat(margin);
-    let upper = extent - lower;
-    if rig.focus.cmplt(lower).any() || rig.focus.cmpgt(upper).any() {
-        // Source's 0.1 world-unit epsilon, converted to rendered units.
-        let minimum = (lower + Vec2::splat(0.01)).min(extent * 0.5);
-        let maximum = (upper - Vec2::splat(0.01)).max(extent * 0.5);
-        rig.focus = rig.focus.clamp(minimum, maximum);
-    }
-    let (sine, cosine) = rig.settings.yaw.sin_cos();
-    let shaken = rig.focus + particles.camera_shake();
-    let focus = Vec3::new(shaken.x, terrain.sample(rig.focus), -shaken.y);
-    let offset = Vec3::new(horizontal * sine, rig.distance, horizontal * cosine);
-    transform.set_if_neq(Transform::from_translation(focus + offset).looking_at(focus, Vec3::Y));
-    audio.set_listener(focus, transform.translation);
-}
+pub use camera_controls::{camera_controls, update_camera};
 
 #[cfg(local_validation)]
 pub const MAP_NAME: &str = "Maps\\Tournament Desert\\Tournament Desert.map";
@@ -2022,3 +2129,11 @@ include!(concat!(
     env!("GENERALS_LOCAL_VALIDATION"),
     "/client/playtest/validation.rs"
 ));
+
+#[cfg(all(test, local_validation))]
+mod replay_controls_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest/replay_controls.rs"
+    ));
+}

@@ -11,17 +11,23 @@ pub use breeze::Breeze;
 mod build_lists;
 mod sides;
 pub(in crate::skirmish) use sides::SideState;
+mod saved;
+mod shell;
 mod teams;
 mod wander;
+pub use shell::{Presentation, ShellAction, ShellCondition};
 
 /// Raw `ThingFactory` registration metadata before per-map final overrides.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TemplateDefinition {
     pub name: String,
     pub dozer: bool,
     pub harvester: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SideDefinition {
+    pub color: Option<u32>,
     pub gatherers: [i32; 3],
     pub name: String,
     pub faction: String,
@@ -33,6 +39,7 @@ pub struct SideDefinition {
 }
 
 /// Authored `TeamPrototype` and its named controlling side.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TeamDefinition {
     pub name: String,
     pub owner: String,
@@ -45,12 +52,13 @@ pub struct TeamDefinition {
     pub owner_human: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct BuildList {
     pub owner: String,
     pub entries: Vec<BuildEntry>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BuildEntry {
     pub name: String,
     pub template: String,
@@ -70,6 +78,7 @@ impl BuildEntry {
     pub const REPAIRABLE: u8 = 4;
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Script {
     pub owner: String,
     pub name: String,
@@ -84,12 +93,14 @@ pub struct Script {
     pub false_actions: Vec<Action>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Group {
     pub name: String,
     pub active: bool,
     pub subroutine: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Fade {
     pub start_frame: u64,
     pub minimum: f32,
@@ -123,17 +134,21 @@ impl Fade {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum AudioAction {
     Play(String),
     OverrideVolume(String, f32),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Counter {
     value: i32,
     countdown: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Condition {
+    Shell(ShellCondition),
     True,
     False,
     PlayerUnitsInArea(String, super::AiArea),
@@ -143,7 +158,9 @@ pub enum Condition {
     Counter(String, u8, i32),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Action {
+    Shell(ShellAction),
     TrainHeld(String, bool),
     WaterHeight(String, f32),
     WaterTransition(String, f32, f32, f32),
@@ -174,9 +191,11 @@ pub enum Action {
     WarehouseValue(usize, u32),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     topple_directions: Vec<(String, [f32; 3])>,
     breeze: Breeze,
+    #[serde(skip)]
     scripts: Vec<Script>,
     active: Vec<bool>,
     next_evaluation: Vec<u64>,
@@ -187,6 +206,10 @@ pub(super) struct State {
     npc_builds: Vec<build_lists::State>,
     current_player: Option<usize>,
     condition_players: std::collections::BTreeMap<(usize, usize, usize), Option<usize>>,
+    flags: std::collections::BTreeMap<String, bool>,
+    ui_interactions: Vec<String>,
+    pub(in crate::skirmish) rank_limit: Option<usize>,
+    presentation: Vec<Presentation>,
 }
 
 impl State {
@@ -211,6 +234,10 @@ impl State {
             npc_builds: Vec::new(),
             current_player: None,
             condition_players: std::collections::BTreeMap::new(),
+            flags: std::collections::BTreeMap::new(),
+            ui_interactions: Vec::new(),
+            rank_limit: None,
+            presentation: Vec::new(),
         }
     }
 
@@ -229,6 +256,10 @@ impl State {
         self.npc_builds.clear();
         self.current_player = None;
         self.condition_players.clear();
+        self.flags.clear();
+        self.ui_interactions.clear();
+        self.rank_limit = None;
+        self.presentation.clear();
         for ((active, next), script) in self
             .active
             .iter_mut()
@@ -290,6 +321,10 @@ impl Skirmish {
             self.execute_map_script(&mut state, &definitions, index);
         }
         state.current_player = None;
+        state.ui_interactions.clear();
+        if self.is_shell() {
+            self.team_membership.update_shell_states();
+        }
         state.scripts = definitions;
         self.map_scripts = state;
     }
@@ -345,7 +380,12 @@ impl Skirmish {
     fn map_script_player(&self, state: &State, name: &str) -> Option<usize> {
         match name {
             // ReplayObserver has no army or simulation-owned player state.
-            "<Local Player>" => self.slots[0].difficulty.is_none().then_some(0),
+            "<Local Player>" if self.is_shell() => Some(self.shell_local_player()),
+            "<Local Player>" => self
+                .slots
+                .first()
+                .is_some_and(|slot| slot.difficulty.is_none())
+                .then_some(0),
             "<This Player>" => state.current_player,
             _ => self.map_side_state.owners.get(name).copied(),
         }
@@ -370,6 +410,7 @@ impl Skirmish {
                         .iter()
                         .enumerate()
                         .all(|(condition_index, condition)| match condition {
+                            Condition::Shell(condition) => self.shell_condition(state, condition),
                             Condition::True => true,
                             Condition::False => false,
                             Condition::PlayerUnitsInArea(name, area) => {
@@ -436,6 +477,32 @@ fn native_real(value: u32) -> f32 {
         65_536.0,
         f32::from(u16::from_le_bytes([bytes[0], bytes[1]])),
     )
+}
+
+pub(in crate::skirmish) fn serialize_logic<S: serde::Serializer>(
+    state: &State,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    // Audio actions are consumed by the client after a logic frame; they do not
+    // participate in native ScriptEngine's authoritative execution state.
+    (
+        &state.topple_directions,
+        &state.breeze,
+        &state.scripts,
+        &state.active,
+        &state.next_evaluation,
+        &state.groups,
+        &state.counters,
+        &state.fade,
+        &state.npc_builds,
+        &state.current_player,
+        &state.condition_players,
+        &state.flags,
+        &state.ui_interactions,
+        &state.rank_limit,
+    )
+        .serialize(serializer)
 }
 
 #[cfg(test)]

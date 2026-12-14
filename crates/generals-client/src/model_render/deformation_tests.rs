@@ -33,6 +33,8 @@ fn deformation_reuses_storage_preserves_uv_color_and_separates_instances() {
         vertices: vec![2, 0, 1],
     };
     let poses = [MeshPose {
+        rigid_transform: None,
+        model_offset: [0.0; 3],
         bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
         positions: vec![[10.0, 20.0, 30.0], [40.0, 50.0, 60.0], [70.0, 80.0, 90.0]],
         normals: Some(vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
@@ -77,6 +79,8 @@ fn normal_less_pose_matches_bevy_flat_normals_including_degenerate_faces() {
             vertices: vec![0, 1, 2],
         };
         let poses = [MeshPose {
+            rigid_transform: None,
+            model_offset: [0.0; 3],
             bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
             positions: points,
             normals: None,
@@ -109,6 +113,8 @@ fn invalid_source_binding_does_not_partially_deform_live_mesh() {
         vertices: vec![0, 1, 2],
     };
     let poses = [MeshPose {
+        rigid_transform: None,
+        model_offset: [0.0; 3],
         bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
         positions: vec![[20.0; 3]; 3],
         normals: Some(vec![[1.0; 3]; 2]),
@@ -133,6 +139,8 @@ fn exact_comparison_separates_visibility_normal_changes_and_signed_zero() {
         vertices: vec![0, 1, 2],
     };
     let mut poses = [MeshPose {
+        rigid_transform: None,
+        model_offset: [0.0; 3],
         bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
         positions: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
         normals: Some(vec![[0.0, 0.0, 1.0]; 3]),

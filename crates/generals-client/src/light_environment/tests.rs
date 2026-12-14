@@ -44,6 +44,8 @@ fn source_environment_keeps_ties_and_all_overlapping_ambient_beyond_four_lights(
         .map(|_| Sample {
             position: [0.0; 3],
             color: [1.0, 0.0, 0.0],
+            ambient: [1.0, 0.0, 0.0],
+            inner_radius: 1.0,
             outer_radius: 21.0,
         })
         .collect();
@@ -77,6 +79,8 @@ fn point_coefficients_use_source_double_intermediate_and_native_coordinates() {
     let pulse = Sample {
         position: [1234.567, 2789.123, 17.3],
         color: [1.0, 0.5, 0.25],
+        ambient: [1.0, 0.5, 0.25],
+        inner_radius: 1.0,
         outer_radius: radius,
     };
     let center = Vec3::new(1243.891, 2791.137, 21.47);
@@ -86,7 +90,7 @@ fn point_coefficients_use_source_double_intermediate_and_native_coordinates() {
         .to_f32()
         .unwrap();
     assert_eq!(
-        center_attenuation(distance, radius).to_bits(),
+        center_attenuation(distance, 1.0, radius).to_bits(),
         expected.to_bits()
     );
     environment(&mut material.parameters, center, 2.0, &[pulse]);
@@ -116,3 +120,31 @@ include!(concat!(
     env!("GENERALS_LOCAL_VALIDATION"),
     "/client/light_environment/tests/installed_items.rs"
 ));
+
+#[test]
+fn police_environment_keeps_half_ambient_and_three_unit_inner_range() {
+    let mut material =
+        SourceMaterial::new([1.0; 3], [1.0; 3], [0.0; 3], 1.0, AlphaMode::Opaque, false);
+    material.parameters.light_color = [Vec4::ZERO; 4];
+    material.parameters.scene_ambient = Vec4::ZERO;
+    let light = Sample {
+        position: [0.0, 0.0, 3.0],
+        color: [0.25, 0.0, 0.0],
+        ambient: [0.125, 0.0, 0.0],
+        inner_radius: 3.0,
+        outer_radius: 20.0,
+    };
+    environment(&mut material.parameters, Vec3::ZERO, 2.0, &[light]);
+    assert_eq!(
+        material.parameters.scene_ambient.x.to_bits(),
+        (31.0_f32 / 255.0).to_bits()
+    );
+    assert_eq!(
+        material.parameters.point_ambient[0].x.to_bits(),
+        0.125_f32.to_bits()
+    );
+    assert_eq!(
+        material.parameters.light_direction[0].w.to_bits(),
+        (0.1_f64 / 3.0).to_f32().unwrap().to_bits()
+    );
+}

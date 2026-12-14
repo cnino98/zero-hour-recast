@@ -6,18 +6,21 @@ use crate::skirmish::object_state::OBJECT_STATUS_NO_COLLISIONS;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub required: Vec<String>,
     pub forbidden: Vec<String>,
     pub pickup_science: Option<String>,
 }
 
+#[derive(serde::Serialize)]
 pub struct UpdateRules {
     // Parsed by the source module but never consumed by HijackerUpdate.
     pub attach_bone: String,
     pub parachute: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub source: usize,
@@ -26,6 +29,7 @@ pub struct Event {
     pub position: [f32; 3],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     target: Option<usize>,
     enabled: bool,

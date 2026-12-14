@@ -2,19 +2,21 @@
 use crate::skirmish::Skirmish;
 
 /// Engine-session result of the native first `UpgradeTemplate` lookup.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum AutoDepositUpgradeLookup {
     Unresolved,
     Missing,
     Template(String),
 }
 
+#[derive(serde::Serialize)]
 pub struct UpgradeBoost {
     /// Null is the native unresolved `UpgradeTemplate` pointer.
     pub trigger: Option<String>,
     pub amount: i32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub interval: u32,
     pub amount: i32,
@@ -23,12 +25,14 @@ pub struct Rules {
     pub upgrades: Vec<UpgradeBoost>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     deposit_on: u32,
     award_initial: bool,
     initialized: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub object: usize,
     pub owner: usize,

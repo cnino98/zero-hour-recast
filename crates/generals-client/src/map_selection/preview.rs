@@ -45,6 +45,14 @@ pub(super) fn marker(bounds: Rect, extent: Vec2, position: Vec2, size: Vec2) -> 
     Rect::from_corners(top, top + size)
 }
 
+pub(super) fn additional(window: Rect, extent: Vec2, position: Vec2) -> Rect {
+    // Cache local integer coordinates before W3DDrawMapPreview adds the window origin.
+    let local =
+        crate::radar::projection::fit(Rect::from_corners(Vec2::ZERO, window.size()), extent);
+    let rect = marker(local, extent, position, Vec2::splat(MARKER_SIZE));
+    Rect::from_corners(rect.min + window.min, rect.max + window.min)
+}
+
 pub fn starts(window: Rect, extent: Vec2, positions: &[Vec2], size: Vec2) -> Vec<Rect> {
     let local =
         crate::radar::projection::fit(Rect::from_corners(Vec2::ZERO, window.size()), extent);

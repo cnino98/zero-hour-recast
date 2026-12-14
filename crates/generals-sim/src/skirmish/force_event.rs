@@ -1,4 +1,5 @@
 //! Drain the exact Entity-only `PhysicsBehavior::applyForce` event after its caller.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct PhysicsControl {
     pub(super) turning: bool,
     pub(super) wheel_turning: i8,

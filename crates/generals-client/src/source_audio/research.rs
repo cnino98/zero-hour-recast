@@ -59,7 +59,7 @@ pub fn record(
     if !battle.started || battle.paused {
         return;
     }
-    let viewed = battle.resource_owner();
+    let viewed = battle.observed_army();
     for event in std::mem::take(&mut battle.simulation.presentation.research_events) {
         let label = &audio.research[event.type_index][event.upgrade].display;
         if viewed == Some(event.owner) && !label.is_empty() {
@@ -81,6 +81,9 @@ fn play(audio: &mut SourceAudio, event: &ResearchEvent, viewed: Option<usize>) {
         return;
     }
     let names = bindings.names.clone();
+    if !audio.events.contains_key(&names[0]) {
+        audio.upgrade_complete();
+    }
     let [x, y, z] = event.position;
     for name in names {
         let _ = audio.queue(

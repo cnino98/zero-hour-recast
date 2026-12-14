@@ -36,7 +36,7 @@ pub(super) fn load(
         bridges: super::bridge_behavior::load(files, object)?,
         neutron_blast: super::neutron_blast::load(object)?,
         bone_fx: super::bone_fx::load(files, object)?,
-        damage_transitions: super::structure_death::damage_transitions(files, object)?,
+        damage_transitions: super::structure_death::transitions::load(&object.lines)?,
         command_button_hunts: super::command_button_hunt::rules(object)?,
         collision_weapons: super::fire::collide::load(files, object)?,
         toppling: super::toppling::load(files, object)?,

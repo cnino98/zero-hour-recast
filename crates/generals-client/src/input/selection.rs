@@ -82,7 +82,7 @@ impl View<'_, '_> {
         rig: &mut CameraRig,
     ) {
         mouse.reset_generation(battle.generation);
-        if !battle.started
+        if !battle.in_game()
             || battle.paused
             || battle.observing_from_start()
             || battle.simulation.end_game_at.is_some()
@@ -332,6 +332,7 @@ pub(super) fn region(
                         center,
                         &view.ui,
                         &view.promotions,
+                        view.bar_visible(),
                     )
             })
         })
@@ -372,6 +373,16 @@ pub(super) fn region(
             .is_building()
         || has_building_or_enemy(battle);
     battle.select_objects(&selected, replace);
+    if selected.len() > 1 {
+        super::commands::enqueue(
+            battle,
+            Some(mouse),
+            super::commands::Kind::Academy {
+                owner: 0,
+                event: generals_sim::skirmish::AcademyEvent::DragSelect,
+            },
+        );
+    }
     true
 }
 

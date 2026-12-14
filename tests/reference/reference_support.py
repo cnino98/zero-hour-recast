@@ -26,6 +26,24 @@ def rust_constant(source, name):
     return re.sub(r"^pub(?:\([^)]*\))?\s+", "", declaration.group())
 
 
+
+def without_persistence_annotations(source):
+    """Extract arithmetic/state-machine code without unrelated serde adapters.
+
+    These standalone rustc comparisons do not encode or decode state. Preserve
+    every production field and statement, removing only serialization derives
+    and field attributes that otherwise require the application's crate graph.
+    """
+    def derive(match):
+        traits = [trait.strip() for trait in match.group(1).split(",")]
+        traits = [trait for trait in traits if trait not in
+                  ("serde::Serialize", "serde::Deserialize")]
+        return "#[derive(" + ", ".join(traits) + ")]" if traits else ""
+    source = re.sub(r"#\[derive\(([^)]*)\)\]", derive, source)
+    return re.sub(r"^[ \t]*#\[serde\([^\n]*\)\]\n", "", source,
+                  flags=re.MULTILINE)
+
+
 def validate_checkout():
     environment = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
     revision = subprocess.check_output(["git", "-C", str(UPSTREAM), "rev-parse", "HEAD"],

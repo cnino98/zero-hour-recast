@@ -324,7 +324,7 @@ pub fn update(
     }
 }
 
-fn player_color(battle: &Match, data: &UiData, owner: usize) -> Color {
+pub fn player_color(battle: &Match, data: &UiData, owner: usize) -> Color {
     battle.simulation.player_colors[owner].map_or(Color::WHITE, |index| {
         Color::srgb_from_array(data.results.colors[index])
     })

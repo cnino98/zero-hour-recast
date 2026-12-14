@@ -11,12 +11,14 @@ mod topple;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub conditions: super::death_callbacks::Conditions,
     pub module: Module,
     pub phases: [Phase; 4],
 }
 
+#[derive(serde::Serialize)]
 pub enum Module {
     Collapse(CollapseRules),
     Topple(ToppleRules),
@@ -24,6 +26,7 @@ pub enum Module {
 
 pub const TRANSITION_SLOTS: usize = 12;
 
+#[derive(serde::Serialize)]
 pub struct TransitionRules {
     pub suppress_water: bool,
     pub suppress_water_fx: bool,
@@ -31,25 +34,28 @@ pub struct TransitionRules {
     pub effects: [Vec<TransitionEffect>; 4],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TransitionParticle {
     pub slot: usize,
     pub bone: String,
     pub random_bone: bool,
     pub template: String,
-    pub position: [f32; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct TransitionEffect {
     pub slot: usize,
     pub template: String,
     pub local: [f32; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct Phase {
     pub effects: Vec<String>,
     pub objects: Vec<Option<physical_ocl::List>>,
 }
 
+#[derive(serde::Serialize)]
 pub struct CollapseRules {
     pub delay: [u32; 2],
     pub burst_delay: [u32; 2],
@@ -59,6 +65,7 @@ pub struct CollapseRules {
     pub gravity: f32,
 }
 
+#[derive(serde::Serialize)]
 pub struct ToppleRules {
     pub delay: [u32; 2],
     pub burst_delay: [u32; 2],
@@ -74,6 +81,7 @@ pub struct ToppleRules {
     pub crushing_weapon: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub object: usize,
     pub frame: u64,
@@ -81,6 +89,7 @@ pub struct Event {
     pub effect: Option<object_fx::Event>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum VisualAction {
     PositionFx,
     TransitionClear {
@@ -104,10 +113,12 @@ pub enum VisualAction {
     },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     module: ModuleState,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum ModuleState {
     Collapse(collapse::State),
     Topple(topple::State),

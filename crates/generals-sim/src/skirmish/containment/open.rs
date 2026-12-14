@@ -258,6 +258,13 @@ impl Skirmish {
     }
 }
 
+impl crate::skirmish::Entity {
+    #[must_use]
+    pub const fn safe_occlusion_frame(&self) -> u32 {
+        self.drawable.safe_occlusion_frame
+    }
+}
+
 impl Skirmish {
     pub(in crate::skirmish) fn set_safe_occlusion_frame(&mut self, id: usize, frame: u32) {
         self.entities[id].drawable.safe_occlusion_frame = frame;

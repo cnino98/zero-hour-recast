@@ -8,6 +8,7 @@ fn fixed(value: f32) -> Range {
 }
 pub(super) fn template(name: &str) -> Template {
     Template {
+        priority: 1,
         name: name.into(),
         texture: 0,
         drawing: Drawing {
@@ -57,6 +58,10 @@ pub(super) fn template(name: &str) -> Template {
 }
 pub(super) fn system(templates: Vec<Template>) -> Particles {
     Particles {
+        velocity_scratch: [0.0; 3],
+        admission: admission::Admission::new(usize::MAX, usize::MAX),
+        next_particle: 0,
+        field_particle_count: 0,
         object_emitters: super::object_effects::Attachments::new(),
         templates,
         textures: Vec::new(),
@@ -259,7 +264,7 @@ fn attached_constructor_randomness_precedes_fresh_master_info_for_slave() {
     let mut draws = Vec::new();
     particles.logic(
         0,
-        &mut |low, high| {
+        &mut |low: f32, high: f32| {
             if low.to_bits() == 55.0_f32.to_bits() || low.to_bits() == 33.0_f32.to_bits() {
                 draws.push(low.to_bits());
             }
@@ -419,7 +424,7 @@ fn original_flashbang_zero_and_fractional_bursts_keep_native_truncation() {
     particles.create(1, Pose::at([0.0; 3]), None, &mut |low, _| low);
     particles.logic(
         0,
-        &mut |low, high| {
+        &mut |low: f32, high: f32| {
             let offset = (high - low) * 0.375;
             low + offset
         },
@@ -441,7 +446,7 @@ fn original_flashbang_zero_and_fractional_bursts_keep_native_truncation() {
     particles.create(0, Pose::at([0.0; 3]), None, &mut |low, _| low);
     particles.logic(
         2,
-        &mut |low, high| {
+        &mut |low: f32, high: f32| {
             let offset = (high - low) * 0.75;
             low + offset
         },

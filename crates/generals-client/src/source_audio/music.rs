@@ -16,6 +16,7 @@ use crate::{
 };
 
 mod data;
+pub mod saved;
 
 struct TrackChange {
     name: String,
@@ -47,6 +48,29 @@ pub(super) struct Music {
 }
 
 impl Music {
+    fn begin_scripts_frame(&mut self, generation: u32, frame: u64, active: bool) -> bool {
+        let Some(scripts) = &mut self.scripts else {
+            return false;
+        };
+        if self.generation != Some(generation) {
+            scripts.reset();
+            self.pending.clear();
+            self.frame = None;
+            self.generation = Some(generation);
+            self.reset_requested = true;
+            self.score_started = false;
+        }
+        if !active || self.frame == Some(frame) {
+            return false;
+        }
+        self.frame = Some(frame);
+        true
+    }
+
+    pub(super) const fn volume(&self) -> f32 {
+        self.volume
+    }
+
     pub(super) const fn set_volume(&mut self, volume: f32) {
         self.pending_volume = Some(volume);
     }
@@ -237,6 +261,42 @@ pub(super) fn load_shell(assets: &VirtualAssets, options: &Path) -> Result<Music
 }
 
 impl SourceAudio {
+    pub(crate) fn carry_shell_music(&mut self, next: &mut Self) -> Vec<Entity> {
+        // Loading the 3D shell behind the menu keeps the already-playing title
+        // stream (or Credits) and its fade. The new scene contributes map events.
+        for (name, track) in std::mem::take(&mut next.music.tracks) {
+            self.music.tracks.entry(name).or_insert(track);
+        }
+        std::mem::swap(&mut self.music, &mut next.music);
+        next.refresh_volumes();
+        next.music
+            .playing
+            .iter()
+            .chain(&next.music.fading)
+            .map(|playing| playing.entity)
+            .collect()
+    }
+    pub(super) fn load_script_track(
+        &mut self,
+        assets: &VirtualAssets,
+        name: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        if !self.music.tracks.contains_key(name) {
+            let mut track = data::load_track(assets, name)?;
+            track.volume = track.source_volume * self.music.volume;
+            self.music.tracks.insert(name.to_owned(), track);
+        }
+        Ok(())
+    }
+
+    pub(super) fn script_music(&mut self, name: &str, fade_out: bool, _fade_in: bool) {
+        // ScriptActions records shouldFade on the incoming event. Miles playStream
+        // starts it at its configured volume. Only the outgoing stream has a fade list.
+        self.music.pending.push(TrackChange {
+            name: name.into(),
+            fade: fade_out,
+        });
+    }
     /// Start the original local `PlayerTemplate`'s loading music without a roster.
     ///
     /// # Errors
@@ -268,6 +328,13 @@ impl SourceAudio {
     }
 
     /// Retire the load screen and resume the original shell music after failure.
+    pub(crate) fn credits_music(&mut self, open: bool) {
+        self.music.pending.push(TrackChange {
+            name: if open { "Credits" } else { "Shell" }.to_owned(),
+            fade: true,
+        });
+    }
+
     pub fn end_load_screen(&mut self) {
         let music = &mut self.music;
         if music.scripts.is_some() {
@@ -298,26 +365,14 @@ pub fn tick(
     mut mouse: ResMut<Mouse>,
 ) {
     let music = &mut audio.music;
+    let game = &battle.simulation;
+    let active = battle.started && !battle.paused && game.end_game_at.is_none();
+    if !music.begin_scripts_frame(battle.generation, game.tick, active) {
+        return;
+    }
     let Some(scripts) = &mut music.scripts else {
         return;
     };
-    if music.generation != Some(battle.generation) {
-        scripts.reset();
-        music.pending.clear();
-        music.frame = None;
-        music.generation = Some(battle.generation);
-        music.reset_requested = true;
-        music.score_started = false;
-    }
-    let game = &battle.simulation;
-    if !battle.started
-        || battle.paused
-        || game.end_game_at.is_some()
-        || music.frame == Some(game.tick)
-    {
-        return;
-    }
-    music.frame = Some(game.tick);
     let completed = music
         .playing
         .as_ref()
@@ -364,7 +419,9 @@ pub(super) fn update(
     if let Some(volume) = music.pending_volume.take() {
         apply_volume(music, volume, &mut sinks, &mut settings);
     }
-    if battle.is_none() && music.scripts.is_none() {
+    if music.scripts.is_none()
+        || (battle.as_deref().is_none_or(|battle| !battle.started) && !music.pending.is_empty())
+    {
         for request in std::mem::take(&mut music.pending) {
             stop_active(music, &mut commands, &sinks, request.fade);
             play(music, &request.name, &mut commands, &mut sources);
@@ -534,6 +591,88 @@ impl Music {
 #[cfg(test)]
 mod tests {
     use super::fade_volume;
+
+    #[test]
+    fn script_music_and_system_gain_multiply_at_existing_stream_output() {
+        use super::{Playing, Track, update};
+        use crate::source_audio::{SourceAudio, speech_tests};
+        use bevy::{ecs::system::RunSystemOnce, prelude::*};
+        use generals_sim::skirmish::map_scripts::Presentation;
+        use std::time::Duration;
+
+        let mut world = World::new();
+        world.init_resource::<Assets<AudioSource>>();
+        let player = world.spawn(PlaybackSettings::LOOP).id();
+        let mut audio = speech_tests::audio();
+        audio.music.tracks.insert(
+            "title".into(),
+            Track {
+                source: None,
+                handle: None,
+                volume: 0.5,
+                source_volume: 0.5,
+                duration: Duration::from_mins(1),
+            },
+        );
+        audio.music.playing = Some(Playing {
+            entity: player,
+            name: "title".into(),
+            volume: 0.5,
+            duration: Duration::from_mins(1),
+            faded: 0,
+        });
+        audio.apply_volumes(0.0, 0.0, 0.0, 0.0);
+        audio.shell_script_audio(&Presentation::MusicVolume(70.0));
+        world.insert_resource(audio);
+        world.run_system_once(update).unwrap();
+        assert_eq!(
+            world
+                .get::<PlaybackSettings>(player)
+                .unwrap()
+                .volume
+                .to_linear()
+                .to_bits(),
+            0.0_f32.to_bits()
+        );
+        // The Options system changes the system component while preserving 70%.
+        world
+            .resource_mut::<SourceAudio>()
+            .apply_volumes(0.5, 0.0, 0.0, 0.0);
+        world.run_system_once(update).unwrap();
+        assert_eq!(
+            world
+                .get::<PlaybackSettings>(player)
+                .unwrap()
+                .volume
+                .to_linear()
+                .to_bits(),
+            0.175_f32.to_bits()
+        );
+        world
+            .resource_mut::<SourceAudio>()
+            .shell_script_audio(&Presentation::MusicVolume(20.0));
+        world.run_system_once(update).unwrap();
+        assert_eq!(
+            world
+                .get::<PlaybackSettings>(player)
+                .unwrap()
+                .volume
+                .to_linear()
+                .to_bits(),
+            0.05_f32.to_bits()
+        );
+        world.resource_mut::<SourceAudio>().reset_volumes();
+        world.run_system_once(update).unwrap();
+        assert_eq!(
+            world
+                .get::<PlaybackSettings>(player)
+                .unwrap()
+                .volume
+                .to_linear()
+                .to_bits(),
+            0.25_f32.to_bits()
+        );
+    }
 
     #[test]
     fn observer_score_music_uses_its_declared_binding_without_a_local_army() {

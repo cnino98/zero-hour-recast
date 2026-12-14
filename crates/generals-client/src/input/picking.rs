@@ -26,6 +26,7 @@ pub struct View<'w, 's> {
     pub terrain: Res<'w, Terrain>,
     pub ui: Res<'w, crate::control_bar::UiData>,
     pub promotions: Res<'w, crate::playtest_ui::PromotionTransition>,
+    pub controls: Option<Res<'w, crate::playtest_ui::replay_controls::Controls>>,
     meshes: Res<'w, Assets<Mesh>>,
     parts: Query<
         'w,
@@ -43,6 +44,12 @@ pub struct View<'w, 's> {
 }
 
 impl View<'_, '_> {
+    pub(crate) fn bar_visible(&self) -> bool {
+        self.controls
+            .as_deref()
+            .is_none_or(crate::playtest_ui::replay_controls::Controls::bar_visible)
+    }
+
     pub(super) fn project(&self, battle: &Match, id: usize) -> Option<Vec2> {
         battle.simulation.entities.get(id)?;
         self.camera
@@ -55,39 +62,19 @@ impl View<'_, '_> {
     }
 
     pub(crate) fn terrain_point(&self, cursor: Vec2) -> Option<Vec2> {
-        let ray = self
-            .camera
-            .0
-            .viewport_to_world(self.camera.1, cursor)
-            .ok()?;
-        // W3DView::screenToTerrain passes the contact coordinates unchanged;
-        // converting to a navigation cell here incorrectly snapped every click.
-        self.terrain
-            .ray_point(ray)
-            .map(|point| point * RENDER_TO_SOURCE)
+        let point = self.terrain.cast_ray(pick_segment(*self.camera, cursor)?)?;
+        Some(Vec2::new(point.x, -point.z) * RENDER_TO_SOURCE)
     }
 
     pub(crate) fn world_point(&self, battle: &Match, cursor: Vec2) -> Option<Vec3> {
-        let (camera, transform, projection) = *self.camera;
-        let ray = camera.viewport_to_world(transform, cursor).ok()?;
-        let Projection::Perspective(projection) = projection else {
-            return None;
-        };
-        let ground = self.terrain.ray_point(ray).map(|point| {
-            Vec3::new(point.x, point.y, self.terrain.sample(point)) * RENDER_TO_SOURCE
-        });
-        let source = |point: Vec3| {
-            [
-                point.x * RENDER_TO_SOURCE,
-                -point.z * RENDER_TO_SOURCE,
-                point.y * RENDER_TO_SOURCE,
-            ]
-        };
-        let from = transform.translation();
-        let to = from + *ray.direction * (2.0 * projection.far);
-        let bridge = battle.simulation.pick_bridge(source(from), source(to));
-        // W3DView::screenToTerrain replaces a terrain contact only with a
-        // higher bridge contact, using the original XYZ command coordinates.
+        let [from, to] = pick_segment(*self.camera, cursor)?;
+        let source = |point: Vec3| Vec3::new(point.x, -point.z, point.y) * RENDER_TO_SOURCE;
+        let ground = self.terrain.cast_ray([from, to]).map(source);
+        let bridge = battle
+            .simulation
+            .pick_bridge(source(from).to_array(), source(to).to_array());
+        // W3DView::screenToTerrain compares the actual contact Z, not a
+        // resampled height (which differs at the clamped outer map rows).
         if let Some(point) = bridge
             && point[2] > ground.map_or(0.0, |point| point.z)
         {
@@ -106,14 +93,8 @@ impl View<'_, '_> {
         cursor: Vec2,
         force_attack: bool,
     ) -> Option<PickTarget> {
-        let (camera, camera_transform, projection) = *self.camera;
-        let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
-        let Projection::Perspective(projection) = projection else {
-            return None;
-        };
-        // W3DView::getPickRay uses the camera position and twice its far depth.
-        let start = camera_transform.translation();
-        let delta = *ray.direction * (2.0 * projection.far);
+        let [start, end] = pick_segment(*self.camera, cursor)?;
+        let delta = end - start;
         let mut closest = 1.0;
         let mut selected = None;
         for (mesh, transform, parent, visible) in &self.parts {
@@ -244,7 +225,21 @@ impl View<'_, '_> {
     }
 }
 
-fn intersect_triangle(origin: Vec3, delta: Vec3, vertices: [Vec3; 3]) -> Option<f32> {
+/// `W3DView::getPickRay` starts at the eye, not the near clip plane, and ends
+/// at twice the camera far depth. All terrain/model/bridge callers share it.
+pub fn pick_segment(
+    (camera, transform, projection): (&Camera, &GlobalTransform, &Projection),
+    cursor: Vec2,
+) -> Option<[Vec3; 2]> {
+    let ray = camera.viewport_to_world(transform, cursor).ok()?;
+    let Projection::Perspective(projection) = projection else {
+        return None;
+    };
+    let start = transform.translation();
+    Some([start, start + *ray.direction * (2.0 * projection.far)])
+}
+
+pub fn intersect_triangle(origin: Vec3, delta: Vec3, vertices: [Vec3; 3]) -> Option<f32> {
     // CollisionMath::Collide(LineSeg,Tri) and TriClass::Contains_Point: plane
     // intersection followed by the dominant-plane edge tests, with no backface cull.
     let normal = (vertices[1] - vertices[0])
@@ -288,6 +283,53 @@ fn intersect_triangle(origin: Vec3, delta: Vec3, vertices: [Vec3; 3]) -> Option<
 mod tests {
     use super::intersect_triangle;
     use bevy::prelude::*;
+
+    #[test]
+    fn rigid_leaf_global_transform_moves_triangle_hit_without_baking_shared_vertices() {
+        use crate::model_render::{RigidMesh, update_rigid_meshes};
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin).add_systems(
+            PostUpdate,
+            update_rigid_meshes.after(bevy::transform::TransformSystems::Propagate),
+        );
+        let root = app
+            .world_mut()
+            .spawn(Transform::from_xyz(10.0, 0.0, 0.0))
+            .id();
+        let part = app
+            .world_mut()
+            .spawn((
+                ChildOf(root),
+                Transform::IDENTITY,
+                RigidMesh::new(
+                    [
+                        [1.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0],
+                        [0.0, 0.0, 1.0],
+                        [20.0, 0.0, 0.0],
+                    ],
+                    [0.0; 3],
+                ),
+            ))
+            .id();
+        app.update();
+        let inverse = app
+            .world()
+            .get::<GlobalTransform>(part)
+            .unwrap()
+            .affine()
+            .inverse();
+        let triangle = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let hit = |start| {
+            intersect_triangle(
+                inverse.transform_point3(start),
+                inverse.transform_vector3(Vec3::NEG_Z * 10.0),
+                triangle,
+            )
+        };
+        assert_eq!(hit(Vec3::new(12.25, 0.25, 5.0)), Some(0.5));
+        assert_eq!(hit(Vec3::new(10.25, 0.25, 5.0)), None);
+    }
 
     #[test]
     fn ray_rejects_empty_corner_of_model_bounds_and_accepts_both_faces() {

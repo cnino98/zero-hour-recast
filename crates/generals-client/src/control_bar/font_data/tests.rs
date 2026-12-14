@@ -108,6 +108,7 @@ fn static_text_wrapper_retains_actual_ui_stack_order_above_panel() {
                 static_centered: Some(false),
                 static_wrap_centered: false,
                 static_draw: None,
+                button_text: None,
             },
         ))
         .id();
@@ -137,6 +138,7 @@ fn static_text_wrapper_retains_actual_ui_stack_order_above_panel() {
                 static_centered: Some(true),
                 static_wrap_centered: false,
                 static_draw: None,
+                button_text: None,
             },
         ))
         .id();
@@ -197,6 +199,7 @@ fn static_draw_fixture() -> (App, Entity) {
                 adjusted: false,
                 static_centered: Some(true),
                 static_wrap_centered: false,
+                button_text: None,
                 static_draw: Some(StaticDrawStates {
                     enabled: StaticDraw {
                         background: Color::srgba_u8(4, 5, 6, 255),
@@ -284,4 +287,24 @@ fn static_draw_wrapper_preserves_source_colors_visibility_and_render_pixel_borde
         *app.world().get::<Visibility>(wrapper).unwrap(),
         Visibility::Hidden
     );
+}
+
+#[test]
+fn pushbutton_captions_keep_authored_enabled_hovered_and_disabled_colors() {
+    let block = "PUSHBUTTON;
+TEXTCOLOR = ENABLED:255 255 255 255, ENABLEDBORDER:0 0 0 255, DISABLED:62 64 92 255, DISABLEDBORDER:31 32 47 255, HILITE:186 255 12 255, HILITEBORDER:0 2 0 255;";
+    assert_eq!(
+        button_text(block).unwrap(),
+        Some([
+            [[255, 255, 255, 255], [0, 0, 0, 255]],
+            [[186, 255, 12, 255], [0, 2, 0, 255]],
+            [[62, 64, 92, 255], [31, 32, 47, 255]],
+        ])
+    );
+    assert!(
+        button_text(&block.replacen("PUSHBUTTON", "STATICTEXT", 1))
+            .unwrap()
+            .is_none()
+    );
+    assert!(button_text("PUSHBUTTON;").is_err());
 }

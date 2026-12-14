@@ -22,6 +22,7 @@ pub(super) struct Playing {
     serial: u64,
     pitch: f32,
     looping: Option<super::looping::Template>,
+    balance: Option<std::sync::Arc<std::sync::atomic::AtomicU32>>,
 }
 
 #[cfg(local_validation)]
@@ -50,6 +51,14 @@ impl EventInspection<'_, '_> {
         }
         played
     }
+}
+
+#[derive(Default)]
+struct Started {
+    sounds: Vec<Active>,
+    // doesViolateLimit counts admitted requests before processRequestList starts.
+    // Keep that history even when a later request evicts an earlier sample.
+    requests: Vec<String>,
 }
 
 struct Active {
@@ -85,6 +94,18 @@ impl Playing {
         })
     }
 
+    fn update_spatial(&mut self, battle: Option<&Match>, listener: Vec3, right: Vec3) {
+        if let Some(battle) = battle {
+            self.follow(&battle.simulation);
+        }
+        if let (Some(balance), Some(position)) = (&self.balance, self.position) {
+            balance.store(
+                super::spatial::balance(listener, right, position).to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+
     fn follow(&mut self, game: &generals_sim::skirmish::Skirmish) {
         if let Some(id) = self.projectile {
             if let Some((position, _)) = game
@@ -94,6 +115,10 @@ impl Playing {
                 .and_then(|projectile| projectile.effect_transform(&game.entities))
             {
                 self.position = Some(Vec3::new(position[0], position[2], -position[1]));
+            } else if let Some(looping) = &self.looping {
+                looping
+                    .stop
+                    .store(true, std::sync::atomic::Ordering::Release);
             }
         } else if let (Some(id), Some(ordinal)) = (self.object, self.orbital) {
             if game
@@ -163,7 +188,7 @@ pub(super) fn update(
     mut audio: ResMut<SourceAudio>,
     mouse: Option<ResMut<Mouse>>,
     battle: Option<Res<Match>>,
-    time: Res<Time<Real>>,
+    mut animations: Option<ResMut<crate::model_animation::Animations>>,
 ) {
     let Output {
         mut commands,
@@ -175,18 +200,15 @@ pub(super) fn update(
     let _span = timings.as_deref().map(|timings| timings.span("audio"));
     let battle = battle.map(Res::into_inner);
     let mouse = battle.map(|_| mouse.expect("a loaded match requires mouse input for audio"));
-    let time = time.into_inner();
     let audio = audio.as_mut();
     let reset = battle.is_some_and(|battle| {
         reset_generation(audio, battle.generation, &mut commands, &mut playing)
     });
     if let Some(battle) = battle {
-        update_match_sounds(audio, battle, &playing);
+        update_match_sounds(audio, battle, &playing, animations.as_deref_mut());
     }
     if let Some(mut mouse) = mouse {
-        for request in mouse.voices.drain(..) {
-            audio.voice(&request);
-        }
+        play_input_sounds(audio, &mut mouse);
     }
     if let Some(battle) = battle {
         stop_deleted_owners(&audio.requests, &battle.simulation);
@@ -199,9 +221,7 @@ pub(super) fn update(
         if reset {
             continue;
         }
-        if let Some(battle) = battle {
-            sound.follow(&battle.simulation);
-        }
+        sound.update_spatial(battle, audio.listener, audio.listener_right);
         let Some(volume) = playing_volume(audio, &mut sound, &volume_changes) else {
             if let Some(sink) = sink {
                 sink.stop();
@@ -252,10 +272,14 @@ pub(super) fn update(
             serial: sound.serial,
         });
     }
-    audio
-        .requests
-        .retain(|request| !audio.map_ambient.stopped(request.handle.as_ref()));
+    audio.requests.retain(|request| {
+        !audio.map_ambient.stopped(request.handle.as_ref())
+            && !audio.aircraft.stopped(request.handle.as_ref())
+            && !audio.move_sounds.stopped(request.handle.as_ref())
+    });
     audio.map_ambient.finish_stops();
+    audio.aircraft.finish_stops();
+    audio.move_sounds.finish_stops();
     play_requests(
         &mut commands,
         &mut assets,
@@ -263,21 +287,40 @@ pub(super) fn update(
         &mut playing,
         active,
         streams,
-        time.delta_secs(),
     );
     // Miles processes requests before the playing list. A completion observed
     // this update cannot spend its first delay quantum until the next update.
     audio.requests.extend(continuations);
 }
 
-fn update_match_sounds(audio: &mut SourceAudio, battle: &Match, playing: &Sounds) {
+fn play_input_sounds(audio: &mut SourceAudio, mouse: &mut Mouse) {
+    if std::mem::take(&mut mouse.insufficient_funds) {
+        audio.insufficient_funds();
+    }
+    for request in mouse.voices.drain(..) {
+        audio.voice(&request);
+    }
+}
+
+fn update_match_sounds(
+    audio: &mut SourceAudio,
+    battle: &Match,
+    playing: &Sounds,
+    animations: Option<&mut crate::model_animation::Animations>,
+) {
     audio.update_capture(battle);
     audio.update_radar(battle);
     let eva_playing = playing.iter().any(|(_, playing, sink)| {
         use bevy::audio::AudioSinkPlayback;
         audio.sabotage.eva_name(&playing.event) && sink.is_none_or(|sink| !sink.empty())
     });
-    audio.update_sabotage(battle, eva_playing);
+    let mut animations = animations;
+    audio.update_sabotage(battle, eva_playing, &mut |bounds| {
+        animations
+            .as_deref_mut()
+            .expect("active EVA requires the client random stream")
+            .effect_integer(battle.generation, bounds)
+    });
     if battle.started {
         audio.update_map_ambient(&battle.simulation, battle.viewed_player());
         audio.update_aircraft(&battle.simulation, battle.viewed_player());
@@ -286,14 +329,17 @@ fn update_match_sounds(audio: &mut SourceAudio, battle: &Match, playing: &Sounds
     }
 }
 
-// Apply native event-volume overrides, then retire this exact Drawable sound
-// on explicit removal or the Miles effective-volume threshold.
+// MilesAudioManager::processPlayingList tests every positional sample against
+// the effective-volume threshold, including weapons and finite effects.
 fn playing_volume(
     audio: &SourceAudio,
     sound: &mut Playing,
     changes: &[(String, f32)],
 ) -> Option<Volume> {
-    if audio.map_ambient.stopped(sound.handle.as_ref()) {
+    if audio.map_ambient.stopped(sound.handle.as_ref())
+        || audio.aircraft.stopped(sound.handle.as_ref())
+        || audio.move_sounds.stopped(sound.handle.as_ref())
+    {
         return None;
     }
     for (name, volume) in changes {
@@ -308,7 +354,7 @@ fn playing_volume(
     } else {
         1.0
     };
-    if audio.map_ambient.owns_handle(sound.handle.as_ref())
+    if sound.position.is_some()
         && event.world
         && event.priority != 4
         && event.restrictions & super::data::ST_GLOBAL == 0
@@ -323,12 +369,17 @@ fn playing_volume(
 fn stop_deleted_owners(requests: &[Request], game: &generals_sim::skirmish::Skirmish) {
     for request in requests {
         if request.position.is_some()
-            && request.object.is_some_and(|id| {
+            && (request.object.is_some_and(|id| {
                 !game
                     .entities
                     .get(id)
                     .is_some_and(generals_sim::skirmish::Entity::exists)
-            })
+            }) || request.projectile.is_some_and(|id| {
+                !game
+                    .projectiles
+                    .iter()
+                    .any(|projectile| projectile.id == id)
+            }))
             && let Some(looping) = &request.looping
         {
             looping
@@ -345,7 +396,6 @@ fn play_requests(
     playing: &mut Sounds,
     mut active: Vec<Active>,
     mut streams: Vec<Entity>,
-    delta: f32,
 ) {
     let mut requests = std::mem::take(&mut audio.requests);
     // GameSounds admits immediate streams before Miles starts queued effects.
@@ -354,9 +404,9 @@ fn play_requests(
         let event = &audio.events[&request.event];
         !event.speech || speech_can_play(event, &active, audio.settings.sample_counts)
     });
-    let mut started: Vec<(String, bool)> = Vec::new();
+    let mut started = Started::default();
     for mut request in requests {
-        if !request_ready(&mut request, delta) {
+        if !request_ready(&mut request) {
             audio.requests.push(request);
             continue;
         }
@@ -372,11 +422,10 @@ fn play_requests(
         let event = &audio.events[&request.event];
         let position = if event.world { request.position } else { None };
         let volume = audio.volume(event, request.volume, position);
-        if event.volume < audio.settings.minimum_volume
-            || (event.priority != 4
-                && event.restrictions & super::data::ST_GLOBAL == 0
-                && position
-                    .is_some_and(|point| audio.listener.distance(point) >= audio.ranges(event)[1]))
+        if event.priority != 4
+            && event.restrictions & super::data::ST_GLOBAL == 0
+            && position
+                .is_some_and(|point| audio.listener.distance(point) >= audio.ranges(event)[1])
         {
             continue;
         }
@@ -400,6 +449,7 @@ fn play_requests(
                 }
                 commands.entity(kill).despawn();
                 active.retain(|sound| sound.entity != kill);
+                started.sounds.retain(|sound| sound.entity != kill);
             }
         }
         let speech = event.speech;
@@ -412,30 +462,42 @@ fn play_requests(
             }
             audio.speech_disallowed = true;
         }
-        if !speech {
-            started.push((request.event.clone(), position.is_some()));
-        }
+        let metadata = (!speech).then(|| {
+            (
+                request.event.clone(),
+                request.object,
+                event.voice,
+                event.priority,
+            )
+        });
         let entity = spawn(commands, assets, audio, request, position, volume);
-        if speech {
+        if let Some((event, object, voice, priority)) = metadata {
+            started.requests.push(event.clone());
+            // Miles appends each successful sample immediately. Later requests
+            // can reclaim this channel even before Bevy attaches its AudioSink.
+            started.sounds.push(Active {
+                entity,
+                event,
+                object,
+                positional: position.is_some(),
+                voice,
+                priority,
+                serial: audio.serial,
+            });
+        } else {
             streams.push(entity);
         }
     }
 }
 
-fn request_ready(request: &mut Request, delta: f32) -> bool {
-    if request.looping.is_some() {
-        // SH GameEngine::update calls audio before its independently paced logic
-        // gate. Miles still uses a fixed millisecond quantum per audio update.
-        if request.delay_ms < super::looping::FRAME_MS {
-            true
-        } else {
-            request.delay_ms -= super::looping::FRAME_MS;
-            false
-        }
+fn request_ready(request: &mut Request) -> bool {
+    // shouldProcessRequestThisFrame/adjustRequest apply the same fixed quantum
+    // to every sound, independently of render delta or whether it loops.
+    if request.delay_ms < super::looping::FRAME_MS {
+        true
     } else {
-        let elapsed_ms = delta * 1000.0;
-        request.delay_ms -= elapsed_ms;
-        request.delay_ms <= 0.0
+        request.delay_ms -= super::looping::FRAME_MS;
+        false
     }
 }
 
@@ -476,7 +538,7 @@ fn admission(
     event: &Event,
     request: &Request,
     active: &[Active],
-    pending: &[(String, bool)],
+    pending: &Started,
     capacity: [usize; 2],
 ) -> Admission {
     let positional = event.world && request.position.is_some();
@@ -490,20 +552,19 @@ fn admission(
     {
         return Admission::Reject;
     }
-    let same: Vec<_> = active
+    let same = active
         .iter()
-        .filter(|playing| playing.event == request.event)
-        .collect();
+        .filter(|playing| playing.event == request.event);
     let queued = pending
+        .requests
         .iter()
-        .filter(|(name, _)| *name == request.event)
+        .filter(|name| **name == request.event)
         .count();
-    if event.limit != 0 && same.len() + queued >= event.limit {
+    if event.limit != 0 && same.clone().count() + queued >= event.limit {
         if event.control & INTERRUPT == 0 || queued >= event.limit {
             return Admission::Reject;
         }
         return same
-            .iter()
             .min_by_key(|playing| playing.serial)
             .map_or(Admission::Reject, |playing| {
                 Admission::Replace(playing.entity)
@@ -514,14 +575,16 @@ fn admission(
         .filter(|playing| playing.positional == positional)
         .count()
         + pending
+            .sounds
             .iter()
-            .filter(|(_, world)| *world == positional)
+            .filter(|sound| sound.positional == positional)
             .count();
     if count < capacity[usize::from(positional)] {
         return Admission::Play;
     }
     active
         .iter()
+        .chain(&pending.sounds)
         .filter(|playing| playing.positional == positional && playing.priority < event.priority)
         .min_by_key(|playing| (playing.priority, playing.serial))
         .map_or(Admission::Reject, |playing| {
@@ -537,9 +600,15 @@ fn spawn(
     position: Option<Vec3>,
     volume: f32,
 ) -> Entity {
+    let balance = position.map(|position| {
+        std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
+            super::spatial::balance(audio.listener, audio.listener_right, position).to_bits(),
+        ))
+    });
     let handle = assets.add(Sequence {
         samples: request.samples,
         looping: request.looping.clone(),
+        balance: balance.clone(),
     });
     // A rerequest retains event identity, but Miles appends its new playback
     // to the end of the playing list used for oldest-playing interruption.
@@ -564,6 +633,7 @@ fn spawn(
                 serial: audio.serial,
                 pitch: request.pitch,
                 looping: request.looping,
+                balance,
             },
         ))
         .id()
@@ -584,6 +654,7 @@ fn reset_generation(
             commands.entity(entity).despawn();
         }
         audio.requests.clear();
+        audio.reset_volumes();
         audio.volume_changes.clear();
         for event in audio.events.values_mut() {
             event.volume_override = None;
@@ -591,6 +662,7 @@ fn reset_generation(
         audio.aircraft.reset();
         audio.map_ambient.reset();
         audio.object_sounds.reset();
+        audio.move_sounds.reset();
         audio.firing.reset();
         audio.wheels.reset();
         audio.hazards.reset();
@@ -608,7 +680,118 @@ fn reset_generation(
 mod tests {
     use super::{Active, Admission, admission};
     use crate::source_audio::{Request, data};
-    use bevy::prelude::Entity;
+    use bevy::prelude::{Entity, World};
+
+    fn positional_sound() -> super::Playing {
+        super::Playing {
+            handle: None,
+            event: "click".into(),
+            #[cfg(local_validation)]
+            sample_names: Vec::new(),
+            object: Some(7),
+            projectile: None,
+            orbital: None,
+            position: Some(bevy::prelude::Vec3::new(100.0, 0.0, 0.0)),
+            volume: 1.0,
+            volume_shift: 1.0,
+            serial: 1,
+            pitch: 1.0,
+            looping: None,
+            balance: None,
+        }
+    }
+
+    #[test]
+    fn movement_stream_stop_retires_only_its_pending_and_playing_identity() {
+        use generals_sim::skirmish::sound_callbacks::{Event, Kind};
+        let mut audio = super::super::lifecycle::tests::audio();
+        audio.units[0].movement[0].clear();
+        audio.units[0].movement[1] = "first".into();
+        let callback = Event {
+            object: 7,
+            owner: 0,
+            type_index: 0,
+            position: [0.0; 3],
+            clear_cells: 1,
+            kind: Kind::MoveStart {
+                really_damaged: false,
+            },
+        };
+        audio.sound_callback(&callback, 0, true);
+        let handle = audio.requests[0].handle.clone().unwrap();
+        let mut owned = positional_sound();
+        owned.event = "first".into();
+        owned.position = None;
+        owned.handle = Some(handle);
+        let mut unrelated = positional_sound();
+        unrelated.event = "first".into();
+        unrelated.position = None;
+        assert!(super::playing_volume(&audio, &mut owned, &[]).is_some());
+        audio.sound_callback(
+            &Event {
+                kind: Kind::MoveStop,
+                ..callback
+            },
+            0,
+            true,
+        );
+        assert!(super::playing_volume(&audio, &mut owned, &[]).is_none());
+        assert!(super::playing_volume(&audio, &mut unrelated, &[]).is_some());
+        assert!(audio.move_sounds.stopped(audio.requests[0].handle.as_ref()));
+    }
+
+    #[test]
+    fn finite_world_effects_retire_at_native_volume_threshold_and_exempt_global_or_critical() {
+        let mut audio = crate::source_audio::speech_tests::audio();
+        let event = audio.events.get_mut("click").unwrap();
+        event.world = true;
+        event.min_range = 0.0;
+        event.max_range = 100.0;
+        let mut sound = positional_sound();
+        // This has no ambient handle. Miles still retires the ordinary 3D
+        // sample at its maximum range instead of keeping a silent channel busy.
+        assert!(super::playing_volume(&audio, &mut sound, &[]).is_none());
+        sound.position = Some(bevy::prelude::Vec3::new(50.0, 0.0, 0.0));
+        assert_eq!(
+            super::playing_volume(&audio, &mut sound, &[]),
+            Some(bevy::audio::Volume::Linear(0.281_25))
+        );
+        sound.position = Some(bevy::prelude::Vec3::new(100.0, 0.0, 0.0));
+        audio.events.get_mut("click").unwrap().priority = 4;
+        assert_eq!(
+            super::playing_volume(&audio, &mut sound, &[]),
+            Some(bevy::audio::Volume::Linear(0.0))
+        );
+        audio.events.get_mut("click").unwrap().priority = 2;
+        audio.events.get_mut("click").unwrap().restrictions = data::ST_GLOBAL;
+        audio.settings.global_range = [0.0, 100.0];
+        assert_eq!(
+            super::playing_volume(&audio, &mut sound, &[]),
+            Some(bevy::audio::Volume::Linear(0.0))
+        );
+        audio.events.get_mut("click").unwrap().restrictions = 0;
+        sound.position = None;
+        assert_eq!(
+            super::playing_volume(&audio, &mut sound, &[]),
+            Some(bevy::audio::Volume::Linear(0.2))
+        );
+    }
+
+    #[test]
+    fn native_retirement_divisor_uses_2d_volume_only_when_3d_volume_is_positive() {
+        let mut audio = crate::source_audio::speech_tests::audio();
+        audio.events.get_mut("click").unwrap().world = true;
+        audio.events.get_mut("click").unwrap().max_range = 100.0;
+        let mut sound = positional_sound();
+        sound.position = Some(bevy::prelude::Vec3::ZERO);
+        audio.settings.world_volume = 0.003;
+        // 0.003 / 0.2 = 0.015, below AudioSettings' 0.02 threshold.
+        assert!(super::playing_volume(&audio, &mut sound, &[]).is_none());
+        audio.settings.sound_volume = 0.1;
+        assert!(super::playing_volume(&audio, &mut sound, &[]).is_some());
+        audio.settings.world_volume = 0.0;
+        assert!(super::playing_volume(&audio, &mut sound, &[]).is_none());
+    }
 
     fn delayed_audio() -> super::SourceAudio {
         let mut audio = crate::source_audio::speech_tests::audio();
@@ -637,23 +820,26 @@ mod tests {
     fn loop_request_threshold_and_update_count_keep_native_f32_milliseconds() {
         let mut request = delayed_audio().requests.pop().unwrap();
         request.delay_ms = super::super::looping::FRAME_MS;
-        assert!(!super::request_ready(&mut request, 0.0));
+        assert!(!super::request_ready(&mut request));
         assert_eq!(request.delay_ms.to_bits(), 0.0_f32.to_bits());
-        assert!(super::request_ready(&mut request, 0.0));
+        assert!(super::request_ready(&mut request));
         request.delay_ms = f32::from_bits(super::super::looping::FRAME_MS.to_bits() - 1);
-        assert!(super::request_ready(&mut request, 0.0));
+        assert!(super::request_ready(&mut request));
         // The pinned engine updates audio even when logic does not advance.
         // Declared milliseconds are not a wall-clock guarantee at high FPS.
-        for delta in [1.0 / 30.0, 1.0 / 60.0, 1.0 / 120.0] {
+        for looping in [true, false] {
+            if !looping {
+                request.looping = None;
+            }
             for (delay, updates, remaining) in [
                 (60_000.0, 1800, 0x3f4e_6380),
                 (100_000.0, 2999, 0x41fd_55c6),
             ] {
                 request.delay_ms = delay;
                 for _ in 0..updates {
-                    assert!(!super::request_ready(&mut request, delta));
+                    assert!(!super::request_ready(&mut request));
                 }
-                assert!(super::request_ready(&mut request, delta));
+                assert!(super::request_ready(&mut request));
                 assert_eq!(request.delay_ms.to_bits(), remaining);
             }
         }
@@ -707,8 +893,40 @@ mod tests {
             &mut playing,
             active,
             streams,
-            0.0,
         );
+    }
+
+    #[test]
+    fn spawned_world_player_decodes_stereo_pcm_with_source_gain_once() {
+        use bevy::{audio::Decodable, prelude::*};
+        use rodio::Source;
+        let mut app = App::new();
+        let mut audio = crate::source_audio::speech_tests::audio();
+        audio.settings.world_volume = 0.5;
+        audio.set_listener(Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0));
+        let event = audio.events.get_mut("click").unwrap();
+        event.world = true;
+        event.min_range = 100.0;
+        event.max_range = 200.0;
+        audio.fx("click", [10.0, 0.0, 0.0], true);
+        app.init_resource::<Assets<super::Sequence>>()
+            .insert_resource(audio)
+            .add_systems(Update, speech_output);
+        app.update();
+        let world = app.world_mut();
+        let mut query = world.query::<(&AudioPlayer<super::Sequence>, &PlaybackSettings)>();
+        let (player, settings) = query.single(world).unwrap();
+        let sequence = world
+            .resource::<Assets<super::Sequence>>()
+            .get(&player.0)
+            .unwrap();
+        let decoder = sequence.decoder();
+        assert_eq!(decoder.channels().get(), 2);
+        let output: Vec<_> = decoder.amplify(settings.volume.to_linear()).collect();
+        assert_eq!(output.len(), 64);
+        for frame in output.chunks_exact(2) {
+            assert_eq!(frame, [0.0, 0.05]);
+        }
     }
 
     #[test]
@@ -735,6 +953,54 @@ mod tests {
             .collect();
         names.sort_unstable();
         assert_eq!(names, ["click", "first"]);
+    }
+
+    #[test]
+    fn same_update_priority_eviction_reaches_new_players_in_both_sample_pools() {
+        use bevy::prelude::*;
+        // Miles playAudioEvent appends each new sample before the next request.
+        // With two channels, the high-priority third request replaces the oldest
+        // tied low-priority sample; equal priority cannot replace either one.
+        for positional in [false, true] {
+            for (priority, expected) in [
+                (1, ["low_first", "low_second"]),
+                (3, ["high", "low_second"]),
+            ] {
+                let mut app = App::new();
+                let mut audio = crate::source_audio::speech_tests::audio();
+                audio.settings.sample_counts = [2, 2];
+                for (name, level) in [("low_first", 1), ("low_second", 1), ("high", priority)] {
+                    let mut event = audio.events["click"].clone();
+                    event.name = name.into();
+                    event.priority = level;
+                    event.world = positional;
+                    event.limit = 0;
+                    event.max_range = 100.0;
+                    audio.events.insert(name.into(), event);
+                    let _ = audio.queue(name, None, positional.then_some(Vec3::ZERO), None, false);
+                }
+                app.init_resource::<Assets<super::Sequence>>()
+                    .insert_resource(audio)
+                    .add_systems(Update, speech_output);
+                app.update();
+                let world = app.world_mut();
+                let mut query = world.query::<(&super::Playing, &AudioPlayer<super::Sequence>)>();
+                let mut names: Vec<_> = query
+                    .iter(world)
+                    .map(|(sound, _)| sound.event.as_str())
+                    .collect();
+                names.sort_unstable();
+                assert_eq!(
+                    names, expected,
+                    "positional={positional}, priority={priority}"
+                );
+                assert!(
+                    query
+                        .iter(world)
+                        .all(|(sound, _)| sound.position.is_some() == positional)
+                );
+            }
+        }
     }
 
     #[test]
@@ -853,6 +1119,13 @@ mod tests {
         use bevy::prelude::*;
         let mut app = App::new();
         let mut audio = crate::source_audio::speech_tests::audio();
+        audio.apply_volumes(0.5, 0.25, 0.75, 0.5);
+        audio.shell_script_audio(
+            &generals_sim::skirmish::map_scripts::Presentation::SoundVolume(50.0),
+        );
+        audio.shell_script_audio(
+            &generals_sim::skirmish::map_scripts::Presentation::SpeechVolume(20.0),
+        );
         audio.speech("first", false);
         app.init_resource::<Assets<super::Sequence>>()
             .insert_resource(audio)
@@ -865,6 +1138,9 @@ mod tests {
         app.update();
         let audio = app.world().resource::<super::SourceAudio>();
         assert_eq!(audio.generation, 1);
+        assert_eq!(audio.settings.sound_volume.to_bits(), 0.25_f32.to_bits());
+        assert_eq!(audio.settings.world_volume.to_bits(), 0.75_f32.to_bits());
+        assert_eq!(audio.settings.speech_volume.to_bits(), 0.5_f32.to_bits());
         assert!(!audio.speech_disallowed);
         assert!(audio.requests.is_empty());
         let world = app.world_mut();
@@ -913,7 +1189,7 @@ mod tests {
                 &event,
                 &request(),
                 &[playing("previous", 7, true)],
-                &[],
+                &super::Started::default(),
                 [4, 25]
             ),
             Admission::Reject
@@ -923,7 +1199,7 @@ mod tests {
                 &event,
                 &request(),
                 &[playing("weapon", 7, false)],
-                &[],
+                &super::Started::default(),
                 [4, 25]
             ),
             Admission::Reject
@@ -933,7 +1209,7 @@ mod tests {
                 &event,
                 &request(),
                 &[playing("other", 8, true)],
-                &[],
+                &super::Started::default(),
                 [4, 25]
             ),
             Admission::Reject
@@ -950,7 +1226,10 @@ mod tests {
                 &event,
                 &request(),
                 &[],
-                &[("selection".to_owned(), false)],
+                &super::Started {
+                    requests: vec!["selection".into()],
+                    ..Default::default()
+                },
                 [4, 25]
             ),
             Admission::Play
@@ -960,7 +1239,7 @@ mod tests {
                 &event,
                 &request(),
                 &[playing("selection", 7, true)],
-                &[],
+                &super::Started::default(),
                 [4, 25]
             ),
             Admission::Reject
@@ -976,7 +1255,7 @@ mod tests {
                 &event,
                 &request(),
                 &[playing("voice", 9, false)],
-                &[],
+                &super::Started::default(),
                 [4, 25]
             ), Admission::Replace(entity) if entity == Entity::PLACEHOLDER));
         assert!(matches!(
@@ -984,9 +1263,52 @@ mod tests {
                 &event,
                 &request(),
                 &[],
-                &[("voice".to_owned(), false)],
+                &super::Started {
+                    requests: vec!["voice".into()],
+                    ..Default::default()
+                },
                 [4, 25]
             ),
+            Admission::Reject
+        ));
+    }
+
+    #[test]
+    fn interrupt_limit_counts_only_matching_events_and_replaces_oldest_match() {
+        let mut world = World::new();
+        let mut active = [
+            playing("voice", 7, false),
+            playing("other", 8, false),
+            playing("voice", 9, false),
+        ];
+        for (sound, serial) in active.iter_mut().zip([8, 1, 3]) {
+            sound.entity = world.spawn_empty().id();
+            sound.serial = serial;
+        }
+        let mut event = data::default_event();
+        event.control = data::INTERRUPT;
+        event.limit = 3;
+        assert!(matches!(
+            admission(
+                &event,
+                &request(),
+                &active,
+                &super::Started::default(),
+                [4, 25]
+            ),
+            Admission::Play
+        ));
+        let pending = super::Started {
+            requests: vec!["voice".into(), "other".into()],
+            ..Default::default()
+        };
+        assert!(matches!(
+            admission(&event, &request(), &active, &pending, [4, 25]),
+            Admission::Replace(entity) if entity == active[2].entity
+        ));
+        event.limit = 1;
+        assert!(matches!(
+            admission(&event, &request(), &active, &pending, [4, 25]),
             Admission::Reject
         ));
     }
@@ -1000,7 +1322,7 @@ mod tests {
                 &event,
                 &request(),
                 &[playing("other", 8, false)],
-                &[],
+                &super::Started::default(),
                 [1, 25]
             ),
             Admission::Reject
@@ -1010,7 +1332,7 @@ mod tests {
                 &event,
                 &request(),
                 &[playing("other", 8, false)],
-                &[],
+                &super::Started::default(),
                 [1, 25]
             ), Admission::Replace(entity) if entity == Entity::PLACEHOLDER));
     }

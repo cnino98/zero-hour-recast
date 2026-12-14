@@ -5,6 +5,7 @@ use super::{OpponentRules, RequestPhase, State, recruitment, scripts, teams};
 use crate::skirmish::Skirmish;
 
 // Team::updateState retains callback history independently of queue activation.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Callbacks {
     pub(super) was_idle: bool,
     pub(super) previous_units: usize,

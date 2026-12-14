@@ -2,14 +2,16 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-#[test]
-fn observer_preference_defaults_to_yes_and_survives_other_options_saving() {
+fn options_fixture(
+    name: &str,
+    game_data: &str,
+) -> (std::path::PathBuf, VirtualAssets, std::path::PathBuf) {
     use generals_assets::virtual_assets::Layer;
 
     let directory = std::env::temp_dir()
         .join("generals-client-tests")
         .join(format!(
-            "options-observer-{}-{}",
+            "options-{name}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -20,9 +22,35 @@ fn observer_preference_defaults_to_yes_and_survives_other_options_saving() {
         "AudioSettings\n DefaultMusicVolume = 50%\n DefaultSoundVolume = 50%\n Default3DSoundVolume = 50%\n DefaultSpeechVolume = 50%\n Relative2DVolume = 0%\nEnd\n",
     )
     .unwrap();
-    fs::write(directory.join("data/ini/gamedata.ini"), "GameData\nEnd\n").unwrap();
+    fs::write(directory.join("data/ini/gamedata.ini"), game_data).unwrap();
     let assets = VirtualAssets::from_layers(vec![Layer::Loose(directory.clone())]);
     let original = directory.join("UserData/Options.ini");
+    (directory, assets, original)
+}
+
+#[test]
+fn selected_preset_controls_shadows_and_custom_uses_the_players_options() {
+    let (directory, assets, original) =
+        options_fixture("shadows", "GameData\n UseShadowDecals = No\nEnd\n");
+    fs::write(directory.join("data/ini/gamelod.ini"),
+        "StaticGameLOD Low\n UseShadowDecals = No\nEnd\nStaticGameLOD High\n UseShadowDecals = Yes\nEnd\n").unwrap();
+    let presets = crate::graphics_settings::Presets::load(&assets).unwrap();
+    for (settings, visible) in [
+        ("StaticGameLOD = High\nUseShadowDecals = no\n", true),
+        ("StaticGameLOD = Low\nUseShadowDecals = yes\n", false),
+        ("StaticGameLOD = Custom\nUseShadowDecals = yes\n", true),
+        ("StaticGameLOD = Custom\n", false),
+    ] {
+        fs::write(&original, settings).unwrap();
+        let preferences = Preferences::load(&assets, &original).unwrap();
+        assert_eq!(presets.current(&preferences, None).switches[1], visible);
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn observer_preference_defaults_to_yes_and_survives_other_options_saving() {
+    let (directory, assets, original) = options_fixture("observer", "GameData\nEnd\n");
     for (source, enabled) in [
         ("", true),
         ("PlayerObserverEnabled = yes\n", true),
@@ -123,4 +151,34 @@ fn source_display_defaults_honor_authored_game_data_dimensions() {
         depth: Some(0),
     }];
     assert!(display_defaults(&invalid).is_err());
+}
+
+#[test]
+fn texture_filter_preferences_use_native_names_integer_prefix_and_preserve_original() {
+    use crate::source_texture::filtering::Settings;
+    let (directory, assets, original) = options_fixture("filter", "GameData\nEnd\n");
+    for (source, mode, anisotropy) in [
+        ("", None, 2),
+        ("TextureFilter = TrILiNeAr\n", Some("Trilinear"), 2),
+        (
+            "TextureFilter = Anisotropic\nAnisotropyLevel = 7extra\n",
+            Some("Anisotropic"),
+            7,
+        ),
+        (
+            "TextureFilter = invalid\nAnisotropyLevel = -3\n",
+            Some("None"),
+            2,
+        ),
+    ] {
+        fs::write(&original, source).unwrap();
+        let mut preferences = Preferences::load(&assets, &original).unwrap();
+        assert!(preferences.texture_filter() == Settings::parse(mode, anisotropy));
+        preferences.save(&preferences.draft()).unwrap();
+        let restored = Preferences::load(&assets, &original).unwrap();
+        assert!(restored.texture_filter() == preferences.texture_filter());
+        assert_eq!(fs::read_to_string(&original).unwrap(), source);
+        fs::remove_file(&preferences.path).unwrap();
+    }
+    fs::remove_dir_all(directory).unwrap();
 }

@@ -244,7 +244,9 @@ pub fn update_flashes(
     battle: Res<Match>,
     time: Res<Time<Virtual>>,
     fixed: Res<Time<Fixed>>,
+    timings: Option<Res<crate::render_performance::Timings>>,
 ) {
+    let _span = timings.map(|timings| timings.into_inner().span("selection_feedback"));
     let battle = battle.into_inner();
     let time = time.into_inner();
     let fixed = fixed.into_inner();
@@ -482,7 +484,12 @@ pub struct TintView<'w, 's> {
     parts: Query<'w, 's, TintPart, Without<crate::stealth_view::HeatPart>>,
 }
 
-pub fn tint_models(mut commands: Commands, view: TintView) {
+pub fn tint_models(
+    mut commands: Commands,
+    view: TintView,
+    timings: Option<Res<crate::render_performance::Timings>>,
+) {
+    let _span = timings.map(|timings| timings.into_inner().span("selection_materials"));
     let TintView {
         feedback,
         lighting,
@@ -1041,6 +1048,7 @@ mod capture_tests {
                 .spawn((
                     ChildOf(parent),
                     AnimatedPart {
+                        module: 0,
                         model: 0,
                         binding: binding.clone(),
                     },

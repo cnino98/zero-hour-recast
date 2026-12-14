@@ -45,7 +45,7 @@ fn originals(root: &Path) -> Result<VirtualAssets, Box<dyn Error>> {
 }
 
 fn overlay_directory(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
-    let mut directory = root.canonicalize()?;
+    let mut directory = generals_assets::game_root_from(Some(root))?;
     for component in ["output", "content-overlays"] {
         directory.push(component);
         match fs::symlink_metadata(&directory) {
@@ -110,7 +110,13 @@ mod tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            fs::create_dir_all(&root).unwrap();
+            fs::create_dir(&root).unwrap();
+            for installation in [
+                "GameData/Command and Conquer Generals",
+                "GameData/Command and Conquer Generals Zero Hour",
+            ] {
+                fs::create_dir_all(root.join(installation)).unwrap();
+            }
             Self(root)
         }
     }
@@ -128,6 +134,23 @@ mod tests {
         assert_eq!(overlay_directory(&fixture.0).unwrap(), expected);
         assert!(expected.is_dir());
         assert_eq!(overlay_directory(&fixture.0).unwrap(), expected);
+    }
+
+    #[test]
+    fn overlay_build_rejects_checkout_roots_before_creating_output() {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("Cargo.toml"), b"[workspace]\n").unwrap();
+        fs::create_dir_all(fixture.0.join("crates/generals-assets")).unwrap();
+        assert!(build(&fixture.0, &fixture.0.join("missing.tsv"), "selected").is_err());
+        assert!(!fixture.0.join("output").exists());
+    }
+
+    #[test]
+    fn overlay_build_rejects_missing_installations_before_creating_output() {
+        let fixture = Fixture::new();
+        fs::remove_dir_all(fixture.0.join("GameData")).unwrap();
+        assert!(build(&fixture.0, &fixture.0.join("missing.tsv"), "selected").is_err());
+        assert!(!fixture.0.join("output").exists());
     }
 
     #[cfg(unix)]

@@ -8,6 +8,7 @@ use crate::skirmish::object_state::{OBJECT_STATUS_NO_COLLISIONS, OBJECT_STATUS_P
 #[cfg(test)]
 pub(super) mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub freefall: Locomotor,
     pub angular_rate: [f32; 2],
@@ -18,6 +19,7 @@ pub struct Rules {
     pub open_sound: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     opened: bool,
     start_height: Option<f32>,

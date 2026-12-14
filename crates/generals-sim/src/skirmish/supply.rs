@@ -1,6 +1,7 @@
 //! Authored collector action timings and the supply docking geometry.
 use super::SupplyDock;
 
+#[derive(serde::Serialize)]
 pub struct CollectorRules {
     pub capacity: u32,
     pub depleted_voice: String,
@@ -24,6 +25,7 @@ impl CollectorRules {
 }
 
 /// Native `SupplyWarehouseDockUpdate` module data.
+#[derive(serde::Serialize)]
 pub struct WarehouseRules {
     pub starting_boxes: u32,
     pub delete_when_empty: bool,

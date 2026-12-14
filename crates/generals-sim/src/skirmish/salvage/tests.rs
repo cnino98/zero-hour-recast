@@ -151,6 +151,7 @@ fn authored_civilian_salvager_is_distinct_from_neutral() {
     game.layout
         .map_sides
         .push(crate::skirmish::map_scripts::SideDefinition {
+            color: None,
             name: "PlyrCivilian".into(),
             faction: "FactionCivilian".into(),
             gatherers: [0; 3],
@@ -277,10 +278,21 @@ fn full_weapon_salvage_rolls_next_level_then_money_without_money_chance_draw() {
     let mut expected = game.random;
     let money = integer(&mut expected, 25, 75);
     let cash = game.players[0].cash;
+    game.tick = 100;
+    let frame = game.update_frame();
     game.salvage_contact(crate_id, tank);
     assert_eq!(game.random, expected);
     assert_eq!(game.players[0].cash, cash + money);
     assert_eq!(game.players[0].statistics.money_earned, money);
+    assert_eq!(game.players[0].cash_per_minute(), money);
+    assert_eq!(
+        game.players[0].academy_income_timing(),
+        (frame, 0_u32.wrapping_sub(frame))
+    );
+    let deposits = &game.presentation.money_deposit_events;
+    assert_eq!(deposits.len(), 1);
+    assert_eq!(deposits[0].owner, 0);
+    assert_eq!(deposits[0].frame, 100);
     assert!(
         matches!(game.presentation.salvage_events[1].reward, Reward::Money(value) if value == money)
     );

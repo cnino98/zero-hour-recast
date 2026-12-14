@@ -2,6 +2,7 @@
 //! Counter is internal state: this UPDATE always returns native NONE (1).
 use super::{Skirmish, UnitAiUpdate};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub scan_frames: u32,
     pub scan_range: f32,
@@ -9,6 +10,7 @@ pub struct Rules {
     pub always_heal: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     next_scan: i32,
 }

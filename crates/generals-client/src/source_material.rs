@@ -5,14 +5,15 @@ use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     render::render_resource::{
-        AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
-        Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction, Face,
+        RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
 
 pub mod mappers;
 pub mod terrain;
+mod upload;
 
 // ShaderClass::Apply uses native alpha reference 0x60.
 pub const ALPHA_TEST_THRESHOLD: f32 = 96.0 / 255.0;
@@ -23,6 +24,8 @@ impl Plugin for SourceMaterialPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "source_material.wgsl");
         app.add_plugins(MaterialPlugin::<SourceMaterial>::default());
+        upload::register(app);
+        crate::source_texture::filtering::register(app);
         crate::stealth_view::register(app);
         terrain::register(app);
         app.insert_resource(crate::model_animation::draw_visibility::DrawVisibility::new())
@@ -55,6 +58,7 @@ pub struct Parameters {
     pub detail_color: u32,
     pub detail_alpha: u32,
     pub shroud_mode: u32,
+    pub terrain_noise: Vec4,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,22 +67,18 @@ pub struct MapperBinding {
     pub freeze_primary: bool,
 }
 
-// Asset/TypePath/AsBindGroup are Bevy registration requirements; Material requires Clone.
-#[derive(Asset, TypePath, AsBindGroup, Clone, PartialEq)]
-#[bind_group_data(MaterialKey)]
+// Asset/TypePath are Bevy registration requirements; Material requires Clone.
+#[derive(Asset, TypePath, Clone, PartialEq)]
 pub struct SourceMaterial {
+    // Stamped only on extracted clones; never retains a main-world asset handle.
+    pub(super) render_asset_id: Option<AssetId<Self>>,
     pub mapper: Option<MapperBinding>,
-    #[uniform(0)]
     pub parameters: Parameters,
-    #[texture(1)]
-    #[sampler(2)]
     pub texture: Option<Handle<Image>>,
-    #[texture(3)]
-    #[sampler(4)]
     pub shroud: Option<Handle<Image>>,
-    #[texture(5)]
-    #[sampler(6)]
     pub detail_texture: Option<Handle<Image>>,
+    pub sampler_overrides: [Option<bevy::image::ImageSamplerDescriptor>; 4],
+    pub noise: [Option<Handle<Image>>; 2],
     pub alpha_mode: AlphaMode,
     pub force_sorted_phase: bool,
     pub double_sided: bool,
@@ -95,6 +95,13 @@ pub struct MaterialKey {
     force_sorted_phase: bool,
     depth_write: bool,
     depth_compare: Option<CompareFunction>,
+    macro_sampling: MacroSampling,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum MacroSampling {
+    Filtered,
+    TerrainBase,
 }
 
 impl From<&SourceMaterial> for MaterialKey {
@@ -105,6 +112,13 @@ impl From<&SourceMaterial> for MaterialKey {
             force_sorted_phase: value.force_sorted_phase,
             depth_write: value.depth_write,
             depth_compare: value.depth_compare,
+            // Terrain binds its macro directly. Road and extra-blend draws
+            // apply the texture's ordinary filter through the sampler override.
+            macro_sampling: if value.noise[1].is_some() && value.sampler_overrides[3].is_none() {
+                MacroSampling::TerrainBase
+            } else {
+                MacroSampling::Filtered
+            },
         }
     }
 }
@@ -138,6 +152,11 @@ impl Material for SourceMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.macro_sampling == MacroSampling::TerrainBase
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("TERRAIN_MACRO_BASE".into());
+        }
         descriptor.primitive.cull_mode = if key.bind_group_data.double_sided {
             None
         } else {
@@ -170,6 +189,7 @@ impl SourceMaterial {
         double_sided: bool,
     ) -> Self {
         Self {
+            render_asset_id: None,
             mapper: None,
             parameters: Parameters {
                 ambient: Vec3::from_array(ambient).extend(0.0),
@@ -190,6 +210,7 @@ impl SourceMaterial {
                 detail_color: 0,
                 detail_alpha: 0,
                 shroud_mode: 0,
+                terrain_noise: Vec4::ZERO,
                 alpha_test: if matches!(alpha_mode, AlphaMode::Mask(_)) {
                     ALPHA_TEST_THRESHOLD
                 } else {
@@ -199,6 +220,8 @@ impl SourceMaterial {
             texture: None,
             shroud: None,
             detail_texture: None,
+            sampler_overrides: [None, None, None, None],
+            noise: [None, None],
             alpha_mode,
             force_sorted_phase: false,
             double_sided,

@@ -157,7 +157,7 @@ struct Pathfinder {
 
 
 def rust_source(fixtures):
-    grid = (PROJECT / GRID).read_text()
+    grid = reference_support.without_persistence_annotations((PROJECT / GRID).read_text())
     cell_start = grid.index("pub struct Cell")
     cell = grid[grid.rfind("#[derive", 0, cell_start):cell_start] + service.extract(grid, "pub struct Cell")
     accessors = "\n".join(service.extract(grid, f"pub(crate) const fn {name}(")

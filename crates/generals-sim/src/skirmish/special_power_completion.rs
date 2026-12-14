@@ -1,12 +1,13 @@
 //! SH `SpecialPowerCompletionDie`, preserving source creator and notification order.
 use super::{Skirmish, death_callbacks::Conditions, special_power::Trigger};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub power: String,
     pub conditions: Conditions,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     assigned: bool,
     creator: Option<usize>,

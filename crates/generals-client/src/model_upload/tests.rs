@@ -35,6 +35,7 @@ fn extraction_tracks_sorted_run_lifetime_without_admitting_ordinary_sources() {
             .spawn((
                 Mesh3d(handles[0].clone()),
                 AnimatedPart {
+                    module: 0,
                     model: 0,
                     binding: Arc::new(PartBinding {
                         vertex_material: 0,
@@ -74,7 +75,7 @@ fn extraction_tracks_sorted_run_lifetime_without_admitting_ordinary_sources() {
     assert!(world.resource::<ModelMeshes>().0.is_empty());
 }
 
-fn triangle() -> Mesh {
+pub(super) fn triangle() -> Mesh {
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),

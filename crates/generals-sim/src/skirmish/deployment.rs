@@ -2,6 +2,7 @@
 use super::{Entity, Order, Skirmish, ai::GuardPhase, combat::attack::Goal};
 use crate::skirmish::object_state::OBJECT_STATUS_DEPLOYED;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub pack: u32,
     pub unpack: u32,
@@ -11,7 +12,7 @@ pub struct Rules {
     pub sounds: [String; 2],
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Move,
     Deploy,
@@ -20,6 +21,7 @@ enum Phase {
     Align,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     phase: Phase,
     deadline: u32,

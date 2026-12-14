@@ -6,6 +6,7 @@ use super::{Flight, Skirmish};
 use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{ai_goals::COMMAND_FROM_AI, ground_movement::MoveResult};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Rope {
     drawable: u64,
     drop_matrix: [[f32; 4]; 3],
@@ -18,6 +19,7 @@ pub(super) struct Rope {
 
 /// Actual drawable-only `W3DRopeDraw` inputs. Animation, wobble RNG, and released
 /// rope falling are client-frame work; they never advance the logic random stream.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RopeDrawable {
     pub id: u64,
     pub template: String,
@@ -30,6 +32,7 @@ pub struct RopeDrawable {
     pub released: Option<Release>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Release {
     pub speed: f32,
     pub maximum_speed: f32,
@@ -37,6 +40,7 @@ pub struct Release {
     pub expires: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RopeDrawables {
     pub drawables: Vec<RopeDrawable>,
     next_id: u64,

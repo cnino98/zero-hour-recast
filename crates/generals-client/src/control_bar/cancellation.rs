@@ -23,6 +23,7 @@ pub(super) fn load(
         name: button.name.clone(),
         slot: 0, // Original standalone ButtonCancelConstruction, outside the 14 command slots.
         action: CommandAction::CancelConstruction,
+        label_hotkey: label.find('&'),
         accelerator: label
             .split_once('&')
             .and_then(|(_, suffix)| suffix.chars().next()),
@@ -30,6 +31,8 @@ pub(super) fn load(
         image: value(&button.lines, 0, "ButtonImage")?.into(),
         label: translate(labels, label_key)?,
         description: translate(labels, value(&button.lines, 0, "DescriptLabel")?)?,
+        purchased_description: String::new(),
+        conflicting_description: String::new(),
         sciences: Vec::new(),
         required_upgrade: None,
     })

@@ -572,11 +572,11 @@ pub(super) fn power_text<'a>(
     battle: &Match,
     data: &'a UiData,
     command: &'a Command,
-) -> (&'a str, &'a str) {
-    winning_science(battle, data, command)
-        .map_or((&command.label, &command.description), |button| {
-            (&button.label, &button.description)
-        })
+) -> (&'a str, &'a str, Option<usize>) {
+    winning_science(battle, data, command).map_or(
+        (&command.label, &command.description, command.label_hotkey),
+        |button| (&button.label, &button.description, button.label_hotkey),
+    )
 }
 
 #[cfg(test)]

@@ -71,7 +71,7 @@ impl Particles {
         key: (usize, usize),
         source: usize,
         sample: &Sample,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         if self
             .model_states
@@ -91,7 +91,7 @@ impl Particles {
                 if system.is_none()
                     && let Some(template) = template
                 {
-                    *system = Some(self.create(template, sample.pose.clone(), None, random));
+                    *system = Some(self.create_draw_system(template, sample.pose.clone(), random));
                     let emitter = self.emitters.last_mut().expect("created tank debris");
                     emitter.drawable_attachment = Some(key);
                     emitter.lifecycle.stopped = true;

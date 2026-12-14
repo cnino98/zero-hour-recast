@@ -2,6 +2,30 @@
 use super::{Sequence, before_audio_backend};
 use bevy::{audio::Decodable, prelude::*, transform::TransformSystems};
 
+#[test]
+fn stopped_audio_handles_match_owned_identity_without_retaining_playback() {
+    use std::sync::{Arc, Weak};
+
+    let stopped = Arc::new(());
+    let playing = Arc::new(());
+    let retired = Arc::new(());
+    let handles = [
+        Weak::new(),
+        Arc::downgrade(&retired),
+        Arc::downgrade(&stopped),
+    ];
+    drop(retired);
+    assert!(super::handle_stopped(&handles, Some(&stopped)));
+    assert!(super::handle_stopped(&handles, Some(&Arc::clone(&stopped))));
+    assert!(!super::handle_stopped(&handles, Some(&playing)));
+    assert!(!super::handle_stopped(&handles, None));
+    assert!(!super::handle_stopped(&[], Some(&stopped)));
+    assert_eq!(Arc::strong_count(&stopped), 1);
+    assert_eq!(Arc::weak_count(&stopped), 1);
+    drop(stopped);
+    assert!(handles.iter().all(|handle| handle.upgrade().is_none()));
+}
+
 #[derive(Component)]
 struct Retiring;
 

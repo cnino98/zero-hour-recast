@@ -118,6 +118,25 @@ impl Mappers {
     }
 }
 
+/// A scene owns the native vertex-material indices. Assets can outlive that scene
+/// while render extraction or a previous mesh handle still retains them.
+pub fn retire(world: &mut World) {
+    if world.remove_resource::<Mappers>().is_none() {
+        return;
+    }
+    let mut materials = world.resource_mut::<Assets<SourceMaterial>>();
+    let bound: Vec<_> = materials
+        .iter()
+        .filter_map(|(id, material)| material.mapper.is_some().then_some(id))
+        .collect();
+    for id in bound {
+        materials
+            .get_mut_untracked(id)
+            .expect("enumerated material")
+            .mapper = None;
+    }
+}
+
 pub fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
@@ -133,7 +152,9 @@ pub fn update(
     mut materials: ResMut<Assets<SourceMaterial>>,
     mut events: MessageWriter<AssetEvent<SourceMaterial>>,
     visible: Query<(&ViewVisibility, &MeshMaterial3d<SourceMaterial>)>,
+    timings: Option<Res<crate::render_performance::Timings>>,
 ) {
+    let _span = timings.map(|timings| timings.into_inner().span("texture_mappers"));
     let sync = clock.into_inner().committed_milliseconds();
     let mut active = vec![[false; 2]; mappings.entries.len()];
     for (visibility, handle) in &visible {
@@ -196,6 +217,31 @@ pub fn update(
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn map_change_retires_old_mapper_indices_even_with_a_live_material_handle() {
+        let mut world = World::new();
+        world.init_resource::<Assets<SourceMaterial>>();
+        world.insert_resource(Mappers {
+            entries: (0..190).map(|_| [None, None]).collect(),
+        });
+        let mut old = SourceMaterial::new([0.; 3], [0.; 3], [1.; 3], 1., AlphaMode::Opaque, false);
+        old.mapper = Some(MapperBinding {
+            index: 189,
+            freeze_primary: false,
+        });
+        let retained = world.resource_mut::<Assets<SourceMaterial>>().add(old);
+        retire(&mut world);
+        assert!(
+            world
+                .resource::<Assets<SourceMaterial>>()
+                .get(&retained)
+                .unwrap()
+                .mapper
+                .is_none()
+        );
+        assert!(!world.contains_resource::<Mappers>());
+    }
 
     #[test]
     fn visibility_schedule_publishes_mapper_changes_for_same_frame_extraction() {
@@ -312,6 +358,7 @@ mod tests {
             clamp: false,
         };
         let part = |detail: bool| Part {
+            rigid_mesh: None,
             submission: None,
             light_bounds: None,
             order: RenderOrder::ordinary(),

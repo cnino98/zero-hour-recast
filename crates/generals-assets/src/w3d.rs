@@ -8,21 +8,25 @@
 //! Skinning follows `MeshGeometryClass::read_vertex_influences` and
 //! `get_deformed_vertices` in `SuperHackers` 2bfaea60, GeneralsMD/Code/Libraries/
 //! Source/WWVegas/WW3D2/meshgeometry.cpp. Source copyright Electronic Arts
-//! Inc. 2025, GPL-3.0-or-later. Adaptive-delta animation remains unsupported.
+//! Inc. 2025, GPL-3.0-or-later. Raw, timecoded, adaptive and morph clips are supported.
 
+use num_traits::ToPrimitive;
 use std::fmt;
 
+mod adaptive;
 pub mod animation;
+mod animation_load;
 mod chunk_ids;
 mod compressed;
 pub mod emitter;
 mod load;
 pub mod material;
+mod morph;
 mod pose;
 mod public_bones;
 mod scene_bounds;
 pub use load::read_asset;
-pub use pose::{BoneControl, Deformation, Hierarchy, MeshPose};
+pub use pose::{BoneControl, Deformation, Hierarchy, MeshPose, RigidGeometry, SharedRigidGeometry};
 
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_MESHES: usize = 2048;
@@ -105,6 +109,8 @@ pub struct Model {
     /// Original HLOD base-pose header/box union used for scene visibility.
     pub scene_bounds: Bounds,
     pub meshes: Vec<Mesh>,
+    /// Separate last HLOD array only when multiple levels were authored.
+    pub shadow_lod: Option<Vec<Mesh>>,
     /// Source hierarchy order; index zero is the root, not a weapon attachment.
     pub bone_names: Vec<String>,
     pub bounds: Bounds,
@@ -159,6 +165,7 @@ impl Model {
                 max: [0.1; 3],
             },
             meshes: Vec::new(),
+            shadow_lod: None,
             bone_names: Vec::new(),
             bounds: Bounds {
                 min: [-0.1; 3],
@@ -166,6 +173,12 @@ impl Model {
             },
             hierarchy: None,
         }
+    }
+
+    /// Native volume-shadow topology: last HLOD array, or standalone meshes.
+    #[must_use]
+    pub fn shadow_meshes(&self) -> &[Mesh] {
+        self.shadow_lod.as_deref().unwrap_or(&self.meshes)
     }
 
     /// Reads static meshes and the first HLOD's base-pose hierarchy bindings.
@@ -203,6 +216,7 @@ impl Model {
                 max: [0.0; 3],
             },
             meshes: Vec::new(),
+            shadow_lod: None,
             bone_names: Vec::new(),
             bounds: Bounds {
                 min: [0.0; 3],
@@ -282,38 +296,36 @@ impl Model {
                 .transpose()?
                 .flatten();
         }
-        if let Some(lod) = lod {
-            let expected = hlod_hierarchy_name(lod)?;
-            if !expected.is_empty() {
-                let data = hierarchy.ok_or(Error::InvalidChunk("missing model hierarchy"))?;
-                let header = hierarchy_header(data)?;
-                if !read_name(&header[4..20])?.eq_ignore_ascii_case(&expected) {
-                    return Err(Error::InvalidChunk("hierarchy name does not match HLOD"));
-                }
-            }
+        validate_hlod_hierarchy(lod, hierarchy)?;
+        let (hierarchy_name, pivots) = named_hierarchy(hierarchy)?;
+        let mut meshes = parse_mesh_prototypes(&mesh_data, &pivots)?;
+        let mut bindings = lod.map(parse_bindings).transpose()?;
+        if let Some(bindings) = &mut bindings {
+            bindings.retain(|(name, _)| {
+                !absent
+                    .iter()
+                    .any(|missing| missing.eq_ignore_ascii_case(name))
+            });
         }
-        let hierarchy_name = hierarchy
-            .map(hierarchy_header)
-            .transpose()?
-            .map(|header| read_name(&header[4..20]))
-            .transpose()?;
-        let pivots = hierarchy
-            .map(parse_hierarchy)
-            .transpose()?
-            .unwrap_or_default();
-        let mut meshes = mesh_data
-            .into_iter()
-            .map(|data| parse_mesh(data, &pivots))
-            .collect::<Result<Vec<_>, _>>()?;
-        for (index, mesh) in meshes.iter_mut().enumerate() {
-            mesh.subobject_order = index;
-        }
-        let bindings = lod.map(parse_bindings).transpose()?;
+        let shadow_lod = parse_shadow_lod(lod, &mesh_data, &pivots, absent)?;
+        let native_bounds =
+            lod.and_then(|lod| scene_bounds::hlod_bounds(&meshes, &boxes, lod, &pivots, absent));
+        let scene_sphere = native_bounds
+            .as_ref()
+            .map(scene_bounds::sphere_for_box)
+            .or_else(|| scene_bounds::sphere(&meshes, &boxes, lod, &pivots, absent));
         if let Some(bindings) = &bindings {
+            meshes.retain(|mesh| {
+                bindings
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(&mesh.name))
+            });
             apply_bindings(&mut meshes, bindings, &pivots)?;
         }
-        let scene_bounds = scene_bounds::load(&meshes, &boxes, bindings.as_deref(), &pivots)?;
-        let scene_sphere = scene_bounds::sphere(&meshes, &boxes, lod, &pivots, absent);
+        let scene_bounds = match native_bounds {
+            Some(bounds) => bounds,
+            None => scene_bounds::load(&meshes, &boxes, bindings.as_deref(), &pivots)?,
+        };
         // A valid HLOD can consist entirely of a hierarchy and non-rendering
         // subobjects, as in original mine groups. Its scene volumes still exist.
         let bounds = if meshes.is_empty() && lod.is_some() {
@@ -327,11 +339,79 @@ impl Model {
             scene_sphere,
             scene_bounds,
             meshes,
+            shadow_lod,
             bone_names: pivots.iter().map(|pivot| pivot.name.clone()).collect(),
             bounds,
             hierarchy: hierarchy_name.map(|name| Hierarchy::new(name, pivots)),
         })
     }
+}
+
+fn named_hierarchy(data: Option<&[u8]>) -> Result<(Option<String>, Vec<Pivot>), Error> {
+    let name = data
+        .map(hierarchy_header)
+        .transpose()?
+        .map(|header| read_name(&header[4..20]))
+        .transpose()?;
+    let pivots = data.map(parse_hierarchy).transpose()?.unwrap_or_default();
+    Ok((name, pivots))
+}
+
+fn parse_mesh_prototypes(data: &[&[u8]], pivots: &[Pivot]) -> Result<Vec<Mesh>, Error> {
+    let mut meshes = data
+        .iter()
+        .map(|data| parse_mesh(data, pivots))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (index, mesh) in meshes.iter_mut().enumerate() {
+        mesh.subobject_order = index;
+    }
+    Ok(meshes)
+}
+
+fn validate_hlod_hierarchy(lod: Option<&[u8]>, hierarchy: Option<&[u8]>) -> Result<(), Error> {
+    if let Some(lod) = lod {
+        let expected = hlod_hierarchy_name(lod)?;
+        if !expected.is_empty() {
+            let data = hierarchy.ok_or(Error::InvalidChunk("missing model hierarchy"))?;
+            let header = hierarchy_header(data)?;
+            if !read_name(&header[4..20])?.eq_ignore_ascii_case(&expected) {
+                return Err(Error::InvalidChunk("hierarchy name does not match HLOD"));
+            }
+        }
+    }
+    Ok(())
+}
+
+// Prototype construction preserves file LOD order (hlod.cpp:1101).
+// Native shadows select the last topology with the live first-LOD transforms.
+fn parse_shadow_lod(
+    lod: Option<&[u8]>,
+    mesh_data: &[&[u8]],
+    pivots: &[Pivot],
+    absent: &[String],
+) -> Result<Option<Vec<Mesh>>, Error> {
+    lod.map(shadow_bindings)
+        .transpose()?
+        .flatten()
+        .map(|mut bindings| {
+            bindings.retain(|(name, _)| {
+                !absent
+                    .iter()
+                    .any(|missing| missing.eq_ignore_ascii_case(name))
+            });
+            let mut selected = mesh_data
+                .iter()
+                .map(|data| parse_mesh(data, pivots))
+                .collect::<Result<Vec<_>, _>>()?;
+            selected.retain(|mesh| {
+                bindings
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(&mesh.name))
+            });
+            apply_bindings(&mut selected, &bindings, pivots)?;
+            Ok(selected)
+        })
+        .transpose()
 }
 
 fn top_level_chunk(bytes: &[u8], id: u32) -> Result<Option<&[u8]>, Error> {
@@ -424,6 +504,16 @@ const fn set_once<'a>(slot: &mut Option<&'a [u8]>, bytes: &'a [u8]) -> Result<()
     } else {
         Ok(())
     }
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, Error> {
+    let end = offset.checked_add(2).ok_or(Error::Truncated)?;
+    let value: [u8; 2] = bytes
+        .get(offset..end)
+        .ok_or(Error::Truncated)?
+        .try_into()
+        .map_err(|_| Error::Truncated)?;
+    Ok(u16::from_le_bytes(value))
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, Error> {
@@ -641,23 +731,14 @@ fn parse_hierarchy(bytes: &[u8]) -> Result<Vec<Pivot>, Error> {
             return Err(Error::InvalidChunk("invalid hierarchy root"));
         }
         let translation = read_vector(entry, 20)?;
-        let mut rotation = [
+        // HTreeClass::read_pivots builds the matrix from stored components;
+        // it neither normalizes the quaternion nor rejects a zero norm.
+        let rotation = [
             read_float(entry, 44)?,
             read_float(entry, 48)?,
             read_float(entry, 52)?,
             read_float(entry, 56)?,
         ];
-        let length = rotation
-            .iter()
-            .map(|value| value * value)
-            .sum::<f32>()
-            .sqrt();
-        if !length.is_finite() || length <= f32::EPSILON {
-            return Err(Error::InvalidChunk("invalid pivot rotation"));
-        }
-        for value in &mut rotation {
-            *value /= length;
-        }
         result.push(Pivot {
             name: read_name(&entry[..16])?,
             parent,
@@ -681,6 +762,25 @@ fn parse_bindings(bytes: &[u8]) -> Result<Vec<(String, usize)>, Error> {
         }
     }
     let data = first_lod.ok_or(Error::InvalidChunk("missing HLOD array"))?;
+    parse_binding_array(data)
+}
+
+fn shadow_bindings(bytes: &[u8]) -> Result<Option<Vec<(String, usize)>>, Error> {
+    let mut arrays = Vec::new();
+    for chunk in Chunks::new(bytes) {
+        let chunk = chunk?;
+        if chunk.id == chunk_ids::HLOD_LOD_ARRAY {
+            chunk.require_container()?;
+            arrays.push(chunk.body);
+        }
+    }
+    if arrays.len() <= 1 {
+        return Ok(None);
+    }
+    parse_binding_array(arrays[arrays.len() - 1]).map(Some)
+}
+
+fn parse_binding_array(data: &[u8]) -> Result<Vec<(String, usize)>, Error> {
     let mut bindings = Vec::new();
     let mut expected = None;
     for chunk in Chunks::new(data) {
@@ -733,20 +833,53 @@ fn pivot_chain(index: usize, pivots: &[Pivot]) -> Result<Vec<&Pivot>, Error> {
     Ok(chain)
 }
 
-fn cross(left: [f32; 3], right: [f32; 3]) -> [f32; 3] {
-    [
-        left[1].mul_add(right[2], -left[2] * right[1]),
-        left[2].mul_add(right[0], -left[0] * right[2]),
-        left[0].mul_add(right[1], -left[1] * right[0]),
-    ]
+// Core WWMath/quat.h::Build_Matrix3D. Columns match the retained affine layout.
+// Native coefficients use double literals except the middle diagonal product.
+fn quaternion_axes(q: [f32; 4]) -> [[f32; 3]; 3] {
+    let narrow = |value: f64| {
+        value
+            .to_f32()
+            .expect("finite quaternion matrix coefficient")
+    };
+    // Separate products retain native binary32 rounding before double promotion.
+    let xx = q[0] * q[0];
+    let yy = q[1] * q[1];
+    let zz = q[2] * q[2];
+    let xy = q[0] * q[1];
+    let zw = q[2] * q[3];
+    let zx = q[2] * q[0];
+    let yw = q[1] * q[3];
+    let yz = q[1] * q[2];
+    let xw = q[0] * q[3];
+    let diagonal_x = 2.0 * f64::from(yy + zz);
+    let diagonal_y = 2.0_f32 * (zz + xx);
+    let diagonal_z = 2.0 * f64::from(yy + xx);
+    let rows = [
+        [
+            narrow(1.0 - diagonal_x),
+            narrow(2.0 * f64::from(xy - zw)),
+            narrow(2.0 * f64::from(zx + yw)),
+        ],
+        [
+            narrow(2.0 * f64::from(xy + zw)),
+            narrow(1.0 - f64::from(diagonal_y)),
+            narrow(2.0 * f64::from(yz - xw)),
+        ],
+        [
+            narrow(2.0 * f64::from(zx - yw)),
+            narrow(2.0 * f64::from(yz + xw)),
+            narrow(1.0 - diagonal_z),
+        ],
+    ];
+    std::array::from_fn(|column| std::array::from_fn(|row| rows[row][column]))
 }
 
-fn rotate(vector: [f32; 3], quaternion: [f32; 4]) -> [f32; 3] {
-    let axis = [quaternion[0], quaternion[1], quaternion[2]];
-    let twice_cross = cross(axis, vector).map(|value| 2.0 * value);
-    let correction = cross(axis, twice_cross);
-    std::array::from_fn(|index| {
-        quaternion[3].mul_add(twice_cross[index], vector[index]) + correction[index]
+fn transform_vector(axes: [[f32; 3]; 3], vector: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|row| {
+        let x = axes[0][row] * vector[0];
+        let y = axes[1][row] * vector[1];
+        let z = axes[2][row] * vector[2];
+        x + y + z
     })
 }
 
@@ -759,17 +892,14 @@ fn apply_skin(mesh: &mut Mesh, influences: &[u8], pivots: &[Pivot]) -> Result<()
     mesh.deformation = Some(Deformation::skin(mesh, influences));
     for (index, influence) in influences.chunks_exact(8).enumerate() {
         let bone = usize::from(u16::from_le_bytes([influence[0], influence[1]]));
-        for pivot in pivot_chain(bone, pivots)? {
-            let vertex = &mut mesh.positions[index];
-            *vertex = rotate(*vertex, pivot.rotation);
-            for (component, translation) in vertex.iter_mut().zip(pivot.translation) {
-                *component += translation;
-            }
-            if let Some(normals) = &mut mesh.normals {
-                normals[index] = rotate(normals[index], pivot.rotation);
-                if normals[index].iter().any(|value| !value.is_finite()) {
-                    return Err(Error::NonFinite);
-                }
+        let transform = base_bound_transform(bone, pivots)?;
+        let axes = [transform[0], transform[1], transform[2]];
+        let rotated = transform_vector(axes, mesh.positions[index]);
+        mesh.positions[index] = std::array::from_fn(|axis| rotated[axis] + transform[3][axis]);
+        if let Some(normals) = &mut mesh.normals {
+            normals[index] = transform_vector(axes, normals[index]);
+            if normals[index].iter().any(|value| !value.is_finite()) {
+                return Err(Error::NonFinite);
             }
         }
     }
@@ -778,12 +908,13 @@ fn apply_skin(mesh: &mut Mesh, influences: &[u8], pivots: &[Pivot]) -> Result<()
 
 fn base_bound_transform(index: usize, pivots: &[Pivot]) -> Result<[[f32; 3]; 4], Error> {
     let mut transform = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]];
-    for pivot in pivot_chain(index, pivots)? {
-        for axis in &mut transform {
-            *axis = rotate(*axis, pivot.rotation);
-        }
-        for (component, translation) in transform[3].iter_mut().zip(pivot.translation) {
-            *component += translation;
+    for pivot in pivot_chain(index, pivots)?.into_iter().rev() {
+        let axes = [transform[0], transform[1], transform[2]];
+        let offset = transform_vector(axes, pivot.translation);
+        let rotation = quaternion_axes(pivot.rotation).map(|axis| transform_vector(axes, axis));
+        transform[..3].copy_from_slice(&rotation);
+        for (position, offset) in transform[3].iter_mut().zip(offset) {
+            *position += offset;
         }
     }
     Ok(transform)
@@ -823,19 +954,17 @@ fn apply_bindings(
             continue;
         }
         mesh.deformation = Some(Deformation::rigid(mesh, *index));
-        for pivot in pivot_chain(*index, pivots)? {
-            for vertex in &mut mesh.positions {
-                *vertex = rotate(*vertex, pivot.rotation);
-                for (component, translation) in vertex.iter_mut().zip(pivot.translation) {
-                    *component += translation;
-                }
-            }
-            if let Some(normals) = &mut mesh.normals {
-                for normal in normals {
-                    *normal = rotate(*normal, pivot.rotation);
-                    if normal.iter().any(|value| !value.is_finite()) {
-                        return Err(Error::NonFinite);
-                    }
+        let transform = mesh.bound_transform;
+        let axes = [transform[0], transform[1], transform[2]];
+        for vertex in &mut mesh.positions {
+            let rotated = transform_vector(axes, *vertex);
+            *vertex = std::array::from_fn(|axis| rotated[axis] + transform[3][axis]);
+        }
+        if let Some(normals) = &mut mesh.normals {
+            for normal in normals {
+                *normal = transform_vector(axes, *normal);
+                if normal.iter().any(|value| !value.is_finite()) {
+                    return Err(Error::NonFinite);
                 }
             }
         }
@@ -867,6 +996,17 @@ fn bounds(meshes: &[Mesh]) -> Result<Bounds, Error> {
 #[cfg(test)]
 mod tests {
     use super::{Error, Model};
+
+    #[test]
+    fn animation_integer_reader_preserves_endian_order_and_rejects_bad_offsets() {
+        assert_eq!(super::read_u16(&[0, 0x34, 0x12], 1).unwrap(), 0x1234);
+        assert!(matches!(super::read_u16(&[0], 0), Err(Error::Truncated)));
+        assert!(matches!(super::read_u16(&[0; 2], 1), Err(Error::Truncated)));
+        assert!(matches!(
+            super::read_u16(&[], usize::MAX),
+            Err(Error::Truncated)
+        ));
+    }
 
     fn chunk(id: u32, body: &[u8], container: bool) -> Vec<u8> {
         let mut data = id.to_le_bytes().to_vec();
@@ -1059,6 +1199,37 @@ mod tests {
         assert!(normal[0].abs() < 0.00001);
         assert!((normal[1] - 1.0).abs() < 0.00001);
         assert!(normal[2].abs() < 0.00001);
+    }
+
+    #[test]
+    fn hierarchy_preserves_native_nonunit_and_zero_pivot_rotations() {
+        for (rotation, expected) in [
+            ([0.0_f32, 0.0, 0.5, 0.5], [10.5_f32, 20.5, 30.0]),
+            ([0.0_f32; 4], [11.0_f32, 20.0, 30.0]),
+        ] {
+            let hierarchy = skeleton("Fixture");
+            let body = super::top_level_chunk(&hierarchy, 0x100).unwrap().unwrap();
+            let mut edited = Vec::new();
+            for entry in super::Chunks::new(body) {
+                let entry = entry.unwrap();
+                let mut data = entry.body.to_vec();
+                if entry.id == 0x102 {
+                    // Second packed W3dPivotStruct, quaternion at byte 44.
+                    for (index, value) in rotation.into_iter().enumerate() {
+                        let offset = 60 + 44 + index * 4;
+                        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+                    }
+                }
+                edited.extend(chunk(entry.id, &data, false));
+            }
+            let hierarchy = chunk(0x100, &edited, true);
+            let model =
+                Model::parse_with_hierarchy(&skin_model(&[0, 1, 1]), Some(&hierarchy)).unwrap();
+            assert_eq!(
+                model.meshes[0].positions[1].map(f32::to_bits),
+                expected.map(f32::to_bits)
+            );
+        }
     }
 
     #[test]

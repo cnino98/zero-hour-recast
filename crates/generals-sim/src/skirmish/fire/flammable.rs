@@ -1,6 +1,7 @@
 //! SH `FlammableUpdate`: independent module timers and real damage event wakes.
 use crate::skirmish::{DeathType, Entity, Skirmish, module_updates::FOREVER};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub burned_delay: u32,
     pub duration: u32,
@@ -11,12 +12,14 @@ pub struct Rules {
     pub sound: String,
 }
 
+#[derive(serde::Serialize)]
 pub struct SpreadRules {
     pub delay: [u32; 2],
     pub range: f32,
     pub embers: Option<crate::skirmish::physical_ocl::List>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum SoundEvent {
     Start {
         object: usize,
@@ -31,6 +34,7 @@ pub enum SoundEvent {
 }
 
 /// Timers belong to each module; Object status and Drawable output are shared.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct ObjectState {
     pub(in crate::skirmish) instances: Vec<State>,
     pub(in crate::skirmish) aflame: bool,
@@ -49,12 +53,14 @@ impl ObjectState {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Normal,
     Aflame { end: u32, burned: u32, damage: u32 },
     Burned,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     phase: Phase,
     limit: f32,

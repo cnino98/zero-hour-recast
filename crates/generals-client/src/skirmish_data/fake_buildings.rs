@@ -5,20 +5,13 @@ use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{Research, UnitType, fake_buildings::Replacement};
 use std::error::Error;
 
+#[cfg(local_validation)]
 pub const FAKE_TEMPLATES: [&str; 5] = [
     "FakeGLACommandCenter",
     "FakeGLABarracks",
     "FakeGLASupplyStash",
     "FakeGLAArmsDealer",
     "FakeGLABlackMarket",
-];
-
-pub const REAL_TEMPLATES: [&str; 5] = [
-    "GLACommandCenter",
-    "GLABarracks",
-    "GLASupplyStash",
-    "GLAArmsDealer",
-    "GLABlackMarket",
 ];
 
 pub(super) fn load(

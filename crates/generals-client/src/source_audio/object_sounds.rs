@@ -163,20 +163,36 @@ impl SourceAudio {
             }
             return;
         }
-        let Some(sound) = self.events.get(&event.name) else {
-            return;
-        };
+        if let Some(count) = self.object_sound_request(event, viewer, clear)
+            && !matches!(
+                event.action,
+                Action::PlayAtPosition | Action::PlayAtPositionUnowned
+            )
+            && let Some(looping) = self.requests[count].looping.as_ref()
+        {
+            self.object_sounds.0.insert(key, looping.stop.clone());
+        }
+    }
+
+    pub(super) fn object_sound_request(
+        &mut self,
+        event: &Event,
+        viewer: usize,
+        clear: bool,
+    ) -> Option<usize> {
+        let sound = self.events.get(&event.name)?;
         let unowned = matches!(event.action, Action::PlayAtPositionUnowned);
         if unowned && sound.restrictions & data::ST_REQUIRES_OWNER != 0 {
-            return;
+            return None;
         }
         if sound.restrictions & data::ST_PLAYER != 0 && !unowned && event.owner != viewer {
-            return;
+            return None;
         }
         let point = Vec3::new(event.position[0], event.position[2], -event.position[1]);
         // Direct addAudioEvent constructs play info before SoundManager culls it.
         let hidden = sound.world
             && sound.priority != 4
+            && sound.restrictions & data::ST_GLOBAL == 0
             && ((sound.restrictions & data::ST_SHROUDED != 0 && !clear)
                 || point.distance_squared(self.listener) >= sound.max_range * sound.max_range);
         let count = self.requests.len();
@@ -199,14 +215,7 @@ impl SourceAudio {
         {
             request.orbital = Some(ordinal);
         }
-        if bound.is_some()
-            && let Some(looping) = self
-                .requests
-                .get(count)
-                .and_then(|request| request.looping.as_ref())
-        {
-            self.object_sounds.0.insert(key, looping.stop.clone());
-        }
+        (self.requests.len() > count).then_some(count)
     }
 }
 

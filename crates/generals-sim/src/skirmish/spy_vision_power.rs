@@ -1,6 +1,7 @@
 //! Native `SpyVisionSpecialPower` extends the base no-target callback.
 use super::Skirmish;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub base_duration: u32,
     pub captured_bonus: u32,

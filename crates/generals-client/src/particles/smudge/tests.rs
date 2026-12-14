@@ -17,6 +17,7 @@ fn viewport_edges_cancel_only_the_clipped_axis_of_distortion() {
 fn source_fan_has_transparent_edges_quantized_center_and_original_tint() {
     let smudge = Smudge {
         system: 7,
+        particle: 0,
         position: [0.0, 100.0, 0.0],
         size: 20.0,
         opacity: 0.5,
@@ -64,7 +65,7 @@ fn smudge_randomness_and_snapshot_advance_on_logic_frames_not_render_frames() {
     let mut offsets = 0;
     particles.logic(
         0,
-        &mut |low, high| {
+        &mut |low: f32, high: f32| {
             if low.to_bits() == (-0.06_f32).to_bits() && high.to_bits() == 0.06_f32.to_bits() {
                 offsets += 1;
             }
@@ -131,6 +132,7 @@ fn overlapping_fans_blend_against_previous_output_while_sampling_one_scene_copy(
 fn fully_clipped_smudges_retire_geometry_and_reenter_with_original_fans() {
     let mut smudges = [Smudge {
         system: 3,
+        particle: 0,
         position: [0.0, 100.0, 0.0],
         size: 20.0,
         opacity: 0.5,
@@ -153,4 +155,46 @@ fn fully_clipped_smudges_retire_geometry_and_reenter_with_original_fans() {
         initial.0.attribute(Mesh::ATTRIBUTE_UV_0)
     );
     assert!(mesh(&[], &camera, projection).is_none());
+}
+
+#[test]
+fn interpolated_particle_culling_controls_frozen_smudge_geometry() {
+    let mut rules = crate::particles::tests::template("smudge");
+    rules.drawing.style = crate::particles::Style::Smudge;
+    let mut particles = crate::particles::tests::system(vec![rules]);
+    let mut random = |low, _| low;
+    let id = particles.create(
+        0,
+        crate::particles::Pose::at([0.0, 100.0, 0.0]),
+        None,
+        &mut random,
+    );
+    particles.logic(0, &mut random, &|_| 0.0);
+    let index = particles.emitter_index(id).unwrap();
+    let particle = &mut particles.emitters[index].particles[0];
+    // Render interpolation has moved the particle offscreen; the snapshot stays in view.
+    particle.position = [1000.0, 100.0, 0.0];
+    particle.culled = true;
+    let projection = Mat4::perspective_rh(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 100.0);
+    assert!(
+        mesh_visible(
+            &visible_smudges(&particles),
+            &Transform::IDENTITY,
+            projection
+        )
+        .is_none()
+    );
+    particles.emitters[index].particles[0].culled = false;
+    let (geometry, _) = mesh_visible(
+        &visible_smudges(&particles),
+        &Transform::IDENTITY,
+        projection,
+    )
+    .unwrap();
+    let (frozen, _) = mesh(&particles.smudges, &Transform::IDENTITY, projection).unwrap();
+    assert_eq!(geometry.count_vertices(), 5);
+    assert_eq!(
+        geometry.attribute(Mesh::ATTRIBUTE_POSITION),
+        frozen.attribute(Mesh::ATTRIBUTE_POSITION)
+    );
 }

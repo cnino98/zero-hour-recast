@@ -6,12 +6,14 @@ use crate::skirmish::{
     firing::WeaponState,
 };
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub weapon: Option<WeaponRules>,
     pub initial_delay: u32,
     pub exclusive_delay: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     weapon: Option<WeaponState>,
     initial_frame: u32,

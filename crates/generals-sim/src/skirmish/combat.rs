@@ -411,9 +411,6 @@ impl Skirmish {
         if self.entities[target].is_effectively_dead() {
             self.entities[target].damage_state.death_type = death_type;
             self.finish_death(target, source);
-            if source.is_none() {
-                self.record_player_kill(self.entities[target].owner, target);
-            }
         }
         self.do_body_damage_fx(target, fx_set, amount, damage_type, source);
         self.repulse_after_damage(target);
@@ -465,8 +462,7 @@ impl Skirmish {
         self.body_particle_state_changed(target, old_state);
         self.record_body_damage(target, source, damage_type);
         self.body_health_loss_callbacks(target, source, damage, damage_type, death_type);
-        self.notify_containment_body_state(target, old_state);
-        self.structure_damage_transition(target, before);
+        self.notify_body_damage_state_change(target, old_state);
         self.body_damage_feedback(target, old_state);
         if damage > 0.0 {
             self.radar_attack_warning(target, source_mask, damage_type);
@@ -522,6 +518,7 @@ impl Skirmish {
     }
 
     fn object_on_die(&mut self, target: usize, source: Option<usize>) {
+        self.advisor_on_die(target, source);
         self.check_and_detonate_booby_trap(target, None);
         let type_index = self.entities[target].type_index;
         for index in 0..self.catalog[type_index].behavior_modules.len() {
@@ -655,6 +652,7 @@ pub(in crate::skirmish) fn circle_distance_squared(
 mod bridge_tests;
 
 // ActiveBody retains damage and death types independently of the clearable attacker.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct DamageState {
     inactive_die_called: bool,
     pub damage_fx: damage_fx::State,

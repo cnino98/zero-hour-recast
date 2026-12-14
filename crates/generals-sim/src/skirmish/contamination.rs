@@ -7,6 +7,7 @@ use super::{
     progression::{integer_real, real_unsigned},
 };
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub slot: usize,
     pub minimum_shots: u32,
@@ -18,6 +19,7 @@ pub struct Rules {
     pub field: hazards::Rules,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     valid: bool,
     shots: u32,

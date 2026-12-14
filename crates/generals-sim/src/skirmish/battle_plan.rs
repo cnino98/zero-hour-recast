@@ -8,7 +8,7 @@ pub(super) use projectiles::Damage;
 mod tests;
 pub(super) use bonuses::{Army, Bonuses};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Plan {
     Bombardment,
     HoldTheLine,
@@ -25,7 +25,7 @@ impl Plan {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Status {
     Idle,
     Unpacking,
@@ -33,6 +33,7 @@ pub enum Status {
     Packing,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub animation_frames: [u32; 3],
     pub transition_idle_frames: u32,
@@ -46,6 +47,7 @@ pub struct Rules {
     pub center_detects_stealth: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     current: Option<Plan>,
     desired: Option<Plan>,
@@ -74,6 +76,7 @@ impl State {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub object: usize,
@@ -163,6 +166,9 @@ impl Skirmish {
         if !self.can_choose_battle_plan(id) {
             return false;
         }
+        let owner = self.entities[id].owner;
+        self.players[owner].academy.production.facilities |=
+            super::academy::production::STRATEGY_CHOSEN;
         if let Some(state) = &mut self.entities[id].battle_plan {
             state.desired = Some(plan);
         }
@@ -269,7 +275,10 @@ impl Skirmish {
 
     pub(super) fn expire_paralysis(&mut self) {
         for id in 0..self.entities.len() {
-            if self.tick >= self.entities[id].battle_bonuses.paralyzed_until {
+            // Object::checkDisabledStatus only expires an active disabled type.
+            if self.entities[id].paralyzed()
+                && self.tick >= self.entities[id].battle_bonuses.paralyzed_until
+            {
                 self.entities[id].battle_bonuses.paralyzed_until = 0;
                 self.observe_spy_vision_disabled(id);
             }

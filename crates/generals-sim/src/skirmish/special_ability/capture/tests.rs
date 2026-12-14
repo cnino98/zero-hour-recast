@@ -204,3 +204,36 @@ fn switching_finite_power_retires_the_previous_native_stream_and_preserves_its_c
     game.step();
     assert!(!game.entities[object].exists());
 }
+
+#[test]
+fn snapshot_mid_preparation_retains_target_stream_timer_and_effect_completion() {
+    use crate::skirmish::persistence;
+    let (mut original, actor, target) = setup();
+    original.hack(actor, target, 1).unwrap();
+    for _ in 0..120 {
+        if original.entities[actor].lotus_stream_target() == Some(target) {
+            break;
+        }
+        original.step();
+    }
+    assert_eq!(original.entities[actor].lotus_stream_target(), Some(target));
+    assert!(!original.entities[target].hacked());
+    let identity = persistence::identity(&original, [51; 32], [61; 32], [93; 32]).unwrap();
+    let bytes = persistence::encode(&original, &identity).unwrap();
+    let mut restored = persistence::restore(&bytes, setup().0, &identity).unwrap();
+    assert_eq!(bytes, persistence::encode(&restored, &identity).unwrap());
+    for _ in 0..8 {
+        original.step();
+        restored.step();
+        assert_eq!(
+            persistence::digest(&original).unwrap(),
+            persistence::digest(&restored).unwrap()
+        );
+    }
+    assert!(restored.entities[target].hacked());
+    assert!(restored.entities[actor].lotus_stream_target().is_none());
+    assert_eq!(
+        original.entities[target].hacked_until,
+        restored.entities[target].hacked_until
+    );
+}

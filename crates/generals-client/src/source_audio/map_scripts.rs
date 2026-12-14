@@ -1,7 +1,7 @@
 //! `ScriptActions::doPlaySoundEffect` and `AudioManager` volume overrides, SH 2bfaea60.
-use super::{SourceAudio, data};
+use super::{SourceAudio, data, volumes::Channel};
 use generals_assets::virtual_assets::VirtualAssets;
-use generals_sim::skirmish::map_scripts::{Action, AudioAction, Script};
+use generals_sim::skirmish::map_scripts::{Action, AudioAction, Presentation, Script, ShellAction};
 use std::error::Error;
 
 impl SourceAudio {
@@ -15,8 +15,19 @@ impl SourceAudio {
             .iter()
             .flat_map(|script| script.actions.iter().chain(&script.false_actions))
         {
-            let (Action::Sound(name) | Action::AudioVolume(name, _)) = action else {
-                continue;
+            let name = match action {
+                Action::Sound(name)
+                | Action::AudioVolume(name, _)
+                | Action::Shell(ShellAction::Presentation(Presentation::Speech { name, .. })) => {
+                    name
+                }
+                Action::Shell(ShellAction::Presentation(Presentation::MusicTrack {
+                    name, ..
+                })) => {
+                    self.load_script_track(assets, name)?;
+                    continue;
+                }
+                _ => continue,
             };
             if name.is_empty() || self.events.contains_key(name) {
                 continue;
@@ -28,6 +39,38 @@ impl SourceAudio {
             self.events.insert(name.clone(), event.clone());
         }
         Ok(())
+    }
+
+    pub(crate) fn shell_script_audio(&mut self, action: &Presentation) {
+        let gain = |value: f32| (value / 100.0).clamp(0.0, 1.0);
+        match action {
+            Presentation::SoundEnabled(name, enabled) => {
+                self.map_script_actions(&[AudioAction::OverrideVolume(
+                    name.clone(),
+                    if *enabled { -1.0 } else { 0.0 },
+                )]);
+            }
+            Presentation::AudioVolume(name, volume) => self
+                .map_script_actions(&[AudioAction::OverrideVolume(name.clone(), volume / 100.0)]),
+            Presentation::MusicTrack {
+                name,
+                fade_out,
+                fade_in,
+            } => self.script_music(name, *fade_out, *fade_in),
+            Presentation::MusicVolume(volume) => self.script_volume(Channel::Music, gain(*volume)),
+            Presentation::SoundVolume(volume) => {
+                self.script_volume(Channel::Sound, gain(*volume));
+            }
+            Presentation::SpeechVolume(volume) => {
+                self.script_volume(Channel::Speech, gain(*volume));
+            }
+            Presentation::Speech {
+                name,
+                allow_overlap,
+            } => self.speech(name, *allow_overlap),
+            Presentation::EvaEnabled(enabled) => self.eva_enabled = *enabled,
+            _ => {}
+        }
     }
 
     pub fn map_script_actions(&mut self, actions: &[AudioAction]) {
@@ -86,5 +129,22 @@ mod tests {
         // Removing the override only affects future plays; currently playing
         // samples keep the last volume explicitly applied by Miles.
         assert_eq!(audio.volume_changes.len(), 1);
+    }
+
+    #[test]
+    fn volume_override_controls_admission_at_request_time_after_play_info_rng() {
+        let mut audio = super::super::speech_tests::audio();
+        audio.events.get_mut("click").unwrap().volume = 0.0;
+        audio.map_script_actions(&[
+            AudioAction::OverrideVolume("click".into(), 0.4),
+            AudioAction::Play("click".into()),
+            AudioAction::OverrideVolume("click".into(), 0.0),
+            AudioAction::Play("click".into()),
+        ]);
+        assert_eq!(audio.requests.len(), 1);
+        assert_eq!(audio.requests[0].volume.to_bits(), 0.4_f32.to_bits());
+        // Changing the definition later cannot retroactively reject the already
+        // admitted request: GameAudio::addAudioEvent made this decision.
+        assert_eq!(audio.events["click"].volume_override, Some(0.0));
     }
 }

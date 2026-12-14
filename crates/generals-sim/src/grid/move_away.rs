@@ -13,7 +13,11 @@ pub struct Avoidance<'a> {
     pub unavailable: &'a BTreeSet<Cell>,
 }
 
-pub fn find_counted(grid: &Grid, units: &RouteUnits, query: &Avoidance<'_>) -> super::SearchResult {
+pub fn find_counted(
+    grid: &Grid,
+    units: &RouteUnits<'_>,
+    query: &Avoidance<'_>,
+) -> super::SearchResult {
     search::away_counted(
         grid,
         query.start,

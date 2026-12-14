@@ -186,9 +186,9 @@ impl VirtualAssets {
                     }
                 }
                 Layer::Big(archive, source) => {
-                    if archive.entries().iter().any(|entry| entry.name == path) {
+                    if let Some(bytes) = archive.read_normalized(&path)? {
                         return Ok(Asset {
-                            bytes: archive.read(&path)?,
+                            bytes,
                             path,
                             origin: source.display().to_string(),
                         });
@@ -607,6 +607,45 @@ mod tests {
             assets.list("data/").expect("winning names"),
             ["data/rules.ini"]
         );
+    }
+
+    #[test]
+    fn absent_archive_entry_continues_but_unreadable_winner_does_not() {
+        let fixture = Fixture::new();
+        let high = fixture.0.join("a.big");
+        let low = fixture.0.join("b.big");
+        big(&high, b"unrelated");
+        big(&low, b"fallback");
+        let mut bytes = fs::read(&high).unwrap();
+        bytes[24..38].copy_from_slice(b"data/other.ini");
+        fs::write(&high, bytes).unwrap();
+        let assets = VirtualAssets::from_layers(vec![
+            Layer::Big(Archive::open(&high).unwrap(), high.clone()),
+            Layer::Big(Archive::open(&low).unwrap(), low.clone()),
+        ]);
+        // No attempt to open the absent layer's payload is needed.
+        fs::remove_file(&high).unwrap();
+        let asset = assets.read("DATA\\Rules.INI").unwrap();
+        assert_eq!(asset.bytes, b"fallback");
+        assert_eq!(asset.origin, low.display().to_string());
+        assert!(matches!(
+            assets.read("data/missing.ini"),
+            Err(crate::AssetError::Missing(_))
+        ));
+        assert!(matches!(
+            assets.read("data/other.ini"),
+            Err(crate::AssetError::Io(_))
+        ));
+        big(&high, b"winner");
+        let assets = VirtualAssets::from_layers(vec![
+            Layer::Big(Archive::open(&high).unwrap(), high.clone()),
+            Layer::Big(Archive::open(&low).unwrap(), low),
+        ]);
+        fs::write(&high, []).unwrap();
+        assert!(matches!(
+            assets.read("data/rules.ini"),
+            Err(crate::AssetError::Io(_))
+        ));
     }
 
     #[test]

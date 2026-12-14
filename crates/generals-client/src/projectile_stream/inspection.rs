@@ -21,6 +21,7 @@ pub struct ProjectileStreamInspection<'w, 's> {
     streams: Res<'w, Streams>,
     ui: Res<'w, UiData>,
     promotions: Res<'w, PromotionTransition>,
+    controls: Option<Res<'w, crate::playtest_ui::replay_controls::Controls>>,
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<WorldCamera>>,
     meshes: Res<'w, Assets<Mesh>>,
@@ -45,6 +46,7 @@ impl ProjectileStreamInspection<'_, '_> {
             streams,
             ui,
             promotions,
+            controls,
             window,
             camera,
             meshes,
@@ -91,7 +93,16 @@ impl ProjectileStreamInspection<'_, '_> {
                     .world_to_viewport(transform, Vec3::from_array(*position))
                     .is_ok_and(|point| {
                         viewport.contains(point)
-                            && !captures_pointer(&battle, &window, point, &ui, &promotions)
+                            && !captures_pointer(
+                                &battle,
+                                &window,
+                                point,
+                                &ui,
+                                &promotions,
+                                controls.as_deref().is_none_or(
+                                    crate::playtest_ui::replay_controls::Controls::bar_visible,
+                                ),
+                            )
                     })
             }) {
                 return Ok(true);

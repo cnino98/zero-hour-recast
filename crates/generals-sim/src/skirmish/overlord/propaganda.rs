@@ -4,6 +4,7 @@ use crate::skirmish::{Skirmish, movement::distance_squared};
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Propaganda {
     pub radius: f32,
     pub delay: u32,
@@ -13,6 +14,7 @@ pub struct Propaganda {
     pub affects_self: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Pulse {
     pub source: usize,
     pub upgraded: bool,

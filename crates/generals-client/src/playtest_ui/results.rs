@@ -1,4 +1,6 @@
 //! `ScriptActions` result banner followed by the original skirmish `ScoreScreen`.
+mod advice;
+pub mod saved;
 #[cfg(test)]
 mod tests;
 use super::{Action, FontPoints, Layer, Menu, UiData, at, faction_index, menu};
@@ -8,7 +10,7 @@ use crate::{
 };
 use bevy::prelude::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ResultAction {
     Victory,
     Defeat,
@@ -18,6 +20,8 @@ pub enum ResultAction {
 #[derive(Resource)]
 pub struct ResultsScreen {
     generation: u32,
+    recorded: Option<u32>,
+    advice: Option<String>,
     pub elapsed: Option<u32>,
     message: Option<ResultAction>,
     local_defeat_shown: bool,
@@ -58,6 +62,15 @@ impl ResultsScreen {
                 self.enter(battle, 0);
             }
         }
+        eprintln!(
+            "Result action: generation={} frame={} action={action:?} observer_quit={} outcome={:?} ended={:?} score_deadline={:?}",
+            battle.generation,
+            battle.simulation.tick,
+            self.observer_quit(),
+            battle.simulation.outcome,
+            battle.simulation.ended_at,
+            battle.simulation.end_game_at,
+        );
     }
 
     const fn show(&mut self, action: ResultAction, frame: u64) {
@@ -89,27 +102,53 @@ impl ResultsScreen {
     }
 
     pub fn enter(&mut self, battle: &mut Match, elapsed: u32) {
+        if elapsed == 120 && !self.scores() {
+            eprintln!(
+                "Score screen opened: generation={} frame={} winning_player={:?} defeated={:?}",
+                battle.generation,
+                battle.simulation.tick,
+                battle.simulation.outcome,
+                battle.simulation.defeated,
+            );
+        }
         self.generation = battle.generation;
         self.elapsed = Some(elapsed);
-        // ScoreScreen inserts into a score-key map; collisions increment the key.
-        let mut scores = std::collections::BTreeMap::new();
-        for owner in 0..battle.simulation.slots.len() {
-            if !battle.simulation.occupied[owner] {
-                continue;
-            }
-            let mut score = battle.simulation.players[owner]
-                .statistics
-                .calculate_score();
-            while scores.contains_key(&score) {
-                score += 1;
-            }
-            scores.insert(score, owner);
-        }
-        self.rows = scores.into_values().rev().collect();
+        self.refresh_rows(battle);
         battle.paused = elapsed == 120;
         battle.promotions_open = false;
         battle.placing = None;
     }
+
+    pub(crate) fn refresh_rows(&mut self, battle: &Match) {
+        self.rows = score_order(
+            (0..battle.simulation.slots.len())
+                .filter(|&owner| battle.simulation.occupied[owner])
+                .map(|owner| {
+                    (
+                        owner,
+                        battle.simulation.players[owner]
+                            .statistics
+                            .calculate_score(),
+                    )
+                }),
+        );
+    }
+}
+
+fn score_order(rows: impl IntoIterator<Item = (usize, u32)>) -> Vec<usize> {
+    // ScoreScreen::grabMultiPlayerInfo uses signed Int keys, one shared adder,
+    // and one collision check. Assignment may replace a previous adjusted key.
+    let mut scores = std::collections::BTreeMap::new();
+    let mut adder = 1_i32;
+    for (owner, score) in rows {
+        let mut score = score.cast_signed();
+        if scores.contains_key(&score) {
+            score = score.wrapping_add(adder);
+            adder = adder.wrapping_add(1);
+        }
+        scores.insert(score, owner);
+    }
+    scores.into_values().rev().collect()
 }
 
 #[derive(Component)]
@@ -149,6 +188,8 @@ pub fn tick(mut screen: ResMut<ResultsScreen>, mut battle: ResMut<Match>) {
 pub(super) fn setup(commands: &mut Commands, data: &UiData) {
     commands.insert_resource(ResultsScreen {
         generation: u32::MAX,
+        recorded: None,
+        advice: None,
         elapsed: None,
         message: None,
         local_defeat_shown: false,
@@ -169,13 +210,15 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
     for name in ["ObserverQuit.wnd:Defeat", "ObserverQuit.wnd:DefeatImage"] {
         window(commands, data, name, Layer::ObserverQuit, 60);
     }
-    for name in ["ParentScoreScreen", "MainBackdrop", "GadgetParent"] {
+    // Native window traversal draws the parent artwork before its backing child.
+    // Separate roots must not depend on ECS archetype or recycled-entity order.
+    for (name, order) in [("ParentScoreScreen", 60), ("MainBackdrop", 61), ("", 62)] {
         window(
             commands,
             data,
             &format!("ScoreScreen.wnd:{name}"),
             Layer::Results,
-            60,
+            order,
         );
     }
     label(commands, data, "StaticTextPlayerName", None);
@@ -217,8 +260,10 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
             ZIndex(62),
         ));
     }
+    advice::setup(commands, data);
+    super::library::replay_save::setup(commands, data);
     let button = &data.results.windows["ScoreScreen.wnd:ButtonOk"];
-    menu::button(
+    let entity = menu::button_at_size(
         commands,
         data,
         Action::ConfirmMenu,
@@ -227,10 +272,14 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
         &button.text,
         data.window_fonts.window("ScoreScreen.wnd:ButtonOk"),
     );
+    super::library::caption::attach(commands, entity, button.text_states);
 }
 
 fn window(commands: &mut Commands, data: &UiData, name: &str, layer: Layer, order: i32) {
     let window = &data.results.windows[name];
+    if !window.draws {
+        return;
+    }
     let mut entity = commands.spawn((
         layer,
         super::window_geometry::WindowRect(window.area),
@@ -241,6 +290,7 @@ fn window(commands: &mut Commands, data: &UiData, name: &str, layer: Layer, orde
         entity.insert(data.image(image));
     } else {
         entity.insert((
+            super::window_geometry::WindowBorder,
             Node {
                 border: UiRect::all(px(1)),
                 ..at(window.area)
@@ -251,75 +301,120 @@ fn window(commands: &mut Commands, data: &UiData, name: &str, layer: Layer, orde
     }
 }
 
-fn label(commands: &mut Commands, data: &UiData, name: &str, cell: Option<Cell>) {
+fn label(commands: &mut Commands, data: &UiData, name: &str, cell: Option<Cell>) -> Entity {
     let source: &Window = &data.results.windows[&format!("ScoreScreen.wnd:{name}")];
-    // GameWindowManagerScript initializes centeredVertically=true and leftMargin=7.
-    // W3DStaticText clips to its window and wraps within width-10.
-    let parent = commands
-        .spawn((
-            Layer::Results,
-            super::window_geometry::WindowRect(source.area),
-            Node {
-                align_items: AlignItems::Center,
-                justify_content: if source.centered {
-                    JustifyContent::Center
-                } else {
-                    JustifyContent::FlexStart
-                },
-                padding: UiRect {
-                    left: px(if source.centered { 5.0 } else { 7.0 }),
-                    right: px(if source.centered { 5.0 } else { 3.0 }),
-                    ..default()
-                },
-                overflow: Overflow::clip(),
-                ..at(source.area)
-            },
-            ZIndex(62),
-        ))
-        .id();
+    let mut area = source.area;
+    if let Some(Cell { row, column: None }) = &cell {
+        // The score WND overlaps the name window and the faction icon. Start
+        // its text margin at the icon edge while keeping the authored right edge.
+        let icon = &data.results.windows[&format!("ScoreScreen.wnd:GameWindowWinner{row}")];
+        area.min.x = area.min.x.max(icon.area.max.x).min(area.max.x);
+    }
+    let font = data.window_fonts.window(&format!("ScoreScreen.wnd:{name}"));
     let mut entity = commands.spawn((
+        Layer::Results,
+        super::window_geometry::WindowRect(area),
+        ZIndex(63),
         Label,
+        super::static_text::StaticTextEnabled(
+            font.static_draw.is_none_or(|draw| draw.initially_enabled),
+        ),
         Text::new(&source.text),
         TextFont {
             font_size: FontSize::Px(source.font_size),
             ..default()
         },
         FontPoints(source.font_size),
-        data.window_fonts.window(&format!("ScoreScreen.wnd:{name}")),
+        font,
         TextColor(source.text_color),
         TextShadow {
             offset: Vec2::ONE,
             color: source.text_border,
         },
-        TextLayout::justify(if source.wrap_centered {
-            Justify::Center
-        } else {
-            Justify::Left
-        }),
-        Node {
-            max_width: percent(100),
-            ..default()
-        },
+        TextLayout::default(),
+        at(area),
     ));
     if let Some(cell) = cell {
         entity.insert(cell);
     }
-    let child = entity.id();
-    commands.entity(parent).add_child(child);
+    entity.id()
 }
 
+type AdviceView<'w, 's> = (
+    Query<
+        'w,
+        's,
+        (
+            &'static mut Text,
+            &'static mut Node,
+            &'static mut TextShadow,
+        ),
+        (With<advice::Advice>, Without<Cell>),
+    >,
+    Query<'w, 's, &'static mut Visibility, With<advice::Panel>>,
+);
+
 pub fn update(
-    screen: Res<ResultsScreen>,
+    mut screen: ResMut<ResultsScreen>,
     battle: Res<Match>,
-    data: Res<UiData>,
-    mut fields: Query<(&Cell, &mut Text, &mut TextColor)>,
-    mut icons: Query<(&SideIcon, &mut ImageNode, &mut Node)>,
+    mut data: ResMut<UiData>,
+    mut fields: Query<(&Cell, &mut Text, &mut TextColor), Without<advice::Advice>>,
+    mut icons: Query<(&SideIcon, &mut ImageNode, &mut Node), Without<advice::Advice>>,
+    advice_view: AdviceView<'_, '_>,
+    resources: (
+        Res<crate::options_preferences::Preferences>,
+        ResMut<crate::model_animation::Animations>,
+        Single<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
+    ),
 ) {
-    let screen = screen.into_inner();
     let battle = battle.into_inner();
-    let data = data.into_inner();
+    let data = &mut *data;
+    let (mut advice_text, mut advice_panels) = advice_view;
+    for mut panel in &mut advice_panels {
+        panel.set_if_neq(Visibility::Hidden);
+    }
+    let (preferences, mut animations, window) = resources;
     if !battle.started || !screen.scores() {
         return;
+    }
+    if screen.recorded != Some(battle.generation) {
+        screen.recorded = Some(battle.generation);
+        advice::populate(
+            &mut screen,
+            battle,
+            data,
+            &mut animations,
+            preferences.applied().alternate_mouse,
+        );
+        let map = data.map_preview.replace(".tga", ".map").replace('/', "\\");
+        if !battle.commands.journal.replaying()
+            && let Err(error) = data.preferences.records.report(&battle.simulation, &map)
+        {
+            eprintln!("Unable to save skirmish records: {error}");
+        }
+    }
+    if !battle.commands.journal.replaying() && !battle.observing_from_start() {
+        for mut panel in &mut advice_panels {
+            panel.set_if_neq(Visibility::Inherited);
+        }
+    }
+    let width = crate::playtest_ui::window_geometry::render_rect(
+        data.results.windows["ScoreScreen.wnd:ListboxWarschoolAdvice"].area,
+        window.physical_size().as_vec2(),
+    )
+    .width();
+    for (mut label, mut node, mut shadow) in &mut advice_text {
+        shadow.offset = Vec2::splat(window.scale_factor().recip());
+        let text = screen.advice.as_deref().unwrap_or("");
+        if label.0 != text {
+            label.0.clear();
+            label.0.push_str(text);
+        }
+        node.position_type = PositionType::Absolute;
+        node.left = px(5.0 / window.scale_factor());
+        node.top = px(4.0 / window.scale_factor());
+        // GadgetListBox::addEntry subtracts TEXT_WIDTH_OFFSET (7 render pixels).
+        node.width = px((width - 7.0).max(0.0) / window.scale_factor());
     }
     for (cell, mut text, mut color) in &mut fields {
         let Some(&owner) = screen.rows.get(cell.row) else {
@@ -377,7 +472,7 @@ pub fn keys(
 ) {
     let screen = screen.into_inner();
     let data = data.into_inner();
-    if !battle.started || !screen.scores() {
+    if !battle.started || !screen.scores() || menu.library_open() {
         return;
     }
     keys.clear_just_pressed(KeyCode::Escape);

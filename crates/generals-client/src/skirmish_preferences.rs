@@ -1,6 +1,20 @@
 //! Represented native `Skirmish.ini` settings; the original installation is read-only.
 mod name;
 mod slots;
+fn preferred_name(fields: &BTreeMap<String, String>, hostname: &str) -> String {
+    fields
+        .get("UserName")
+        .and_then(|value| match name::decode_name(value) {
+            Ok(name) => Some(name.trim().to_owned()),
+            Err(error) => {
+                eprintln!("Ignoring invalid Skirmish UserName: {error}");
+                None
+            }
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| hostname.to_owned())
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +62,7 @@ pub struct Preferences {
     pub starting_cash: Option<u32>,
     pub superweapon_restricted: bool,
     pub game_speed: u8,
+    pub records: crate::skirmish_records::Records,
     path: PathBuf,
     fields: BTreeMap<String, String>,
 }
@@ -70,12 +85,23 @@ impl Preferences {
         let hostname = hostname::get()?
             .into_string()
             .map_err(|_| "local machine name is not Unicode")?;
-        Ok(Self::parse(
+        let mut preferences = Self::parse(
             path,
             &source,
             hostname.trim_end_matches(['\r', '\n']),
             default_game_speed,
-        ))
+        );
+        let records = crate::skirmish_records::Records::load(options)?;
+        if preferences
+            .fields
+            .get("SlotList")
+            .and_then(|value| slots::parse(value).ok())
+            .is_none()
+        {
+            preferences.slots[1].opponent = records.initial_difficulty();
+        }
+        preferences.records = records;
+        Ok(preferences)
     }
 
     fn parse(path: PathBuf, source: &str, hostname: &str, default_game_speed: u8) -> Self {
@@ -110,17 +136,7 @@ impl Preferences {
             .unwrap_or_else(|| i32::from(default_game_speed))
             .clamp(i32::from(MIN_GAME_SPEED), i32::from(UNLIMITED_GAME_SPEED));
         let game_speed = u8::try_from(game_speed).expect("source FPS slider bounds");
-        let name = fields
-            .get("UserName")
-            .and_then(|value| match name::decode_name(value) {
-                Ok(name) => Some(name.trim().to_owned()),
-                Err(error) => {
-                    eprintln!("Ignoring invalid Skirmish UserName: {error}");
-                    None
-                }
-            })
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| hostname.to_owned());
+        let name = preferred_name(&fields, hostname);
         let faction = fields
             .get("PlayerTemplate")
             .and_then(|value| faction(value).ok())
@@ -157,6 +173,10 @@ impl Preferences {
                         starting_cash,
                         superweapon_restricted,
                         game_speed,
+                        records: crate::skirmish_records::Records::parse(
+                            path.with_file_name("SkirmishStats.ini"),
+                            "",
+                        ),
                         path,
                         fields,
                     };
@@ -170,6 +190,10 @@ impl Preferences {
             starting_cash,
             superweapon_restricted,
             game_speed,
+            records: crate::skirmish_records::Records::parse(
+                path.with_file_name("SkirmishStats.ini"),
+                "",
+            ),
             path,
             fields,
         }

@@ -4,6 +4,12 @@ use crate::skirmish::LOGIC_FRAMES_PER_SECOND;
 use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/simulation/particle_progress.rs"
+));
+
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +20,7 @@ const PACKING: u128 = 1 << 73;
 const UNPACKING: u128 = 1 << 74;
 const DEPLOYED: u128 = 1 << 75;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub power: String,
     pub charge_frames: u32,
@@ -44,6 +51,7 @@ pub struct Rules {
     pub effects: Effects,
 }
 
+#[derive(serde::Serialize)]
 pub struct Effects {
     pub outer_bone: String,
     pub outer_bone_count: u32,
@@ -56,7 +64,7 @@ pub struct Effects {
     pub orbital_laser: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Stage {
     Idle,
     Charging,
@@ -68,12 +76,14 @@ pub enum Stage {
     Packing,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum OrbitalBeam {
     Absent,
     Widening,
     Decaying(u32),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     stage: Stage,
     stage_frame: u32,
@@ -104,6 +114,7 @@ pub struct OrbitalVisual {
     pub elapsed: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Scorch {
     pub position: [f32; 3],
     pub radius: f32,

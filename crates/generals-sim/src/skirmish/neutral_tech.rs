@@ -1,22 +1,26 @@
 //! `TechBuildingBehavior` and player kind-of production cost changes.
 use super::{ModelConditions, Skirmish};
 
+#[derive(serde::Serialize)]
 pub struct ProductionCostModifier {
     pub kind_mask: u8,
     pub percentage: f32,
 }
 
+#[derive(serde::Serialize)]
 pub struct RepairDock {
     pub full_heal_frames: f32,
     pub approaches: usize,
     pub approach_bones: usize,
 }
 
+#[derive(serde::Serialize)]
 pub struct TechBuildingRules {
     pub pulse_fx: Option<String>,
     pub pulse_frames: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct NeutralTechRules {
     pub tech_buildings: Vec<TechBuildingRules>,
     pub repair_dock: Option<RepairDock>,
@@ -46,6 +50,7 @@ pub(super) fn validate(unit: &super::UnitType) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ProductionCostChange {
     kind_mask: u8,
     percentage: f32,

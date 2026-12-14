@@ -13,8 +13,9 @@ use crate::skirmish::{
 };
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
-    rules: Arc<OpponentRules>,
+    graph: Arc<crate::skirmish::WaypointRules>,
     current: usize,
     as_team: bool,
     offset: [f32; 2],
@@ -23,26 +24,69 @@ pub(in crate::skirmish) struct State {
     combat: Option<Combat>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Combat {
     target: Option<usize>,
+}
+
+impl crate::skirmish::WaypointRules {
+    pub(in crate::skirmish) fn validate_saved(&self, current: usize) -> Result<(), &'static str> {
+        if current >= self.points.len()
+            || !self.group_fudge.is_finite()
+            || self
+                .points
+                .iter()
+                .any(|point| !point.position.into_iter().all(f32::is_finite))
+        {
+            return Err("Invalid saved waypoint graph or current waypoint");
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    pub(in crate::skirmish) fn validate_saved(&self, objects: usize) -> Result<(), &'static str> {
+        self.graph.validate_saved(self.current)?;
+        if !self.offset.into_iter().all(f32::is_finite)
+            || self.layer > WALL_LAYER
+            || self
+                .combat
+                .as_ref()
+                .and_then(|combat| combat.target)
+                .is_some_and(|id| id >= objects)
+        {
+            return Err("Invalid saved waypoint continuation or combat object");
+        }
+        Ok(())
+    }
 }
 
 impl Skirmish {
     pub(in crate::skirmish) fn native_follow_waypoint_from(
         &mut self,
         id: usize,
-        rules: Arc<OpponentRules>,
+        rules: &OpponentRules,
         waypoint: usize,
         as_team: bool,
         source: i32,
     ) {
-        self.enter_native_waypoint_follow(id, rules, waypoint, as_team, source, false);
+        self.enter_native_waypoint_follow(
+            id,
+            Arc::new(crate::skirmish::WaypointRules {
+                points: rules.map.waypoints.clone(),
+                group_fudge: rules.skirmish_group_fudge,
+            }),
+            waypoint,
+            as_team,
+            source,
+            false,
+        );
     }
 
     pub(in crate::skirmish) fn enter_native_waypoint_follow(
         &mut self,
         id: usize,
-        rules: Arc<OpponentRules>,
+        graph: Arc<crate::skirmish::WaypointRules>,
         waypoint: usize,
         as_team: bool,
         source: i32,
@@ -54,7 +98,7 @@ impl Skirmish {
                 Command {
                     source,
                     kind: Kind::FollowWaypoint {
-                        rules: Arc::clone(&rules),
+                        graph: Arc::clone(&graph),
                         waypoint,
                         as_team,
                         attacking,
@@ -95,12 +139,12 @@ impl Skirmish {
                 speed = self.group_travel_speed(&members);
             }
         }
-        self.set_ai_ground_goal(id, rules.map.waypoints[waypoint].position);
+        self.set_ai_ground_goal(id, graph.points[waypoint].position);
         if attacking {
             self.reset_nested_attack_idle(id);
         }
         self.entities[id].ai.follow_waypoint = Some(State {
-            rules,
+            graph,
             current: waypoint,
             as_team,
             offset,
@@ -115,7 +159,7 @@ impl Skirmish {
         self.entities[id].ai.command.desired_speed = speed;
         self.entities[id].ai.command.path_extra_distance = distance;
         let state = self.entities[id].ai.follow_waypoint.as_ref().unwrap();
-        let terminal = state.rules.map.waypoints[state.current].links.is_empty();
+        let terminal = state.graph.points[state.current].links.is_empty();
         self.entities[id].ai.command.move_to.adjusts = terminal && self.attack_ground_movement(id);
         if matches!(result, MoveResult::Failure) || !self.adjust_follow_waypoint_goal(id) {
             self.set_ai_order(id, Order::Idle);
@@ -131,7 +175,7 @@ impl Skirmish {
 
     fn configure_follow_waypoint(&mut self, id: usize) {
         let state = self.entities[id].ai.follow_waypoint.as_ref().unwrap();
-        let graph = &state.rules.map.waypoints;
+        let graph = &state.graph.points;
         let current = &graph[state.current];
         let original = current.position;
         let mut point = [original[0] + state.offset[0], original[1] + state.offset[1]];
@@ -154,18 +198,7 @@ impl Skirmish {
                 point[axis] = point[axis].clamp(CELL_SIZE, extent[axis] - CELL_SIZE);
             }
         }
-        let mut distance = CELL_SIZE / 10.0;
-        let mut next = current;
-        for _ in 0..5 {
-            let Some(link) = next.links.first() else {
-                break;
-            };
-            let Some(waypoint) = graph.iter().find(|node| node.id == *link) else {
-                break;
-            };
-            distance += distance_squared(next.position, waypoint.position).sqrt();
-            next = waypoint;
-        }
+        let distance = super::waypoint::extra_path_distance(graph, Some(state.current));
         let off_map = self.cell_at(point).is_none();
         let actor = &mut self.entities[id];
         let state = actor.ai.follow_waypoint.as_mut().unwrap();
@@ -238,7 +271,7 @@ impl Skirmish {
         {
             self.enter_native_waypoint_follow(
                 id,
-                Arc::clone(&state.rules),
+                Arc::clone(&state.graph),
                 state.current,
                 state.as_team,
                 COMMAND_FROM_AI,
@@ -252,7 +285,7 @@ impl Skirmish {
         let state = self.entities[id].ai.follow_waypoint.as_ref().unwrap();
         let team = self.team_membership.team_of(id).filter(|_| state.as_team);
         let current = state.current;
-        let point = state.rules.map.waypoints[current].position;
+        let point = state.graph.points[current].position;
         self.set_ai_ground_goal(id, point);
         self.append_off_map_follow_goal(id);
         if let Some(shared) = team.and_then(|team| self.team_membership.current_waypoint(team))
@@ -276,7 +309,7 @@ impl Skirmish {
             return;
         }
         let state = self.entities[id].ai.follow_waypoint.as_ref().unwrap();
-        let graph = &state.rules.map.waypoints;
+        let graph = &state.graph.points;
         let current = &graph[state.current];
         let completed = current.id;
         let count = current.links.len();
@@ -288,7 +321,7 @@ impl Skirmish {
         let index =
             self.random_between(u32::try_from(count - 1).expect("native waypoint link count"));
         let state = self.entities[id].ai.follow_waypoint.as_mut().unwrap();
-        let graph = &state.rules.map.waypoints;
+        let graph = &state.graph.points;
         let next = graph[state.current].links[usize::try_from(index).expect("native link index")];
         let Some(next) = graph.iter().position(|waypoint| waypoint.id == next) else {
             self.set_ai_order(id, Order::Idle);
@@ -395,14 +428,57 @@ impl Skirmish {
         };
         let actor = &self.entities[id];
         let point = actor.ai.command.move_to.position;
-        let fudge = actor
-            .ai
-            .follow_waypoint
-            .as_ref()
-            .unwrap()
-            .rules
-            .skirmish_group_fudge;
+        let fudge = actor.ai.follow_waypoint.as_ref().unwrap().graph.group_fudge;
         let count = members.len().to_f32().expect("native group count");
         distance_squared([center[0], center[1]], [point[0], point[1]]).sqrt() <= count * fudge
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::{Combat, State};
+    use crate::skirmish::{AiWaypoint, Kind, WaypointRules, persistence, tests::game};
+    use std::sync::Arc;
+
+    #[test]
+    fn snapshot_rejects_invalid_active_waypoint_graph_and_continuation() {
+        for malformed in 0..5 {
+            let mut baseline = game();
+            let kind = baseline.type_for(0, Kind::Infantry).unwrap();
+            let id = baseline.spawn(kind, 0, [200.0; 2], true);
+            let identity = persistence::identity(&baseline, [1; 32], [2; 32], [3; 32]).unwrap();
+            let mut graph = WaypointRules {
+                points: vec![AiWaypoint {
+                    name: "Start".into(),
+                    id: 1,
+                    position: [200.0; 2],
+                    labels: Vec::new(),
+                    links: vec![2],
+                    bidirectional: false,
+                }],
+                group_fudge: 1.0,
+            };
+            if malformed == 1 {
+                graph.points[0].position[1] = f32::INFINITY;
+            }
+            if malformed == 2 {
+                graph.group_fudge = f32::NAN;
+            }
+            let mut invalid = game();
+            invalid.spawn(kind, 0, [200.0; 2], true);
+            invalid.entities[id].ai.follow_waypoint = Some(State {
+                graph: Arc::new(graph),
+                current: usize::from(malformed == 0),
+                as_team: false,
+                offset: [0.0; 2],
+                append_goal: false,
+                layer: if malformed == 3 { 16 } else { 0 },
+                combat: (malformed == 4).then_some(Combat {
+                    target: Some(usize::MAX),
+                }),
+            });
+            let bytes = persistence::encode(&invalid, &identity).unwrap();
+            assert!(persistence::restore(&bytes, baseline, &identity).is_err());
+        }
     }
 }

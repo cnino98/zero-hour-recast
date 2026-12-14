@@ -21,7 +21,7 @@ pub(super) const FOREVER: u32 = 0x3fff_ffff;
 // UpdateSleepTime uses the same native sentinel in signed callback returns.
 pub(super) const SLEEP_FOREVER: i32 = 0x3fff_ffff;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Helper {
     StateMachine,
     StatusDamage,
@@ -33,6 +33,7 @@ pub enum Helper {
     TemporaryWeaponBonus,
 }
 
+#[derive(serde::Serialize)]
 pub struct ModuleSource {
     pub path: String,
     pub origin: String,
@@ -40,7 +41,7 @@ pub struct ModuleSource {
 }
 
 /// Shared native `UpgradeMuxData`; cloned by actual template inheritance.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct UpgradeData {
     pub triggers: Vec<String>,
     pub conflicts: Vec<String>,
@@ -62,6 +63,7 @@ impl UpgradeData {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct BehaviorRegistration {
     pub family: String,
     pub tag: String,
@@ -70,6 +72,7 @@ pub struct BehaviorRegistration {
     pub source: ModuleSource,
 }
 
+#[derive(serde::Serialize)]
 pub enum ModuleRegistration {
     Helper(Helper),
     Behavior {
@@ -80,9 +83,11 @@ pub enum ModuleRegistration {
 }
 
 // Common native Object identities outlive their motion/render components.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Object {
     pub(super) entity: usize,
     pub(super) handles: Vec<usize>,
+    physics_update_registered: bool,
     pub(super) constructed_behaviors: usize,
     pub(super) upgrade_executed: Vec<bool>,
     pub(super) create_completed: Vec<bool>,
@@ -94,6 +99,7 @@ impl Object {
         Self {
             entity,
             handles: Vec::new(),
+            physics_update_registered: false,
             constructed_behaviors: 0,
             upgrade_executed: Vec::new(),
             create_completed: Vec::new(),
@@ -146,6 +152,18 @@ impl Skirmish {
         let handle = self
             .update_scheduler
             .create(object, phase, accepted_disabled);
+        // Object caches its physics interface during module construction. The
+        // legacy integration gate also includes RailroadBehavior's scheduled
+        // physics; it must not rescan every template module in each phase.
+        if matches!(
+            self.catalog[self.entities[owner].type_index]
+                .update_modules
+                .get(self.update_objects[object].handles.len()),
+            Some(ModuleRegistration::Behavior { family, .. })
+                if matches!(family.as_str(), "PhysicsBehavior" | "RailroadBehavior")
+        ) {
+            self.update_objects[object].physics_update_registered = true;
+        }
         self.update_objects[object].handles.push(handle);
         handle
     }
@@ -158,11 +176,7 @@ impl Skirmish {
     }
 
     pub(in crate::skirmish) fn registered_physics(&self, owner: usize) -> bool {
-        let actor = &self.entities[owner];
-        self.catalog[actor.type_index].update_modules.iter().enumerate().any(|(index, entry)| {
-            index < self.update_objects[actor.update_owner].handles.len()
-                && matches!(entry, ModuleRegistration::Behavior { family, .. } if matches!(family.as_str(), "PhysicsBehavior" | "RailroadBehavior"))
-        })
+        self.update_objects[self.entities[owner].update_owner].physics_update_registered
     }
 
     pub(super) fn wake_helper(&mut self, owner: usize, helper: Helper, delay: u32) {
@@ -254,6 +268,7 @@ impl Skirmish {
                 rebuild_navigation,
             );
             self.update_objects[object].handles.clear();
+            self.update_objects[object].physics_update_registered = false;
         }
     }
 
@@ -333,8 +348,9 @@ impl Skirmish {
             .queue_destroy(self.entities[owner].update_owner);
     }
 
-    pub(super) fn update_frame(&self) -> u32 {
-        // Native world frame is unsigned 32-bit; retain its low word.
-        u32::try_from(self.tick & u64::from(u32::MAX)).expect("masked world frame")
+    #[must_use]
+    pub const fn update_frame(&self) -> u32 {
+        let [a, b, c, d, ..] = self.tick.to_le_bytes();
+        u32::from_le_bytes([a, b, c, d])
     }
 }

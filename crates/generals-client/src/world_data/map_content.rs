@@ -22,7 +22,7 @@ pub(super) fn load(assets: &VirtualAssets, map_path: &str) -> Result<MapContent,
             raw_sources: Vec::new(),
         });
     };
-    let mut locals = Vec::new();
+    let mut overrides = Vec::new();
     let mut raw_sources = Vec::new();
     for local in ["map.ini", "solo.ini"] {
         let path = format!("{directory}/{local}");
@@ -50,25 +50,15 @@ pub(super) fn load(assets: &VirtualAssets, map_path: &str) -> Result<MapContent,
             return Err("Malformed map-local INI".into());
         }
         raw_sources.push(asset);
-        locals.push((path, file.declarations));
+        overrides.push(file);
     }
-    if locals.is_empty() {
+    if overrides.is_empty() {
         return Ok(MapContent {
             effective_files: Vec::new(),
             raw_sources,
         });
     }
     let baseline = crate::skirmish_data::source_files::metadata_baseline(assets)?;
-    let overrides = raw_sources
-        .iter()
-        .map(|asset| {
-            content::scan(Asset {
-                path: asset.path.clone(),
-                origin: asset.origin.clone(),
-                bytes: asset.bytes.clone(),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let selected: Vec<_> = overrides
         .iter()
         .flat_map(|file| &file.declarations)
@@ -76,10 +66,10 @@ pub(super) fn load(assets: &VirtualAssets, map_path: &str) -> Result<MapContent,
         .map(|declaration| declaration.name.as_str())
         .collect();
     let metadata = crate::skirmish_data::module_metadata::load(&baseline, &overrides, &selected)?;
-    let index = declaration_index(assets, &locals)?;
+    let index = declaration_index(assets, &overrides)?;
     let mut changed: BTreeMap<String, Asset> = BTreeMap::new();
-    for (path, declarations) in locals {
-        for declaration in declarations {
+    for file in &overrides {
+        for declaration in &file.declarations {
             let kind = declaration.kind.as_str();
             let target = index
                 .get(&(kind.to_owned(), declaration.name.clone()))
@@ -95,15 +85,15 @@ pub(super) fn load(assets: &VirtualAssets, map_path: &str) -> Result<MapContent,
                 .remove(&target)
                 .map_or_else(|| assets.read(&target), Ok)?;
             let bytes = if kind == "Object" {
-                merge_file(&baseline.bytes, &scalar_override(&declaration)?)?
+                merge_file(&baseline.bytes, &scalar_override(declaration)?)?
             } else {
-                merge_file(&baseline.bytes, &declaration)?
+                merge_file(&baseline.bytes, declaration)?
             };
             changed.insert(
                 target.clone(),
                 Asset {
                     path: target,
-                    origin: path.clone(),
+                    origin: file.path.clone(),
                     bytes,
                 },
             );
@@ -124,11 +114,13 @@ fn reconcile_files(
 ) -> Result<Vec<Asset>, BoxError> {
     let mut effective_files = Vec::new();
     for asset in changed.into_values() {
-        let mut files = vec![content::scan(asset)?];
+        let mut file = content::scan(asset)?;
         crate::skirmish_data::module_metadata::reconcile(
-            &mut files, baseline, overrides, metadata,
+            std::slice::from_mut(&mut file),
+            baseline,
+            overrides,
+            metadata,
         )?;
-        let file = files.remove(0);
         let mut text = String::new();
         for declaration in file.declarations {
             text.push_str(&declaration.header.raw);
@@ -189,33 +181,37 @@ fn new_declaration_file(kind: &str) -> Option<&'static str> {
 
 fn declaration_index(
     assets: &VirtualAssets,
-    locals: &[(String, Vec<Declaration>)],
+    overrides: &[content::ContentFile],
 ) -> Result<BTreeMap<(String, String), String>, BoxError> {
     let mut paths = std::collections::BTreeSet::new();
-    for (_, declarations) in locals {
-        for declaration in declarations {
-            match declaration.kind.as_str() {
-                "Object" | "ObjectReskin" => {
-                    paths.extend(assets.list("data/ini/object/")?);
-                }
-                "WaterTransparency" => {
-                    paths.insert("data/ini/water.ini".into());
-                }
-                "Weather" => {
-                    paths.insert("data/ini/weather.ini".into());
-                }
-                "CommandSet" => {
-                    paths.insert("data/ini/commandset.ini".into());
-                }
-                "GameData" => {
-                    paths.insert("data/ini/gamedata.ini".into());
-                    paths.extend(assets.list("data/ini/gamedata/")?);
-                }
-                _ => {
-                    paths.extend(assets.list("data/ini/")?);
-                }
+    // Listing loose files walks a directory tree. Repeat declarations within
+    // map.ini and solo.ini require only one listing per search root.
+    let mut directories = std::collections::BTreeSet::new();
+    for declaration in overrides.iter().flat_map(|file| &file.declarations) {
+        match declaration.kind.as_str() {
+            "Object" | "ObjectReskin" => {
+                directories.insert("data/ini/object/");
+            }
+            "WaterTransparency" => {
+                paths.insert("data/ini/water.ini".into());
+            }
+            "Weather" => {
+                paths.insert("data/ini/weather.ini".into());
+            }
+            "CommandSet" => {
+                paths.insert("data/ini/commandset.ini".into());
+            }
+            "GameData" => {
+                paths.insert("data/ini/gamedata.ini".into());
+                directories.insert("data/ini/gamedata/");
+            }
+            _ => {
+                directories.insert("data/ini/");
             }
         }
+    }
+    for directory in directories {
+        paths.extend(assets.list(directory)?);
     }
     let mut index = BTreeMap::new();
     for path in paths.into_iter().filter(|path| {
@@ -577,10 +573,12 @@ mod tests {
         std::fs::write(ini.join("gamedatadebug.ini"), debug).unwrap();
 
         let assets = VirtualAssets::from_layers(vec![Layer::Loose(root.clone())]);
-        let locals = [(
-            "maps/fixture/map.ini".into(),
-            scan(b"GameData\nEnablePlayerObserver = Yes\nEnd\n").unwrap(),
-        )];
+        let locals = [content::scan(Asset {
+            path: "maps/fixture/map.ini".into(),
+            origin: "fixture".into(),
+            bytes: b"GameData\nEnablePlayerObserver = Yes\nEnd\n".to_vec(),
+        })
+        .unwrap()];
         let sources = declaration_index(&assets, &locals).unwrap();
         let key = ("GameData".to_owned(), String::new());
         assert_eq!(
@@ -593,7 +591,7 @@ mod tests {
         );
 
         let original = assets.read("data/ini/gamedata.ini").unwrap();
-        let effective = merge_file(&original.bytes, &locals[0].1[0]).unwrap();
+        let effective = merge_file(&original.bytes, &locals[0].declarations[0]).unwrap();
         assert!(
             String::from_utf8(effective)
                 .unwrap()

@@ -18,6 +18,7 @@ mod tests;
 
 const FAST_AS_POSSIBLE: f32 = 999_999.0;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Blocking {
     pub frames: u32,
     pub max_speed: f32,
@@ -32,12 +33,14 @@ pub(super) struct Blocking {
     temporary: Option<TemporaryState>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum TemporaryState {
     Movement(MoveAside),
     Busy { until: u32 },
     ExitPath { until: u32 },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct MoveAside {
     parent_goal: Option<[f32; 2]>,
     goal: [f32; 2],
@@ -45,9 +48,12 @@ struct MoveAside {
     kind: TemporaryKind,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum TemporaryKind {
     OutOfWay,
     MoveTo(construction_move::MoveTo),
+    // Appended to preserve the existing serialized movement variants.
+    OutOfWayWaiting,
 }
 
 impl Blocking {
@@ -128,17 +134,17 @@ impl Blocking {
         match &self.temporary {
             Some(TemporaryState::Movement(state)) => match &state.kind {
                 TemporaryKind::MoveTo(movement) => Some(movement.goal),
-                TemporaryKind::OutOfWay => None,
+                TemporaryKind::OutOfWay | TemporaryKind::OutOfWayWaiting => None,
             },
             _ => None,
         }
     }
 
-    pub(super) const fn temporary_adjusts(&self) -> Option<bool> {
+    pub(super) const fn temporary_adjusts(&self, ultra_accurate: bool) -> Option<bool> {
         match &self.temporary {
             Some(TemporaryState::Movement(state)) => match &state.kind {
                 TemporaryKind::MoveTo(movement) => Some(movement.adjusts),
-                TemporaryKind::OutOfWay => None,
+                TemporaryKind::OutOfWay | TemporaryKind::OutOfWayWaiting => Some(!ultra_accurate),
             },
             _ => None,
         }
@@ -484,12 +490,16 @@ impl Skirmish {
         actor.ai.blocking.temporary = Some(TemporaryState::Movement(MoveAside {
             parent_goal,
             goal,
-            until: self.tick + 300,
-            kind: TemporaryKind::OutOfWay,
+            until: self.tick + u64::from(MOVE_AWAY_LIFETIME_FRAMES),
+            kind: TemporaryKind::OutOfWayWaiting,
         }));
         self.install_ground_path(id);
         self.entities[id].ai.blocking.start_move();
-        self.reserve_goal(id, goal);
+        if self.move_destination_adjusts(id)
+            && self.entities[id].object_status & super::object_state::OBJECT_STATUS_RIDER8 == 0
+        {
+            self.reserve_goal(id, goal);
+        }
         self.move_allies_depth(id, depth);
     }
 
@@ -607,19 +617,61 @@ impl Skirmish {
             return false;
         };
         let expired = state.until < self.tick;
-        let arrived = if self.entities[id].ai.blocking.temporary_move_to() {
-            !self.update_temporary_move(id)
+        let continuing = if self.entities[id].ai.blocking.temporary_move_to() {
+            self.update_temporary_move(id)
         } else {
-            if self.entities[id].ai.blocking.stuck {
-                self.entities[id].ai.blocking.path_through_units = true;
-            }
-            self.advance_ground(id)
+            self.update_out_of_way(id)
         };
-        if arrived || expired || !self.entities[id].alive() {
+        if !continuing || expired || !self.entities[id].alive() {
             self.clear_temporary(id);
             return false;
         }
         true
+    }
+
+    /// `AIMoveOutOfTheWayState` uses the previously assigned avoidance path.
+    /// Its `computePath` enters the waiting state without requesting a new path.
+    fn update_out_of_way(&mut self, id: usize) -> bool {
+        let actor = &mut self.entities[id];
+        if actor.is_effectively_dead() {
+            return false;
+        }
+        let Some(TemporaryState::Movement(state)) = &mut actor.ai.blocking.temporary else {
+            unreachable!("move-aside update requires a movement state");
+        };
+        let path = actor.ai.ground_path.as_ref();
+        let was_waiting = matches!(state.kind, TemporaryKind::OutOfWayWaiting);
+        if was_waiting && actor.ai.path_request.pending.is_some() {
+            return true;
+        }
+        if was_waiting && path.is_none() {
+            return false;
+        }
+        let blocked = actor.ai.blocking.frames;
+        actor.drawable.model_conditions.set_flag(
+            crate::skirmish::ModelConditions::MOVING,
+            blocked <= super::LOGIC_FRAMES_PER_SECOND / 4,
+        );
+        let stuck = actor.ai.blocking.stuck;
+        state.kind = if path.is_none() || stuck || blocked > 2 * super::LOGIC_FRAMES_PER_SECOND {
+            actor.ai.blocking.path_through_units |= stuck;
+            TemporaryKind::OutOfWayWaiting
+        } else {
+            TemporaryKind::OutOfWay
+        };
+        let Some(path) = path else {
+            return true;
+        };
+        let last = path.last_position();
+        actor.ai.motion.follow_path();
+        if was_waiting && let Some([x, y, _]) = last {
+            if self.move_destination_adjusts(id) {
+                self.reserve_goal(id, [x, y]);
+            } else {
+                self.remove_goal(id);
+            }
+        }
+        !self.ground_path_arrived(id)
     }
 
     /// `AIUpdate::update` consumes `friend_endingMove` after all state transitions,

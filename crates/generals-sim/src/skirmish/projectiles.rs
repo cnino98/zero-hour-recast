@@ -28,6 +28,7 @@ struct ProjectileLaunch<'a> {
     frame: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct LaunchTransform {
     pub position: [f32; 3],
     pub axes: [[f32; 3]; 3],
@@ -40,6 +41,7 @@ impl LaunchTransform {
     };
 }
 
+#[derive(serde::Serialize)]
 pub struct WeaponMotion {
     pub turret_mounts: Option<[super::turret::Mount; 3]>,
     pub launches: [Vec<LaunchTransform>; 3],
@@ -62,11 +64,13 @@ impl WeaponMotion {
     }
 }
 
+#[derive(serde::Serialize)]
 pub enum FlightRules {
     Shell(ShellRules),
     Missile(MissileRules),
 }
 
+#[derive(serde::Serialize)]
 pub struct ShellRules {
     pub detonate_calls_kill: bool,
     pub tumble: bool,
@@ -79,6 +83,7 @@ pub struct ShellRules {
     pub lifespan: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct ShellSpeedScale {
     pub minimum_speed: f32,
     pub minimum_range: f32,
@@ -99,17 +104,20 @@ impl ShellSpeedScale {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct ShellContact {
     pub geometry: crate::collision_geometry::Geometry,
     pub clear: Option<ClearBuilding>,
 }
 
+#[derive(serde::Serialize)]
 pub struct ClearBuilding {
     pub count: u32,
     pub allowed: Vec<String>,
     pub forbidden: Vec<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Shell {
     start: [f32; 3],
     end: [f32; 3],
@@ -120,12 +128,14 @@ pub(super) struct Shell {
     launched: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum Control {
     Shell(Shell),
     Missile(missile::Missile),
 }
 
 // One native Object transform and Physics state, shared by authored controls.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Flight {
     pub(super) motion: Motion,
     pub(super) controls: Vec<Control>,
@@ -136,6 +146,7 @@ pub(super) struct Flight {
     created_frame: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Motion {
     pub(super) position: [f32; 3],
     pub(super) axes: [[f32; 3]; 3],
@@ -150,6 +161,7 @@ pub(super) struct Motion {
     bouncing: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct DirectHit {
     pub(super) deadline: u32,
     pub(super) radius: f32,

@@ -27,7 +27,7 @@ pub use bridges::{BridgeCell, BridgeGeometry};
 use crate::{Cell, GridError};
 use num_traits::ToPrimitive;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum CellType {
     Clear,
     Water,
@@ -38,6 +38,7 @@ pub enum CellType {
     Impassable,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TerrainCell {
     pub kind: CellType,
     pub pinched: bool,
@@ -45,6 +46,7 @@ pub struct TerrainCell {
 }
 
 /// Original integer polygon points retained for exact physics water queries.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WaterPolygon {
     name: String,
     initial_points: Vec<[i32; 3]>,
@@ -173,6 +175,7 @@ fn source_integer_real(value: i32) -> f32 {
     high + f32::from(lower)
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TerrainMap {
     width: u16,
     height: u16,
@@ -183,6 +186,8 @@ pub struct TerrainMap {
     water_centers: Vec<f32>,
     dynamic_water: Vec<dynamic_water::Entry>,
     water_revision: u64,
+    // Footprint events carry local changes; topology changes require a rebuild.
+    navigation_revision: u64,
     rubble: std::collections::BTreeSet<Cell>,
     path_changes: std::collections::BTreeMap<usize, (CellType, bool)>,
     bridges: Vec<bridges::BridgeLayer>,
@@ -192,6 +197,10 @@ pub struct TerrainMap {
 }
 
 impl TerrainMap {
+    pub(crate) const fn navigation_revision(&self) -> u64 {
+        self.navigation_revision
+    }
+
     #[must_use]
     pub fn bridge_layer_active(&self, layer: u8) -> bool {
         if layer == WALL_LAYER {
@@ -212,6 +221,7 @@ impl TerrainMap {
     }
 
     pub fn set_ground_heights(&mut self, sample: impl Fn([f32; 2]) -> f32) {
+        self.navigation_revision += 1;
         for y in 0..self.height {
             for x in 0..self.width {
                 let index = usize::from(y) * usize::from(self.width) + usize::from(x);
@@ -265,6 +275,7 @@ impl TerrainMap {
             }
         }
         self.bridges.push(bridge);
+        self.navigation_revision += 1;
         Ok(layer)
     }
 
@@ -303,6 +314,20 @@ impl TerrainMap {
             .get(usize::from(layer.checked_sub(FIRST_BRIDGE_LAYER)?))?
             .cells
             .get(&cell)
+    }
+
+    pub(crate) fn path_layer_cells(&self, layer: u8) -> impl Iterator<Item = (Cell, &BridgeCell)> {
+        let cells = if layer == WALL_LAYER {
+            Some(&self.walls.cells)
+        } else {
+            layer
+                .checked_sub(FIRST_BRIDGE_LAYER)
+                .and_then(|index| self.bridges.get(usize::from(index)))
+                .map(|bridge| &bridge.cells)
+        };
+        cells
+            .into_iter()
+            .flat_map(|cells| cells.iter().map(|(&cell, data)| (cell, data)))
     }
 
     #[must_use]
@@ -497,6 +522,7 @@ impl TerrainMap {
     }
 
     pub(crate) fn reset_bridges(&mut self) {
+        self.navigation_revision += 1;
         self.walls = walls::Layer::new();
         for index in 0..self.bridges.len() {
             self.set_bridge_destroyed(
@@ -552,6 +578,7 @@ impl TerrainMap {
         if !bridge.set_destroyed(destroyed) {
             return Ok(false);
         }
+        self.navigation_revision += 1;
         for (cell, data) in &bridge.cells {
             if data.connect_ground {
                 let cell_index =
@@ -658,6 +685,7 @@ impl TerrainMap {
             water_centers: Vec::new(),
             dynamic_water: Vec::new(),
             water_revision: 0,
+            navigation_revision: 0,
             cells: (0..count)
                 .map(|_| TerrainCell {
                     kind: CellType::Clear,
@@ -754,6 +782,7 @@ impl TerrainMap {
     }
 
     pub(crate) fn reset_path_classification(&mut self) {
+        self.navigation_revision += 1;
         self.rubble.clear();
         for (index, (kind, pinched)) in std::mem::take(&mut self.path_changes) {
             self.cells[index].kind = kind;
@@ -806,6 +835,7 @@ impl TerrainMap {
 
     #[cfg(test)]
     pub(crate) fn set_rubble(&mut self, cells: &std::collections::BTreeSet<Cell>) {
+        self.navigation_revision += 1;
         self.rubble.clone_from(cells);
     }
 
@@ -877,6 +907,43 @@ impl TerrainMap {
     pub(crate) fn parachute_water_height(&self, position: [f32; 2], ground: f32) -> Option<f32> {
         self.water_surface_height(position)
             .filter(|height| ground < *height)
+    }
+}
+
+impl TerrainMap {
+    pub(crate) fn validate_persistence(&self) -> Result<(), &'static str> {
+        let cells = usize::from(self.width) * usize::from(self.height);
+        let corners = (usize::from(self.width) + 1) * (usize::from(self.height) + 1);
+        let inside = |cell: &Cell| cell.x < self.width && cell.y < self.height;
+        if cells == 0
+            || self.cells.len() != cells
+            || self.source_cliffs.len() != cells
+            || self.bridge_connections.len() != cells
+            || self.build_restrictions.len() != cells
+            || (!self.water_corners.is_empty() && self.water_corners.len() != corners)
+            || (!self.water_centers.is_empty() && self.water_centers.len() != cells)
+            || self.cells.iter().any(|cell| !cell.height.is_finite())
+            || self
+                .water_corners
+                .iter()
+                .chain(&self.water_centers)
+                .any(|height| !height.is_finite())
+            || self.rubble.iter().any(|cell| !inside(cell))
+            || self.path_changes.keys().any(|&index| index >= cells)
+            || self.bridges.len() > BRIDGE_LAYER_CAPACITY
+            || self
+                .bridges
+                .iter()
+                .any(|bridge| bridge.cells.keys().any(|cell| !inside(cell)))
+        {
+            return Err("Invalid saved terrain dimensions or cell storage");
+        }
+        for polygon in &self.water_polygons {
+            WaterPolygon::new(polygon.points.clone())?;
+            WaterPolygon::new(polygon.initial_points.clone())?;
+        }
+        self.validate_saved_water()?;
+        Ok(())
     }
 }
 

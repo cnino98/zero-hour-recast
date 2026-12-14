@@ -1,6 +1,7 @@
 //! Declarative placed-object sound properties; playback remains in the client.
 use super::{MapWorldPlacement, Skirmish};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Placement {
     pub object: MapWorldPlacement,
     pub sounds: [String; 4],

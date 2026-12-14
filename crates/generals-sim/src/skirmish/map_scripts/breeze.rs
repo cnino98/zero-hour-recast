@@ -4,7 +4,7 @@ use crate::skirmish::{Entity, Skirmish};
 use std::f32::consts::PI;
 
 /// Snapshot used by client updates while they mutate drawable instance matrices.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Breeze {
     pub direction: [f32; 2],
     pub intensity: f32,

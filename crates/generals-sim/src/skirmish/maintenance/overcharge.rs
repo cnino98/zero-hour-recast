@@ -2,16 +2,19 @@
 use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{DamageType, DeathType, Entity, Skirmish, module_updates::FOREVER};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub drain: f32,
     pub threshold: f32,
     pub energy_bonus: i32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     active: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub owner: usize,
     pub frame: u64,

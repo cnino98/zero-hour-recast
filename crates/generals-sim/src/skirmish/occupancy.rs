@@ -3,6 +3,7 @@
 //! One position/goal owner per cell is intentional; fixed occupants retain their
 //! position claim when another object crosses their cell.
 
+mod claims;
 mod info;
 mod snap;
 
@@ -13,8 +14,11 @@ use super::movement::grid_coordinate;
 use super::{CELL_SIZE, Cell, GroupKind, MovementSurface, Order, Skirmish, startup};
 use crate::grid::{CellInfo, LayerCell, RouteUnits};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Occupancy {
+    claims: claims::Claims,
     infos: Arc<BTreeMap<LayerCell, CellInfo>>,
+    // Preserve canonical iteration; owner mutations also update direct cell slots.
     goals: BTreeMap<LayerCell, usize>,
     positions: BTreeMap<LayerCell, usize>,
     aircraft_goals: BTreeMap<Cell, usize>,
@@ -22,9 +26,81 @@ pub(super) struct Occupancy {
     position_cells: Vec<Option<LayerCell>>,
 }
 
+impl crate::grid::occupancy::ActorOccupancy<'_> {
+    pub(crate) fn cell_index(&self, cell: Cell) -> Option<usize> {
+        self.game.grid.contains(cell).then(|| {
+            usize::from(cell.y) * usize::from(self.game.grid.width()) + usize::from(cell.x)
+        })
+    }
+
+    pub(crate) fn compute_cell_flags(&self, cell: Cell) -> u8 {
+        use crate::grid::occupancy::{
+            FIXED_ALLY, FIXED_ENEMY, GOAL, IDLE_POSITION, MOVING_ALLY, TRANSIENT_ALLY,
+            TRANSIENT_ENEMY, WIDTH_BLOCKER,
+        };
+        let game = self.game;
+        let node = LayerCell {
+            cell,
+            layer: self.layer,
+        };
+        let [position, goal] = game.occupancy.claims.at(node);
+        let mut flags = if goal.is_some() && goal != position {
+            GOAL
+        } else {
+            0
+        };
+        let Some(other) = position else {
+            return flags;
+        };
+        let unit = &game.entities[other];
+        // Width and idle policy includes the actor and ignored/dead claimants
+        // exactly as the original independent cell-info scans did.
+        if goal == position
+            && unit.alive()
+            && game.catalog[unit.type_index].crush.crushable_level > 0
+        {
+            flags |= WIDTH_BLOCKER;
+        }
+        if matches!(unit.ai.order, Order::Idle) {
+            flags |= IDLE_POSITION;
+        }
+        let actor = &game.entities[self.actor];
+        if other == self.actor || Some(other) == actor.ai.ignored_producer || !unit.alive() {
+            return flags;
+        }
+        let ally = game.allied(actor.owner, unit.owner);
+        let transient = goal != position;
+        if transient && ally {
+            flags |= MOVING_ALLY;
+        }
+        // AIPathfind.h enables INFANTRY_MOVES_THROUGH_INFANTRY. The source
+        // records the moving-ally flag before applying that exemption.
+        if matches!(
+            game.catalog[actor.type_index].group_kind,
+            GroupKind::Infantry
+        ) && matches!(
+            game.catalog[unit.type_index].group_kind,
+            GroupKind::Infantry
+        ) {
+            return flags;
+        }
+        if transient && ally {
+            flags |= TRANSIENT_ALLY;
+        } else if transient && !game.can_crush(self.actor, other) {
+            flags |= TRANSIENT_ENEMY;
+        } else if ally {
+            flags |= FIXED_ALLY;
+        } else if !transient && !game.can_crush(self.actor, other) {
+            flags |= FIXED_ENEMY;
+        }
+        flags
+    }
+}
+
 impl Occupancy {
     pub(super) fn new() -> Self {
         Self {
+            claims: claims::Claims::new(),
             infos: Arc::new(BTreeMap::new()),
             goals: BTreeMap::new(),
             positions: BTreeMap::new(),
@@ -43,17 +119,42 @@ impl Occupancy {
     }
 
     pub(super) fn position_owner_on(&self, node: LayerCell) -> Option<usize> {
-        self.positions.get(&node).copied()
+        self.claims.at(node)[0]
+    }
+
+    fn goal_owner_on(&self, node: LayerCell) -> Option<usize> {
+        self.claims.at(node)[1]
+    }
+
+    fn set_position_owner(&mut self, node: LayerCell, owner: Option<usize>) {
+        if let Some(owner) = owner {
+            self.positions.insert(node, owner);
+        } else {
+            self.positions.remove(&node);
+        }
+        let goal = self.goal_owner_on(node);
+        self.claims.set(node, [owner, goal]);
+    }
+
+    fn set_goal_owner(&mut self, node: LayerCell, owner: Option<usize>) {
+        if let Some(owner) = owner {
+            self.goals.insert(node, owner);
+        } else {
+            self.goals.remove(&node);
+        }
+        let position = self.position_owner_on(node);
+        self.claims.set(node, [position, owner]);
     }
 
     pub(super) fn landing_claimed(&self, cell: Cell) -> bool {
-        self.goals.contains_key(&LayerCell { cell, layer: 1 })
+        self.goal_owner_on(LayerCell { cell, layer: 1 }).is_some()
     }
 
     pub(super) fn clear(&mut self) {
         Arc::make_mut(&mut self.infos).clear();
         self.goals.clear();
         self.positions.clear();
+        self.claims.clear();
         self.aircraft_goals.clear();
         self.goal_cells.clear();
         self.position_cells.clear();
@@ -73,8 +174,7 @@ impl Occupancy {
 
     fn release_info(&mut self, node: LayerCell, obstacle: bool) {
         if !obstacle
-            && !self.goals.contains_key(&node)
-            && !self.positions.contains_key(&node)
+            && self.claims.at(node) == [None; 2]
             && (node.layer != 1 || !self.aircraft_goals.contains_key(&node.cell))
         {
             Arc::make_mut(&mut self.infos).remove(&node);
@@ -204,8 +304,8 @@ impl Skirmish {
             return;
         };
         for node in self.claim_nodes(id, center, true, true) {
-            if self.occupancy.goals.get(&node) == Some(&id) {
-                self.occupancy.goals.remove(&node);
+            if self.occupancy.goal_owner_on(node) == Some(id) {
+                self.occupancy.set_goal_owner(node, None);
             }
             if node.layer == 1 && self.occupancy.aircraft_goals.get(&node.cell) == Some(&id) {
                 self.occupancy.aircraft_goals.remove(&node.cell);
@@ -225,8 +325,8 @@ impl Skirmish {
             return;
         };
         for node in self.claim_nodes(id, center, true, false) {
-            if self.occupancy.positions.get(&node) == Some(&id) {
-                self.occupancy.positions.remove(&node);
+            if self.occupancy.position_owner_on(node) == Some(id) {
+                self.occupancy.set_position_owner(node, None);
                 self.occupancy
                     .release_info(node, self.navigation.layer_obstacle(node));
             }
@@ -293,7 +393,7 @@ impl Skirmish {
         );
         for node in self.claim_nodes(id, node, ground, false) {
             if self.occupancy.claim_info(node) {
-                self.occupancy.goals.insert(node, id);
+                self.occupancy.set_goal_owner(node, Some(id));
             }
         }
     }
@@ -333,12 +433,12 @@ impl Skirmish {
         );
         for claimed in self.claim_nodes(id, node, ground, false) {
             // PathfindCell::setPosUnit never overwrites an already fixed owner.
-            let existing = self.occupancy.positions.get(&claimed);
-            if existing.is_some() && existing == self.occupancy.goals.get(&claimed) {
+            let [existing, goal] = self.occupancy.claims.at(claimed);
+            if existing.is_some() && existing == goal {
                 continue;
             }
             if self.occupancy.claim_info(claimed) {
-                self.occupancy.positions.insert(claimed, id);
+                self.occupancy.set_position_owner(claimed, Some(id));
             }
         }
     }
@@ -373,17 +473,14 @@ impl Skirmish {
 
     /// `checkForMovement` checks claim identity, not velocity or the UI order.
     /// A position with the same goal owner is fixed even during an active task.
-    pub(super) fn route_units(&self, id: usize) -> RouteUnits {
+    pub(super) fn route_units(&self, id: usize) -> RouteUnits<'_> {
         self.route_units_on(id, self.entities[id].layer)
     }
 
-    pub(super) fn route_units_on(&self, id: usize, layer: u8) -> RouteUnits {
+    pub(super) fn route_units_on(&self, id: usize, layer: u8) -> RouteUnits<'_> {
         let actor = &self.entities[id];
-        let infantry = matches!(
-            self.catalog[actor.type_index].group_kind,
-            GroupKind::Infantry
-        );
-        let mut result = self.cell_info_context(layer);
+        let mut result: RouteUnits<'_> = self.path_info_on(layer);
+        result.actor = Some(crate::grid::occupancy::ActorOccupancy::new(self, id, layer));
         result.downhill_only = actor
             .active_locomotor(&self.catalog[actor.type_index])
             .ground
@@ -413,97 +510,23 @@ impl Skirmish {
                 .collect();
         }
         result.can_path_through_units = actor.ai.blocking.path_through_units;
-        for (&node, &other) in &self.occupancy.positions {
-            if node.layer != layer {
-                continue;
-            }
-            let cell = node.cell;
-            if other == id
-                || Some(other) == actor.ai.ignored_producer
-                || !self.entities[other].alive()
-            {
-                continue;
-            }
-            let unit = &self.entities[other];
-            let ally = self.allied(actor.owner, unit.owner);
-            let transient = self.occupancy.goals.get(&node) != Some(&other);
-            if transient && ally {
-                result.moving_allies.insert(cell);
-            }
-            // INFANTRY_MOVES_THROUGH_INFANTRY is enabled in AIPathfind.h.
-            if infantry
-                && matches!(
-                    self.catalog[unit.type_index].group_kind,
-                    GroupKind::Infantry
-                )
-            {
-                continue;
-            }
-            if transient && ally {
-                result.transient_allies.insert(cell);
-            } else if transient && !self.can_crush(id, other) {
-                result.transient_enemies.insert(cell);
-            } else if ally {
-                result.fixed_allies.insert(cell);
-            } else if !transient && !self.can_crush(id, other) {
-                result.fixed_enemies.insert(cell);
-            }
-        }
         result
     }
 
     /// Fresh retained INFO for source hierarchy/path-cost queries, which do not
     /// inspect actor-relative collision classes or unavailable destinations.
-    pub(super) fn layer_path_info(&self) -> BTreeMap<u8, RouteUnits> {
+    pub(super) fn layer_path_info(&self) -> BTreeMap<u8, RouteUnits<'static>> {
         std::iter::once(1)
             .chain(self.movement_terrain.path_layers())
             .map(|layer| (layer, self.path_info_on(layer)))
             .collect()
     }
 
-    fn path_info_on(&self, layer: u8) -> RouteUnits {
+    fn path_info_on(&self, layer: u8) -> RouteUnits<'static> {
         let mut result = RouteUnits::new();
         result.info_available = crate::grid::CELL_INFO_CAPACITY - self.occupancy.infos.len();
         // Searches share the current authoritative INFO; no per-layer copy or cache.
         result.shared_info = Some((layer, Arc::clone(&self.occupancy.infos)));
-        result
-    }
-
-    fn cell_info_context(&self, layer: u8) -> RouteUnits {
-        let mut result = self.path_info_on(layer);
-        result.width_blockers = self
-            .occupancy
-            .positions
-            .iter()
-            .filter_map(|(&node, &owner)| {
-                (node.layer == layer
-                    && self.occupancy.goals.get(&node) == Some(&owner)
-                    && self.entities[owner].alive()
-                    && self.catalog[self.entities[owner].type_index]
-                        .crush
-                        .crushable_level
-                        > 0)
-                .then_some(node.cell)
-            })
-            .collect();
-        result.goal_flags = self
-            .occupancy
-            .goals
-            .iter()
-            .filter_map(|(&cell, &owner)| {
-                (cell.layer == layer && self.occupancy.positions.get(&cell) != Some(&owner))
-                    .then_some(cell.cell)
-            })
-            .collect();
-        result.idle_positions = self
-            .occupancy
-            .positions
-            .iter()
-            .filter_map(|(&cell, &owner)| {
-                (cell.layer == layer && matches!(self.entities[owner].ai.order, Order::Idle))
-                    .then_some(cell.cell)
-            })
-            .collect();
         result
     }
 
@@ -522,7 +545,8 @@ impl Skirmish {
 
     pub(super) fn fixed_unit_blocks_on(&self, id: usize, cell: LayerCell) -> bool {
         let cell = self.navigation.resolve_layer(cell);
-        let Some(&other) = self.occupancy.positions.get(&cell) else {
+        let [position, goal] = self.occupancy.claims.at(cell);
+        let Some(other) = position else {
             return false;
         };
         let actor = &self.entities[id];
@@ -530,7 +554,7 @@ impl Skirmish {
         if other == id
             || Some(other) == actor.ai.ignored_producer
             || !target.alive()
-            || self.occupancy.goals.get(&cell) != Some(&other)
+            || goal != Some(other)
         {
             return false;
         }
@@ -546,15 +570,15 @@ impl Skirmish {
                 cell,
                 layer: node.layer,
             });
-            let Some(&owner) = self.occupancy.goals.get(&cell) else {
+            let [position, goal] = self.occupancy.claims.at(cell);
+            let Some(owner) = goal else {
                 return true;
             };
             owner == id
                 || Some(owner) == actor.ai.ignored_producer
                 || !self.entities[owner].alive()
                 || (!self.allied(actor.owner, self.entities[owner].owner)
-                    && (self.occupancy.positions.get(&cell) != Some(&owner)
-                        || self.can_crush(id, owner)))
+                    && (position != Some(owner) || self.can_crush(id, owner)))
         })
     }
 
@@ -577,7 +601,7 @@ impl Skirmish {
                 || Some(owner) == actor.ai.ignored_producer
                 || !self.entities[owner].alive()
                 || (!self.allied(actor.owner, self.entities[owner].owner)
-                    && (self.occupancy.positions.get(&node) != Some(&owner)
+                    && (self.occupancy.position_owner_on(node) != Some(owner)
                         || self.can_crush(id, owner)))
             {
                 continue;
@@ -601,6 +625,18 @@ impl Skirmish {
 mod tests {
     use super::super::{Kind, tests::game};
     use super::{Arc, LayerCell, MovementSurface};
+    use crate::grid::occupancy as claims;
+
+    fn any_claim(game: &super::Skirmish, actor: usize, flag: u8) -> bool {
+        let units = game.route_units(actor);
+        game.occupancy
+            .positions
+            .keys()
+            .chain(game.occupancy.goals.keys())
+            .any(|node| {
+                node.layer == game.entities[actor].layer && units.cell_flags(node.cell) & flag != 0
+            })
+    }
 
     #[test]
     fn global_infos_are_bounded_shared_by_claims_and_distinct_between_layers() {
@@ -612,7 +648,7 @@ mod tests {
                     layer: 1,
                 };
                 assert!(occupancy.claim_info(node));
-                occupancy.positions.insert(node, 0);
+                occupancy.set_position_owner(node, Some(0));
             }
         }
         let ground = crate::grid::LayerCell {
@@ -625,14 +661,17 @@ mod tests {
         };
         assert!(occupancy.claim_info(ground));
         assert!(!occupancy.claim_info(upper));
-        occupancy.goals.insert(ground, 1);
-        occupancy.positions.remove(&ground);
+        assert_eq!(occupancy.claims.at(upper), [None; 2]);
+        occupancy.set_goal_owner(ground, Some(1));
+        occupancy.set_position_owner(ground, None);
         occupancy.release_info(ground, false);
         assert!(!occupancy.claim_info(upper));
-        occupancy.goals.remove(&ground);
+        occupancy.set_goal_owner(ground, None);
         occupancy.release_info(ground, false);
         assert!(occupancy.claim_info(upper));
         assert_eq!(occupancy.infos.len(), crate::grid::CELL_INFO_CAPACITY);
+        assert_eq!(occupancy.claims.at(ground), [None; 2]);
+        assert_eq!(occupancy.claims.at(upper), [None; 2]);
     }
 
     #[test]
@@ -648,8 +687,8 @@ mod tests {
         };
         assert!(occupancy.claim_info(node));
         Arc::make_mut(&mut occupancy.infos).insert(node, crate::grid::CellInfo::new(shifted));
-        occupancy.positions.insert(node, 7);
-        occupancy.positions.remove(&node);
+        occupancy.set_position_owner(node, Some(7));
+        occupancy.set_position_owner(node, None);
         occupancy.release_info(node, true);
         assert!(occupancy.claim_info(node));
         assert!(
@@ -701,12 +740,16 @@ mod tests {
         for node in [LayerCell { cell, layer: 1 }, LayerCell { cell, layer }] {
             assert_eq!(game.occupancy.position_owner_on(node), Some(actor));
             assert_eq!(game.occupancy.goals.get(&node), Some(&actor));
+            assert_eq!(game.occupancy.claims.at(node), [Some(actor); 2]);
         }
         game.remove_goal(actor);
         game.remove_position(actor);
         assert!(game.occupancy.goals.is_empty());
         assert!(game.occupancy.positions.is_empty());
         assert!(game.occupancy.infos.is_empty());
+        for node in [LayerCell { cell, layer: 1 }, LayerCell { cell, layer }] {
+            assert_eq!(game.occupancy.claims.at(node), [None; 2]);
+        }
         // A retained upper layer beyond its allocated rectangle uses getCell's
         // native ground fallback for every position and goal footprint cell.
         game.entities[actor].position = [25.0, 105.0];
@@ -814,11 +857,11 @@ mod tests {
                     .get(&crate::grid::LayerCell { cell, layer: 1 });
                 assert_eq!(flags.has_info(cell), position.is_some() || goal.is_some());
                 assert_eq!(
-                    flags.goal_flags.contains(&cell),
+                    flags.cell_flags(cell) & claims::GOAL != 0,
                     goal.is_some() && goal != position
                 );
                 assert_eq!(
-                    flags.idle_positions.contains(&cell),
+                    flags.cell_flags(cell) & claims::IDLE_POSITION != 0,
                     position.is_some_and(|&owner| {
                         matches!(game.entities[owner].ai.order, super::Order::Idle)
                     })
@@ -912,8 +955,8 @@ mod tests {
                         let cell = super::Cell { x, y };
                         assert_eq!(
                             game.fixed_unit_blocks(id, cell),
-                            flags.fixed_allies.contains(&cell)
-                                || flags.fixed_enemies.contains(&cell)
+                            flags.cell_flags(cell) & claims::FIXED_ALLY != 0
+                                || flags.cell_flags(cell) & claims::FIXED_ENEMY != 0
                         );
                     }
                 }
@@ -949,8 +992,8 @@ mod tests {
             }
         ));
         assert!(game.unavailable_goals(mover).contains(&cell));
-        assert!(game.route_units(mover).fixed_allies.contains(&cell));
-        assert!(game.route_units(mover).fixed_enemies.is_empty());
+        assert!(game.route_units(mover).cell_flags(cell) & claims::FIXED_ALLY != 0);
+        assert!(!any_claim(&game, mover, claims::FIXED_ENEMY));
     }
 
     #[test]
@@ -969,7 +1012,7 @@ mod tests {
         let cell = game
             .movement_cell(ally, game.entities[ally].position)
             .unwrap();
-        assert!(game.route_units(mover).fixed_allies.is_empty());
+        assert!(!any_claim(&game, mover, claims::FIXED_ALLY));
         assert!(!game.destination_unclaimed_on(
             mover,
             crate::grid::LayerCell {
@@ -978,7 +1021,7 @@ mod tests {
             }
         ));
         game.reserve_goal(ally, [255.0, 85.0]);
-        assert!(game.route_units(mover).moving_allies.contains(&cell));
+        assert!(game.route_units(mover).cell_flags(cell) & claims::MOVING_ALLY != 0);
         assert!(game.destination_unclaimed_on(
             mover,
             crate::grid::LayerCell {
@@ -1012,10 +1055,10 @@ mod tests {
                 layer: game.entities[mover].layer
             }
         ));
-        assert!(game.route_units(mover).fixed_enemies.contains(&cell));
-        assert!(game.route_units(mover).fixed_allies.is_empty());
+        assert!(game.route_units(mover).cell_flags(cell) & claims::FIXED_ENEMY != 0);
+        assert!(!any_claim(&game, mover, claims::FIXED_ALLY));
         game.entities[mover].ai.ignored_producer = Some(victim);
-        assert!(game.route_units(mover).fixed_enemies.is_empty());
+        assert!(!any_claim(&game, mover, claims::FIXED_ENEMY));
         assert!(game.destination_unclaimed_on(
             mover,
             crate::grid::LayerCell {
@@ -1036,7 +1079,7 @@ mod tests {
                 layer: game.entities[mover].layer
             }
         ));
-        assert!(game.route_units(mover).fixed_enemies.is_empty());
+        assert!(!any_claim(&game, mover, claims::FIXED_ENEMY));
         game.catalog[infantry].crush.crushable_level = 255;
         game.catalog[infantry].crush.squish_module = Some(0);
         assert!(game.can_crush(mover, victim));
@@ -1058,3 +1101,51 @@ mod tests {
 #[cfg(test)]
 #[path = "occupancy/info_context_tests.rs"]
 mod info_context_tests;
+
+#[cfg(test)]
+#[path = "occupancy/eager_tests.rs"]
+mod eager_tests;
+
+#[cfg(test)]
+#[path = "occupancy/lazy_tests.rs"]
+mod lazy_tests;
+
+impl Occupancy {
+    pub(super) fn validate_persistence(
+        &self,
+        actors: usize,
+        grid: &crate::Grid,
+    ) -> Result<(), &'static str> {
+        let cell = |node: &LayerCell| {
+            grid.contains(node.cell) && usize::from(node.layer) < crate::terrain::PATH_LAYER_COUNT
+        };
+        if !self
+            .claims
+            .validate_persistence(actors, grid.width(), grid.height())
+            || self
+                .goals
+                .iter()
+                .chain(&self.positions)
+                .any(|(node, &id)| !cell(node) || id >= actors)
+            || self
+                .aircraft_goals
+                .iter()
+                .any(|(&node, &id)| !grid.contains(node) || id >= actors)
+            || self.goal_cells.len() > actors
+            || self.position_cells.len() > actors
+            || self
+                .goal_cells
+                .iter()
+                .chain(&self.position_cells)
+                .flatten()
+                .any(|node| !cell(node))
+            || self
+                .infos
+                .iter()
+                .any(|(node, info)| !cell(node) || !cell(&info.coordinate))
+        {
+            return Err("Invalid saved path occupancy or claimant");
+        }
+        Ok(())
+    }
+}

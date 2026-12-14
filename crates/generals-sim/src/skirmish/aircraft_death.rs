@@ -5,6 +5,7 @@ mod runtime;
 #[cfg(test)]
 pub(in crate::skirmish) mod tests;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct NativeState {
     roll: f32,
     dead_frame: u32,
@@ -21,6 +22,7 @@ impl NativeState {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct Jet {
     /// On-ground, initial, secondary, hit-ground, final, in native callback order.
     pub phases: [Phase; 5],
@@ -33,7 +35,7 @@ pub struct Jet {
     pub loop_sound: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Phase {
     pub effect: String,
     pub objects: Option<physical_ocl::List>,

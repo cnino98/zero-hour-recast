@@ -6,7 +6,7 @@ use crate::{
 };
 use generals_sim::skirmish::special_ability::BurtonCharge;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum TargetCommand {
     Knife,
     Charge(BurtonCharge),

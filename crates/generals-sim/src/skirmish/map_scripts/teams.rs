@@ -119,13 +119,21 @@ impl Skirmish {
         if player_relation.is_none() && self.map_side_state.team_relations.is_empty() {
             return None;
         }
-        if !self.map_side_state.members.contains_key(&actor)
-            && !self.map_side_state.members.contains_key(&target)
-        {
+        let first = self.map_side_state.members.get(&actor);
+        let second = self.map_side_state.members.get(&target);
+        if first.is_none() && second.is_none() {
             return None;
         }
-        let first = name(self, &self.map_side_state.members, actor)?;
-        let second = name(self, &self.map_side_state.members, target)?;
+        let first = match first {
+            Some(name) => name.as_str(),
+            None if self.entities[actor].owner == self.neutral_owner() => "team",
+            None => return None,
+        };
+        let second = match second {
+            Some(name) => name.as_str(),
+            None if self.entities[target].owner == self.neutral_owner() => "team",
+            None => return None,
+        };
         if let Some(relation) = self
             .map_side_state
             .team_relations
@@ -177,11 +185,43 @@ mod tests {
     }
 
     #[test]
+    fn missing_members_keep_neutral_default_names_without_admitting_two_absent_teams() {
+        let mut game = crate::skirmish::tests::game();
+        let neutral = game.spawn(6, game.neutral_owner(), [350.0, 300.0], true);
+        let player = game.spawn(6, 0, [400.0, 300.0], true);
+        game.map_side_state.members.remove(&neutral);
+        game.map_side_state.members.remove(&player);
+        game.map_side_state.team_relations = std::collections::BTreeMap::from([
+            (
+                "team".into(),
+                std::collections::BTreeMap::from([("teamplayer0".into(), 2)]),
+            ),
+            (
+                "teamplayer0".into(),
+                std::collections::BTreeMap::from([("team".into(), 0)]),
+            ),
+        ]);
+        assert_eq!(game.map_team_relationship(neutral, player), None);
+        assert_eq!(game.map_team_relationship(player, neutral), None);
+        game.map_side_state
+            .members
+            .insert(player, "teamplayer0".into());
+        assert_eq!(game.map_team_relationship(neutral, player), Some(2));
+        assert_eq!(game.map_team_relationship(player, neutral), Some(0));
+        game.map_side_state.members.remove(&player);
+        game.map_side_state.members.insert(neutral, "team".into());
+        // Missing playable membership cannot fall back to the neutral team.
+        assert_eq!(game.map_team_relationship(neutral, player), None);
+        assert_eq!(game.map_team_relationship(player, neutral), None);
+    }
+
+    #[test]
     fn named_civilian_side_override_is_directional_and_restart_clears_live_relations() {
         let mut game = crate::skirmish::tests::game();
         game.layout
             .map_sides
             .push(crate::skirmish::map_scripts::SideDefinition {
+                color: None,
                 name: "Civ_Gat".into(),
                 faction: "FactionCivilian".into(),
                 human: false,

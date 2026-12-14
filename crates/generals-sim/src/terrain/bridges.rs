@@ -4,6 +4,7 @@ use crate::terrain::WALL_LAYER;
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct BridgeGeometry {
     pub from: [f32; 3],
     pub to: [f32; 3],
@@ -11,11 +12,13 @@ pub struct BridgeGeometry {
     pub corners: [[f32; 3]; 4],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct BridgeCell {
     pub kind: CellType,
     pub connect_ground: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct BridgeLayer {
     pub geometry: BridgeGeometry,
     pub cells: BTreeMap<Cell, BridgeCell>,

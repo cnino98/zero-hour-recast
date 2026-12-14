@@ -140,6 +140,26 @@ pub(super) fn sphere(
             radius: mesh.sphere_radius,
         });
     };
+    let bounds = hlod_bounds(meshes, boxes, lod, pivots, absent)?;
+    Some(sphere_for_box(&bounds))
+}
+
+pub(super) fn sphere_for_box(bounds: &Bounds) -> super::Sphere {
+    let center = std::array::from_fn(|axis| (bounds.max[axis] + bounds.min[axis]) * 0.5);
+    let extent = std::array::from_fn(|axis| (bounds.max[axis] - bounds.min[axis]) * 0.5);
+    super::Sphere {
+        center,
+        radius: length(extent),
+    }
+}
+
+pub(super) fn hlod_bounds(
+    meshes: &[Mesh],
+    boxes: &[&[u8]],
+    lod: &[u8],
+    pivots: &[Pivot],
+    absent: &[String],
+) -> Option<Bounds> {
     let mut combined: Option<Bounds> = None;
     for (name, bone) in all_bindings(lod).ok()? {
         // HLodClass constructor adds a subobject only after Create_Render_Obj succeeds.
@@ -193,12 +213,7 @@ pub(super) fn sphere(
         min: [0.0; 3],
         max: [0.0; 3],
     });
-    let center = std::array::from_fn(|axis| (bounds.max[axis] + bounds.min[axis]) * 0.5);
-    let extent = std::array::from_fn(|axis| (bounds.max[axis] - bounds.min[axis]) * 0.5);
-    Some(super::Sphere {
-        center,
-        radius: length(extent),
-    })
+    Some(bounds)
 }
 
 // The first HLOD child is converted to MinMaxAABox before transform; later

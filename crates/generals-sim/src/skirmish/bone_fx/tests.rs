@@ -283,3 +283,46 @@ fn structure_completion_stops_first_active_bone_update_without_reinitializing_it
             .all(|timer| *timer == -1)
     );
 }
+
+#[test]
+fn body_damage_dispatch_preserves_interleaved_transition_and_bone_modules() {
+    use crate::skirmish::structure_death::{TransitionRules, VisualAction};
+    let (mut game, id) = fixture(vec![rules()]);
+    let unit = &mut game.catalog[game.entities[id].type_index];
+    let damage = unit
+        .behavior_modules
+        .iter()
+        .position(|entry| entry.family == "BoneFXDamage")
+        .unwrap();
+    for _ in 0..2 {
+        register_behavior(unit, "TransitionDamageFX", 4);
+        unit.behavior.damage_transitions.push(TransitionRules {
+            suppress_water: false,
+            suppress_water_fx: false,
+            effects: std::array::from_fn(|_| Vec::new()),
+            particles: std::array::from_fn(|_| Vec::new()),
+        });
+    }
+    let first = unit
+        .behavior_modules
+        .remove(unit.behavior_modules.len() - 2);
+    unit.behavior_modules.insert(damage, first);
+    game.presentation.weapon_fx.clear();
+    game.attempt_health_damage(id, None, 85.0, DamageType::Unresistable, DeathType::Normal);
+    let calls: Vec<_> = game
+        .presentation
+        .weapon_fx
+        .iter()
+        .filter_map(|event| match *event {
+            WeaponFxEvent::Structure(index) => {
+                match game.presentation.structure_events[index].action {
+                    VisualAction::TransitionClear { module } => Some(("transition", module)),
+                    _ => None,
+                }
+            }
+            WeaponFxEvent::BoneFx(index) => Some(("bone", game.presentation.bone_fx[index].module)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, [("transition", 0), ("bone", 0), ("transition", 1)]);
+}

@@ -1,6 +1,8 @@
 //! SH `AIWanderState` / `AIPanicState`, with `ALLOW_BACKTRACK` waypoint links.
 // AIWanderState adds an object-ID stagger to its ten-frame wait.
 const WANDER_WAIT_BASE_FRAMES: i32 = 10;
+// AIFollowWaypointPathState::calcExtraPathDistance bounds cyclic-path lookahead.
+const EXTRA_PATH_LOOKAHEAD_LINKS: usize = 5;
 
 use crate::skirmish::{
     AiWaypoint, CELL_SIZE, Order, Skirmish, ai_goals::MainState, ground_movement::MoveResult,
@@ -8,6 +10,33 @@ use crate::skirmish::{
 };
 use num_traits::ToPrimitive;
 
+pub(super) fn extra_path_distance(graph: &[AiWaypoint], mut current: Option<usize>) -> f32 {
+    let mut distance = CELL_SIZE / 10.0;
+    for _ in 0..EXTRA_PATH_LOOKAHEAD_LINKS {
+        let Some(index) = current else {
+            break;
+        };
+        let waypoint = &graph[index];
+        let Some(next) = waypoint
+            .links
+            .first()
+            .and_then(|link| graph.iter().position(|node| node.id == *link))
+        else {
+            break;
+        };
+        let point = graph[next].position;
+        let squared = [
+            point[0] - waypoint.position[0],
+            point[1] - waypoint.position[1],
+        ]
+        .map(|value| value * value);
+        distance += (squared[0] + squared[1]).sqrt();
+        current = Some(next);
+    }
+    distance
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     graph: Vec<AiWaypoint>,
     current: Option<usize>,
@@ -18,6 +47,20 @@ pub(in crate::skirmish) struct State {
 }
 
 impl State {
+    pub(in crate::skirmish) fn validate_saved(&self, active: bool) -> Result<(), &'static str> {
+        if (active && self.current.is_none())
+            || self.current.is_some_and(|index| index >= self.graph.len())
+            || !self.offset.into_iter().all(f32::is_finite)
+            || self
+                .graph
+                .iter()
+                .any(|point| !point.position.into_iter().all(f32::is_finite))
+        {
+            return Err("Invalid saved wander waypoint graph or continuation");
+        }
+        Ok(())
+    }
+
     pub(in crate::skirmish) const fn new() -> Self {
         Self {
             graph: Vec::new(),
@@ -64,17 +107,7 @@ impl Skirmish {
         };
         actor.ai.primary.sleep_until = 0;
         let state = &mut actor.ai.command.wander[which];
-        state.graph = graph
-            .iter()
-            .map(|waypoint| AiWaypoint {
-                name: waypoint.name.clone(),
-                id: waypoint.id,
-                position: waypoint.position,
-                labels: waypoint.labels.clone(),
-                links: waypoint.links.clone(),
-                bidirectional: waypoint.bidirectional,
-            })
-            .collect();
+        graph.clone_into(&mut state.graph);
         state.current = Some(current);
         if !panic {
             state.prior = None;
@@ -132,30 +165,7 @@ impl Skirmish {
 
     fn wander_extra_distance(&self, id: usize, which: usize) -> f32 {
         let state = &self.entities[id].ai.command.wander[which];
-        let mut current = state.current;
-        let mut distance = CELL_SIZE / 10.0;
-        for _ in 0..5 {
-            let Some(index) = current else {
-                break;
-            };
-            let waypoint = &state.graph[index];
-            let Some(next) = waypoint
-                .links
-                .first()
-                .and_then(|link| state.graph.iter().position(|node| node.id == *link))
-            else {
-                break;
-            };
-            let point = state.graph[next].position;
-            let squared = [
-                point[0] - waypoint.position[0],
-                point[1] - waypoint.position[1],
-            ]
-            .map(|value| value * value);
-            distance += (squared[0] + squared[1]).sqrt();
-            current = Some(next);
-        }
-        distance
+        extra_path_distance(&state.graph, state.current)
     }
 
     fn compute_wander_goal(&mut self, id: usize, which: usize) {
@@ -286,6 +296,7 @@ impl Skirmish {
             actor.ai.motion.clear_ultra_accuracy();
             self.set_flight_precision(id, false, false);
         }
+        self.stop_move_audio(id);
     }
 }
 
@@ -312,6 +323,100 @@ mod tests {
                 bidirectional: false,
             },
         ]
+    }
+
+    #[test]
+    fn path_lookahead_uses_first_links_and_stops_after_five_even_on_a_loop() {
+        let mut graph = route();
+        graph[0].links.push(40);
+        assert_eq!(
+            extra_path_distance(&graph, Some(0)).to_bits(),
+            41.0_f32.to_bits()
+        );
+        graph[1].links.push(40);
+        assert_eq!(
+            extra_path_distance(&graph, Some(0)).to_bits(),
+            201.0_f32.to_bits()
+        );
+        graph[1].links[0] = 999;
+        assert_eq!(
+            extra_path_distance(&graph, Some(0)).to_bits(),
+            41.0_f32.to_bits()
+        );
+        assert_eq!(
+            extra_path_distance(&graph, None).to_bits(),
+            1.0_f32.to_bits()
+        );
+    }
+
+    #[test]
+    fn snapshots_reject_invalid_wander_and_panic_continuations() {
+        use crate::skirmish::persistence;
+
+        for panic in [false, true] {
+            for malformed in 0..4 {
+                let (mut game, actor) = crate::skirmish::ground_movement::tests::moving_tank();
+                game.start_waypoint_wander(actor, &route(), 0, panic);
+                let identity = persistence::identity(&game, [1; 32], [2; 32], [3; 32]).unwrap();
+                let state = &mut game.entities[actor].ai.command.wander[usize::from(panic)];
+                match malformed {
+                    0 => state.current = Some(state.graph.len()),
+                    1 => state.offset[0] = f32::NAN,
+                    2 => state.graph[0].position[1] = f32::INFINITY,
+                    _ => *state = State::new(),
+                }
+                let bytes = persistence::encode(&game, &identity).unwrap();
+                let (baseline, _) = crate::skirmish::ground_movement::tests::moving_tank();
+                assert!(persistence::restore(&bytes, baseline, &identity).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn snapshot_accepts_empty_inactive_wander_states() {
+        use crate::skirmish::persistence;
+
+        let (original, actor) = crate::skirmish::ground_movement::tests::moving_tank();
+        assert!(
+            original.entities[actor]
+                .ai
+                .command
+                .wander
+                .iter()
+                .all(|state| state.current.is_none() && state.graph.is_empty())
+        );
+        let identity = persistence::identity(&original, [1; 32], [2; 32], [3; 32]).unwrap();
+        let bytes = persistence::encode(&original, &identity).unwrap();
+        let (baseline, _) = crate::skirmish::ground_movement::tests::moving_tank();
+        let restored = persistence::restore(&bytes, baseline, &identity).unwrap();
+        assert_eq!(bytes, persistence::encode(&restored, &identity).unwrap());
+    }
+
+    #[test]
+    fn saved_wander_and_panic_resume_the_same_route_and_rng() {
+        use crate::skirmish::persistence;
+
+        for panic in [false, true] {
+            let (mut original, actor) = crate::skirmish::ground_movement::tests::moving_tank();
+            original.start_waypoint_wander(actor, &route(), 0, panic);
+            for _ in 0..10 {
+                original.step();
+            }
+            let identity = persistence::identity(&original, [1; 32], [2; 32], [3; 32]).unwrap();
+            let bytes = persistence::encode(&original, &identity).unwrap();
+            let (baseline, _) = crate::skirmish::ground_movement::tests::moving_tank();
+            let mut restored = persistence::restore(&bytes, baseline, &identity).unwrap();
+            for _ in 0..60 {
+                original.step();
+                restored.step();
+                assert_eq!(
+                    persistence::digest(&original).unwrap(),
+                    persistence::digest(&restored).unwrap(),
+                    "panic {panic}, frame {}",
+                    original.tick
+                );
+            }
+        }
     }
 
     #[test]

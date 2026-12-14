@@ -112,7 +112,16 @@ struct Input<'w, 's> {
     >,
     icons: Res<'w, Assets<PromotionIcon>>,
     window: Single<'w, 's, (Entity, &'static mut Window), With<PrimaryWindow>>,
-    camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<WorldCamera>>,
+    camera: Single<
+        'w,
+        's,
+        (
+            &'static Camera,
+            &'static GlobalTransform,
+            &'static Projection,
+        ),
+        With<WorldCamera>,
+    >,
     radius: Single<
         'w,
         's,
@@ -208,8 +217,12 @@ impl Input<'_, '_> {
                     self.camera.1,
                     Vec3::new(rendered.x, self.terrain.sample(rendered), -rendered.y),
                 )?;
-                let ray = self.camera.0.viewport_to_world(self.camera.1, screen)?;
-                progress.point = self.terrain.ray_point(ray).map(|point| point * 10.0);
+                let segment = crate::input::picking::pick_segment(*self.camera, screen)
+                    .ok_or("missing perspective terrain pick segment")?;
+                progress.point = self
+                    .terrain
+                    .cast_ray(segment)
+                    .map(|point| Vec2::new(point.x, -point.z) * 10.0);
                 self.window.1.set_cursor_position(Some(screen));
             }
             4 => {

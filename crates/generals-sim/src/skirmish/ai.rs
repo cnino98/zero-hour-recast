@@ -12,6 +12,7 @@ mod attack_area;
 pub(super) use attack_area::State as AttackAreaState;
 
 /// `AIUpdate` mood attitude and next scheduled scan, including its first RNG offset.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Mood {
     pub(super) next_check: u64,
     pub(super) offset_check: bool,
@@ -28,7 +29,7 @@ impl Mood {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) enum GuardPhase {
     Return,
     Idle,
@@ -37,6 +38,7 @@ pub(super) enum GuardPhase {
     Aggressor,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct GuardState {
     pub(super) center: [f32; 3],
     pub(super) phase: GuardPhase,
@@ -872,6 +874,7 @@ impl Skirmish {
 }
 
 /// Retained `AIFollowPathState` route and destination-adjustment state.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Waypoints {
     // Current command group's cardinality for fixed-profile adjustDestination.
     pub points: Vec<[f32; 3]>,

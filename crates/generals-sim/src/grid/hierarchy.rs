@@ -45,7 +45,7 @@ struct Node {
 struct Search<'a> {
     grid: &'a Grid,
     query: &'a HierarchyQuery,
-    units: &'a BTreeMap<u8, RouteUnits>,
+    units: &'a BTreeMap<u8, RouteUnits<'a>>,
     nodes: BTreeMap<LayerCell, Node>,
     open: BinaryHeap<Reverse<(u32, u64, LayerCell)>>,
     closed: Vec<LayerCell>,
@@ -58,7 +58,7 @@ impl Grid {
     pub(crate) fn hierarchical_corridor(
         &self,
         query: &HierarchyQuery,
-        units: &BTreeMap<u8, RouteUnits>,
+        units: &BTreeMap<u8, RouteUnits<'_>>,
     ) -> HierarchyResult {
         Search {
             grid: self,

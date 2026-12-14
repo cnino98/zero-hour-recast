@@ -5,6 +5,26 @@ use crate::skirmish::{
 };
 
 #[test]
+fn physics_membership_begins_at_its_actual_registration_including_railroad() {
+    for family in ["PhysicsBehavior", "RailroadBehavior"] {
+        let mut game = game();
+        let kind = game.type_for(0, crate::skirmish::Kind::Tank).unwrap();
+        game.catalog[kind].update_modules.clear();
+        game.catalog[kind].behavior_modules.clear();
+        let id = game.spawn(kind, 0, [300.0, 200.0], true);
+        assert!(!game.registered_physics(id));
+        // Construct the source registration prefix one module at a time. A
+        // template's later Physics entry cannot skip legacy integration yet.
+        tests::register_update(&mut game.catalog[kind], "BaseRegenerateUpdate");
+        tests::register_update(&mut game.catalog[kind], family);
+        game.allocate_object_update(id, 2, 0);
+        assert!(!game.registered_physics(id));
+        game.allocate_object_update(id, 2, 0);
+        assert!(game.registered_physics(id));
+    }
+}
+
+#[test]
 fn authored_ocl_timer_registration_depends_on_instance_data_not_template_name() {
     let mut unit = tests::fixture_type(
         crate::skirmish::Faction::Usa,
@@ -130,4 +150,38 @@ fn destruction_request_retains_lookup_and_heap_until_end_frame_drain() {
     );
     game.tick = 1;
     game.run_object_updates();
+}
+
+#[test]
+fn saved_scheduler_retains_destroyed_module_tombstones_but_rejects_lost_live_handles() {
+    let mut game = game();
+    regeneration(&mut game.catalog[6], &["Regenerate"]);
+    game.catalog[6].maintenance.regeneration = Some(Regeneration {
+        percent_per_second: 0.1,
+        delay: 9,
+    });
+    let id = game.spawn(6, 0, [300.0, 200.0], true);
+    let owner = game.entities[id].update_owner;
+    let handles = std::mem::take(&mut game.update_objects[owner].handles);
+    assert!(
+        game.update_scheduler
+            .validate_persistence(&game.update_objects)
+            .is_err()
+    );
+    game.update_objects[owner].handles = handles;
+    game.destroy_maintenance_object(id);
+    game.update_scheduler
+        .validate_persistence(&game.update_objects)
+        .unwrap();
+    game.process_update_destruction();
+    assert!(!game.entities[id].exists());
+    game.update_scheduler
+        .validate_persistence(&game.update_objects)
+        .unwrap();
+    game.update_objects[owner].destroy_requested = false;
+    assert!(
+        game.update_scheduler
+            .validate_persistence(&game.update_objects)
+            .is_err()
+    );
 }

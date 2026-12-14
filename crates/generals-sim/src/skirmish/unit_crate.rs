@@ -1,6 +1,7 @@
 //! SH UnitCrateCollide.cpp: factory creation precedes the default radius20 search.
 use super::{Skirmish, object_sounds::Action, veterancy_crate::Restrictions};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub unit: String,
     pub count: u32,

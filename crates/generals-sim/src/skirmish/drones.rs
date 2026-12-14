@@ -14,6 +14,7 @@ pub(super) use spawn::validate;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Upgrade {
     pub trigger: String,
     pub conflicts: Vec<String>,
@@ -26,6 +27,7 @@ pub(in crate::skirmish) enum SlavedInterface {
     Mob(usize),
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub guard_range: f32,
     pub guard_wander: f32,
@@ -40,6 +42,7 @@ pub struct Rules {
     pub stay_on_master_layer: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Repair {
     pub range: f32,
     pub altitude: [f32; 2],
@@ -51,6 +54,7 @@ pub struct Repair {
     pub welding_bone: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum RepairState {
     None,
     Unpacking,
@@ -60,6 +64,7 @@ enum RepairState {
     Retracting,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WeldEvent {
     pub object: usize,
     pub type_index: usize,
@@ -67,6 +72,7 @@ pub struct WeldEvent {
     pub weld: Weld,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Weld {
     pub frame: u64,
     pub lifetime: f32,
@@ -74,6 +80,7 @@ pub struct Weld {
     pub health_ratio: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     parent: Option<usize>,
     offset: [f32; 3],

@@ -1,17 +1,27 @@
 //! `GameLogic` command-list admission between scripts and object updates.
+pub mod replay;
+pub mod snapshot;
+pub mod validate;
 use super::{CommandMode, Mouse};
 use crate::{control_bar::CommandAction, playtest::Match};
 use bevy::prelude::{Vec2, Vec3};
 use generals_sim::skirmish::PowerTarget;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Queue {
+    #[serde(skip)]
+    pub(crate) journal: replay::Journal,
+    #[serde(skip)]
+    pub(crate) replay_error: Option<String>,
+    #[serde(skip)]
+    pub(crate) recording_path: Option<std::path::PathBuf>,
     pending: Vec<Message>,
     pub(super) members: Vec<usize>,
     pub(crate) drawables: Vec<usize>,
     pub(crate) executing: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Message {
     generation: u32,
     owner: usize,
@@ -21,10 +31,16 @@ struct Message {
     kind: Kind,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kind {
+    Academy {
+        owner: usize,
+        event: generals_sim::skirmish::AcademyEvent,
+    },
     Action(CommandAction),
     Targeted {
         mode: CommandMode,
+        #[serde(with = "snapshot::vec3")]
         point: Vec3,
         target: Option<usize>,
     },
@@ -36,19 +52,22 @@ pub enum Kind {
     },
     Force {
         target: Option<usize>,
+        #[serde(with = "snapshot::optional_vec3")]
         point: Option<Vec3>,
     },
     Move {
+        #[serde(with = "snapshot::vec3")]
         point: Vec3,
         waypoints: bool,
     },
-    Guard(Vec3),
+    Guard(#[serde(with = "snapshot::vec3")] Vec3),
     Rally {
         object: usize,
+        #[serde(with = "snapshot::vec3")]
         point: Vec3,
     },
     Attack(usize),
-    Override(Vec3),
+    Override(#[serde(with = "snapshot::vec3")] Vec3),
     Context {
         mode: CommandMode,
         target: usize,
@@ -58,6 +77,7 @@ pub enum Kind {
     ActorContext(ActorOrder),
     Build {
         unit: usize,
+        #[serde(with = "snapshot::vec2")]
         point: Vec2,
         angle: f32,
     },
@@ -80,16 +100,23 @@ pub enum Kind {
     SelectionBoundary,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ActorOrder {
     Repair(usize),
     Attack(usize),
     AssistBuild(usize),
     Deliver(usize),
     Harvest(usize),
-    Rally(Vec3),
+    Rally(#[serde(with = "snapshot::vec3")] Vec3),
 }
 
 impl Queue {
+    pub(crate) fn rebind(&mut self, generation: u32) {
+        for message in &mut self.pending {
+            message.generation = generation;
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.pending.clear();
         self.members.clear();
@@ -98,7 +125,7 @@ impl Queue {
 }
 
 pub fn enqueue(battle: &mut Match, mouse: Option<&Mouse>, kind: Kind) {
-    if battle.observing_from_start() {
+    if !battle.in_game() || battle.observing_from_start() || battle.commands.journal.replaying() {
         return;
     }
     let snapshot = |ids: &[usize]| {
@@ -209,19 +236,52 @@ pub(super) fn issue(battle: &mut Match, mouse: &mut Mouse, kind: Kind) {
 
 /// The ordinary client and installed controllers share this command boundary.
 pub fn step(battle: &mut Match, mouse: &mut Mouse) {
-    if !battle.started || battle.paused {
+    if !battle.in_game() || battle.paused {
+        return;
+    }
+    if !replay_boundary(battle, mouse, true) {
         return;
     }
     battle.simulation.sync_drawable_selection(&battle.selected);
     if !battle.simulation.begin_step() {
+        battle
+            .simulation
+            .set_replay_power_queries(battle.commands.journal.replaying());
+        if let Err(error) = battle.commands.journal.cancel_frame() {
+            battle.commands.replay_error = Some(error);
+            battle.paused = true;
+        }
         battle.commands.clear();
         return;
     }
     drain(battle, mouse);
     battle.simulation.finish_step();
+    replay_boundary(battle, mouse, false);
     // ReplaceObjectUpgrade reads the first selected drawable before its destruction.
     mouse.apply_replacements(battle);
     super::apply_spectre_selections(battle);
+}
+
+fn replay_boundary(battle: &mut Match, mouse: &mut Mouse, before: bool) -> bool {
+    let mut journal = std::mem::take(&mut battle.commands.journal);
+    let result = if before {
+        journal.before(battle, mouse)
+    } else {
+        journal.after(&mut battle.simulation)
+    };
+    battle.commands.journal = journal;
+    match result {
+        Ok(true) => true,
+        Ok(false) => {
+            battle.paused = true;
+            false
+        }
+        Err(error) => {
+            battle.commands.replay_error = Some(error);
+            battle.paused = true;
+            false
+        }
+    }
 }
 
 fn drain(battle: &mut Match, mouse: &mut Mouse) {
@@ -278,6 +338,9 @@ fn drain(battle: &mut Match, mouse: &mut Mouse) {
 
 fn execute(battle: &mut Match, mouse: &mut Mouse, owner: usize, kind: Kind) {
     match kind {
+        Kind::Academy { owner, event } => {
+            let _ = battle.simulation.record_academy_input(owner, event);
+        }
         Kind::Action(action) => execute_action(battle, mouse, action),
         Kind::Targeted {
             mode,
@@ -363,14 +426,31 @@ fn execute(battle: &mut Match, mouse: &mut Mouse, owner: usize, kind: Kind) {
         Kind::Select { added, replace } => {
             battle.selection_create(&added, replace);
         }
-        Kind::Recall { members, replace } => battle
-            .simulation
-            .apply_selection_recall(owner, &members, replace),
+        Kind::Recall { members, replace } => execute_recall(battle, owner, &members, replace),
         Kind::Deselect(removed) => battle.selection_remove(&removed),
         Kind::DestroySelection => battle.selection_destroy(),
         Kind::SelectionBoundary => {
             drop(battle.command_message_members());
         }
+    }
+}
+
+fn execute_recall(battle: &mut Match, owner: usize, members: &[usize], replace: bool) {
+    battle
+        .simulation
+        .apply_selection_recall(owner, members, replace);
+    if replace
+        && members.iter().any(|&id| {
+            battle
+                .simulation
+                .entities
+                .get(id)
+                .is_some_and(generals_sim::skirmish::Entity::exists)
+        })
+    {
+        let _ = battle
+            .simulation
+            .record_academy_input(owner, generals_sim::skirmish::AcademyEvent::ControlGroup);
     }
 }
 

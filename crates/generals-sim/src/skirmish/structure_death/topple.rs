@@ -9,6 +9,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
 
 mod geometry;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Stage {
     Standing,
     Waiting,
@@ -16,6 +17,7 @@ enum Stage {
     Done,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     stage: Stage,
     topple_frame: u64,

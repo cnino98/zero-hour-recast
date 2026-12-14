@@ -2,6 +2,7 @@
 use super::{Entity, Skirmish};
 mod bomb;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) passenger_bonus: bool,
 }

@@ -47,7 +47,8 @@ impl Skirmish {
                     ) => return false,
                     Some(_) => {}
                 }
-                let Some(&owner) = self.occupancy.goals.get(&node) else {
+                let [position, goal] = self.occupancy.claims.at(node);
+                let Some(owner) = goal else {
                     continue;
                 };
                 if owner == id
@@ -57,8 +58,7 @@ impl Skirmish {
                     continue;
                 }
                 if self.object_relationship(id, owner) == 2
-                    || (self.occupancy.positions.get(&node) == Some(&owner)
-                        && !self.can_crush(id, owner))
+                    || (position == Some(owner) && !self.can_crush(id, owner))
                 {
                     return false;
                 }
@@ -109,20 +109,16 @@ impl Skirmish {
             let node = self.navigation.resolve_layer(LayerCell { cell, layer });
             if self
                 .occupancy
-                .goals
-                .get(&node)
-                .is_none_or(|&owner| owner == id)
+                .goal_owner_on(node)
+                .is_none_or(|owner| owner == id)
             {
                 return self.destination_cell_position(cell, centered, layer);
             }
         }
         for cell in neighbors() {
             let node = self.navigation.resolve_layer(LayerCell { cell, layer });
-            let fixed = self
-                .occupancy
-                .positions
-                .get(&node)
-                .is_some_and(|owner| self.occupancy.goals.get(&node) == Some(owner));
+            let [position, goal] = self.occupancy.claims.at(node);
+            let fixed = position.is_some() && position == goal;
             if !fixed {
                 return self.destination_cell_position(cell, centered, layer);
             }

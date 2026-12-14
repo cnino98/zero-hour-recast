@@ -5,6 +5,9 @@ use std::{fmt, sync::Arc};
 pub const MAX_GRID_CELLS: usize = 1_048_576;
 pub const CELL_INFO_CAPACITY: usize = 30_000;
 
+// Cell-slot allocation granularity, independent of native INFO limits.
+pub const QUERY_PAGE_SIZE: usize = 64;
+
 mod cache;
 mod cell_set;
 use cell_set::CellSet;
@@ -13,6 +16,7 @@ mod group;
 mod hierarchy;
 pub use hierarchy::{HierarchyQuery, HierarchyResult};
 mod layers;
+pub mod occupancy;
 pub use layers::LayerQuery;
 pub use layers::patch::LayerPatch;
 pub mod move_away;
@@ -28,20 +32,28 @@ mod sharing_tests;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct Cell {
     pub x: u16,
     pub y: u16,
 }
 
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+impl Cell {
+    fn within([x, y]: [i32; 2], [width, height]: [u16; 2]) -> Option<Self> {
+        let x = u16::try_from(x).ok()?;
+        let y = u16::try_from(y).ok()?;
+        (x < width && y < height).then_some(Self { x, y })
+    }
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct LayerCell {
     pub cell: Cell,
     pub layer: u8,
 }
 
 // Queries share immutable backing; each ignored-object view owns its admission mask.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Grid {
     width: u16,
     height: u16,
@@ -57,11 +69,12 @@ pub struct Grid {
     fences: Arc<BTreeSet<LayerCell>>,
     layers: Arc<std::collections::BTreeMap<u8, layers::Layer>>,
     ground_connections: Arc<std::collections::BTreeMap<Cell, u8>>,
+    terrain_revision: Option<u64>,
 }
 
 /// Retained fields of native `PathfindCellInfo`; search-list parent links are
 /// temporary and are cleared by the fixed profile's releaseInfo.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct CellInfo {
     pub coordinate: LayerCell,
     pub cost: u32,
@@ -79,6 +92,7 @@ impl CellInfo {
 }
 
 /// Ordered native object-footprint cell classification and zone update event.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ZoneModification {
     pub update_bounds: Option<[[i32; 2]; 2]>,
     pub cells: Vec<ZoneCellChange>,
@@ -87,6 +101,7 @@ pub struct ZoneModification {
     pub force_dirty: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ZoneCellChange {
     pub cell: Cell,
     pub kind: crate::terrain::CellType,
@@ -97,7 +112,8 @@ pub struct ZoneCellChange {
 /// Actor-relative mobile-cell flags from `Pathfinder::checkForMovement`.
 /// Infantry/crush/ignored-object policy is resolved by the simulation; static
 /// searches use an empty context and never mutate the underlying terrain grid.
-pub struct RouteUnits {
+pub struct RouteUnits<'a> {
+    pub(crate) actor: Option<occupancy::ActorOccupancy<'a>>,
     pub info_available: usize,
     // Authoritative per-query snapshot; standalone contexts retain their owned inputs.
     pub(crate) shared_info: Option<(u8, Arc<std::collections::BTreeMap<LayerCell, CellInfo>>)>,
@@ -118,6 +134,7 @@ pub struct RouteUnits {
 }
 
 /// Native searched nodes remain available after smoothing for `moveAllies`.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Route {
     pub raw: Vec<LayerCell>,
     pub(crate) raw_flags: Vec<construction::CellFlags>,
@@ -196,7 +213,7 @@ impl Route {
     }
 }
 
-impl RouteUnits {
+impl RouteUnits<'_> {
     pub(crate) fn has_info(&self, cell: Cell) -> bool {
         self.shared_info.as_ref().map_or_else(
             || self.info_cells.contains(&cell),
@@ -221,6 +238,7 @@ impl RouteUnits {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn retained_cells(&self) -> impl Iterator<Item = Cell> + '_ {
         self.info_cells
             .iter()
@@ -235,6 +253,7 @@ impl RouteUnits {
 
     pub(crate) const fn new() -> Self {
         Self {
+            actor: None,
             info_available: CELL_INFO_CAPACITY,
             shared_info: None,
             downhill_only: false,
@@ -293,6 +312,7 @@ impl Grid {
             fences: Arc::new(BTreeSet::new()),
             layers: Arc::new(std::collections::BTreeMap::new()),
             ground_connections: Arc::new(std::collections::BTreeMap::new()),
+            terrain_revision: None,
         };
         for cell in grid.blocked.iter() {
             let index = grid.source_index(cell);
@@ -345,6 +365,7 @@ impl Grid {
     }
 
     pub(crate) fn restore_ground_terrain(&mut self, terrain: &crate::terrain::TerrainMap) {
+        self.terrain_revision = None;
         self.blocked = Arc::new(CellSet::from_cells(
             self.width,
             self.height,
@@ -379,9 +400,14 @@ impl Grid {
 
     fn set_obstacles(&mut self, obstacles: impl IntoIterator<Item = Cell>) {
         self.obstacles = Arc::new(CellSet::from_cells(self.width, self.height, obstacles));
-        for cell in self.obstacles.iter() {
-            let index = self.source_index(cell);
-            Arc::make_mut(&mut self.source_kinds)[index] = crate::terrain::CellType::Obstacle;
+        let mut cells = self.obstacles.iter();
+        let Some(first) = cells.next() else {
+            return;
+        };
+        let source_kinds = Arc::make_mut(&mut self.source_kinds);
+        for cell in std::iter::once(first).chain(cells) {
+            let index = usize::from(cell.y) * usize::from(self.width) + usize::from(cell.x);
+            source_kinds[index] = crate::terrain::CellType::Obstacle;
         }
     }
 
@@ -436,7 +462,7 @@ impl Grid {
         &self,
         start: LayerCell,
         goal: LayerCell,
-        units: &std::collections::BTreeMap<u8, RouteUnits>,
+        units: &std::collections::BTreeMap<u8, RouteUnits<'_>>,
     ) -> SearchResult {
         group::find_layers(
             self,
@@ -450,7 +476,7 @@ impl Grid {
         &self,
         start: LayerCell,
         goal: LayerCell,
-        units: &std::collections::BTreeMap<u8, RouteUnits>,
+        units: &std::collections::BTreeMap<u8, RouteUnits<'_>>,
     ) -> group::CostResult {
         group::cost_layers(
             self,
@@ -460,8 +486,8 @@ impl Grid {
         )
     }
 
-    pub(crate) fn line_cells(&self, start: Cell, goal: Cell) -> Vec<Cell> {
-        search::line_cells(self, start, goal)
+    pub(crate) fn line_cells(&self, start: Cell, goal: Cell) -> impl Iterator<Item = Cell> + use<> {
+        search::line_cells_iter(self, start, goal)
     }
 
     /// Ground `isLinePassable` with transient units ignored and pinched cells
@@ -484,7 +510,7 @@ impl Grid {
         radius: i32,
         centered: bool,
         unavailable: &BTreeSet<Cell>,
-        units: &RouteUnits,
+        units: &RouteUnits<'_>,
     ) -> SearchResult {
         if !self.contains(start) || !self.contains(goal) {
             return SearchResult::empty();
@@ -499,7 +525,7 @@ impl Grid {
         radius: i32,
         centered: bool,
         unavailable: &BTreeSet<Cell>,
-        units: &RouteUnits,
+        units: &RouteUnits<'_>,
     ) -> SearchResult {
         if !self.contains(start) || !self.contains(goal) {
             return SearchResult::empty();
@@ -538,7 +564,7 @@ impl Grid {
         goal: Cell,
         radius: i32,
         centered: bool,
-        units: &RouteUnits,
+        units: &RouteUnits<'_>,
     ) -> SearchResult {
         if !self.quick_path_exists(surfaces, start, goal)
             || !self.destination_clear(goal, radius, centered)
@@ -569,11 +595,7 @@ impl Grid {
     }
 
     fn signed_cell(&self, x: i32, y: i32) -> Option<Cell> {
-        let cell = Cell {
-            x: u16::try_from(x).ok()?,
-            y: u16::try_from(y).ok()?,
-        };
-        self.contains(cell).then_some(cell)
+        Cell::within([x, y], [self.width, self.height])
     }
 }
 
@@ -593,3 +615,43 @@ impl fmt::Display for GridError {
 }
 
 impl std::error::Error for GridError {}
+
+impl Grid {
+    pub(crate) fn validate_persistence(&self) -> Result<(), &'static str> {
+        let cells = usize::from(self.width) * usize::from(self.height);
+        if cells == 0
+            || self.ground_heights.len() != cells
+            || self.source_kinds.len() != cells
+            || self.ground_heights.iter().any(|value| !value.is_finite())
+            || [&self.blocked, &self.cliffs, &self.pinched, &self.obstacles]
+                .into_iter()
+                .any(|set| !set.validate_persistence(self.width, self.height))
+        {
+            return Err("Invalid saved path grid dimensions or storage");
+        }
+        if self
+            .source_zones
+            .as_ref()
+            .is_some_and(|zones| !zones.validate_persistence(self.width, self.height))
+        {
+            return Err("Invalid saved path-zone equivalence tables");
+        }
+        if self
+            .ignored_obstacles
+            .iter()
+            .chain(self.fences.iter())
+            .any(|node| {
+                !self.contains(node.cell)
+                    || node.layer == 0
+                    || usize::from(node.layer) >= crate::terrain::PATH_LAYER_COUNT
+            })
+            || self
+                .ground_connections
+                .keys()
+                .any(|&cell| !self.contains(cell))
+        {
+            return Err("Invalid saved path grid cell");
+        }
+        Ok(())
+    }
+}

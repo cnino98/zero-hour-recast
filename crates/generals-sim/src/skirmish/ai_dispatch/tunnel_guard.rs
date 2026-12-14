@@ -5,6 +5,7 @@ use crate::skirmish::{
     combat::{attack::Goal, targeting},
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     phase: Phase,
     nemesis: Option<usize>,
@@ -14,7 +15,7 @@ pub(in crate::skirmish) struct State {
     next_scan: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Return,
     Idle,

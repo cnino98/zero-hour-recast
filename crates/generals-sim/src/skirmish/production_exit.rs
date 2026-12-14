@@ -13,6 +13,7 @@ const MIN_COMPUTER_FACTORY_BIB_WIDTH: f32 = 30.0;
 mod tests;
 
 /// Authored `FactoryExitWidth` and `FactoryExtraBibWidth` placement footprint.
+#[derive(serde::Serialize)]
 pub struct FactoryBib {
     pub exit_width: f32,
     pub extra_width: f32,
@@ -25,6 +26,7 @@ impl FactoryBib {
     };
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct QueueState {
     delay: u32,
     burst: u32,
@@ -360,9 +362,11 @@ impl Skirmish {
         );
         self.apply_supply_exit_effects(producer, spawned);
         if !free_spawn {
+            self.sound_callback(spawned, super::sound_callbacks::Kind::ProducedLegacy);
             self.opponent_unit_produced(producer, spawned);
             self.map_unit_produced(Some(producer), spawned);
             self.native_build_complete(spawned);
+            self.academy_produced(spawned);
         }
         self.record_built(spawned);
         if let Some(delay) = delay {

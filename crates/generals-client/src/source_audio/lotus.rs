@@ -182,12 +182,15 @@ impl SourceAudio {
                 let name =
                     self.units[scan.type_index].detectors[*module][usize::from(*found)].clone();
                 let [x, y, z] = scan.position;
-                let _ = self.queue(
+                let clear = matches!(
+                    game.visibility_cell(battle.viewed_player(), [x, y]),
+                    generals_sim::skirmish::visibility::Status::Clear
+                );
+                self.queue_visible(
                     &name,
                     Some(*detector),
-                    Some(bevy::prelude::Vec3::new(x, z, -y)),
-                    None,
-                    false,
+                    bevy::prelude::Vec3::new(x, z, -y),
+                    clear,
                 );
             }
             let stealth::Event::Sound { object, on } = *event else {
@@ -196,7 +199,11 @@ impl SourceAudio {
             let actor = &game.entities[object];
             let name = self.units[actor.type_index].stealth[usize::from(!on)].clone();
             let point = playtest_view::unit_position(game, object) * 10.0;
-            let _ = self.queue(&name, Some(object), Some(point), None, false);
+            let clear = matches!(
+                game.visibility_cell(battle.viewed_player(), [point.x, -point.z]),
+                generals_sim::skirmish::visibility::Status::Clear
+            );
+            self.queue_visible(&name, Some(object), point, clear);
         }
     }
 }

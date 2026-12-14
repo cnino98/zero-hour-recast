@@ -4,6 +4,7 @@ use super::{
     physical_ocl,
 };
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub conditions: Conditions,
     pub actions: Vec<Action>,
@@ -11,7 +12,7 @@ pub struct Rules {
 }
 
 /// OCL dispatch follows its actual declaration sequence across nugget classes.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub enum Action {
     Objects(object_creation::List),
     Physical(physical_ocl::List),

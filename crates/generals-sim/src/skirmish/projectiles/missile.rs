@@ -17,6 +17,7 @@ use thrust::{length, normalize, subtract};
 const IS_BRAKING: u32 = 1;
 const PRECISE_Z_POS: u32 = 1 << 3;
 
+#[derive(serde::Serialize)]
 pub struct MissileRules {
     pub retirement: MissileRetirement,
     pub initial_velocity: f32,
@@ -35,11 +36,13 @@ pub struct MissileRules {
     pub clear: Option<super::ClearBuilding>,
 }
 
+#[derive(serde::Serialize)]
 pub struct MissileRetirement {
     pub calls_kill: bool,
     pub delay: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct ThrustRules {
     pub max_speed: f32,
     pub min_speed: f32,
@@ -53,6 +56,7 @@ pub struct ThrustRules {
     pub airborne_motive: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct ProjectilePhysics {
     pub mass: f32,
     pub gravity: f32,
@@ -72,11 +76,13 @@ pub(super) struct Target {
     pub direction: [f32; 3],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Collision {
     Inert,
     Armed,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum State {
     Prelaunch,
     Launch,
@@ -87,12 +93,14 @@ enum State {
     Dead,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct MoveGoal {
     position: [f32; 3],
     idle: bool,
     maintain: Option<[f32; 3]>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Missile {
     state: State,
     collision: Collision,

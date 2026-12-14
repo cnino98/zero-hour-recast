@@ -80,17 +80,18 @@ fn preflight(
     definitions: &std::collections::BTreeMap<String, generals_assets::content::Declaration>,
 ) -> Result<(), Box<dyn Error>> {
     let bytes = assets.read(path)?.bytes;
+    let bytes = generals_assets::map::decode(&bytes)?;
     let map = MapData::parse(&bytes)?;
     let mut data = crate::skirmish_data::load(assets, &map.objects)?;
     let types = &data.types;
-    let scripts = generals_assets::scripts::map_scripts(&bytes)?;
+    let mut scripts = generals_assets::scripts::map_scripts(&bytes)?;
     let startup = crate::map_scripts::load_startup(&scripts, types, assets)?;
     world_data::map_labels(assets, path, &mut std::collections::BTreeMap::new())?;
     crate::water_view::data::load(assets, &settings.time_of_day, [1.0; 3])?;
     crate::weather_view::data::load(assets)?;
     world_data::validate_map_objects(&map.objects, definitions, types)?;
-    let opponent =
-        crate::opponent_data::load(assets, &map).map_err(|error| format!("Map AI: {error}"))?;
+    let opponent = crate::opponent_data::load_for_factions(assets, &map, &[], &mut scripts)
+        .map_err(|error| format!("Map AI: {error}"))?;
     let graph = crate::opponent_data::map_data(&map)?;
     let terrain = crate::terrain::Terrain::new(
         map.heightmap,
@@ -262,6 +263,11 @@ pub(super) fn reload(world: &mut World) {
     else {
         return;
     };
+    if let Err(error) = super::saved_match::finish_before_transition(world) {
+        world.resource_mut::<crate::persistence::Status>().error = Some(error);
+        world.resource_mut::<MapSelection>().requested = None;
+        return;
+    }
     let root = world.resource::<Location>().0.clone();
     let path = world.resource::<MapSelection>().maps[index].path.clone();
     if world.resource::<MapSelection>().maps[index]
@@ -308,6 +314,7 @@ pub(super) fn reload(world: &mut World) {
     let title = world.resource::<MapSelection>().maps[index].title.clone();
     world.resource_mut::<UiData>().map_title = title;
     world.insert_resource(CameraRig {
+        motion: crate::playtest::CameraMotion::default(),
         focus: Vec2::ZERO,
         distance: settings.max_height,
         generation: u32::MAX,
@@ -362,6 +369,10 @@ pub(super) fn validate_request(
 }
 
 pub(super) fn clear_scene(world: &mut World) {
+    clear_scene_except(world, &[]);
+}
+pub(super) fn clear_scene_except(world: &mut World, keep: &[Entity]) {
+    crate::source_material::mappers::retire(world);
     let roots: Vec<_> = world
         .query_filtered::<Entity, (
             Without<ChildOf>,
@@ -371,7 +382,9 @@ pub(super) fn clear_scene(world: &mut World) {
         .iter(world)
         .collect();
     for entity in roots {
-        world.despawn(entity);
+        if !keep.contains(&entity) {
+            world.despawn(entity);
+        }
     }
 }
 

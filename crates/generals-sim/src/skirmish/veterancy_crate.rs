@@ -2,6 +2,7 @@
 use super::Skirmish;
 use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
+#[derive(serde::Serialize)]
 pub struct Restrictions {
     pub required: Vec<String>,
     pub forbidden: Vec<String>,
@@ -11,6 +12,7 @@ pub struct Restrictions {
     pub science: Option<String>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub restrictions: Restrictions,
     pub effect_range: f32,

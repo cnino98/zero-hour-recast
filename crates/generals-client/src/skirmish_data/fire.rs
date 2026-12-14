@@ -1,5 +1,6 @@
 //! Original incendiary object and weapon module data.
-use super::{blocks, duration_frames, field, number, scalar};
+use super::{blocks, duration_frames, field, scalar};
+use crate::skirmish_data::fields::module_number;
 use generals_assets::content::{ContentLine, Declaration};
 use generals_sim::skirmish::fire::flammable::Rules;
 use num_traits::ToPrimitive;
@@ -43,7 +44,7 @@ pub(super) fn flammable(object: &Declaration) -> Result<Vec<Rules>, Box<dyn Erro
                 })?
                 .to_f32()
                 .expect("native signed flame damage"),
-            limit: optional(module, "FlameDamageLimit", 20.0)?,
+            limit: module_number(module, "FlameDamageLimit", 20.0)?,
             expiration: duration(module, "FlameDamageExpiration", 60)?,
             sound: field(module, 1, "BurningSoundName")
                 .map(scalar)
@@ -75,7 +76,7 @@ pub(super) fn fire_spread(
         ];
         result.push(generals_sim::skirmish::fire::flammable::SpreadRules {
             delay,
-            range: optional(module, "SpreadTryRange", 0.0)?,
+            range: module_number(module, "SpreadTryRange", 0.0)?,
             embers: field(module, 1, "OCLEmbers")
                 .map(|line| super::physical_ocl::load(files, scalar(line)?))
                 .transpose()?,
@@ -86,10 +87,6 @@ pub(super) fn fire_spread(
 
 fn duration(lines: &[ContentLine], key: &str, default: u32) -> Result<u32, Box<dyn Error>> {
     field(lines, 1, key).map_or(Ok(default), duration_frames)
-}
-
-fn optional(lines: &[ContentLine], key: &str, default: f32) -> Result<f32, Box<dyn Error>> {
-    field(lines, 1, key).map_or(Ok(default), |_| number(lines, 1, key))
 }
 
 #[cfg(test)]

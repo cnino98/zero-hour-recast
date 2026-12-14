@@ -24,6 +24,7 @@ fn deep_snapshot(grid: &Grid) -> Grid {
         fences: Arc::new((*grid.fences).clone()),
         layers: Arc::new((*grid.layers).clone()),
         ground_connections: Arc::new((*grid.ground_connections).clone()),
+        terrain_revision: grid.terrain_revision,
     }
 }
 

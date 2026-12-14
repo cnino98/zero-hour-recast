@@ -2,11 +2,13 @@
 use super::Skirmish;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(serde::Serialize)]
 pub struct State {
     pub conditions: Vec<BTreeSet<String>>,
     pub transforms: BTreeMap<String, [[f32; 4]; 3]>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Draw {
     pub states: Vec<State>,
     pub ignored: BTreeSet<String>,

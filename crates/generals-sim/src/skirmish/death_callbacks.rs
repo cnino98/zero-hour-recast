@@ -4,6 +4,7 @@ use super::Skirmish;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Conditions {
     pub death_mask: u32,
     pub veterancy_mask: u8,
@@ -11,11 +12,13 @@ pub struct Conditions {
     pub required_status: u64,
 }
 
+#[derive(serde::Serialize)]
 pub struct UpgradeRules {
     pub conditions: Conditions,
     pub upgrade: Option<String>,
 }
 
+#[derive(serde::Serialize)]
 pub struct CrushRules {
     pub conditions: Conditions,
     /// Native `TOTAL_CRUSH`, `BACK_END_CRUSH`, `FRONT_END_CRUSH` order.
@@ -23,6 +26,7 @@ pub struct CrushRules {
     pub percentages: [i32; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct FxRules {
     pub conditions: Conditions,
     pub effect: String,

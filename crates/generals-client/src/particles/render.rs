@@ -10,8 +10,8 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
 };
 
-// W3DParticleSys.h MAX_POINTS_PER_GROUP; retain the existing volume-only budget.
-const MAX_VOLUME_PARTICLES: usize = 512;
+// W3DParticleSys.h MAX_POINTS_PER_GROUP: streaks and volumes cannot batch.
+const MAX_UNBATCHED_PARTICLES: usize = 512;
 
 #[cfg(all(test, local_validation))]
 mod equivalence {
@@ -31,9 +31,21 @@ mod upload_usage_tests {
     ));
 }
 
+#[derive(Clone)]
+pub struct MeshSection {
+    pub vertices: std::ops::Range<usize>,
+    pub triangles: std::ops::Range<usize>,
+}
+
 #[derive(Component)]
 pub struct ParticleVisual {
     pub system: u64,
+    pub(crate) draw_order: u64,
+    pub(crate) batchable: bool,
+    pub(crate) ground_aligned: bool,
+    pub(crate) points: usize,
+    pub(crate) batch_barrier: u64,
+    pub(crate) sections: Vec<MeshSection>,
     pub generation: u32,
     pub(crate) bounded: bool,
 }
@@ -43,7 +55,7 @@ pub fn update(
     battle: Res<Match>,
     mut particles: ResMut<Particles>,
     time: Res<Time<Fixed>>,
-    camera: Single<&Transform, With<WorldCamera>>,
+    camera: Single<(&Transform, &Projection), With<WorldCamera>>,
     mut resources: RenderResources,
     visuals: Query<(Entity, &ParticleVisual, &Mesh3d)>,
 ) {
@@ -52,25 +64,21 @@ pub fn update(
         .as_deref()
         .map(|timings| timings.span("particles"));
     let battle = battle.into_inner();
-    let camera = camera.into_inner();
-    let time = time.into_inner();
-    let phase = if battle.started {
-        time.overstep_fraction().clamp(0.0, 1.0)
-    } else {
-        0.0
+    let (camera, projection) = camera.into_inner();
+    let Projection::Perspective(projection) = projection else {
+        return;
     };
-    if phase > particles.phase {
-        let step = phase - particles.phase;
-        particles.draw(step);
-        particles.phase = phase;
-    }
+    let bounds = resources.terrain.particle_view_bounds(camera, projection);
+    let time = time.into_inner();
+    advance_render(&mut particles, time, battle.started);
     upload_textures(&mut particles, &mut resources.images);
     let inverse = camera.compute_affine().inverse();
     let world = camera.compute_affine();
+    cull(&mut particles, &bounds);
     let active: std::collections::BTreeSet<_> = particles
         .emitters
         .iter()
-        .filter(|emitter| !emitter.particles.is_empty())
+        .filter(|emitter| emitter.particles.iter().any(|particle| !particle.culled))
         .map(|emitter| emitter.id)
         .collect();
     let mut existing = std::collections::BTreeMap::new();
@@ -90,16 +98,27 @@ pub fn update(
     }
     upload_materials(&mut particles, &mut resources.materials);
     let mut reported = std::mem::take(&mut particles.reported_streak);
-    for emitter in &particles.emitters {
-        if emitter.particles.is_empty() {
+    let mut batch_barrier = 0;
+    let mut prior_key = None;
+    for (draw_order, emitter) in particles.emitters.iter().enumerate() {
+        if !emitter.particles.iter().any(|particle| !particle.culled) {
             continue;
         }
         let template = &particles.templates[emitter.template];
         if matches!(template.drawing.style, Style::Smudge) {
             continue;
         }
-        let result = mesh(emitter, template, inverse, world);
-        let mesh = match result {
+        let batchable = matches!(template.drawing.style, Style::Billboard);
+        let key = (
+            template.texture,
+            template.drawing.shader.index(),
+            template.drawing.ground_aligned,
+        );
+        if !batchable || prior_key != Some(key) {
+            batch_barrier += 1;
+        }
+        prior_key = batchable.then_some(key);
+        let (mesh, sections) = match mesh_parts(emitter, template, inverse, world) {
             Ok(mesh) => mesh,
             Err(error) => {
                 if reported.insert(emitter.template) {
@@ -112,34 +131,101 @@ pub fn update(
                 continue;
             }
         };
-        let bounded =
-            matches!(template.drawing.style, Style::Streak) && emitter.particles.len() > 1;
+        let visible_count = emitter
+            .particles
+            .iter()
+            .filter(|particle| !particle.culled)
+            .count();
         let visual = ParticleVisual {
             system: emitter.id,
+            draw_order: u64::try_from(draw_order).expect("particle system draw ordinal"),
+            batchable: matches!(template.drawing.style, Style::Billboard),
+            ground_aligned: template.drawing.ground_aligned,
+            points: visible_count,
+            batch_barrier,
+            sections,
             generation: battle.generation,
-            bounded,
+            bounded: matches!(template.drawing.style, Style::Streak) && visible_count > 1,
         };
-        let layer = RenderLayers::layer(render_layer(&template.drawing, emitter.particles.len()));
-        if let Some((entity, handle)) = existing.get(&emitter.id) {
-            commands.entity(*entity).insert((visual, layer));
-            geometry::update(&mut resources.meshes, handle, mesh);
-        } else {
-            let material = particles.textures[template.texture].materials
-                [template.drawing.shader.index()]
-            .as_ref()
-            .expect("active particle material uploaded")
-            .clone();
-            commands.spawn((
-                visual,
-                Mesh3d(resources.meshes.add(mesh)),
-                MeshMaterial3d(material),
-                Transform::IDENTITY,
-                layer,
-                NoFrustumCulling,
-            ));
-        }
+        publish(
+            &mut commands,
+            &mut resources.meshes,
+            existing.get(&emitter.id),
+            visual,
+            mesh,
+            RenderLayers::layer(render_layer(&template.drawing, visible_count)),
+            particles.textures[template.texture].materials[template.drawing.shader.index()]
+                .as_ref(),
+        );
     }
     particles.reported_streak = reported;
+}
+
+fn publish(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    existing: Option<&(Entity, Handle<Mesh>)>,
+    visual: ParticleVisual,
+    mesh: Mesh,
+    layer: RenderLayers,
+    material: Option<&Handle<SourceMaterial>>,
+) {
+    if let Some((entity, handle)) = existing {
+        commands.entity(*entity).insert((visual, layer));
+        geometry::update(meshes, handle, mesh);
+    } else {
+        let material = material.expect("active particle material uploaded").clone();
+        commands.spawn((
+            visual,
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material),
+            Transform::IDENTITY,
+            layer,
+            NoFrustumCulling,
+        ));
+    }
+}
+
+fn advance_render(particles: &mut Particles, time: &Time<Fixed>, started: bool) {
+    let phase = if started {
+        time.overstep_fraction().clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if phase > particles.phase {
+        let step = phase - particles.phase;
+        particles.draw(step);
+        particles.phase = phase;
+    }
+}
+
+fn cull(particles: &mut Particles, bounds: &crate::terrain::ParticleViewBounds) {
+    let mut field_count = 0;
+    for emitter in &mut particles.emitters {
+        for particle in &mut emitter.particles {
+            particle.culled = !bounds.contains(particle.position, particle.size);
+        }
+    }
+    for emitter in &particles.emitters {
+        let template = &particles.templates[emitter.template];
+        if template.priority == super::admission::AREA_EFFECT
+            && template.drawing.ground_aligned
+            && !matches!(template.drawing.style, Style::Smudge)
+        {
+            let cap = if matches!(template.drawing.style, Style::Streak | Style::Volume(_)) {
+                MAX_UNBATCHED_PARTICLES
+            } else {
+                usize::MAX
+            };
+            field_count += emitter
+                .particles
+                .iter()
+                .filter(|particle| !particle.culled)
+                .take(cap)
+                .count();
+        }
+    }
+    particles.field_particle_count = field_count;
 }
 
 // PointGroupClass::Render / RenderVolumeParticle and SegLineRenderer::Render.
@@ -203,6 +289,7 @@ pub struct RenderResources<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<SourceMaterial>>,
     images: ResMut<'w, Assets<Image>>,
+    terrain: Res<'w, crate::terrain::Terrain>,
     timings: Option<Res<'w, crate::render_performance::Timings>>,
 }
 
@@ -210,29 +297,53 @@ fn source(value: [f32; 3]) -> Vec3 {
     Vec3::new(value[0], value[2], -value[1]) * SOURCE_TO_RENDER
 }
 
+#[cfg(any(test, local_validation))]
 pub(super) fn mesh(
     emitter: &Emitter,
     template: &Template,
     inverse: bevy::math::Affine3A,
     world: bevy::math::Affine3A,
 ) -> Result<Mesh, &'static str> {
+    mesh_parts(emitter, template, inverse, world).map(|(mesh, _)| mesh)
+}
+
+fn mesh_parts(
+    emitter: &Emitter,
+    template: &Template,
+    inverse: bevy::math::Affine3A,
+    world: bevy::math::Affine3A,
+) -> Result<(Mesh, Vec<MeshSection>), &'static str> {
+    let cap = if matches!(template.drawing.style, Style::Streak | Style::Volume(_)) {
+        MAX_UNBATCHED_PARTICLES
+    } else {
+        usize::MAX
+    };
+    let particles: Vec<_> = emitter
+        .particles
+        .iter()
+        .filter(|particle| !particle.culled)
+        .take(cap)
+        .collect();
+    let mut sections = Vec::new();
     let mut positions = Vec::new();
     let mut colors = Vec::new();
     let mut uv = Vec::new();
     let mut indices = Vec::new();
-    if matches!(template.drawing.style, Style::Streak) && emitter.particles.len() > 1 {
+    if matches!(template.drawing.style, Style::Streak) && particles.len() > 1 {
         let mut start = 0;
         // Native STREAK_CHUNK_SIZE=128 with one shared endpoint between chunks.
-        while start + 1 < emitter.particles.len() {
-            let end = (start + 129).min(emitter.particles.len());
-            let part = &emitter.particles[start..end];
+        while start + 1 < particles.len() {
+            let first_vertex = positions.len();
+            let first_triangle = indices.len() / 3;
+            let end = (start + 129).min(particles.len());
+            let part = &particles[start..end];
             let mut points: Vec<_> = part
                 .iter()
                 .map(|p| inverse.transform_point3(source(p.position)))
                 .collect();
             // Native chunking offsets positions only: widths, personalities and
             // output colors continue indexing the beginning of their arrays.
-            let attributes = &emitter.particles[..part.len()];
+            let attributes = &particles[..part.len()];
             let widths: Vec<_> = attributes
                 .iter()
                 .map(|p| p.size * SOURCE_TO_RENDER)
@@ -251,15 +362,16 @@ pub(super) fn mesh(
             }
             uv.extend(strip.uv);
             indices.extend(strip.indices.into_iter().map(|i| i + base));
+            sections.push(MeshSection {
+                vertices: first_vertex..positions.len(),
+                triangles: first_triangle..indices.len() / 3,
+            });
             start = end - 1;
         }
     } else {
         let (depth, points) = match template.drawing.style {
-            Style::Volume(depth) => (
-                depth,
-                &emitter.particles[..emitter.particles.len().min(MAX_VOLUME_PARTICLES)],
-            ),
-            _ => (1, emitter.particles.as_slice()),
+            Style::Volume(depth) => (depth, particles.as_slice()),
+            _ => (1, particles.as_slice()),
         };
         let camera = [
             world.translation.x * RENDER_TO_SOURCE,
@@ -267,6 +379,8 @@ pub(super) fn mesh(
             world.translation.y * RENDER_TO_SOURCE,
         ];
         for layer in 0..depth {
+            let first_vertex = positions.len();
+            let first_triangle = indices.len() / 3;
             for p in points {
                 let position = if depth > 1 && !template.drawing.ground_aligned {
                     volume::position(p.position, camera, points[0].size, depth, layer)
@@ -286,24 +400,40 @@ pub(super) fn mesh(
                 uv.extend([[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]);
                 indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
             }
+            sections.push(MeshSection {
+                vertices: first_vertex..positions.len(),
+                triangles: first_triangle..indices.len() / 3,
+            });
         }
         // The shared SortingRenderer pool orders all volume triangles together
         // with other emitters, laser segments and sorted model surfaces.
     }
-    let count = positions.len();
-    // Layer 3 is consumed on the CPU by the shared SortingRenderer pool;
-    // only its generated runs draw. Direct layer 7 still needs GPU geometry.
-    let usage = if render_layer(&template.drawing, emitter.particles.len()) == 3 {
+    // Layer 3 feeds the CPU shared triangle pool; direct sprites also upload to GPU.
+    let usage = if render_layer(&template.drawing, particles.len()) == 3 {
         RenderAssetUsages::MAIN_WORLD
     } else {
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD
     };
-    Ok(Mesh::new(PrimitiveTopology::TriangleList, usage)
+    Ok((
+        uploaded_mesh(positions, colors, uv, indices, usage),
+        sections,
+    ))
+}
+
+fn uploaded_mesh(
+    positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    uv: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+    usage: RenderAssetUsages,
+) -> Mesh {
+    let count = positions.len();
+    Mesh::new(PrimitiveTopology::TriangleList, usage)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; count])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-        .with_inserted_indices(Indices::U32(indices)))
+        .with_inserted_indices(Indices::U32(indices))
 }
 
 fn quad(

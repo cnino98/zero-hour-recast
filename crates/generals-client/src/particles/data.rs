@@ -99,6 +99,21 @@ pub fn load_with_position_effects(
     let incendiaries = incendiaries.resolve(&templates)?;
     let body_particles = body_particles.resolve(&templates)?;
     Ok(Particles {
+        velocity_scratch: [0.0; 3],
+        admission: super::admission::Admission::new(
+            text(
+                &definition(&global, "GameData", "")?.lines,
+                "MaxParticleCount",
+            )?
+            .parse()?,
+            text(
+                &definition(&global, "GameData", "")?.lines,
+                "MaxFieldParticleCount",
+            )?
+            .parse()?,
+        ),
+        next_particle: 0,
+        field_particle_count: 0,
         templates,
         textures,
         emitters: Vec::new(),
@@ -214,7 +229,7 @@ fn load_templates(
     for &name in &names {
         let lines = &definition(files, "ParticleSystem", name)?.lines;
         let texture_name = text(lines, "ParticleName")?;
-        let texture = if let Some(&index) = loaded.get(texture_name) {
+        let texture = if let Some(&index) = loaded.get(&texture_name.to_ascii_lowercase()) {
             index
         } else {
             let index = textures.len();
@@ -227,7 +242,7 @@ fn load_templates(
                 handle: None,
                 materials: [None, None, None],
             });
-            loaded.insert(texture_name.to_owned(), index);
+            loaded.insert(texture_name.to_ascii_lowercase(), index);
             index
         };
         match template(lines, name, texture, &names) {
@@ -261,6 +276,12 @@ fn template(
     let attached = linked_template(lines, "PerParticleAttachedSystem", names)?;
     let (alpha, color) = keyframes(lines)?;
     Ok(Template {
+        priority: super::admission::priority(
+            field(lines, 0, "Priority")
+                .map(scalar)
+                .transpose()?
+                .unwrap_or("WEAPON_EXPLOSION"),
+        )?,
         name: name.into(),
         texture,
         drawing: Drawing {
@@ -391,13 +412,12 @@ fn keyframes(lines: &[ContentLine]) -> Result<([AlphaKey; 8], [ColorKey; 8]), Bo
 
 fn volume(lines: &[ContentLine]) -> Result<Volume, Box<dyn Error>> {
     Ok(match text(lines, "VolumeType")? {
-        "NONE" if text(lines, "VelocityType")? != "OUTWARD" => Volume::None,
-        // OUTWARD + NONE retains a process-static prior velocity in native code.
-        "NONE" => return Err("particle NONE volume with OUTWARD velocity not translated".into()),
+        "NONE" => Volume::None,
         "POINT" => Volume::Point,
-        "BOX" if !boolean(lines, "IsHollow")? => {
-            Volume::Box(coordinate(values(lines, "VolBoxHalfSize")?)?)
-        }
+        "BOX" => Volume::Box {
+            half_size: coordinate(values(lines, "VolBoxHalfSize")?)?,
+            hollow: boolean(lines, "IsHollow")?,
+        },
         "LINE" => Volume::Line(
             coordinate(values(lines, "VolLineStart")?)?,
             coordinate(values(lines, "VolLineEnd")?)?,
@@ -536,8 +556,24 @@ include!(concat!(
 mod tests {
     use super::*;
     #[test]
-    fn none_volume_is_distinct_from_point_for_outward_velocity() {
-        for (volume_type, admitted) in [("NONE", false), ("POINT", true)] {
+    fn custom_hollow_box_keeps_authored_half_extents_and_hollow_flag() {
+        let file = content::scan(generals_assets::virtual_assets::Asset {
+            path: "particles.ini".into(), origin: "custom map particle volume".into(),
+            bytes: b"ParticleSystem CustomCloud\nVolumeType=BOX\nIsHollow=Yes\nVolBoxHalfSize=X:10 Y:5 Z:3\nEnd\n".to_vec(),
+        }).unwrap();
+        let Volume::Box { half_size, hollow } = volume(&file.declarations[0].lines).unwrap() else {
+            panic!("box volume");
+        };
+        assert!(hollow);
+        assert_eq!(
+            half_size.map(f32::to_bits),
+            [10.0_f32, 5.0, 3.0].map(f32::to_bits)
+        );
+    }
+
+    #[test]
+    fn none_and_point_outward_volumes_remain_distinct_after_admission() {
+        for volume_type in ["NONE", "POINT"] {
             let file = content::scan(generals_assets::virtual_assets::Asset {
                 path: "particles.ini".into(),
                 origin: "native outward volume dispatch".into(),
@@ -547,7 +583,9 @@ mod tests {
                 .into_bytes(),
             })
             .unwrap();
-            assert_eq!(volume(&file.declarations[0].lines).is_ok(), admitted);
+            let parsed = volume(&file.declarations[0].lines).unwrap();
+            assert_eq!(matches!(parsed, Volume::None), volume_type == "NONE");
+            assert_eq!(matches!(parsed, Volume::Point), volume_type == "POINT");
         }
     }
 

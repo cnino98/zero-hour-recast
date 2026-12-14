@@ -20,6 +20,7 @@ pub struct Fog {
     image: Option<Handle<Image>>,
     layout: Option<Layout>,
     enabled: bool,
+    pixels: Vec<u8>,
 }
 
 struct Layout {
@@ -132,6 +133,7 @@ impl Fog {
             image: None,
             layout: None,
             enabled: false,
+            pixels: Vec::new(),
         })
     }
 }
@@ -143,6 +145,7 @@ pub fn update(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<SourceMaterial>>,
     timings: Option<Res<crate::render_performance::Timings>>,
+    scripts: Option<Res<crate::shell_presentation::Settings>>,
 ) {
     let timings = timings.map(Res::into_inner);
     let _span = timings.map(|timings| timings.span("fog"));
@@ -155,15 +158,22 @@ pub fn update(
             || old.texture != layout.texture
             || old.cell.to_bits() != layout.cell.to_bits()
     });
-    let pixels = pixels(&layout, &fog, |[x, y]| {
-        game.visibility_cell(
-            battle.viewed_player(),
-            [
-                (x.to_f32().expect("native shroud cell") + 0.5) * layout.cell,
-                (y.to_f32().expect("native shroud cell") + 0.5) * layout.cell,
-            ],
-        )
-    });
+    let mut pixels = std::mem::take(&mut fog.pixels);
+    write_pixels(
+        &layout,
+        &fog,
+        &mut pixels,
+        scripts.is_none_or(|s| s.enabled(crate::shell_presentation::Switch::BorderShroud)),
+        |[x, y]| {
+            game.visibility_cell(
+                battle.viewed_player(),
+                [
+                    (x.to_f32().expect("native shroud cell") + 0.5) * layout.cell,
+                    (y.to_f32().expect("native shroud cell") + 0.5) * layout.cell,
+                ],
+            )
+        },
+    );
     if changed_layout || fog.image.is_none() {
         let image = layout.image(pixels.clone());
         if let Some(handle) = &fog.image {
@@ -185,13 +195,33 @@ pub fn update(
     );
     fog.enabled = battle.started;
     fog.layout = Some(layout);
+    fog.pixels = pixels;
 }
 
-fn pixels(layout: &Layout, fog: &Fog, mut sample: impl FnMut([u32; 2]) -> Status) -> Vec<u8> {
-    let border = shroud_pixel(fog.levels[2], fog.color);
-    let mut pixels = border.repeat(
-        usize::try_from(layout.texture[0] * layout.texture[1]).expect("native shroud size"),
+fn write_pixels(
+    layout: &Layout,
+    fog: &Fog,
+    pixels: &mut Vec<u8>,
+    shroud_border: bool,
+    mut sample: impl FnMut([u32; 2]) -> Status,
+) {
+    let border = shroud_pixel(
+        if shroud_border {
+            fog.levels[2]
+        } else {
+            fog.levels[0]
+        },
+        fog.color,
     );
+    pixels.resize(
+        usize::try_from(layout.texture[0] * layout.texture[1]).expect("native shroud size") * 4,
+        0,
+    );
+    // Refill padding as well as cells when the border script or map layout
+    // changes, retaining the CPU staging allocation between rendered frames.
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&border);
+    }
     for y in 0..layout.cells[1] {
         for x in 0..layout.cells[0] {
             let offset = usize::try_from(((y + 1) * layout.texture[0] + x + 1) * 4)
@@ -200,7 +230,6 @@ fn pixels(layout: &Layout, fog: &Fog, mut sample: impl FnMut([u32; 2]) -> Status
                 .copy_from_slice(&shroud_pixel(fog.level(&sample([x, y])), fog.color));
         }
     }
-    pixels
 }
 
 fn update_pixels(images: &mut Assets<Image>, handle: &Handle<Image>, pixels: &[u8]) {
@@ -385,6 +414,7 @@ mod tests {
             image: None,
             layout: None,
             enabled: true,
+            pixels: Vec::new(),
         }
     }
 
@@ -413,7 +443,8 @@ mod tests {
         let layout = Layout::new([1290.0, 650.0], 40.0);
         let fog = native_fog();
         let mut visited = Vec::new();
-        let pixels = pixels(&layout, &fog, |point| {
+        let mut pixels = Vec::new();
+        write_pixels(&layout, &fog, &mut pixels, true, |point| {
             visited.push(point);
             if point == [0, 0] {
                 Status::Clear
@@ -439,6 +470,43 @@ mod tests {
         assert_eq!(sampler.address_mode_v, ImageAddressMode::ClampToEdge);
         assert_eq!(sampler.min_filter, ImageFilterMode::Linear);
         assert_eq!(sampler.mag_filter, ImageFilterMode::Linear);
+    }
+
+    #[test]
+    fn reused_shroud_pixels_reset_padding_and_cells_across_map_and_border_changes() {
+        let fog = native_fog();
+        let large = Layout::new([1290.0, 650.0], 40.0);
+        let small = Layout::new([650.0, 330.0], 40.0);
+        let mut pixels = Vec::new();
+        write_pixels(&large, &fog, &mut pixels, false, |_| Status::Clear);
+        assert_eq!(pixels, vec![255; 64 * 32 * 4]);
+        let storage = pixels.as_ptr();
+        let capacity = pixels.capacity();
+
+        write_pixels(&small, &fog, &mut pixels, false, |_| Status::Fogged);
+        assert_eq!(pixels.len(), 32 * 16 * 4);
+        assert_eq!(pixels.as_ptr(), storage);
+        assert_eq!(pixels.capacity(), capacity);
+        for y in 0..16 {
+            for x in 0..32 {
+                let expected = if (1..=17).contains(&x) && (1..=9).contains(&y) {
+                    [49, 32, 8, 255]
+                } else {
+                    [255; 4]
+                };
+                assert_eq!(&pixels[(y * 32 + x) * 4..(y * 32 + x + 1) * 4], expected);
+            }
+        }
+
+        write_pixels(&large, &fog, &mut pixels, true, |_| Status::Shrouded);
+        assert_eq!(pixels.len(), 64 * 32 * 4);
+        assert_eq!(pixels.as_ptr(), storage);
+        assert_eq!(pixels.capacity(), capacity);
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .all(|pixel| pixel == [49, 32, 8, 255])
+        );
     }
 
     #[test]

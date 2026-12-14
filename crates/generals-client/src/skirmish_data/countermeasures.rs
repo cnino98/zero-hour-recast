@@ -1,4 +1,5 @@
-use super::{blocks, duration_frames, field, finite_number, scalar};
+use super::{blocks, field, finite_number, scalar};
+use crate::skirmish_data::fields::{module_frames, module_number};
 use generals_assets::content::{ContentFile, ContentLine};
 use generals_sim::skirmish::countermeasures::Rules;
 use std::error::Error;
@@ -85,14 +86,14 @@ fn parse(lines: &[ContentLine]) -> Result<Rules, Box<dyn Error>> {
             .transpose()?
             .unwrap_or(0.0),
         volley_size: integer(lines, "VolleySize")?,
-        arc: number(lines, "VolleyArcAngle", 0.0)? * (std::f32::consts::PI / 180.0),
-        velocity_factor: number(lines, "VolleyVelocityFactor", 1.0)?,
-        volley_delay: frames(lines, "DelayBetweenVolleys")?,
+        arc: module_number(lines, "VolleyArcAngle", 0.0)? * (std::f32::consts::PI / 180.0),
+        velocity_factor: module_number(lines, "VolleyVelocityFactor", 1.0)?,
+        volley_delay: module_frames(lines, "DelayBetweenVolleys")?,
         volleys: integer(lines, "NumberOfVolleys")?,
-        reload: frames(lines, "ReloadTime")?,
-        decoy_delay: frames(lines, "MissileDecoyDelay")?,
+        reload: module_frames(lines, "ReloadTime")?,
+        decoy_delay: module_frames(lines, "MissileDecoyDelay")?,
         // Like reloadFrame, allocator-zeroed when absent from the authored module.
-        reaction_delay: frames(lines, "ReactionLaunchLatency")?,
+        reaction_delay: module_frames(lines, "ReactionLaunchLatency")?,
     })
 }
 fn names(lines: &[ContentLine], name: &str) -> Vec<String> {
@@ -104,18 +105,6 @@ fn integer(lines: &[ContentLine], name: &str) -> Result<u32, Box<dyn Error>> {
         .transpose()?
         .unwrap_or("0")
         .parse()?)
-}
-fn frames(lines: &[ContentLine], name: &str) -> Result<u32, Box<dyn Error>> {
-    field(lines, 1, name)
-        .map(duration_frames)
-        .transpose()
-        .map(|value| value.unwrap_or(0))
-}
-fn number(lines: &[ContentLine], name: &str, default: f32) -> Result<f32, Box<dyn Error>> {
-    field(lines, 1, name)
-        .map(|line| finite_number(scalar(line)?))
-        .transpose()
-        .map(|value| value.unwrap_or(default))
 }
 
 #[cfg(test)]

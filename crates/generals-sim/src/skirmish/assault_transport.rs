@@ -7,11 +7,13 @@ use super::{
     combat::attack::Goal,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Member {
     id: usize,
     new: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     members: Vec<Member>,
     target: Option<usize>,

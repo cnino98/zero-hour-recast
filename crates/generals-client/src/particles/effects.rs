@@ -498,9 +498,21 @@ impl Particles {
         }
     }
 
-    pub(crate) fn flush_effect_sounds(&mut self, audio: &mut crate::source_audio::SourceAudio) {
+    pub(crate) fn flush_effect_sounds(
+        &mut self,
+        audio: &mut crate::source_audio::SourceAudio,
+        simulation: &generals_sim::skirmish::Skirmish,
+        viewer: usize,
+    ) {
         for (name, position) in std::mem::take(&mut self.sounds) {
-            audio.fx(&name, position);
+            audio.fx(
+                &name,
+                position,
+                matches!(
+                    simulation.visibility_cell(viewer, [position[0], position[1]]),
+                    generals_sim::skirmish::visibility::Status::Clear
+                ),
+            );
         }
     }
 
@@ -559,7 +571,7 @@ impl Particles {
         source: &Callback<'_>,
         ground_height: &impl Fn([f32; 2]) -> f32,
         override_radius: f32,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         let pose = source.pose;
         let object = source.object.map(|(id, _)| id);
@@ -620,8 +632,8 @@ impl Particles {
         self.create(*template, Pose::at([0.0; 3]), None, random);
         // The system constructor precedes radius, angle, height and delay draws.
         // FXList draws its radial angle even when the radius is zero.
-        let radius_value = placement_radius.map_or(0.0, |[low, high]| random(low, high));
-        let angle = random(0.0, std::f32::consts::TAU);
+        let radius_value = placement_radius.map_or(0.0, |[low, high]| random.real(low, high));
+        let angle = random.real(0.0, std::f32::consts::TAU);
         let radial = [radius_value * angle.cos(), radius_value * angle.sin()];
         position[0] += radial[0];
         position[1] += radial[1];
@@ -629,11 +641,11 @@ impl Particles {
             // Native destination layer replaces all prior Z, including the offset.
             position[2] = ground_height([position[0], position[1]]);
         } else if let Some([low, high]) = height {
-            position[2] += random(low, high);
+            position[2] += random.real(low, high);
         }
         // Source samples the override after construction and placement. Negative
         // values retain the template delay; the slave is not reconfigured.
-        let delay = delay.map(|[low, high]| random(low, high));
+        let delay = delay.map(|[low, high]| random.real(low, high));
         let emitter = self.emitters.last_mut().expect("created FX emitter");
         emitter.transform = Pose { position, axes };
         if let Some((id, local)) = attachment {
@@ -718,7 +730,7 @@ impl Particles {
                             source,
                             ground_height,
                             override_radius,
-                            &mut |low, high| rng::real(&mut output.random, low, high),
+                            &mut rng::ParticleRandom(&mut output.random),
                         );
                     }
                 }
@@ -859,7 +871,7 @@ pub fn step(
     particles.gps_scrambler_effects(simulation, &mut random);
     particles.emit_detector_scans(scans, &mut random);
     particles.shake.advance();
-    particles.flush_effect_sounds(&mut audio);
+    particles.flush_effect_sounds(&mut audio, simulation, battle.viewed_player());
 }
 
 /// `GameClient::update` advances the manager after current drawable callbacks.
@@ -904,17 +916,10 @@ pub(super) fn attached_pose_for_player(
     projectile: &generals_sim::skirmish::Projectile,
     observer: usize,
 ) -> Option<(Pose, bool)> {
-    use generals_sim::{collision_geometry::Body, skirmish::visibility::Status};
+    use generals_sim::skirmish::visibility::Status;
     let (position, axes) = projectile.effect_transform(&simulation.entities)?;
-    let actor = &simulation.entities[projectile.object?];
-    let geometry = &simulation.catalog[actor.type_index].geometry;
-    let body = Body {
-        position,
-        angle: axes[0][1].atan2(axes[0][0]),
-        geometry,
-    };
     let shrouded = !matches!(
-        simulation.visibility_footprint(observer, &body),
+        simulation.projectile_visibility(observer, projectile.object?)?,
         Status::Clear | Status::Partial
     );
     Some((Pose { position, axes }, shrouded))

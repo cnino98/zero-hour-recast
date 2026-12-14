@@ -1,13 +1,13 @@
 //! Original sabotage/hijack feedback and their victim EVA checks, SH 2bfaea60.
 use super::{
     SourceAudio,
-    data::{ST_PLAYER, ST_SHROUDED},
+    data::{ST_GLOBAL, ST_PLAYER, ST_SHROUDED},
 };
 use crate::world_data::RENDER_TO_SOURCE;
 use crate::{
     playtest::Match,
     playtest_view,
-    skirmish_data::{blocks, definition, duration_frames, field, scalar},
+    skirmish_data::{blocks, definition, field, scalar, source_numbers},
 };
 use bevy::prelude::Vec3;
 use generals_assets::{
@@ -25,11 +25,11 @@ struct Eva {
 }
 struct Check {
     kind: usize,
-    triggered: u64,
-    next: u64,
+    triggered: u32,
+    next: u32,
     played: bool,
 }
-const EVA_NAMES: [&str; 37] = [
+const EVA_NAMES: [&str; 53] = [
     "CashStolen",
     "BuildingSabotaged",
     "VehicleStolen",
@@ -67,6 +67,22 @@ const EVA_NAMES: [&str; 37] = [
     "OwnBlackLotusDetected",
     "OwnJarmenKellDetected",
     "OwnColonelBurtonDetected",
+    "LowPower",
+    "InsufficientFunds",
+    "SuperweaponDetected_Own_ParticleCannon",
+    "SuperweaponDetected_Own_Nuke",
+    "SuperweaponDetected_Own_ScudStorm",
+    "SuperweaponDetected_Ally_ParticleCannon",
+    "SuperweaponDetected_Ally_Nuke",
+    "SuperweaponDetected_Ally_ScudStorm",
+    "SuperweaponDetected_Enemy_ParticleCannon",
+    "SuperweaponDetected_Enemy_Nuke",
+    "SuperweaponDetected_Enemy_ScudStorm",
+    "BuildingLost",
+    "BeaconDetected",
+    "UnitLost",
+    "GeneralLevelUp",
+    "UpgradeComplete",
 ];
 pub(super) fn supports_eva(name: &str) -> bool {
     EVA_NAMES.contains(&name)
@@ -77,9 +93,10 @@ pub(super) struct State {
     eva: [Option<Eva>; EVA_NAMES.len()],
     money_volume: f32,
     seen: BTreeSet<(u64, usize)>,
+    advisor_seen: std::collections::HashSet<(u64, usize, generals_sim::skirmish::advisor::Kind)>,
     checks: Vec<Check>,
     should_play: [bool; EVA_NAMES.len()],
-    frame: Option<u64>,
+    frame: Option<u32>,
 }
 impl State {
     pub(super) fn load(assets: &VirtualAssets, options: &Path) -> Result<Self, Box<dyn Error>> {
@@ -135,6 +152,7 @@ impl State {
             eva,
             money_volume,
             seen: BTreeSet::new(),
+            advisor_seen: std::collections::HashSet::new(),
             checks: Vec::new(),
             should_play: [false; EVA_NAMES.len()],
             frame: None,
@@ -160,20 +178,25 @@ impl State {
     }
     pub(super) fn reset(&mut self) {
         self.seen.clear();
+        self.advisor_seen.clear();
         self.checks.clear();
         self.should_play = [false; EVA_NAMES.len()];
         self.frame = None;
     }
-    fn next_eva(&mut self, frame: u64, playing: bool) -> Option<usize> {
+    fn next_eva(&mut self, frame: u32, playing: bool) -> Option<usize> {
         if frame < 2 || self.frame == Some(frame) {
             return None;
         }
         self.frame = Some(frame);
         // Native EVA enum order, retaining the existing storage indices.
-        for kind in (14..23)
+        for kind in [37, 38]
+            .into_iter()
+            .chain(39..48)
+            .chain(14..23)
             .chain(5..14)
-            .chain(29..37)
-            .chain([2, 3, 0, 4, 1])
+            .chain([48, 29, 30, 49])
+            .chain(31..37)
+            .chain([50, 51, 2, 3, 0, 52, 4, 1])
             .chain(23..29)
         {
             if self.should_play[kind]
@@ -183,16 +206,18 @@ impl State {
                 self.checks.push(Check {
                     kind,
                     triggered: frame,
-                    next: frame + u64::from(eva.checks),
+                    next: frame.wrapping_add(eva.checks),
                     played: false,
                 });
             }
         }
         self.should_play = [false; EVA_NAMES.len()];
         self.checks.retain(|check| {
-            !(check.played && check.next <= frame + 1
+            !(check.played && check.next <= frame.wrapping_add(1)
                 || !check.played
-                    && check.triggered + u64::from(self.eva[check.kind].as_ref().unwrap().expires)
+                    && check
+                        .triggered
+                        .wrapping_add(self.eva[check.kind].as_ref().unwrap().expires)
                         <= frame)
         });
         if playing {
@@ -209,7 +234,7 @@ impl State {
         }
         let check = &mut self.checks[chosen?];
         check.played = true;
-        check.next = frame + u64::from(self.eva[check.kind].as_ref().unwrap().checks);
+        check.next = frame.wrapping_add(self.eva[check.kind].as_ref().unwrap().checks);
         Some(check.kind)
     }
     #[cfg(test)]
@@ -226,6 +251,7 @@ impl State {
             }),
             money_volume: 0.0,
             seen: BTreeSet::new(),
+            advisor_seen: std::collections::HashSet::new(),
             checks: Vec::new(),
             should_play: [false; EVA_NAMES.len()],
             frame: None,
@@ -247,14 +273,22 @@ fn load_eva(lines: &[ContentLine]) -> Result<Eva, Box<dyn Error>> {
     Ok(Eva {
         sounds,
         priority: field(lines, 0, "Priority")
-            .map_or(Ok(1), |line| -> Result<u32, Box<dyn Error>> {
-                Ok(scalar(line)?.parse()?)
-            })?,
-        checks: field(lines, 0, "TimeBetweenChecksMS").map_or(Ok(900), duration_frames)?,
-        expires: field(lines, 0, "ExpirationTimeMS").map_or(Ok(150), duration_frames)?,
+            .map_or(Ok(1), |line| source_numbers::unsigned(scalar(line)?))?,
+        checks: field(lines, 0, "TimeBetweenChecksMS").map_or(Ok(900), |line| {
+            source_numbers::duration_frames(scalar(line)?)
+        })?,
+        expires: field(lines, 0, "ExpirationTimeMS").map_or(Ok(150), |line| {
+            source_numbers::duration_frames(scalar(line)?)
+        })?,
     })
 }
 impl SourceAudio {
+    pub(crate) const fn insufficient_funds(&mut self) {
+        self.sabotage.should_play[38] = true;
+    }
+    pub(super) const fn upgrade_complete(&mut self) {
+        self.sabotage.should_play[52] = true;
+    }
     pub(super) fn stealth_detection_eva(&mut self, name: &str) {
         if let Some(index) = EVA_NAMES.iter().position(|&event| event == name) {
             self.sabotage.should_play[index] = true;
@@ -344,12 +378,18 @@ impl SourceAudio {
         self.ui(&sound);
     }
 
-    pub(super) fn update_sabotage(&mut self, battle: &Match, playing: bool) {
+    pub(super) fn update_sabotage(
+        &mut self,
+        battle: &Match,
+        playing: bool,
+        random: &mut impl FnMut([u32; 2]) -> u32,
+    ) {
         if !battle.started {
             return;
         }
         let game = &battle.simulation;
         let viewed = battle.viewed_player();
+        self.collect_advisor_events(game, viewed);
         self.sabotage.seen.retain(|&(frame, source)| {
             game.presentation
                 .sabotage_events
@@ -413,7 +453,9 @@ impl SourceAudio {
                 )] = true;
             }
         }
-        if let Some(kind) = self.sabotage.next_eva(game.tick, playing) {
+        if self.eva_enabled
+            && let Some(kind) = self.sabotage.next_eva(game.update_frame(), playing)
+        {
             let faction = match game.players.get(viewed).map(|player| player.faction) {
                 Some(
                     Faction::Usa
@@ -434,16 +476,56 @@ impl SourceAudio {
             };
             let sounds = &self.sabotage.eva[kind].as_ref().unwrap().sounds[faction];
             if !sounds.is_empty() {
-                let index = self
-                    .random
-                    .lock()
-                    .expect("audio RNG lock")
-                    .index(sounds.len());
+                let maximum = u32::try_from(sounds.len() - 1).expect("native EVA sound count");
+                let index = usize::try_from(random([0, maximum])).expect("native EVA sound index");
                 let name = sounds[index].clone();
                 let _ = self.queue(&name, None, None, None, false);
             }
         }
     }
+    fn collect_advisor_events(&mut self, game: &generals_sim::skirmish::Skirmish, viewed: usize) {
+        use generals_sim::skirmish::advisor::Kind;
+        if self.sabotage.frame != Some(game.update_frame()) {
+            self.sabotage.should_play[37] = game
+                .players
+                .get(viewed)
+                .is_some_and(|player| !player.has_sufficient_power(game.tick));
+        }
+        self.sabotage.advisor_seen.retain(|&(frame, owner, kind)| {
+            game.presentation
+                .advisor_events
+                .iter()
+                .any(|event| event.frame == frame && event.owner == owner && event.kind == kind)
+        });
+        for event in &game.presentation.advisor_events {
+            if !self
+                .sabotage
+                .advisor_seen
+                .insert((event.frame, event.owner, event.kind))
+            {
+                continue;
+            }
+            match event.kind {
+                Kind::SuperweaponDetected(kind) => {
+                    let relation = if event.owner == viewed {
+                        0
+                    } else if game.enemies(viewed, event.owner) {
+                        2
+                    } else {
+                        1
+                    };
+                    self.sabotage.should_play[39 + relation * 3 + usize::from(kind)] = true;
+                }
+                Kind::BuildingLost if event.owner == viewed => self.sabotage.should_play[48] = true,
+                Kind::UnitLost if event.owner == viewed => self.sabotage.should_play[50] = true,
+                Kind::GeneralLevelUp if event.owner == viewed => {
+                    self.sabotage.should_play[51] = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn sabotage_sound(
         &mut self,
         name: &str,
@@ -459,8 +541,11 @@ impl SourceAudio {
         if volume <= 0.0 || event.restrictions & ST_PLAYER != 0 && !local.unwrap_or(!event.world) {
             return;
         }
-        let hidden =
-            event.world && event.restrictions & ST_SHROUDED != 0 && event.priority != 4 && !clear;
+        let hidden = event.world
+            && event.restrictions & ST_GLOBAL == 0
+            && event.restrictions & ST_SHROUDED != 0
+            && event.priority != 4
+            && !clear;
         let count = self.requests.len();
         let _ = self.queue(name, object, point, None, false);
         if hidden {
@@ -493,6 +578,28 @@ mod tests {
     ));
 
     #[test]
+    fn signed_retail_expiration_and_unsigned_eva_deadlines_match_native() {
+        let line = super::ContentLine {
+            line: 1,
+            tokens: vec!["ExpirationTimeMS".into(), "-1".into()],
+            raw: String::new(),
+            assigned: true,
+            depth: Some(0),
+        };
+        let mut state = State::fixture();
+        let parsed = super::load_eva(&[line]).unwrap();
+        assert_eq!(parsed.expires, 128_849_016);
+        state.eva[0] = Some(parsed);
+        state.should_play[0] = true;
+        assert_eq!(state.next_eva(50, true), None);
+        assert_eq!(state.next_eva(51, false), Some(0));
+        let mut state = State::fixture();
+        state.should_play[0] = true;
+        assert_eq!(state.next_eva(u32::MAX - 1, true), None);
+        assert!(state.checks.is_empty());
+    }
+
+    #[test]
     fn radar_structure_eva_distinguishes_local_owner_and_observed_relationship() {
         use generals_sim::skirmish::visibility::AttackKind;
         let mut audio = super::super::speech_tests::audio();
@@ -510,6 +617,59 @@ mod tests {
         assert!(!audio.sabotage.should_play.iter().any(|value| *value));
     }
     use super::*;
+    #[test]
+    fn remaining_advisor_slots_keep_native_enum_order_around_existing_callbacks() {
+        let mut state = State::fixture();
+        state.should_play.fill(true);
+        state.next_eva(2, true);
+        let names: Vec<_> = state
+            .checks
+            .iter()
+            .map(|check| EVA_NAMES[check.kind])
+            .collect();
+        assert_eq!(
+            &names[..3],
+            [
+                "LowPower",
+                "InsufficientFunds",
+                "SuperweaponDetected_Own_ParticleCannon"
+            ]
+        );
+        let tail: Vec<_> = names
+            .iter()
+            .copied()
+            .filter(|name| {
+                [
+                    "BuildingLost",
+                    "BaseUnderAttack",
+                    "BeaconDetected",
+                    "UnitLost",
+                    "GeneralLevelUp",
+                    "VehicleStolen",
+                    "CashStolen",
+                    "UpgradeComplete",
+                    "BuildingBeingStolen",
+                ]
+                .contains(name)
+            })
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                "BuildingLost",
+                "BaseUnderAttack",
+                "BeaconDetected",
+                "UnitLost",
+                "GeneralLevelUp",
+                "VehicleStolen",
+                "CashStolen",
+                "UpgradeComplete",
+                "BuildingBeingStolen"
+            ]
+        );
+        assert_eq!(names.len(), 53);
+    }
+
     #[test]
     fn simultaneous_native_ability_warnings_keep_eva_enum_order() {
         let mut state = State::fixture();
@@ -585,5 +745,12 @@ mod tests {
         assert_eq!(audio.requests[0].position, Some(point));
         assert_eq!(audio.requests[0].object, Some(7));
         assert_eq!(audio.requests[0].volume.to_bits(), 0.5_f32.to_bits());
+        // GameSounds exempts GLOBAL before inspecting SHROUDED. The normal
+        // parser also clears this combination; retain the source boundary here.
+        audio.events.get_mut("click").unwrap().restrictions |= ST_GLOBAL;
+        audio.sabotage_sound("click", Some(7), Some(point), Some(true), false, 0.5);
+        assert_eq!(audio.requests.len(), 2);
+        audio.sabotage_sound("click", Some(7), Some(point), Some(false), false, 0.5);
+        assert_eq!(audio.requests.len(), 2, "GLOBAL does not bypass PLAYER");
     }
 }

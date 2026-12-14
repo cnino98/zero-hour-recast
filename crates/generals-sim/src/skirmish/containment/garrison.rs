@@ -9,6 +9,7 @@ mod stations;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct GarrisonRules {
     pub allow_enemies: bool,
     pub allow_neutral: bool,
@@ -18,23 +19,26 @@ pub struct GarrisonRules {
     pub stations: Option<Vec<[f32; 3]>>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct GarrisonState {
     pub original_owner: usize,
     hide_from_nonallies: bool,
+    #[serde(with = "crate::skirmish::persistence::array")]
     pub points: [Option<usize>; 40],
     pub rally: Option<[f32; 2]>,
+    #[serde(with = "crate::skirmish::persistence::array")]
     pub placed: [u64; 40],
+    #[serde(with = "crate::skirmish::persistence::array")]
     pub facing: [f32; 40],
+    #[serde(with = "crate::skirmish::persistence::array")]
     pub flash: [Option<u64>; 40],
     pub stations: Vec<[f32; 3]>,
 }
 
 impl Skirmish {
-    pub(in crate::skirmish) fn container_apparent_owner(
-        &self,
-        id: usize,
-        observer: usize,
-    ) -> Option<usize> {
+    /// Owner shown by the native containment module to the given player.
+    #[must_use]
+    pub fn container_apparent_owner(&self, id: usize, observer: usize) -> Option<usize> {
         self.container_rules(id)?;
         let actor = &self.entities[id];
         if let Some(state) = &actor.containment.garrison
@@ -114,6 +118,12 @@ impl Skirmish {
             GarrisonPlacement::Enclosed
         };
         self.recalculate_garrison_owner(carrier);
+        let owner = self.entities[id].owner;
+        self.players[owner].academy.actions.garrisons = self.players[owner]
+            .academy
+            .actions
+            .garrisons
+            .wrapping_add(1);
     }
 
     pub(super) fn recalculate_garrison_owner(&mut self, carrier: usize) {
@@ -231,6 +241,27 @@ impl Skirmish {
         allowed: &[String],
         forbidden: &[String],
     ) -> u32 {
+        self.clear_garrison_internal(source, carrier, count, allowed, forbidden, false)
+    }
+
+    pub(in crate::skirmish) fn clear_garrison_body(
+        &mut self,
+        source: usize,
+        carrier: usize,
+        count: u32,
+    ) -> u32 {
+        self.clear_garrison_internal(source, carrier, count, &[], &[], true)
+    }
+
+    fn clear_garrison_internal(
+        &mut self,
+        source: usize,
+        carrier: usize,
+        count: u32,
+        allowed: &[String],
+        forbidden: &[String],
+        credit_occupants: bool,
+    ) -> u32 {
         if count == 0 || !self.clearable_garrison(carrier) {
             return 0;
         }
@@ -248,6 +279,14 @@ impl Skirmish {
                 self.score_kill(source, id);
             }
             self.kill_object(id, crate::skirmish::DeathType::Normal);
+            if credit_occupants {
+                let owner = self.entities[id].owner;
+                self.players[owner].academy.actions.cleared_garrisons = self.players[owner]
+                    .academy
+                    .actions
+                    .cleared_garrisons
+                    .wrapping_add(1);
+            }
             killed += 1;
             if killed == count {
                 break;

@@ -11,6 +11,7 @@ mod runtime;
 mod tests;
 mod work;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     owner: usize,
     entries: Vec<BuildEntry>,
@@ -24,6 +25,7 @@ pub(super) struct State {
     center: Option<[f32; 2]>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Record {
     object: Option<usize>,
     timestamp: u64,

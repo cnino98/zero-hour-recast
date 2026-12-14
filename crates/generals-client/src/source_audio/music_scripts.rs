@@ -1,5 +1,6 @@
 //! Original skirmish result and civilian music scripts in native insertion order.
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
+pub(super) mod saved;
 #[cfg(local_validation)]
 mod verification {
     include!(concat!(
@@ -64,6 +65,7 @@ enum Action {
     Result(crate::playtest_ui::ResultAction),
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Counter {
     value: i32,
     countdown: bool,

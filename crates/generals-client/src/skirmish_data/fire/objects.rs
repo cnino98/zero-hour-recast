@@ -1,8 +1,7 @@
-use super::{OBJECTS, duration, optional};
+use super::{OBJECTS, duration, firestorm};
 use crate::skirmish_data::{blocks, field, scalar};
 use generals_assets::content::{ContentLine, Declaration};
-use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
-use generals_sim::skirmish::fire::{Body, Rules, Storm, geometry};
+use generals_sim::skirmish::fire::{Body, Rules, Storm};
 use std::error::Error;
 
 pub(in crate::skirmish_data) fn rules(
@@ -53,52 +52,51 @@ pub(in crate::skirmish_data) fn rules(
 }
 
 fn storm(module: &[ContentLine]) -> Result<Storm, Box<dyn Error>> {
-    let mut particles = Vec::new();
-    for index in 1..=16 {
-        if let Some(line) = field(module, 1, &format!("ParticleSystem{index}")) {
-            let name = scalar(line)?;
-            if !name.eq_ignore_ascii_case("NONE") {
-                particles.push(name.into());
-            }
-        }
-    }
-    let dimensions = |prefix: &str| -> Result<_, Box<dyn Error>> {
-        Ok([
-            optional(module, &format!("{prefix}Height"), 0.0)?,
-            optional(module, &format!("{prefix}MajorRadius"), 0.0)?,
-            optional(module, &format!("{prefix}MinorRadius"), 0.0)?,
-        ])
-    };
-    let geometry = geometry::Rules {
-        delay: duration(module, "InitialDelay", 0)?,
-        initial: dimensions("Initial")?,
-        final_size: dimensions("Final")?,
-        transition: duration(module, "TransitionTime", 1)?,
-        reverse: match field(module, 1, "ReverseAtTransitionTime")
-            .map(scalar)
-            .transpose()?
-        {
-            None | Some("No") => false,
-            Some("Yes") => true,
-            _ => return Err("invalid reverse-geometry boolean".into()),
-        },
-    };
-    if geometry.transition == 0 {
+    let rules = firestorm::parse(module)?;
+    if rules.geometry.transition == 0 {
         return Err("zero fire geometry transition".into());
     }
     Ok(Storm {
-        geometry,
-        interval: optional(module, "DelayBetweenDamageFrames", 0.0)?
-            * (LOGIC_FRAMES_PER_SECOND_REAL / 1000.0),
-        damage: optional(module, "DamageAmount", 0.0)?,
-        height: optional(module, "MaxHeightForDamage", 20.0)?,
-        particles,
-        particle_height: optional(module, "ParticleOffsetZ", 0.0)?,
-        effect: field(module, 1, "FXList")
-            .map(scalar)
-            .transpose()?
-            .unwrap_or("")
-            .into(),
-        scorch: optional(module, "ScorchSize", 0.0)?,
+        geometry: rules.geometry,
+        interval: rules.interval,
+        damage: rules.damage,
+        height: rules.height,
+        // The object stores a compact list, while module instances retain slot indices.
+        particles: rules.particles.into_iter().flatten().collect(),
+        particle_height: rules.particle_height,
+        effect: rules.effect,
+        scorch: rules.scorch,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use generals_assets::{content, virtual_assets::Asset};
+
+    #[test]
+    fn fire_object_and_module_agree_on_boolean_case_and_sparse_particle_slots() {
+        let file = content::scan(Asset {
+            path: "fire.ini".into(),
+            origin: "fixture".into(),
+            bytes: concat!(
+                "Object FirestormSmall\nBody = InactiveBody BodyTag\nEnd\n",
+                "Behavior = LifetimeUpdate LifetimeTag\nMaxLifetime = 5000\nEnd\n",
+                "Behavior = FirestormDynamicGeometryInfoUpdate StormTag\n",
+                "ReverseAtTransitionTime = yEs\nTransitionTime = 101\n",
+                "ParticleSystem1 = NONE\nParticleSystem3 = Smoke\nParticleSystem16 = Embers\nEnd\nEnd\n"
+            ).as_bytes().to_vec(),
+        }).unwrap();
+        let object = &file.declarations[0];
+        let storm = rules(object).unwrap().unwrap().storm.unwrap();
+        assert!(storm.geometry.reverse);
+        assert_eq!(storm.geometry.transition, 4);
+        assert_eq!(storm.particles, ["Smoke", "Embers"]);
+        let modules = firestorm::load(object).unwrap();
+        assert_eq!(modules.len(), 1);
+        assert!(modules[0].geometry.reverse);
+        assert!(modules[0].particles[0].is_none());
+        assert_eq!(modules[0].particles[2].as_deref(), Some("Smoke"));
+        assert_eq!(modules[0].particles[15].as_deref(), Some("Embers"));
+    }
 }

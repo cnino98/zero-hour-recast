@@ -128,3 +128,32 @@ fn indexed_lookup_work_depends_on_live_emitters_not_retired_ids() {
     assert!(particles.emitter_index(0).is_none());
     assert!(particles.emitter_index(u64::MAX).is_none());
 }
+
+#[test]
+fn expiring_controller_destroys_the_entire_controlled_slave_chain() {
+    let mut parent = template("parent");
+    parent.attached = Some(1);
+    let mut child = template("controlled");
+    child.system_lifetime = 0.0;
+    child.slave = Some(2);
+    let mut slave = template("controlled slave");
+    slave.system_lifetime = 0.0;
+    let mut particles = system(vec![parent, child, slave]);
+    let mut random = |low, _| low;
+    let parent = particles.create(0, Pose::at([0.0; 3]), None, &mut random);
+    particles.logic(0, &mut random, &|_| 0.0);
+    let index = particles.emitter_index(parent).unwrap();
+    let child = particles.emitters[index].particles[0].controlled.unwrap();
+    let child_index = particles.emitter_index(child).unwrap();
+    let slave = particles.emitters[child_index].slave.unwrap();
+    // The controller expires in update, without an explicit system destruction.
+    particles.emitters[index].particles[0].remaining = 1.0;
+    particles.logic(1, &mut random, &|_| 0.0);
+    for id in [child, slave] {
+        assert!(
+            particles
+                .emitter_index(id)
+                .is_none_or(|index| particles.emitters[index].lifecycle.destroyed)
+        );
+    }
+}

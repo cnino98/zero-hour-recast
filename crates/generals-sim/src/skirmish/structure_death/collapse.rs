@@ -1,5 +1,6 @@
 use super::{Module, Skirmish, VisualAction, startup};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Stage {
     Standing,
     Waiting,
@@ -7,6 +8,7 @@ enum Stage {
     Done,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     stage: Stage,
     collapse_frame: u64,

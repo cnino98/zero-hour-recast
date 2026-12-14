@@ -53,8 +53,15 @@ fn cached(mesh: &Mesh, parameters: &Parameters) -> MeshState {
         parameters: parameters.clone(),
         positions: [Vec4::ZERO; 20],
         colors: [Vec4::ZERO; 20],
+        ambient: [Vec4::ZERO; 20],
         regions: [None; 20],
         output: Vec::new(),
+        quad_rows: std::collections::BTreeMap::new(),
+        affected: Vec::new(),
+        corner_groups: Vec::new(),
+        corner_keys: std::collections::BTreeMap::new(),
+        corners: Vec::new(),
+        paint_stamp: 0,
     }
 }
 
@@ -82,16 +89,34 @@ fn actual_mesh_bits_and_rebuilt_height_baseline_are_not_hidden_by_cache() {
     let colors = [Vec4::ZERO; 20];
     let regions = [None; 20];
     assert!(state.prepare(&mesh, (0, 0), parameters.clone()));
-    assert!(state.paint(&mesh, &positions, &colors, &regions));
+    assert!(state.paint(
+        &mesh,
+        &positions,
+        &colors,
+        &colors.map(|value| value.truncate().extend(1.0)),
+        &regions
+    ));
     copy_output(&mut mesh, &state);
-    assert!(!state.paint(&mesh, &positions, &colors, &regions));
+    assert!(!state.paint(
+        &mesh,
+        &positions,
+        &colors,
+        &colors.map(|value| value.truncate().extend(1.0)),
+        &regions
+    ));
     let Some(VertexAttributeValues::Float32x4(actual)) = mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
     else {
         panic!("colors");
     };
     actual[0][0] = -0.0;
     assert!(
-        state.paint(&mesh, &positions, &colors, &regions),
+        state.paint(
+            &mesh,
+            &positions,
+            &colors,
+            &colors.map(|value| value.truncate().extend(1.0)),
+            &regions
+        ),
         "signed zero is a real bit change even with no intersecting light"
     );
     copy_output(&mut mesh, &state);
@@ -104,16 +129,35 @@ fn actual_mesh_bits_and_rebuilt_height_baseline_are_not_hidden_by_cache() {
     let mut oracle = cached(&mesh, &changed);
     assert!(state.prepare(&mesh, (0, 1), changed.clone()));
     assert!(oracle.prepare(&expected, (0, 1), changed));
-    old_paint(&mut oracle, &expected, &positions, &colors, &regions);
+    old_paint(
+        &mut oracle,
+        &expected,
+        &positions,
+        &colors,
+        &colors.map(|value| value.truncate().extend(1.0)),
+        &regions,
+    );
     copy_output(&mut expected, &oracle);
-    assert!(state.paint(&mesh, &positions, &colors, &regions));
+    assert!(state.paint(
+        &mesh,
+        &positions,
+        &colors,
+        &colors.map(|value| value.truncate().extend(1.0)),
+        &regions
+    ));
     copy_output(&mut mesh, &state);
     assert_eq!(
         mesh.create_packed_vertex_buffer_data(),
         expected.create_packed_vertex_buffer_data()
     );
     assert_eq!(state.revision, (0, 1));
-    assert!(!state.paint(&mesh, &positions, &colors, &regions));
+    assert!(!state.paint(
+        &mesh,
+        &positions,
+        &colors,
+        &colors.map(|value| value.truncate().extend(1.0)),
+        &regions
+    ));
 }
 
 // Verbatim pre-change paint body (only self renamed to state). This intentionally
@@ -123,6 +167,7 @@ fn old_paint(
     mesh: &Mesh,
     positions: &[Vec4; 20],
     colors: &[Vec4; 20],
+    ambient: &[Vec4; 20],
     regions: &[Option<Region>; 20],
 ) {
     let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -144,11 +189,11 @@ fn old_paint(
             .fold(f32::INFINITY, f32::min);
         let x = x.to_i32().expect("native quad grid X");
         let y = y.to_i32().expect("native quad grid Y");
-        if !regions
-            .iter()
-            .flatten()
-            .any(|region| region.intersects(x, y))
-        {
+        if !regions.iter().flatten().any(|region| {
+            [region.current, region.previous].iter().any(|bounds| {
+                bounds[0] <= x + 1 && bounds[2] >= x && bounds[1] <= y + 1 && bounds[3] >= y
+            })
+        }) {
             continue;
         }
         for (corner, point) in quad.iter().enumerate() {
@@ -156,9 +201,15 @@ fn old_paint(
             let point = Vec3::new(point[0] * 10.0, -point[2] * 10.0, point[1] * 10.0);
             let normal = normals[index];
             let normal = Vec3::new(normal[0], -normal[2], normal[1]);
-            state.output[index] =
-                illuminate(state.baseline[index], point, normal, positions, colors)
-                    .map(|channel| f32::from(channel) / 255.0);
+            state.output[index] = illuminate(
+                state.baseline[index],
+                point,
+                normal,
+                positions,
+                colors,
+                ambient,
+            )
+            .map(|channel| f32::from(channel) / 255.0);
         }
     }
 }

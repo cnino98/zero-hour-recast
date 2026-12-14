@@ -9,6 +9,7 @@ mod detectors;
 mod drones;
 mod effects;
 
+pub mod admission;
 mod emission;
 mod fire;
 mod gps_scrambler;
@@ -37,6 +38,7 @@ mod performance {
 mod render;
 pub mod smudge;
 pub use smudge::SmudgePlugin;
+pub mod saved;
 mod spectre;
 pub mod streak;
 mod system;
@@ -67,6 +69,7 @@ pub use inspection::ParticleInspection;
 pub use inspection::{AdditiveQuad, SmudgeFan};
 pub use model_states::view::{contains as drawable_in_region, region as drawable_region};
 pub use model_states::{DrawFrame, ModuleDraw};
+pub use render::MeshSection;
 pub use render::{ParticleVisual, update};
 
 struct Range {
@@ -75,15 +78,18 @@ struct Range {
 }
 
 impl Range {
-    fn sample(&self, random: &mut impl FnMut(f32, f32) -> f32) -> f32 {
-        random(self.low, self.high)
+    fn sample(&self, random: &mut impl crate::particles::Random) -> f32 {
+        random.real(self.low, self.high)
     }
 }
 
 enum Volume {
     None,
     Point,
-    Box([f32; 3]),
+    Box {
+        half_size: [f32; 3],
+        hollow: bool,
+    },
     Line([f32; 3], [f32; 3]),
     Cylinder {
         radius: f32,
@@ -141,6 +147,7 @@ impl Shader {
 }
 
 struct Template {
+    priority: u8,
     name: String,
     texture: usize,
     drawing: Drawing,
@@ -175,7 +182,11 @@ struct Template {
     wind_end: Range,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Particle {
+    priority: u8,
+    order: u64,
+    culled: bool,
     controlled: Option<u64>,
     position: [f32; 3],
     up_emitter: Option<[f32; 2]>,
@@ -202,12 +213,15 @@ struct Particle {
     wind_randomness: f32,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Lifecycle {
     destroyed: bool,
     stopped: bool,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Emitter {
+    saveable: bool,
     id: u64,
     template: usize,
     particles: Vec<Particle>,
@@ -223,8 +237,10 @@ struct Emitter {
     fire_attachment: Option<fire::Attachment>,
     // Acceptance provenance only; does not control native emission or lifetime.
     #[cfg(local_validation)]
+    #[serde(skip)]
     weapon_event: Option<WeaponEvent>,
     #[cfg(local_validation)]
+    #[serde(skip)]
     actor_event: Option<ActorEvent>,
     control_particle: Option<(u64, u32)>,
     slave: Option<u64>,
@@ -242,7 +258,7 @@ struct Emitter {
     personality: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Pose {
     position: [f32; 3],
     axes: [[f32; 3]; 3],
@@ -272,6 +288,10 @@ struct Texture {
 
 #[derive(Resource)]
 pub struct Particles {
+    velocity_scratch: [f32; 3],
+    pub(crate) admission: admission::Admission,
+    next_particle: u64,
+    field_particle_count: usize,
     smudges: Vec<smudge::Smudge>,
     object_emitters: object_effects::Attachments,
     templates: Vec<Template>,
@@ -304,16 +324,51 @@ pub struct Particles {
     reported_streak: std::collections::BTreeSet<usize>,
 }
 
-pub fn random(animations: &mut Animations, generation: u32) -> impl FnMut(f32, f32) -> f32 + '_ {
-    move |low, high| {
-        // GameClientRandomValueReal returns high without drawing for low>=high.
-        if low >= high {
-            high
-        } else {
-            let extent = high - low;
-            let offset = extent * animations.effect_random(generation);
-            low + offset
+impl Particles {
+    /// `computeParticleVelocity` retains function-static client state across map loads.
+    pub fn install(mut self, world: &mut World) {
+        if let Some(previous) = world.get_resource::<Self>() {
+            self.velocity_scratch = previous.velocity_scratch;
         }
+        world.insert_resource(self);
+    }
+}
+
+/// Client particles require both native RNG overloads on one ordered stream.
+pub trait Random {
+    fn real(&mut self, low: f32, high: f32) -> f32;
+    fn integer(&mut self, bounds: [u32; 2]) -> u32;
+}
+
+pub struct SourceRandom<'a> {
+    animations: &'a mut Animations,
+    generation: u32,
+}
+
+impl Random for SourceRandom<'_> {
+    fn real(&mut self, low: f32, high: f32) -> f32 {
+        self.animations.effect_real(self.generation, low, high)
+    }
+
+    fn integer(&mut self, bounds: [u32; 2]) -> u32 {
+        self.animations.effect_integer(self.generation, bounds)
+    }
+}
+
+pub const fn random(animations: &mut Animations, generation: u32) -> SourceRandom<'_> {
+    SourceRandom {
+        animations,
+        generation,
+    }
+}
+
+#[cfg(test)]
+impl<F: FnMut(f32, f32) -> f32> Random for F {
+    fn real(&mut self, low: f32, high: f32) -> f32 {
+        self(low, high)
+    }
+    fn integer(&mut self, _: [u32; 2]) -> u32 {
+        panic!("real-only fixture does not define integer samples")
     }
 }
 

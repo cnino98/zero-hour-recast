@@ -23,13 +23,15 @@ pub struct Notifications {
     position: Vec2,
     colors: [[f32; 4]; 2],
     point_size: f32,
-    font_scale: f32,
     delay: u64,
     font: Option<Font>,
     generation: Option<u32>,
     defeated: Vec<bool>,
     messages: Vec<Message>,
 }
+
+#[derive(Component)]
+pub struct MessageColumn(pub Vec2);
 
 #[derive(Component)]
 pub struct Row(usize);
@@ -62,8 +64,8 @@ pub fn load(assets: &VirtualAssets) -> Result<Notifications, Box<dyn Error>> {
     let language = [content::scan(assets.read("data/english/language.ini")?)?];
     let language = &definition(&language, "Language", "")?.lines;
     let font = field(language, 0, "MessageFont").ok_or("missing localized message font")?;
-    if font.tokens.len() != 4 || font.tokens[1] != "Arial" {
-        return Err("unrepresented original message font".into());
+    if font.tokens.len() != 4 {
+        return Err("invalid localized message font".into());
     }
     Ok(Notifications {
         position: Vec2::new(
@@ -72,10 +74,9 @@ pub fn load(assets: &VirtualAssets) -> Result<Notifications, Box<dyn Error>> {
         ),
         colors,
         point_size: f32::from(font.tokens[2].parse::<u16>()?),
-        font_scale: crate::fonts::resolution_adjustment(language)?,
         delay: (u64::from(delay) * u64::from(LOGIC_FRAMES_PER_SECOND)).div_ceil(1000),
         font: Some(crate::fonts::load(
-            "Arial",
+            &font.tokens[1],
             font.tokens[3].eq_ignore_ascii_case("yes"),
         )?),
         generation: None,
@@ -85,8 +86,13 @@ pub fn load(assets: &VirtualAssets) -> Result<Notifications, Box<dyn Error>> {
 }
 
 impl Notifications {
-    fn font_pixels(&self, width: f32) -> f32 {
-        crate::fonts::display_pixels(self.point_size, width, self.font_scale)
+    fn font_pixels(&self, policy: &crate::fonts::Policy, window: &Window) -> f32 {
+        policy.pixels(
+            self.point_size,
+            true,
+            window.physical_size().as_vec2(),
+            window.scale_factor().recip(),
+        )
     }
 
     pub fn add(&mut self, text: String, timestamp: u64) {
@@ -128,16 +134,20 @@ pub fn setup(
     mut commands: Commands,
     mut messages: ResMut<Notifications>,
     mut fonts: ResMut<Assets<Font>>,
+    data: Res<UiData>,
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let window = window.into_inner();
+    let data = data.into_inner();
     let font = fonts.add(messages.font.take().expect("original message font"));
     let parent = commands
         .spawn((
+            MessageColumn(messages.position),
+            bevy::ui::FocusPolicy::Pass,
             Node {
                 position_type: PositionType::Absolute,
-                left: px(messages.position.x),
-                top: px(messages.position.y),
+                left: px(0),
+                top: px(0),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
@@ -148,15 +158,20 @@ pub fn setup(
         let row = commands
             .spawn((
                 Row(index),
+                bevy::ui::FocusPolicy::Pass,
                 Text::new(""),
+                crate::fonts::NativeFont,
                 TextFont {
                     font: font.clone().into(),
-                    font_size: FontSize::Px(messages.font_pixels(window.width())),
+                    font_features: crate::fonts::native_features(),
+                    font_size: FontSize::Px(
+                        messages.font_pixels(&data.window_fonts.policy, window),
+                    ),
                     ..default()
                 },
                 TextColor(Color::WHITE),
                 TextShadow {
-                    offset: Vec2::ONE,
+                    offset: Vec2::splat(window.scale_factor().recip()),
                     color: Color::BLACK,
                 },
                 TextLayout::justify(Justify::Left).with_no_wrap(),
@@ -318,14 +333,16 @@ pub fn update(
         if let Some(message) = message {
             font.reborrow()
                 .map_unchanged(|font| &mut font.font_size)
-                .set_if_neq(FontSize::Px(messages.font_pixels(window.width())));
+                .set_if_neq(FontSize::Px(
+                    messages.font_pixels(&data.window_fonts.policy, window),
+                ));
             text.reborrow()
                 .map_unchanged(|text| &mut text.0)
                 .set_if_neq(message.text.clone());
             let [red, green, blue, alpha] = message.color.map(|channel| channel / 255.0);
             color.set_if_neq(TextColor(Color::srgba(red, green, blue, alpha)));
             shadow.set_if_neq(TextShadow {
-                offset: Vec2::ONE,
+                offset: Vec2::splat(window.scale_factor().recip()),
                 color: Color::srgba(0.0, 0.0, 0.0, alpha),
             });
         }
@@ -349,16 +366,24 @@ mod tests {
             position: Vec2::ZERO,
             colors: [[255.0; 4], [180.0, 180.0, 255.0, 255.0]],
             point_size: 10.0,
-            font_scale: 0.7,
             delay: 225,
             font: None,
             generation: None,
             defeated: vec![],
             messages: vec![],
         };
-        assert_eq!(queue.font_pixels(800.0).to_bits(), 13_f32.to_bits());
-        assert_eq!(queue.font_pixels(1600.0).to_bits(), 23_f32.to_bits());
-        assert_eq!(queue.font_pixels(80_000.0).to_bits(), 683_f32.to_bits());
+        let policy = crate::fonts::Policy::parse(&[], "").unwrap();
+        for (width, expected) in [(800, 13.0_f32), (1600, 23.0), (80_000, 683.0)] {
+            let window = Window {
+                resolution: bevy::window::WindowResolution::new(width, 600)
+                    .with_scale_factor_override(1.0),
+                ..default()
+            };
+            assert_eq!(
+                queue.font_pixels(&policy, &window).to_bits(),
+                expected.to_bits()
+            );
+        }
         for index in 0..7 {
             queue.add(index.to_string(), 100);
         }

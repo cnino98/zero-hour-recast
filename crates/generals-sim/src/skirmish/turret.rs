@@ -6,6 +6,7 @@ mod constructor;
 mod machine;
 mod opportunity;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub controlled_slots: u8,
     pub turn_rate: f32,
@@ -25,6 +26,7 @@ pub struct Rules {
     pub mounts: [Mount; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct Mount {
     pub yaw: [f32; 3],
     pub pitch: [f32; 3],
@@ -61,6 +63,7 @@ impl Rules {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Idle(Option<u64>),
     Scan(f32),
@@ -70,6 +73,7 @@ enum Phase {
     Recenter,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub(super) enabled: bool,
     pub angle: f32,
@@ -85,6 +89,7 @@ pub struct State {
     sweep: Sweep,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Sweep {
     positive: bool,
     until: u64,

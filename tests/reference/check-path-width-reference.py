@@ -70,11 +70,19 @@ struct Pathfinder {
 
 def rust_source():
     algorithm = service.extract((PROJECT / RUST).read_text(), "fn clear_diameter(")
+    flags = (PROJECT / "crates/generals-sim/src/grid/occupancy.rs").read_text()
+    width_blocker = next(line for line in flags.splitlines()
+                         if line.startswith("pub const WIDTH_BLOCKER:"))
     wrapper = r'''
 use std::collections::{BTreeMap,BTreeSet};
 #[derive(Clone,Copy,Eq,PartialEq,Ord,PartialOrd)] struct Cell {x:u16,y:u16}
 #[derive(Clone,Copy,Eq,PartialEq,Ord,PartialOrd)] struct LayerCell {cell:Cell,layer:u8}
-struct RouteUnits {width_blockers:BTreeSet<Cell>}
+struct RouteUnits<'a> {width_blockers:&'a BTreeSet<Cell>}
+impl RouteUnits<'_> {
+    fn cell_flags(&self,cell:Cell)->u8 {
+        if self.width_blockers.contains(&cell) {claims::WIDTH_BLOCKER} else {0}
+    }
+}
 struct Grid {blocked:BTreeSet<LayerCell>}
 impl Grid {
     fn signed_cell(&self,x:i32,y:i32)->Option<Cell> {
@@ -89,10 +97,11 @@ impl Grid {
 }
 '''
     blocked = ",".join(f"LayerCell {{cell:Cell {{x:{x},y:{y}}},layer:{layer}}}" for layer, x, y in BLOCKED)
-    lines = [wrapper, algorithm, f"fn main(){{let grid=Grid {{blocked:BTreeSet::from([{blocked}])}};"]
+    lines = [f"mod claims {{ {width_blocker} }}", wrapper, algorithm, f"fn main(){{let grid=Grid {{blocked:BTreeSet::from([{blocked}])}};"]
     for layer in [1, 2]:
         fixed = ",".join(f"Cell {{x:{x},y:{y}}}" for fixed_layer, x, y in FIXED if fixed_layer == layer)
-        lines.append(f"let layer{layer}=RouteUnits {{width_blockers:BTreeSet::from([{fixed}])}};")
+        lines.append(f"let fixed{layer}=BTreeSet::from([{fixed}]);")
+        lines.append(f"let layer{layer}=RouteUnits {{width_blockers:&fixed{layer}}};")
     lines.append("let units=BTreeMap::from([(1,&layer1),(2,&layer2)]);")
     for layer, x, y, diameter in cases():
         lines.append(f'println!("{{}}",clear_diameter(&grid,LayerCell {{cell:Cell {{x:{x},y:{y}}},layer:{layer}}},{diameter},&units));')

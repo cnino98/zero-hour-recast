@@ -158,6 +158,7 @@ mod drone_verification {
         "/client/drone_verification.rs"
     ));
 }
+mod display_gamma;
 mod dynamic_lod;
 #[cfg(any(test, local_validation))]
 mod ecm_capture;
@@ -213,6 +214,7 @@ mod firebase_verification {
     ));
 }
 mod fonts;
+mod frame_stats;
 #[cfg(local_validation)]
 mod general_verification {
     include!(concat!(
@@ -324,8 +326,12 @@ mod microwave_capture;
 mod microwave_verification;
 mod model_animation;
 mod model_render;
+mod model_shadow_volume;
+mod model_shadows;
 mod model_upload;
 mod move_hint;
+mod occlusion;
+mod shell_scripts;
 #[cfg(local_validation)]
 mod neutral_expanded_capture {
     include!(concat!(
@@ -436,6 +442,7 @@ mod placement_verification {
         "/client/placement_verification.rs"
     ));
 }
+mod persistence;
 mod playtest;
 mod playtest_ui;
 mod playtest_view;
@@ -511,6 +518,7 @@ mod sabotage_verification {
         "/client/sabotage_verification.rs"
     ));
 }
+mod graphics_settings;
 mod scenery_clear;
 mod scorch;
 mod selection_feedback;
@@ -518,8 +526,10 @@ mod selection_feedback;
 mod sentry_capture;
 #[cfg(any(test, local_validation))]
 mod sentry_verification;
+mod shell_presentation;
 mod skirmish_data;
 mod skirmish_preferences;
+mod skirmish_records;
 #[cfg(any(test, local_validation))]
 mod skirmish_verification;
 mod sorted_view;
@@ -724,6 +734,9 @@ fn validate_arguments(arguments: &[String], validation: bool) -> Result<(), Box<
             if path.is_empty() || path.starts_with("--") {
                 return Err("--game-root requires a nonempty path".into());
             }
+            continue;
+        }
+        if argument == "--fullscreen" || argument.eq_ignore_ascii_case("-noshellmap") {
             continue;
         }
         if argument.starts_with("--game-root=") {

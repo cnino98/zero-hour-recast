@@ -1,12 +1,14 @@
 //! SH `SupplyWarehouseCripplingBehavior.cpp`: per-instance suppression and healing.
 use super::{Skirmish, module_updates::FOREVER};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub suppression: u32,
     pub delay: u32,
     pub amount: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     suppressed_until: u32,
     next_healing: u32,

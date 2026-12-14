@@ -1,5 +1,6 @@
 //! Original ordered `LifetimeUpdate` and `HeightDieUpdate` declaration data.
-use super::{blocks, duration_frames, field, finite_number, scalar};
+use super::{blocks, field, scalar};
+use crate::skirmish_data::fields::{module_frames, module_number};
 use generals_assets::content::ContentLine;
 use generals_sim::skirmish::height_die;
 use std::error::Error;
@@ -18,8 +19,8 @@ fn lifetime_ranges(lines: &[ContentLine], family: &str) -> Result<Vec<[u32; 2]>,
         .filter(|module| module[0].tokens.get(1).is_some_and(|name| name == family))
         .map(|module| {
             Ok([
-                frames(module, "MinLifetime")?,
-                frames(module, "MaxLifetime")?,
+                module_frames(module, "MinLifetime")?,
+                module_frames(module, "MaxLifetime")?,
             ])
         })
         .collect()
@@ -38,29 +39,17 @@ pub(super) fn height_rules(
         })
         .map(|module| {
             Ok(height_die::Rules {
-                target_height: number(module, "TargetHeight", 0.0)?,
+                target_height: module_number(module, "TargetHeight", 0.0)?,
                 includes_structures: boolean(module, "TargetHeightIncludesStructures")?,
                 only_moving_down: boolean(module, "OnlyWhenMovingDown")?,
-                particle_height: number(module, "DestroyAttachedParticlesAtHeight", -1.0)?,
+                particle_height: module_number(module, "DestroyAttachedParticlesAtHeight", -1.0)?,
                 snap_to_ground: boolean(module, "SnapToGroundOnDeath")?,
-                initial_delay: frames(module, "InitialDelay")?,
+                initial_delay: module_frames(module, "InitialDelay")?,
             })
         })
         .collect()
 }
 
-fn frames(lines: &[ContentLine], name: &str) -> Result<u32, Box<dyn Error>> {
-    field(lines, 1, name)
-        .map(duration_frames)
-        .transpose()
-        .map(|value| value.unwrap_or(0))
-}
-fn number(lines: &[ContentLine], name: &str, default: f32) -> Result<f32, Box<dyn Error>> {
-    field(lines, 1, name)
-        .map(|line| finite_number(scalar(line)?))
-        .transpose()
-        .map(|value| value.unwrap_or(default))
-}
 fn boolean(lines: &[ContentLine], name: &str) -> Result<bool, Box<dyn Error>> {
     field(lines, 1, name)
         .map(|line| match scalar(line)? {

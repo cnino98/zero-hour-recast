@@ -28,7 +28,7 @@ fn ping_pong_reversal_draws_change_start_end_and_does_not_clamp_the_angle() {
     };
     let mut state = State::new(0.0, 4.0, 3.999);
     let mut draws = Vec::new();
-    state.update(&rules, &mut |low, high| {
+    state.update(&rules, &mut |low: f32, high: f32| {
         draws.push([low, high].map(f32::to_bits));
         middle(low, high)
     });
@@ -75,7 +75,7 @@ fn circular_wind_preserves_constructor_rate_and_strict_single_wrap() {
     );
     state.change = 0.0;
     let mut count = 0;
-    state.update(&rules, &mut |low, high| {
+    state.update(&rules, &mut |low: f32, high: f32| {
         count += 1;
         middle(low, high)
     });
@@ -101,7 +101,7 @@ fn initial_delay_precedes_wind_but_stopping_emission_does_not_stop_wind() {
     };
     let mut particles = system(vec![rules]);
     let mut draws = Vec::new();
-    particles.create(0, Pose::at([0.0; 3]), None, &mut |low, high| {
+    particles.create(0, Pose::at([0.0; 3]), None, &mut |low: f32, high: f32| {
         draws.push([low, high].map(f32::to_bits));
         middle(low, high)
     });
@@ -195,12 +195,26 @@ fn unused_wind_and_slave_merge_preserve_native_random_draws() {
     particles.create(0, Pose::at([0.0; 3]), None, &mut middle);
     let emitter = &mut particles.emitters[0];
     let mut draws = Vec::new();
-    let mut master = emitter.generate(&particles.templates[0], 1.0, 0, 1, 0, &mut |low, high| {
-        draws.push([low, high].map(f32::to_bits));
-        middle(low, high)
-    });
+    let mut master = emitter.generate(
+        &particles.templates[0],
+        1.0,
+        (0, 1),
+        0,
+        &mut particles.velocity_scratch,
+        &mut |low: f32, high: f32| {
+            draws.push([low, high].map(f32::to_bits));
+            middle(low, high)
+        },
+    );
     assert_eq!(draws.last(), Some(&[0.7, 1.3].map(f32::to_bits)));
-    let mut slave = emitter.generate(&particles.templates[0], 1.0, 0, 1, 0, &mut middle);
+    let mut slave = emitter.generate(
+        &particles.templates[0],
+        1.0,
+        (0, 1),
+        0,
+        &mut particles.velocity_scratch,
+        &mut middle,
+    );
     master.wind_randomness = 0.7;
     slave.wind_randomness = 1.3;
     master.merge(&slave, [0.0; 3]);

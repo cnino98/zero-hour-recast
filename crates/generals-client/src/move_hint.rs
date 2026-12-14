@@ -142,14 +142,14 @@ pub fn update(
     let terrain = terrain.into_inner();
     let milliseconds = clock.into_inner().milliseconds();
     let hints = hints.as_mut();
-    if hints.generation != battle.generation || !battle.started {
+    if hints.generation != battle.generation || !battle.in_game() {
         for hint in &mut hints.hints {
             hint.tick = None;
         }
         hints.next = 0;
         hints.generation = battle.generation;
     }
-    if !battle.started {
+    if !battle.in_game() {
         mouse.move_hints.clear();
     }
     for point in std::mem::take(&mut mouse.move_hints) {
@@ -201,10 +201,9 @@ pub fn update(
 }
 
 impl Hint {
-    fn advance(&mut self, milliseconds: u32, rate: u16, last: u16) {
+    fn advance(&mut self, milliseconds: u32, rate: f32, last: u16) {
         let elapsed = milliseconds.wrapping_sub(self.last_sync_ms);
-        let animation_ms =
-            f32::from(rate) * elapsed.to_f32().expect("native u32 animation interval");
+        let animation_ms = rate * elapsed.to_f32().expect("native u32 animation interval");
         let delta = animation_ms * 0.001;
         self.frame = (self.frame + delta).min(f32::from(last));
         self.last_sync_ms = milliseconds;
@@ -272,15 +271,15 @@ mod clock_tests {
             last_sync_ms: 1000,
             frame: 0.0,
         };
-        hint.advance(1008, 30, 30);
+        hint.advance(1008, 30.0, 30);
         assert!((hint.frame - 0.24).abs() < 0.000_01);
         assert_eq!(hint.tick, Some(40));
         let held = hint.frame.to_bits();
-        hint.advance(1008, 30, 30);
+        hint.advance(1008, 30.0, 30);
         assert_eq!(hint.frame.to_bits(), held);
-        hint.advance(1041, 30, 30);
+        hint.advance(1041, 30.0, 30);
         assert!((hint.frame - 1.23).abs() < 0.000_01);
-        hint.advance(2400, 30, 30);
+        hint.advance(2400, 30.0, 30);
         assert_eq!(hint.frame.to_bits(), 30.0_f32.to_bits());
     }
 
@@ -293,7 +292,7 @@ mod clock_tests {
             last_sync_ms: u32::MAX - 5,
             frame: 0.0,
         };
-        hint.advance(3, 30, 30);
+        hint.advance(3, 30.0, 30);
         assert!((hint.frame - 0.27).abs() < 0.000_01);
     }
 }

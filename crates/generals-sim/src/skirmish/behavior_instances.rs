@@ -6,6 +6,7 @@ use super::{
     spectre, sticky_bomb, supply_crippling, toppling,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) float_updates: Vec<bool>,
     pub(super) bridges: Vec<super::bridge_behavior::State>,

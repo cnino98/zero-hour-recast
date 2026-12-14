@@ -29,47 +29,47 @@ include!(concat!(
 #[test]
 fn placed_one_shot_plays_once_damage_falls_back_and_disabled_reset_is_retained() {
     let mut audio = audio(false, true);
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert_eq!(audio.requests.len(), 1);
     let first = audio.requests[0].handle.clone().unwrap();
     audio.requests.clear();
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert!(audio.requests.is_empty());
-    audio.map_ambient_sound(0, 1, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 1, Vec3::ZERO, true, 0, Some(2));
     assert!(audio.map_ambient.stopped(Some(&first)));
     assert_eq!(audio.requests[0].event, "click");
     audio.stop_map_ambient(0);
     audio.requests.clear();
-    audio.map_ambient_sound(0, 1, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 1, Vec3::ZERO, true, 0, Some(2));
     assert!(audio.requests.is_empty());
     audio.map_ambient.reset();
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert_eq!(audio.requests.len(), 1);
     audio.requests.clear();
     // Rubble never falls back to a pristine living sound.
-    audio.map_ambient_sound(0, 3, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 3, Vec3::ZERO, true, 0, Some(2));
     assert!(audio.requests.is_empty());
 }
 
 #[test]
 fn permanent_ambient_retries_after_fog_and_distance_and_stops_exact_loop() {
     let mut audio = audio(true, true);
-    audio.map_ambient_sound(0, 0, Vec3::splat(100.0), true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::splat(100.0), true, 0, Some(2));
     assert!(audio.requests.is_empty());
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, false, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, false, 0, Some(2));
     assert!(audio.requests.is_empty());
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert_eq!(audio.requests.len(), 1);
     let stop = audio.requests[0].looping.as_ref().unwrap().stop.clone();
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert_eq!(audio.requests.len(), 1);
     audio.stop_map_ambient(0);
     assert!(stop.load(Ordering::Acquire));
     audio.requests.clear();
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert!(audio.requests.is_empty());
     audio.map_ambient.reset();
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert_eq!(audio.requests.len(), 1);
 }
 
@@ -77,7 +77,7 @@ fn permanent_ambient_retries_after_fog_and_distance_and_stops_exact_loop() {
 fn shrouded_rejection_follows_play_info_rng_but_audience_precedes_it() {
     let mut audio = audio(true, true);
     audio.events.get_mut("click").unwrap().volume_shift = -0.2;
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, false, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, false, 0, Some(2));
     assert!(audio.requests.is_empty());
     let mut expected = super::super::random::Random::new(74);
     let _ = expected.real(0.8, 1.0);
@@ -87,7 +87,7 @@ fn shrouded_rejection_follows_play_info_rng_but_audience_precedes_it() {
     );
     audio.events.get_mut("click").unwrap().restrictions = data::ST_PLAYER | data::ST_REQUIRES_OWNER;
     audio.map_ambient.bindings[0].owner = Some(1);
-    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0);
+    audio.map_ambient_sound(0, 0, Vec3::ZERO, true, 0, Some(2));
     assert!(audio.requests.is_empty());
     assert_eq!(
         audio.random.lock().unwrap().real(0.0, 1.0).to_bits(),
@@ -121,13 +121,13 @@ fn customized_volume_is_a_fraction_ranges_are_native_and_nonloop_count_is_ignore
     assert!(!permanent(&event));
     placement.looping = Some(true);
     placement.loop_count = Some(1);
-    assert!(
-        custom_event(&event, &placement, 0)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("objectSoundAmbientLoopCount")
-    );
+    let finite = custom_event(&event, &placement, 0).unwrap().unwrap();
+    assert_eq!(finite.loop_count, 1);
+    assert!(!permanent(&finite));
+    placement.loop_count = Some(-1);
+    let negative = custom_event(&event, &placement, 0).unwrap().unwrap();
+    assert_eq!(negative.loop_count, -1);
+    assert!(!permanent(&negative));
 }
 
 #[test]
@@ -163,4 +163,21 @@ fn native_inert_min_volume_override_changes_event_identity_without_a_volume_floo
             .to_bits(),
         (0.3_f32 * audio.settings.world_volume).to_bits()
     );
+}
+
+#[test]
+fn custom_ambient_audience_preserves_player_then_allies_then_enemies_precedence() {
+    let mut audio = audio(true, true);
+    let event = audio.events.get_mut("click").unwrap();
+    event.restrictions = data::ST_ALLIES | data::ST_ENEMIES | data::ST_REQUIRES_OWNER;
+    assert!(local_audience(event, Some(1), 0, Some(2)));
+    assert!(!local_audience(event, Some(0), 0, Some(2)));
+    assert!(!local_audience(event, Some(1), 0, Some(0)));
+    assert!(!local_audience(event, None, 0, None));
+    event.restrictions = data::ST_ENEMIES | data::ST_REQUIRES_OWNER;
+    assert!(local_audience(event, Some(1), 0, Some(0)));
+    assert!(!local_audience(event, Some(1), 0, Some(1)));
+    event.restrictions |= data::ST_PLAYER;
+    assert!(!local_audience(event, Some(1), 0, Some(0)));
+    assert!(local_audience(event, Some(0), 0, Some(2)));
 }

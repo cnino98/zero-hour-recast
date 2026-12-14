@@ -21,7 +21,7 @@ import threading
 import time
 from xml.parsers.expat import ExpatError
 
-from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, SIGNAL_STATUS_BASE, run_logged
+from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, SIGNAL_STATUS_BASE, run_logged, validate_timeout
 from retention import Payloads
 
 
@@ -259,9 +259,17 @@ def source_identity(project):
         root = Path(local_root).resolve(strict=True)
         for directory in ("client", "simulation", "assets", "fixtures"):
             for path in sorted((root / directory).rglob("*")):
-                if (path.is_file() and path.suffix in (".rs", ".wgsl", ".py")
+                relative = path.relative_to(root)
+                generated = any(part in ("__pycache__", ".cache", "output", "target", "UserData")
+                                for part in relative.parts[:-1])
+                # Tread references use include_str!. Only the retained persistence
+                # fixtures belong to the build identity alongside code and scripts.
+                input_file = (path.suffix in (".rs", ".wgsl", ".py", ".txt")
+                              or (relative.parent == Path("fixtures/persistence")
+                                  and path.suffix in (".json", ".sav", ".rep")))
+                if (path.is_file() and input_file and not generated
                         and not path.name.startswith("._")):
-                    files[f"local-validation/{path.relative_to(root)}"] = digest(path)
+                    files[f"local-validation/{relative}"] = digest(path)
     combined = hashlib.sha256()
     for name, identity in sorted(files.items()):
         combined.update(name.encode() + b"\0" + identity.encode() + b"\n")
@@ -375,7 +383,7 @@ def complete_profile(log):
     summaries = [line for line in log.splitlines() if line.startswith("live-frames ")]
     return len(summaries) == 1 and re.fullmatch(
         r"live-frames count=" + str(PROFILE_FRAME_COUNT) + r" p50_ms=\d+\.\d{3} p95_ms=\d+\.\d{3} max_ms=\d+\.\d{3} "
-        r"over_60hz=\d+ over_30hz=\d+ over_100ms=\d+", summaries[0]) is not None
+        r"over_120hz=\d+ over_60hz=\d+ over_30hz=\d+ over_100ms=\d+", summaries[0]) is not None
 
 
 def progress(stop, case, started):
@@ -482,6 +490,7 @@ def run_case(project, binary, identity, case, destination, bundle=None, payloads
 
 
 def run(arguments):
+    timeout = validate_timeout(getattr(arguments, "case_timeout", None))
     project = external_runtime(getattr(arguments, "runtime_root", None))
     prepare_environment(project)
     executable = Path(arguments.executable).resolve(strict=True)
@@ -505,10 +514,7 @@ def run(arguments):
         return 0
     if not selected:
         raise ValueError("Select at least one acceptance group")
-    timeout = getattr(arguments, "case_timeout", None)
     if timeout is not None:
-        if timeout <= 0:
-            raise ValueError("Case timeout must be positive")
         for case in selected:
             case["timeout_seconds"] = timeout
     frozen_overlay = overlay_identity(project, getattr(arguments, "content_overlay", None))

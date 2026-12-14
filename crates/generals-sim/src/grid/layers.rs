@@ -1,4 +1,5 @@
 //! Native `getCell` layer fallback and `checkChangeLayers`, SH 2bfaea60.
+use crate::grid::occupancy as claims;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
@@ -12,6 +13,8 @@ const CLOSEST_SCREEN_NEIGHBOR_LIMIT: u32 = 2000;
 const CLOSEST_SCREEN_DISTANCE_SQUARED: f32 = 1000.0;
 
 mod attack;
+#[cfg(test)]
+mod movement_tests;
 mod nodes;
 mod occupancy;
 pub(super) mod patch;
@@ -19,7 +22,7 @@ mod safe;
 #[cfg(test)]
 mod storage_tests;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Layer {
     cells: BTreeSet<Cell>,
     blocked: BTreeSet<Cell>,
@@ -61,8 +64,14 @@ impl Grid {
     }
 
     fn set_bridge_layers(&mut self, terrain: &crate::terrain::TerrainMap) {
-        self.pinched = Arc::new(super::CellSet::new(self.width, self.height));
-        self.bridge_ends = Arc::new(BTreeMap::new());
+        self.terrain_revision = Some(terrain.navigation_revision());
+        let mut pinched = super::CellSet::new(self.width, self.height);
+        let mut ground_connections = BTreeMap::new();
+        let has_layers = terrain.path_layers().next().is_some();
+        // Detach each shared array once before the map-wide write, rather than
+        // checking Arc uniqueness again for every cell in the unpublished view.
+        let source_kinds = Arc::make_mut(&mut self.source_kinds);
+        let ground_heights = Arc::make_mut(&mut self.ground_heights);
         for y in 0..self.height {
             for x in 0..self.width {
                 let cell = Cell { x, y };
@@ -72,26 +81,29 @@ impl Grid {
                     } else {
                         terrain.path_kind(cell).unwrap_or(data.kind)
                     };
-                    let index = self.source_index(cell);
-                    Arc::make_mut(&mut self.source_kinds)[index] = kind;
+                    let index = usize::from(y) * usize::from(self.width) + usize::from(x);
+                    source_kinds[index] = kind;
                     if matches!(data.kind, crate::terrain::CellType::BridgeImpassable) {
                         Arc::make_mut(&mut self.blocked).insert(cell);
                     }
-                    Arc::make_mut(&mut self.ground_heights)
-                        [usize::from(y) * usize::from(self.width) + usize::from(x)] = data.height;
+                    ground_heights[index] = data.height;
                     if data.pinched {
-                        Arc::make_mut(&mut self.pinched).insert(cell);
+                        pinched.insert(cell);
                     }
+                }
+                if has_layers && let Some(bridge) = terrain.ground_bridge(cell) {
+                    ground_connections.insert(cell, bridge);
                 }
             }
         }
-        self.layers = Arc::new(BTreeMap::new());
-        self.ground_connections = Arc::new(BTreeMap::new());
+        self.pinched = Arc::new(pinched);
+        let mut layers = BTreeMap::new();
+        let mut bridge_ends = BTreeMap::new();
         for layer in terrain.path_layers() {
             if terrain.bridge_layer_active(layer)
                 && let Some(ends) = terrain.bridge_endpoint_cells(layer)
             {
-                Arc::make_mut(&mut self.bridge_ends).insert(layer, ends);
+                bridge_ends.insert(layer, ends);
             }
             let mut data = Layer {
                 cells: BTreeSet::new(),
@@ -99,29 +111,41 @@ impl Grid {
                 connections: BTreeSet::new(),
                 obstacles: BTreeSet::new(),
             };
-            for y in 0..self.height {
-                for x in 0..self.width {
-                    let cell = Cell { x, y };
-                    if let Some(upper) = terrain.bridge_cell(layer, cell)
-                        && !matches!(upper.kind, crate::terrain::CellType::Impassable)
-                    {
-                        // PathfindLayer::getCell returns null for allocated
-                        // IMPASSABLE padding, so getCell falls back to ground.
-                        data.cells.insert(cell);
-                        if !matches!(upper.kind, crate::terrain::CellType::Clear) {
-                            data.blocked.insert(cell);
-                        }
-                        if upper.connect_ground {
-                            data.connections.insert(cell);
-                        }
-                    }
-                    if let Some(bridge) = terrain.ground_bridge(cell) {
-                        Arc::make_mut(&mut self.ground_connections).insert(cell, bridge);
-                    }
+            // PathfindLayer allocates only its local bridge/wall rectangle.
+            // Iterating that retained data avoids probing the whole map for
+            // every bridge each time an object footprint changes.
+            for (cell, upper) in terrain.path_layer_cells(layer) {
+                if cell.x >= self.width
+                    || cell.y >= self.height
+                    || matches!(upper.kind, crate::terrain::CellType::Impassable)
+                {
+                    continue;
+                }
+                // IMPASSABLE padding falls back to the ground layer.
+                data.cells.insert(cell);
+                if !matches!(upper.kind, crate::terrain::CellType::Clear) {
+                    data.blocked.insert(cell);
+                }
+                if upper.connect_ground {
+                    data.connections.insert(cell);
                 }
             }
-            Arc::make_mut(&mut self.layers).insert(layer, data);
+            layers.insert(layer, data);
         }
+        self.layers = Arc::new(layers);
+        self.bridge_ends = Arc::new(bridge_ends);
+        self.ground_connections = Arc::new(ground_connections);
+    }
+
+    pub(crate) fn can_update_ground_footprints(
+        &self,
+        terrain: &crate::terrain::TerrainMap,
+    ) -> bool {
+        self.terrain_revision == Some(terrain.navigation_revision())
+            && self.width == terrain.width()
+            && self.height == terrain.height()
+            && self.layers.values().all(|layer| layer.obstacles.is_empty())
+            && self.fences.iter().all(|node| node.layer == 1)
     }
 
     pub(crate) fn initial_tunneling(
@@ -129,7 +153,7 @@ impl Grid {
         start: LayerCell,
         radius: i32,
         centered: bool,
-        units: &BTreeMap<u8, RouteUnits>,
+        units: &BTreeMap<u8, RouteUnits<'_>>,
     ) -> bool {
         self.layer_obstacle(start)
             || self.layer_blocked(start)
@@ -348,7 +372,7 @@ impl Grid {
     pub(crate) fn path_for_layers_counted(
         &self,
         query: &LayerQuery,
-        units: &BTreeMap<u8, RouteUnits>,
+        units: &BTreeMap<u8, RouteUnits<'_>>,
         unavailable: &BTreeMap<u8, BTreeSet<Cell>>,
     ) -> SearchResult {
         let LayerQuery {
@@ -394,8 +418,7 @@ impl Grid {
             return search.result(None, false);
         }
         let mut closest = None;
-        let mut closest_score = f32::MAX;
-        let mut closest_screen = f32::MAX;
+        let (mut closest_score, mut closest_screen) = (f32::MAX, f32::MAX);
         let mut found_goal = false;
         let mut neighbor_count = 0;
         let corridor = units.get(&1).and_then(|units| units.corridor.as_ref());
@@ -404,7 +427,8 @@ impl Grid {
                 continue;
             }
             let coordinate = search.coordinate(node);
-            let clear = self.layer_clear(coordinate, radius, centered)
+            let clear = closest_cost.is_some()
+                && self.layer_clear(coordinate, radius, centered)
                 && !unavailable
                     .get(&node.layer)
                     .is_some_and(|cells| cells.contains(&coordinate.cell))
@@ -467,8 +491,9 @@ struct Search<'a> {
     start: LayerCell,
     radius: i32,
     centered: bool,
-    units: &'a BTreeMap<u8, RouteUnits>,
+    units: &'a BTreeMap<u8, RouteUnits<'a>>,
     occupancy: Vec<Option<Vec<u8>>>,
+    footprints: occupancy::cache::Footprints,
     nodes: nodes::Pages,
     open: BinaryHeap<Reverse<(u32, u64, LayerCell)>>,
     sequence: u64,
@@ -485,7 +510,7 @@ impl<'a> Search<'a> {
     fn new(
         grid: &'a Grid,
         query: &LayerQuery,
-        units: &'a BTreeMap<u8, RouteUnits>,
+        units: &'a BTreeMap<u8, RouteUnits<'a>>,
         tunneling: bool,
         reserve: bool,
     ) -> Option<Self> {
@@ -502,6 +527,7 @@ impl<'a> Search<'a> {
             centered: query.centered,
             units,
             occupancy: occupancy::build(grid, units),
+            footprints: occupancy::cache::Footprints::new(),
             nodes: nodes::Pages::new(grid.width, grid.height),
             open: BinaryHeap::new(),
             sequence: 0,
@@ -593,7 +619,7 @@ impl<'a> Search<'a> {
                     });
                     self.units
                         .get(&resolved.layer)
-                        .is_some_and(|units| units.goal_flags.contains(&cell))
+                        .is_some_and(|units| units.cell_flags(cell) & claims::GOAL != 0)
                 })
             })
         })
@@ -643,7 +669,17 @@ impl<'a> Search<'a> {
     }
 
     fn occupied(&self, node: LayerCell) -> (bool, bool, bool) {
-        self.occupied_at(node, self.radius, self.centered)
+        let flags = self.footprints.get_or_insert(self.grid, node, || {
+            let (fixed, moving, enemy) = self.occupied_at(node, self.radius, self.centered);
+            (u8::from(fixed) * occupancy::FIXED)
+                | (u8::from(moving) * occupancy::MOVING)
+                | (u8::from(enemy) * occupancy::ENEMY)
+        });
+        (
+            flags & occupancy::FIXED != 0,
+            flags & occupancy::MOVING != 0,
+            flags & occupancy::ENEMY != 0,
+        )
     }
 
     fn occupied_at(&self, node: LayerCell, radius: i32, centered: bool) -> (bool, bool, bool) {
@@ -656,7 +692,11 @@ impl<'a> Search<'a> {
                         cell,
                         layer: node.layer,
                     });
-                    if let Some(Some(cells)) = self.occupancy.get(usize::from(node.layer)) {
+                    if let Some(units) = self.units.get(&node.layer)
+                        && units.actor.is_some()
+                    {
+                        flags |= occupancy::actor(units, cell);
+                    } else if let Some(Some(cells)) = self.occupancy.get(usize::from(node.layer)) {
                         flags |= cells[self.grid.source_index(cell)];
                     }
                 }
@@ -687,6 +727,12 @@ impl<'a> Search<'a> {
                 cell: pair[1],
                 layer: start.layer,
             });
+            // Native checkForMovement resolves each footprint cell from the
+            // predecessor's layer, even when the destination falls to ground.
+            let footprint = LayerCell {
+                cell: to.cell,
+                layer: from.layer,
+            };
             if (to.layer == 1
                 && !super::hierarchy::passable(
                     self.units.get(&1).and_then(|units| units.corridor.as_ref()),
@@ -698,8 +744,8 @@ impl<'a> Search<'a> {
                     .layer_movement_bounds(to, self.radius, self.centered)
                 || (to.layer == 1
                     && (self.grid.cliffs.contains(to.cell) || self.grid.pinched.contains(to.cell)))
-                || self.occupied(to).0
-                || self.occupied(to).2
+                || self.occupied(footprint).0
+                || self.occupied(footprint).2
             {
                 break;
             }
@@ -761,7 +807,10 @@ impl<'a> Search<'a> {
                 continue;
             }
             admitted[index] = !dozer;
-            let occupied = self.occupied(next);
+            let occupied = self.occupied(LayerCell {
+                cell,
+                layer: parent.layer,
+            });
             let valid = (!blocked || dozer)
                 && self
                     .grid
@@ -865,7 +914,11 @@ impl<'a> Search<'a> {
         cleanup
     }
 
-    fn route(&self, mut node: LayerCell) -> Route {
+    fn route(&self, node: LayerCell) -> Route {
+        self.optimize(self.raw_path(node), false)
+    }
+
+    fn raw_path(&self, mut node: LayerCell) -> Vec<LayerCell> {
         let mut raw = vec![self.nodes[&node].coordinate];
         while let Some(parent) = self.nodes[&node].parent {
             raw.push(self.nodes[&parent].coordinate);
@@ -873,7 +926,7 @@ impl<'a> Search<'a> {
         }
         raw.reverse();
         raw[0] = node;
-        self.optimize(raw, false)
+        raw
     }
 
     fn optimize(&self, raw: Vec<LayerCell>, transient: bool) -> Route {
@@ -896,11 +949,11 @@ impl<'a> Search<'a> {
                 self.grid
                     .layer_line_passable(from, to, self.radius, self.centered, |node| {
                         self.units.get(&node.layer).is_some_and(|units| {
-                            units.fixed_allies.contains(&node.cell)
-                                || units.fixed_enemies.contains(&node.cell)
+                            let flags = units.cell_flags(node.cell);
+                            flags & (claims::FIXED_ALLY | claims::FIXED_ENEMY) != 0
                                 || (transient
-                                    && (units.transient_allies.contains(&node.cell)
-                                        || units.transient_enemies.contains(&node.cell)))
+                                    && flags & (claims::TRANSIENT_ALLY | claims::TRANSIENT_ENEMY)
+                                        != 0)
                         })
                     })
             });
@@ -925,8 +978,8 @@ impl<'a> Search<'a> {
                         layer: node.layer,
                     });
                     self.units.get(&resolved.layer).is_some_and(|units| {
-                        units.transient_allies.contains(&cell)
-                            || units.transient_enemies.contains(&cell)
+                        units.cell_flags(cell) & (claims::TRANSIENT_ALLY | claims::TRANSIENT_ENEMY)
+                            != 0
                     })
                 })
             })

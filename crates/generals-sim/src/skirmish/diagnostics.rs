@@ -6,6 +6,21 @@
 use super::{Order, Skirmish};
 use std::hash::{DefaultHasher, Hash};
 
+/// Actual retained countermeasure module state, without advancing its scheduler.
+#[must_use]
+pub fn countermeasure_details(game: &Skirmish, id: usize) -> String {
+    super::countermeasures::details(game, id)
+}
+
+/// Number of actual projectile update interfaces retained on its native object.
+#[must_use]
+pub fn projectile_control_count(game: &Skirmish, projectile: &super::Projectile) -> usize {
+    projectile
+        .object
+        .and_then(|id| game.entities[id].projectile_flight.as_ref())
+        .map_or(0, |flight| flight.controls.len())
+}
+
 /// Read-only path-service context; these counters are not CPU timing measurements.
 pub struct NavigationTickContext {
     pub zone_recalculate_at: Option<u64>,
@@ -366,3 +381,9 @@ fn record_order(order: Order, trace: &mut DefaultHasher) {
         | Order::ReturnSupply => {}
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/simulation/strategic_power_dispatch.rs"
+));

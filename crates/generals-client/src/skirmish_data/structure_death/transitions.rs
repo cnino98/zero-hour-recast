@@ -4,7 +4,9 @@ use generals_sim::skirmish::structure_death::{
     TRANSITION_SLOTS, TransitionEffect, TransitionParticle, TransitionRules,
 };
 
-pub(super) fn load(lines: &[ContentLine]) -> Result<Vec<TransitionRules>, Box<dyn Error>> {
+pub(in crate::skirmish_data) fn load(
+    lines: &[ContentLine],
+) -> Result<Vec<TransitionRules>, Box<dyn Error>> {
     let mut result = Vec::new();
     for module in blocks(lines, 0, "Behavior")?.into_iter().filter(|module| {
         module[0]
@@ -78,49 +80,61 @@ fn slot_index(slot: &str) -> Result<usize, Box<dyn Error>> {
 }
 
 fn particle(line: &ContentLine, slot: usize) -> Result<TransitionParticle, Box<dyn Error>> {
-    let [_, bone, random, template] = line.tokens.as_slice() else {
+    let fields = subtokens(line);
+    let [bone_key, bone, random_key, random, template_key, template] = fields.as_slice() else {
         return Err("invalid transition particle".into());
     };
-    let random_bone = match random.as_str() {
-        "RandomBone:No" => false,
-        "RandomBone:Yes" => true,
-        _ => return Err("invalid transition random bone field".into()),
+    if !bone_key.eq_ignore_ascii_case("Bone")
+        || !random_key.eq_ignore_ascii_case("RandomBone")
+        || !template_key.eq_ignore_ascii_case("PSys")
+    {
+        return Err("invalid transition particle fields".into());
+    }
+    let random_bone = if random.eq_ignore_ascii_case("Yes") {
+        true
+    } else if random.eq_ignore_ascii_case("No") {
+        false
+    } else {
+        return Err("invalid transition random bone field".into());
     };
     Ok(TransitionParticle {
         slot,
-        bone: bone
-            .strip_prefix("Bone:")
-            .ok_or("invalid transition bone")?
-            .into(),
+        bone: (*bone).into(),
         random_bone,
-        template: template
-            .strip_prefix("PSys:")
-            .ok_or("invalid transition particle name")?
-            .into(),
-        position: [0.0; 3],
+        template: (*template).into(),
     })
 }
 
 fn effect(line: &ContentLine, slot: usize) -> Result<TransitionEffect, Box<dyn Error>> {
-    let [_, location, x, y, z, template] = line.tokens.as_slice() else {
+    let fields = subtokens(line);
+    let [loc, x_key, x, y_key, y, z_key, z, fx_key, template] = fields.as_slice() else {
         return Err("invalid transition FX location".into());
     };
-    if location != "Loc:" {
-        return Err("unsupported transition FX bone location".into());
+    if !loc.eq_ignore_ascii_case("Loc")
+        || !x_key.eq_ignore_ascii_case("X")
+        || !y_key.eq_ignore_ascii_case("Y")
+        || !z_key.eq_ignore_ascii_case("Z")
+        || !fx_key.eq_ignore_ascii_case("FXList")
+    {
+        return Err("invalid transition FX fields".into());
     }
-    let coordinate = |value: &str, axis| {
-        super::super::source_real(value.strip_prefix(axis).ok_or("invalid transition axis")?)
-    };
     Ok(TransitionEffect {
         slot,
-        template: template
-            .strip_prefix("FXList:")
-            .ok_or("invalid transition FX name")?
-            .into(),
+        template: (*template).into(),
         local: [
-            coordinate(x, "X:")?,
-            coordinate(y, "Y:")?,
-            coordinate(z, "Z:")?,
+            super::super::source_real(x)?,
+            super::super::source_real(y)?,
+            super::super::source_real(z)?,
         ],
     })
+}
+
+// TransitionDamageFX::parseFXLocInfo uses INI's colon separators. Stock
+// definitions contain both "Loc: X:0" and "Loc:X:0".
+fn subtokens(line: &ContentLine) -> Vec<&str> {
+    line.tokens[1..]
+        .iter()
+        .flat_map(|token| token.split(':'))
+        .filter(|part| !part.is_empty())
+        .collect()
 }

@@ -247,5 +247,6 @@ impl Skirmish {
         if let Some(flight) = &mut self.entities[id].flight {
             flight.set_precise_z(false);
         }
+        self.stop_move_audio(id);
     }
 }

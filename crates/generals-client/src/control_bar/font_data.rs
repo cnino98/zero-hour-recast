@@ -4,6 +4,9 @@ use bevy::prelude::*;
 use generals_assets::{content, virtual_assets::VirtualAssets};
 use std::{collections::BTreeMap, error::Error, path::Path};
 
+/// Authored RGBA bytes: enabled, highlighted and disabled foreground/drop colors.
+pub type ButtonTextPalette = [[[u8; 4]; 2]; 3];
+
 #[derive(Component, Clone, Copy)]
 pub struct WindowFont {
     pub points: f32,
@@ -12,6 +15,8 @@ pub struct WindowFont {
     pub static_centered: Option<bool>,
     pub static_wrap_centered: bool,
     pub static_draw: Option<StaticDrawStates>,
+    /// Authored RGBA bytes for enabled, highlighted and disabled foreground/drop colors.
+    pub button_text: Option<ButtonTextPalette>,
 }
 
 #[derive(Clone, Copy)]
@@ -42,13 +47,16 @@ pub struct StaticDraw {
 struct Face {
     family: String,
     bold: bool,
+    metrics: crate::fonts::Metrics,
     loaded: Option<Font>,
     handle: Handle<Font>,
 }
 
 pub struct Data {
     pub policy: crate::fonts::Policy,
+    pub hard_wrap: bool,
     windows: BTreeMap<String, WindowFont>,
+    command_popup_hotkey_face: usize,
     faces: Vec<Face>,
     labels: BTreeMap<(String, String), WindowFont>,
 }
@@ -73,7 +81,9 @@ impl Data {
         let headers = headers(&templates)?;
         let mut data = Self {
             policy: crate::fonts::Policy::parse(&language.lines, &options)?,
+            hard_wrap: hard_wrap(&language.lines)?,
             windows: BTreeMap::new(),
+            command_popup_hotkey_face: 0,
             faces: Vec::new(),
             labels: BTreeMap::new(),
         };
@@ -85,6 +95,7 @@ impl Data {
             "window/menus/defeat.wnd",
             "window/menus/localdefeat.wnd",
             "window/menus/observerquit.wnd",
+            "window/replaycontrol.wnd",
         ]) {
             let asset = assets.read(path)?;
             for block in std::str::from_utf8(&asset.bytes)?
@@ -100,6 +111,7 @@ impl Data {
                     adjusted: authored.adjusted,
                     static_centered: static_centered(block)?,
                     static_draw: static_draw(block)?,
+                    button_text: button_text(block)?,
                     static_wrap_centered: results::property(block, "STATUS")?
                         .split('+')
                         .any(|flag| flag.trim() == "WRAP_CENTERED"),
@@ -112,7 +124,37 @@ impl Data {
                 }
             }
         }
+        let title = data.window("ControlBarPopupDescription.wnd:StaticTextName");
+        data.command_popup_hotkey_face = data.face(&Authored {
+            family: data.faces[title.face].family.clone(),
+            points: title.points,
+            bold: true,
+            adjusted: title.adjusted,
+        })?;
         Ok(data)
+    }
+
+    pub(super) fn display_font(
+        &mut self,
+        family: String,
+        points: f32,
+        bold: bool,
+    ) -> Result<WindowFont, Box<dyn Error>> {
+        let face = self.face(&Authored {
+            family,
+            points,
+            bold,
+            adjusted: true,
+        })?;
+        Ok(WindowFont {
+            face,
+            points,
+            adjusted: true,
+            static_centered: None,
+            static_wrap_centered: false,
+            static_draw: None,
+            button_text: None,
+        })
     }
 
     fn face(&mut self, authored: &Authored) -> Result<usize, Box<dyn Error>> {
@@ -123,17 +165,22 @@ impl Data {
         {
             return Ok(index);
         }
-        // FontCharsClass aliases Generals to Arial; its distinct GDI width
-        // request remains a separately identified presentation requirement.
+        // FontCharsClass aliases Generals to Arial; retain its authored family
+        // so the draw backend can apply the separate integer width request.
         let family = if authored.family == "Generals" {
             "Arial"
         } else {
             &authored.family
         };
         let loaded = crate::fonts::load(family, authored.bold)?;
+        let metrics = crate::fonts::Metrics::read(&loaded)?;
+        if authored.family == "Generals" {
+            metrics.validate_generals_width()?;
+        }
         self.faces.push(Face {
             family: authored.family.clone(),
             bold: authored.bold,
+            metrics,
             loaded: Some(loaded),
             handle: Handle::default(),
         });
@@ -142,6 +189,17 @@ impl Data {
 
     pub fn window(&self, name: &str) -> WindowFont {
         self.windows[name]
+    }
+
+    /// `W3DDisplayString::setFont` draws the hotkey with the title's bold face.
+    pub fn command_popup_hotkey(&self) -> WindowFont {
+        WindowFont {
+            face: self.command_popup_hotkey_face,
+            static_centered: None,
+            static_wrap_centered: false,
+            static_draw: None,
+            ..self.window("ControlBarPopupDescription.wnd:StaticTextName")
+        }
     }
 
     pub fn label(&self, file: &str, label: &str) -> WindowFont {
@@ -156,6 +214,53 @@ impl Data {
         }
     }
 
+    pub fn apply(
+        &self,
+        source: &WindowFont,
+        render: Vec2,
+        output_scale: f32,
+        font: &mut TextFont,
+        line: &mut bevy::text::LineHeight,
+    ) {
+        let (handle, pixels) = self.presentation(source, render, 1.0);
+        let handle = bevy::text::FontSource::Handle(handle);
+        if font.font != handle {
+            font.font = handle;
+        }
+        let size = FontSize::Px(pixels * output_scale);
+        if font.font_size != size {
+            font.font_size = size;
+        }
+        let features = crate::fonts::native_features();
+        if font.font_features != features {
+            font.font_features = features;
+        }
+        let height = bevy::text::LineHeight::Px(self.line_height(source, render, output_scale));
+        if *line != height {
+            *line = height;
+        }
+    }
+
+    pub fn line_height(&self, source: &WindowFont, render: Vec2, output_scale: f32) -> f32 {
+        let pixels = self
+            .policy
+            .pixels(source.points, source.adjusted, render, 1.0);
+        self.faces[source.face].metrics.cell_height(pixels) * output_scale
+    }
+
+    pub fn horizontal_scale(&self, source: &WindowFont, render: Vec2) -> f32 {
+        let face = &self.faces[source.face];
+        if face.family != "Generals" {
+            return 1.0;
+        }
+        let pixels = self
+            .policy
+            .pixels(source.points, source.adjusted, render, 1.0);
+        face.metrics
+            .generals_scale(pixels)
+            .expect("validated source font width")
+    }
+
     pub fn presentation(
         &self,
         font: &WindowFont,
@@ -167,6 +272,17 @@ impl Data {
             self.policy
                 .pixels(font.points, font.adjusted, render, output_scale),
         )
+    }
+}
+
+fn hard_wrap(lines: &[content::ContentLine]) -> Result<bool, Box<dyn Error>> {
+    let Some(line) = crate::skirmish_data::field(lines, 0, "UseHardWordWrap") else {
+        return Ok(false); // GlobalLanguage constructor default.
+    };
+    match crate::skirmish_data::scalar(line)? {
+        value if value.eq_ignore_ascii_case("Yes") => Ok(true),
+        value if value.eq_ignore_ascii_case("No") => Ok(false),
+        _ => Err("Invalid original UseHardWordWrap".into()),
     }
 }
 
@@ -184,6 +300,27 @@ fn static_centered(block: &str) -> Result<Option<bool>, Box<dyn Error>> {
         "1" => Ok(Some(true)),
         _ => Err("Invalid WND static text centering".into()),
     }
+}
+
+fn button_text(block: &str) -> Result<Option<ButtonTextPalette>, Box<dyn Error>> {
+    if !block.starts_with("PUSHBUTTON;") {
+        return Ok(None);
+    }
+    let value = results::property(block, "TEXTCOLOR")?;
+    Ok(Some([
+        [
+            results::rgba(value, "ENABLED:")?,
+            results::rgba(value, "ENABLEDBORDER:")?,
+        ],
+        [
+            results::rgba(value, "HILITE:")?,
+            results::rgba(value, "HILITEBORDER:")?,
+        ],
+        [
+            results::rgba(value, "DISABLED:")?,
+            results::rgba(value, "DISABLEDBORDER:")?,
+        ],
+    ]))
 }
 
 fn static_draw(block: &str) -> Result<Option<StaticDrawStates>, Box<dyn Error>> {

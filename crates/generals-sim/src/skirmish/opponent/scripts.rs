@@ -148,8 +148,7 @@ fn condition(
         "PLAYER_ALL_DESTROYED" => owner(state, &p.first()?.text).is_none_or(|owner| {
             !game
                 .team_membership
-                .player_objects(owner)
-                .into_iter()
+                .iter_player_objects(owner)
                 .any(|id| counts_as_object(game, id))
         }),
         "NAMED_NOT_DESTROYED" => game
@@ -171,8 +170,7 @@ fn condition(
         "SKIRMISH_UNOWNED_FACTION_UNIT_EXISTS" => {
             let count = game
                 .team_membership
-                .player_objects(game.neutral_owner())
-                .into_iter()
+                .iter_player_objects(game.neutral_owner())
                 .filter(|&id| game.entities[id].exists() && game.entities[id].unmanned())
                 .count();
             compare(
@@ -321,7 +319,7 @@ fn cached_condition(
             .iter()
             .position(|candidate| std::ptr::eq(candidate, area))?;
         let mut count = 0_i64;
-        for id in game.team_membership.player_objects(owner) {
+        for id in game.team_membership.iter_player_objects(owner) {
             let actor = &game.entities[id];
             if !actor.exists() || !game.trigger_state.inside(id, area) {
                 continue;
@@ -462,8 +460,7 @@ fn count(game: &Skirmish, state: &State, owner: usize, name: &str) -> Option<i64
     Some(
         i64::try_from(
             game.team_membership
-                .player_objects(owner)
-                .into_iter()
+                .iter_player_objects(owner)
                 .filter(|&id| {
                     let entity = &game.entities[id];
                     game.object_status_bits(id) & OBJECT_STATUS_UNDER_CONSTRUCTION == 0

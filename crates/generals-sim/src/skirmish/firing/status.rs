@@ -4,12 +4,15 @@ use crate::skirmish::{Skirmish, ai_dispatch::WeaponStatus};
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     pub attacking: bool,
     pub aiming: bool,
     pub firing: bool,
+    #[serde(deserialize_with = "crate::skirmish::persistence::condition::slots")]
     pub last_condition: [Option<&'static str>; 3],
     pub condition_initialized: [bool; 3],
+    #[serde(deserialize_with = "crate::skirmish::persistence::condition::slots")]
     pub condition: [Option<&'static str>; 3],
     pub clip_status: [(u32, u32); 3],
     pub pre_attack_animation: Option<(u64, u32, bool)>,

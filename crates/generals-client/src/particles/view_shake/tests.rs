@@ -28,7 +28,7 @@ fn native_fx_parsing_draws_one_angle_and_applies_xy_falloff_before_fixed_decay()
         &[],
         &|_| panic!("view shake does not sample terrain"),
         0.0,
-        &mut effects::rng::real_only(|low, high| {
+        &mut effects::rng::real_only(|low: f32, high: f32| {
             assert_eq!(low.to_bits(), 0.0_f32.to_bits());
             assert_eq!(high.to_bits(), std::f32::consts::TAU.to_bits());
             draws += 1;

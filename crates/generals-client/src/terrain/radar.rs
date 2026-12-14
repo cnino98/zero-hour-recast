@@ -1,5 +1,5 @@
 //! Native radar tile mip colors, height modulation and nine-sample averaging.
-use crate::radar::{LAST_RASTER_PIXEL, RASTER_SIZE};
+use crate::radar::{LAST_RASTER_PIXEL, RASTER_SIZE, byte};
 use crate::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use generals_assets::HeightMap;
 
@@ -133,7 +133,7 @@ impl Terrain {
                 .find(|item| item.kind == "Terrain" && item.name == class.name)
                 .ok_or("radar terrain class missing")?;
             let name = crate::skirmish_data::text(&definition.lines, 0, "Texture")?;
-            let image = source_texture::load_terrain(
+            let image = source_texture::load_terrain_pixels(
                 assets,
                 &format!("art/terrain/{name}"),
                 u32::from(class.width) * u32::from(TILE_TEXELS),
@@ -235,7 +235,7 @@ fn rgba_pixels(image: &bevy::prelude::Image) -> Result<&[u8], &'static str> {
     ) {
         return Err("original terrain decoder did not produce RGBA8 pixels");
     }
-    // load_terrain already decoded the TGA; preserve encoded channel values.
+    // load_terrain_pixels already decoded the TGA; preserve encoded channel values.
     // Image::convert does not accept Rgba8Unorm as an output format.
     image.data.as_deref().ok_or("terrain lacks CPU pixels")
 }
@@ -325,19 +325,6 @@ fn height_color(
         let increment = (target[index] - color[index]) * ratio;
         (color[index] + increment).clamp(0.0, 1.0)
     })
-}
-
-fn byte(value: f32) -> u8 {
-    let (mut low, mut high) = (0_u8, 255_u8);
-    while low < high {
-        let middle = low + (high - low) / 2 + 1;
-        if f32::from(middle) <= value {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    low
 }
 
 #[cfg(test)]

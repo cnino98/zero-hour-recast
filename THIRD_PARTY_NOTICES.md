@@ -125,6 +125,7 @@ through Cargo; these crate sources are not vendored in this repository.
 | [bevy_utils](https://docs.rs/crate/bevy_utils/0.19.1/source/Cargo.toml) | `0.19.1` | `MIT OR Apache-2.0` |
 | [bevy_window](https://docs.rs/crate/bevy_window/0.19.1/source/Cargo.toml) | `0.19.1` | `MIT OR Apache-2.0` |
 | [bevy_winit](https://docs.rs/crate/bevy_winit/0.19.1/source/Cargo.toml) | `0.19.1` | `MIT OR Apache-2.0` |
+| [bincode](https://docs.rs/crate/bincode/1.3.3/source/Cargo.toml) | `1.3.3` | `MIT` |
 | [bit-set](https://docs.rs/crate/bit-set/0.9.1/source/Cargo.toml) | `0.9.1` | `Apache-2.0 OR MIT` |
 | [bit-vec](https://docs.rs/crate/bit-vec/0.9.1/source/Cargo.toml) | `0.9.1` | `Apache-2.0 OR MIT` |
 | [bitflags](https://docs.rs/crate/bitflags/1.3.2/source/Cargo.toml) | `1.3.2` | `MIT/Apache-2.0` |
@@ -145,6 +146,7 @@ through Cargo; these crate sources are not vendored in this repository.
 | [cesu8](https://docs.rs/crate/cesu8/1.1.0/source/Cargo.toml) | `1.1.0` | `Apache-2.0/MIT` |
 | [cfg-if](https://docs.rs/crate/cfg-if/1.0.5/source/Cargo.toml) | `1.0.5` | `MIT OR Apache-2.0` |
 | [cfg_aliases](https://docs.rs/crate/cfg_aliases/0.2.2/source/Cargo.toml) | `0.2.2` | `MIT` |
+| [chrono](https://docs.rs/crate/chrono/0.4.42/source/Cargo.toml) | `0.4.42` | `MIT OR Apache-2.0` |
 | [codespan-reporting](https://docs.rs/crate/codespan-reporting/0.12.0/source/Cargo.toml) | `0.12.0` | `Apache-2.0` |
 | [codespan-reporting](https://docs.rs/crate/codespan-reporting/0.13.1/source/Cargo.toml) | `0.13.1` | `Apache-2.0` |
 | [combine](https://docs.rs/crate/combine/4.6.8/source/Cargo.toml) | `4.6.8` | `MIT` |
@@ -244,6 +246,8 @@ through Cargo; these crate sources are not vendored in this repository.
 | [hexasphere](https://docs.rs/crate/hexasphere/18.0.0/source/Cargo.toml) | `18.0.0` | `MIT OR Apache-2.0` |
 | [hexf-parse](https://docs.rs/crate/hexf-parse/0.2.1/source/Cargo.toml) | `0.2.1` | `CC0-1.0` |
 | [hostname](https://docs.rs/crate/hostname/0.4.1/source/Cargo.toml) | `0.4.1` | `MIT` |
+| [iana-time-zone](https://docs.rs/crate/iana-time-zone/0.1.65/source/Cargo.toml) | `0.1.65` | `MIT OR Apache-2.0` |
+| [iana-time-zone-haiku](https://docs.rs/crate/iana-time-zone-haiku/0.1.2/source/Cargo.toml) | `0.1.2` | `MIT OR Apache-2.0` |
 | [icu_collections](https://docs.rs/crate/icu_collections/2.3.0/source/Cargo.toml) | `2.3.0` | `Unicode-3.0` |
 | [icu_locale_core](https://docs.rs/crate/icu_locale_core/2.3.0/source/Cargo.toml) | `2.3.0` | `Unicode-3.0` |
 | [icu_locale_fallback](https://docs.rs/crate/icu_locale_fallback/2.3.0/source/Cargo.toml) | `2.3.0` | `Unicode-3.0` |
@@ -317,6 +321,7 @@ through Cargo; these crate sources are not vendored in this repository.
 | [objc2-core-foundation](https://docs.rs/crate/objc2-core-foundation/0.3.2/source/Cargo.toml) | `0.3.2` | `Zlib OR Apache-2.0 OR MIT` |
 | [objc2-core-image](https://docs.rs/crate/objc2-core-image/0.2.2/source/Cargo.toml) | `0.2.2` | `MIT` |
 | [objc2-core-location](https://docs.rs/crate/objc2-core-location/0.2.2/source/Cargo.toml) | `0.2.2` | `MIT` |
+| [objc2-core-text](https://docs.rs/crate/objc2-core-text/0.3.2/source/Cargo.toml) | `0.3.2` | `Zlib OR Apache-2.0 OR MIT` |
 | [objc2-encode](https://docs.rs/crate/objc2-encode/4.1.0/source/Cargo.toml) | `4.1.0` | `MIT` |
 | [objc2-foundation](https://docs.rs/crate/objc2-foundation/0.2.2/source/Cargo.toml) | `0.2.2` | `MIT` |
 | [objc2-foundation](https://docs.rs/crate/objc2-foundation/0.3.2/source/Cargo.toml) | `0.3.2` | `MIT` |
@@ -380,6 +385,7 @@ through Cargo; these crate sources are not vendored in this repository.
 | [rodio](https://docs.rs/crate/rodio/0.22.2/source/Cargo.toml) | `0.22.2` | `MIT OR Apache-2.0` |
 | [ron](https://docs.rs/crate/ron/0.12.2/source/Cargo.toml) | `0.12.2` | `MIT OR Apache-2.0` |
 | [roxmltree](https://docs.rs/crate/roxmltree/0.20.0/source/Cargo.toml) | `0.20.0` | `MIT OR Apache-2.0` |
+| [roxmltree](https://docs.rs/crate/roxmltree/0.21.2/source/Cargo.toml) | `0.21.2` | `MIT OR Apache-2.0` |
 | [rustc-hash](https://docs.rs/crate/rustc-hash/1.1.0/source/Cargo.toml) | `1.1.0` | `Apache-2.0/MIT` |
 | [rustc_version](https://docs.rs/crate/rustc_version/0.4.1/source/Cargo.toml) | `0.4.1` | `MIT OR Apache-2.0` |
 | [rustix](https://docs.rs/crate/rustix/0.38.44/source/Cargo.toml) | `0.38.44` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` |
@@ -521,6 +527,7 @@ through Cargo; these crate sources are not vendored in this repository.
 | [xkbcommon-dl](https://docs.rs/crate/xkbcommon-dl/0.4.2/source/Cargo.toml) | `0.4.2` | `MIT` |
 | [xkeysym](https://docs.rs/crate/xkeysym/0.2.1/source/Cargo.toml) | `0.2.1` | `MIT OR Apache-2.0 OR Zlib` |
 | [yazi](https://docs.rs/crate/yazi/0.2.1/source/Cargo.toml) | `0.2.1` | `Apache-2.0 OR MIT` |
+| [yeslogic-fontconfig-sys](https://docs.rs/crate/yeslogic-fontconfig-sys/6.0.2/source/Cargo.toml) | `6.0.2` | `MIT` |
 | [yoke](https://docs.rs/crate/yoke/0.8.3/source/Cargo.toml) | `0.8.3` | `Unicode-3.0` |
 | [yoke-derive](https://docs.rs/crate/yoke-derive/0.8.4/source/Cargo.toml) | `0.8.4` | `Unicode-3.0` |
 | [zeno](https://docs.rs/crate/zeno/0.3.3/source/Cargo.toml) | `0.3.3` | `Apache-2.0 OR MIT` |

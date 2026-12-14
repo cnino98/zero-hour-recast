@@ -7,6 +7,7 @@ use crate::{
 };
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct CollisionRules {
     pub stiffness: f32,
     pub rubble_height: f32,
@@ -15,6 +16,7 @@ pub struct CollisionRules {
     pub weapons: [Option<CrashWeapon>; 2],
 }
 
+#[derive(serde::Serialize)]
 pub struct CrashWeapon {
     pub damage: f32,
     pub damage_type: DamageType,

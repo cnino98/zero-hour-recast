@@ -9,6 +9,7 @@ use crate::skirmish::{
 };
 use std::f32::consts::PI;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Placement {
     pub(super) radius: f32,
     front: u32,

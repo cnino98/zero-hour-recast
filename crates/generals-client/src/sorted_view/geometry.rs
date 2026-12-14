@@ -19,11 +19,24 @@ pub(super) struct Triangle {
     pub depth: f32,
 }
 
+#[cfg(test)]
 pub(super) fn append(
     mesh: &Mesh,
     world: Affine3A,
     view: Affine3A,
     node: usize,
+    vertices: &mut Vec<Vertex>,
+    triangles: &mut Vec<Triangle>,
+) {
+    append_range(mesh, world, view, node, None, vertices, triangles);
+}
+
+pub(super) fn append_range(
+    mesh: &Mesh,
+    world: Affine3A,
+    view: Affine3A,
+    node: usize,
+    section: Option<&crate::particles::MeshSection>,
     vertices: &mut Vec<Vertex>,
     triangles: &mut Vec<Triangle>,
 ) {
@@ -46,7 +59,16 @@ pub(super) fn append(
     };
     let normal_matrix = world.matrix3.inverse().transpose();
     let start = vertices.len();
-    for (index, position) in positions.iter().enumerate() {
+    let first_vertex = section.as_ref().map_or(0, |range| range.vertices.start);
+    let last_vertex = section.as_ref().map_or(positions.len(), |range| {
+        range.vertices.end.min(positions.len())
+    });
+    for (index, position) in positions
+        .iter()
+        .enumerate()
+        .take(last_vertex)
+        .skip(first_vertex)
+    {
         vertices.push(Vertex {
             position: world.transform_point3(Vec3::from(*position)).to_array(),
             normal: (normal_matrix * Vec3::from(normals[index]))
@@ -67,20 +89,26 @@ pub(super) fn append(
         let z = (horizontal_depth + vertical_depth + z) / 3.0 + transform.translation.z;
         assert!(z.is_finite(), "source sorted triangle has nonfinite depth");
         triangles.push(Triangle {
-            vertices: indices.map(|index| start + index),
+            vertices: indices.map(|index| start + index - first_vertex),
             node,
             depth: z,
         });
     };
     if let Some(indices) = mesh.indices() {
-        let mut indices = indices.iter();
+        let first_index = section
+            .as_ref()
+            .map_or(0, |range| range.triangles.start * 3);
+        let count = section
+            .as_ref()
+            .map_or(usize::MAX, |range| range.triangles.len() * 3);
+        let mut indices = indices.iter().skip(first_index).take(count);
         while let Some(a) = indices.next() {
             let b = indices.next().expect("source triangle indices");
             let c = indices.next().expect("source triangle indices");
             append_triangle([a, b, c], triangles);
         }
     } else {
-        for first in (0..positions.len()).step_by(3) {
+        for first in (first_vertex..last_vertex).step_by(3) {
             append_triangle([first, first + 1, first + 2], triangles);
         }
     }

@@ -31,9 +31,12 @@ fn original_display_collision_resolves_before_category_filter_and_keeps_global_i
         catalog_state: CatalogState::Ready,
         unlisted: None,
         highlighted: None,
+        previewed: None,
         top: 0,
         display_pos: 0.0,
+        slider_display: None,
         list_focused: false,
+        geometry: None,
     };
     assert_eq!(selection.maps.len(), 2);
     assert!(!selection.maps.iter().any(|map| map.path.contains("copy")));

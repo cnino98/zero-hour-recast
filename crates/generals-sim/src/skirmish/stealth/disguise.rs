@@ -9,6 +9,7 @@ use crate::skirmish::{
 
 const DISGUISE: &str = "SpecialAbilityDisguiseAsVehicle";
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub transition: u32,
     pub reveal_transition: u32,
@@ -17,13 +18,13 @@ pub struct Rules {
     pub sounds: [String; 3],
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Appearance {
     pub type_index: usize,
     pub owner: usize,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     wanted: Option<Appearance>,
     shown: Option<Appearance>,
@@ -247,6 +248,10 @@ impl Skirmish {
             .as_ref()
             .and_then(|rules| rules.disguise.as_ref())
             .expect("disguise rules");
+        if disguised {
+            let count = &mut self.players[actor.owner].academy.actions.vehicles_disguised;
+            *count = count.wrapping_add(1);
+        }
         let (sound, fx) = if disguised {
             actor.object_status |= OBJECT_STATUS_DISGUISED;
             (rules.sounds[0].clone(), rules.effect.clone())

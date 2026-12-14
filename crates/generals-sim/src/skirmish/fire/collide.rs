@@ -7,6 +7,7 @@ use crate::skirmish::{
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub weapon: WeaponRules,
     pub required: u64,
@@ -14,6 +15,7 @@ pub struct Rules {
     pub fire_once: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     weapon: WeaponState,
     ever_fired: bool,

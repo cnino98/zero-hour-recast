@@ -3,10 +3,10 @@ use super::{Emitter, Particle, Template, Velocity, Volume, normalize};
 // ParticleSystem size-bonus accumulation ceiling.
 const MAX_SIZE_BONUS: f32 = 50.0;
 
-fn sphere(random: &mut impl FnMut(f32, f32) -> f32) -> [f32; 3] {
+fn sphere(random: &mut impl crate::particles::Random) -> [f32; 3] {
     // computePointOnUnitSphere retries only the zero vector, then normalizes.
     loop {
-        let point = std::array::from_fn(|_| random(-1.0, 1.0));
+        let point = std::array::from_fn(|_| random.real(-1.0, 1.0));
         if point.iter().any(|&v| v != 0.0) {
             return normalize(point);
         }
@@ -16,13 +16,39 @@ fn sphere(random: &mut impl FnMut(f32, f32) -> f32) -> [f32; 3] {
 fn position(
     volume: &Volume,
     override_radius: Option<f32>,
-    random: &mut impl FnMut(f32, f32) -> f32,
+    random: &mut impl crate::particles::Random,
 ) -> [f32; 3] {
     match volume {
         Volume::None | Volume::Point => [0.0; 3],
-        Volume::Box(half_size) => half_size.map(|half| random(-half, half)),
+        Volume::Box { half_size, hollow } => {
+            if !hollow {
+                return half_size.map(|half| random.real(-half, half));
+            }
+            // SH computeParticlePosition preserves the inclusive seventh choice
+            // (side 6 repeats the top), and side 4 uses the Y half extent for X.
+            let side = random.integer([0, 6]);
+            let mut point = [0.0; 3];
+            let axes = match side % 3 {
+                0 => [0, 1],
+                1 => [1, 2],
+                _ => [0, 2],
+            };
+            for axis in axes {
+                point[axis] = random.real(-half_size[axis], half_size[axis]);
+            }
+            match side {
+                0 => point[2] = -half_size[2],
+                1 => point[0] = -half_size[0],
+                2 => point[1] = -half_size[1],
+                3 | 6 => point[2] = half_size[2],
+                4 => point[0] = half_size[1],
+                5 => point[1] = half_size[1],
+                _ => unreachable!("native box side"),
+            }
+            point
+        }
         Volume::Line(start, end) => {
-            let t = random(0.0, 1.0);
+            let t = random.real(0.0, 1.0);
             std::array::from_fn(|i| {
                 let offset = t * (end[i] - start[i]);
                 start[i] + offset
@@ -30,7 +56,11 @@ fn position(
         }
         Volume::Sphere { radius, hollow } => {
             let radius = override_radius.unwrap_or(*radius);
-            let radius = if *hollow { radius } else { random(0.0, radius) };
+            let radius = if *hollow {
+                radius
+            } else {
+                random.real(0.0, radius)
+            };
             sphere(random).map(|v| v * radius)
         }
         Volume::Cylinder {
@@ -39,12 +69,16 @@ fn position(
             hollow,
         } => {
             let radius = override_radius.unwrap_or(*radius);
-            let angle = random(0.0, std::f32::consts::TAU);
-            let radius = if *hollow { radius } else { random(0.0, radius) };
+            let angle = random.real(0.0, std::f32::consts::TAU);
+            let radius = if *hollow {
+                radius
+            } else {
+                random.real(0.0, radius)
+            };
             [
                 radius * angle.cos(),
                 radius * angle.sin(),
-                random(-length / 2.0, length / 2.0),
+                random.real(-length / 2.0, length / 2.0),
             ]
         }
     }
@@ -53,14 +87,15 @@ fn position(
 fn velocity(
     template: &Template,
     position: [f32; 3],
-    random: &mut impl FnMut(f32, f32) -> f32,
+    previous: [f32; 3],
+    random: &mut impl crate::particles::Random,
 ) -> [f32; 3] {
     match &template.velocity {
         Velocity::None => [0.0; 3],
         Velocity::Ortho(ranges) => ranges.each_ref().map(|range| range.sample(random)),
         Velocity::Cylindrical(radial, normal) => {
             let radial_speed = radial.sample(random);
-            let angle = random(0.0, std::f32::consts::TAU);
+            let angle = random.real(0.0, std::f32::consts::TAU);
             [
                 radial_speed * angle.cos(),
                 radial_speed * angle.sin(),
@@ -74,7 +109,11 @@ fn velocity(
         Velocity::Hemispherical(speed) => {
             let speed = speed.sample(random);
             loop {
-                let point = [random(-1.0, 1.0), random(-1.0, 1.0), random(0.0, 1.0)];
+                let point = [
+                    random.real(-1.0, 1.0),
+                    random.real(-1.0, 1.0),
+                    random.real(0.0, 1.0),
+                ];
                 if point.iter().any(|&value| value != 0.0) {
                     break normalize(point).map(|value| speed * value);
                 }
@@ -84,9 +123,11 @@ fn velocity(
             let speed = speed.sample(random);
             let other = other.sample(random);
             match &template.volume {
-                Volume::None => unreachable!("NONE volume with OUTWARD velocity is not admitted"),
+                Volume::None => previous,
                 Volume::Point => sphere(random).map(|v| v * speed),
-                Volume::Sphere { .. } | Volume::Box(_) => normalize(position).map(|v| v * speed),
+                Volume::Sphere { .. } | Volume::Box { .. } => {
+                    normalize(position).map(|v| v * speed)
+                }
                 Volume::Cylinder { .. } => {
                     let direction = normalize([position[0], position[1], 0.0]);
                     [speed * direction[0], speed * direction[1], other]
@@ -116,16 +157,18 @@ impl Emitter {
         &mut self,
         template: &Template,
         scale: f32,
-        number: u16,
-        count: u16,
+        burst: (u16, u16),
         frame: u64,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        scratch: &mut [f32; 3],
+        random: &mut impl crate::particles::Random,
     ) -> Particle {
+        let (number, count) = burst;
         let factor = 0.5 + scale / 2.0;
         let local = position(&template.volume, self.radius, random).map(|v| v * factor);
-        let velocity = velocity(template, local, random);
+        let velocity = velocity(template, local, *scratch, random);
         let velocity =
             std::array::from_fn(|i| velocity[i] * (self.velocity_multiplier[i] * factor));
+        *scratch = velocity;
         let previous = *self.previous.get_or_insert(self.transform.position);
         let step = 1.0 - f32::from(number) / f32::from(count);
         let rotated = self.transform.rotate(local);
@@ -156,12 +199,15 @@ impl Emitter {
         });
         let color_keys =
             std::array::from_fn(|i| (template.color[i].value, template.color[i].frame));
-        let color_scale = random(
+        let color_scale = random.real(
             template.color_scale.low / 255.0,
             template.color_scale.high / 255.0,
         );
-        let wind_randomness = random(0.7, 1.3);
+        let wind_randomness = random.real(0.7, 1.3);
         let mut particle = Particle {
+            priority: template.priority,
+            order: 0,
+            culled: false,
             controlled: None,
             position,
             up_emitter: template
@@ -233,7 +279,7 @@ mod tests {
         let local = position(&rules.volume, Some(400.0), &mut random);
         assert_eq!(local.map(f32::to_bits), [0.0_f32; 3].map(f32::to_bits));
         assert_eq!(
-            velocity(&rules, local, &mut random).map(f32::to_bits),
+            velocity(&rules, local, [0.0; 3], &mut random).map(f32::to_bits),
             [0.0_f32; 3].map(f32::to_bits)
         );
     }
@@ -248,7 +294,7 @@ mod tests {
             });
             let mut draws = Vec::new();
             let samples = [speed, 0.0, 0.0, 0.0, -0.3, 0.4, 0.5];
-            let actual = velocity(&rules, [0.0; 3], &mut |low, high| {
+            let actual = velocity(&rules, [0.0; 3], [0.0; 3], &mut |low: f32, high: f32| {
                 let result = samples[draws.len()];
                 draws.push([low, high].map(f32::to_bits));
                 result
@@ -273,12 +319,176 @@ mod tests {
     }
 
     #[test]
+    fn none_outward_retains_scaled_velocity_across_emitters_and_reapplies_its_multiplier() {
+        let mut first = template("prior ortho");
+        first.velocity = Velocity::Ortho([1.0, 2.0, 3.0].map(|value| Range {
+            low: value,
+            high: value,
+        }));
+        let mut retained = template("retained outward");
+        retained.volume = Volume::None;
+        retained.velocity = Velocity::Outward(
+            Range {
+                low: 5.0,
+                high: 6.0,
+            },
+            Range {
+                low: 10.0,
+                high: 20.0,
+            },
+        );
+        let mut particles = crate::particles::tests::system(vec![first, retained]);
+        let mut random = |low: f32, _: f32| low;
+        particles.create(0, crate::particles::Pose::at([0.0; 3]), None, &mut random);
+        particles.create(1, crate::particles::Pose::at([0.0; 3]), None, &mut random);
+        particles.emitters[0].velocity_multiplier = [2.0, 3.0, 4.0];
+        particles.emitters[1].velocity_multiplier = [0.5, 2.0, 0.25];
+        particles.emitters[0].generate(
+            &particles.templates[0],
+            1.0,
+            (0, 1),
+            0,
+            &mut particles.velocity_scratch,
+            &mut random,
+        );
+        assert_eq!(
+            particles.velocity_scratch.map(f32::to_bits),
+            [2.0_f32, 6.0, 12.0].map(f32::to_bits)
+        );
+        for expected in [[1.0_f32, 12.0, 3.0], [0.5, 24.0, 0.75]] {
+            let mut draws = Vec::new();
+            let particle = particles.emitters[1].generate(
+                &particles.templates[1],
+                1.0,
+                (0, 1),
+                0,
+                &mut particles.velocity_scratch,
+                &mut |low: f32, high: f32| {
+                    draws.push([low, high].map(f32::to_bits));
+                    low
+                },
+            );
+            assert_eq!(
+                draws[..2],
+                [[5.0_f32, 6.0], [10.0, 20.0]].map(|range| range.map(f32::to_bits))
+            );
+            assert_eq!(
+                particle.velocity.map(f32::to_bits),
+                expected.map(f32::to_bits)
+            );
+            assert_eq!(
+                particles.velocity_scratch.map(f32::to_bits),
+                expected.map(f32::to_bits)
+            );
+        }
+        particles.templates[0].velocity = Velocity::None;
+        particles.emitters[0].generate(
+            &particles.templates[0],
+            1.0,
+            (0, 1),
+            0,
+            &mut particles.velocity_scratch,
+            &mut random,
+        );
+        assert_eq!(
+            particles.velocity_scratch.map(f32::to_bits),
+            [0.0_f32; 3].map(f32::to_bits)
+        );
+    }
+
+    #[test]
+    fn velocity_scratch_survives_actual_resource_replacement_and_restart_without_cross_world_state()
+    {
+        use crate::particles::tests::system;
+        let mut world = bevy::prelude::World::new();
+        let mut prior = system(vec![template("first map")]);
+        let mut random = |low: f32, _: f32| low;
+        prior.create(0, crate::particles::Pose::at([0.0; 3]), None, &mut random);
+        prior.emitters[0].generate(
+            &prior.templates[0],
+            1.0,
+            (0, 1),
+            0,
+            &mut prior.velocity_scratch,
+            &mut random,
+        );
+        assert_eq!(
+            prior.velocity_scratch.map(f32::to_bits),
+            [0.0_f32, 0.0, 2.0].map(f32::to_bits)
+        );
+        prior.install(&mut world);
+        system(vec![template("replacement map")]).install(&mut world);
+        let mut current = world.resource_mut::<crate::particles::Particles>();
+        current.begin(2, 0);
+        assert_eq!(
+            current.velocity_scratch.map(f32::to_bits),
+            [0.0_f32, 0.0, 2.0].map(f32::to_bits)
+        );
+        let mut separate_world = bevy::prelude::World::new();
+        system(vec![template("independent engine")]).install(&mut separate_world);
+        assert_eq!(
+            separate_world
+                .resource::<crate::particles::Particles>()
+                .velocity_scratch
+                .map(f32::to_bits),
+            [0.0_f32; 3].map(f32::to_bits)
+        );
+    }
+
+    #[test]
+    fn hollow_box_preserves_inclusive_seventh_face_and_right_face_y_extent() {
+        struct Samples {
+            side: u32,
+            draws: Vec<[f32; 2]>,
+        }
+        impl crate::particles::Random for Samples {
+            fn integer(&mut self, bounds: [u32; 2]) -> u32 {
+                assert_eq!(bounds, [0, 6]);
+                assert!(self.draws.is_empty());
+                self.side
+            }
+            fn real(&mut self, low: f32, high: f32) -> f32 {
+                self.draws.push([low, high]);
+                high
+            }
+        }
+        let expected = [
+            ([10.0, 5.0, -3.0], [[-10.0, 10.0], [-5.0, 5.0]]),
+            ([-10.0, 5.0, 3.0], [[-5.0, 5.0], [-3.0, 3.0]]),
+            ([10.0, -5.0, 3.0], [[-10.0, 10.0], [-3.0, 3.0]]),
+            ([10.0, 5.0, 3.0], [[-10.0, 10.0], [-5.0, 5.0]]),
+            ([5.0, 5.0, 3.0], [[-5.0, 5.0], [-3.0, 3.0]]),
+            ([10.0, 5.0, 3.0], [[-10.0, 10.0], [-3.0, 3.0]]),
+            ([10.0, 5.0, 3.0], [[-10.0, 10.0], [-5.0, 5.0]]),
+        ];
+        for (side, (point, draws)) in expected.into_iter().enumerate() {
+            let mut random = Samples {
+                side: u32::try_from(side).unwrap(),
+                draws: Vec::new(),
+            };
+            let actual = position(
+                &Volume::Box {
+                    half_size: [10.0, 5.0, 3.0],
+                    hollow: true,
+                },
+                Some(400.0),
+                &mut random,
+            );
+            assert_eq!(actual.map(f32::to_bits), point.map(f32::to_bits));
+            assert_eq!(random.draws, draws);
+        }
+    }
+
+    #[test]
     fn non_hollow_box_samples_xyz_half_extents_without_radial_override() {
         let mut draws = Vec::new();
         let actual = position(
-            &Volume::Box([10.0, 5.0, 3.0]),
+            &Volume::Box {
+                half_size: [10.0, 5.0, 3.0],
+                hollow: false,
+            },
             Some(400.0),
-            &mut |low, high| {
+            &mut |low: f32, high: f32| {
                 draws.push([low, high].map(f32::to_bits));
                 low
             },

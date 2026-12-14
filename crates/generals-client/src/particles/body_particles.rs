@@ -26,7 +26,7 @@ pub(super) struct Pending {
 }
 pub(super) struct Bodies {
     bindings: [Binding; 7],
-    systems: BTreeMap<usize, Vec<u64>>,
+    pub(super) systems: BTreeMap<usize, Vec<u64>>,
 }
 impl Bodies {
     #[cfg(test)]

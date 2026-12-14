@@ -14,6 +14,7 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub locomotive: bool,
     pub path_prefix: String,
@@ -48,6 +49,7 @@ const OVER_WATER: u16 = 1024;
 const STATION: u16 = 1;
 const PING_PONG: u16 = 2;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Point {
     waypoint: i32,
     id: i32,
@@ -55,13 +57,14 @@ struct Point {
     distance: f32,
     flags: u16,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Track {
     points: Vec<Point>,
     length: f32,
     looping: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Conductor {
     Accelerate,
     Brakes,
@@ -69,7 +72,7 @@ enum Conductor {
     Coast,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Pull {
     speed: f32,
     direction: f32,
@@ -89,6 +92,7 @@ impl Pull {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     track: Option<Arc<Track>>,
     trailer: Option<usize>,

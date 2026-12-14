@@ -6,13 +6,14 @@ use super::{Skirmish, projectiles::ProjectileEvent};
 
 const CAPACITY: usize = 20;
 
-#[derive(PartialEq)]
+#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Target {
     Entity(usize),
     Hazard(u64),
     Position([f32; 3]),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stream {
     pub source: usize,
     pub weapon_index: usize,

@@ -1,6 +1,7 @@
 //! `AIAttackApproachTargetState::computePath` moving-victim replan admission.
 use crate::skirmish::Skirmish;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Approach {
     target: usize,
     previous: [f32; 2],

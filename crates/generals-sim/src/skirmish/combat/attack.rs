@@ -7,12 +7,13 @@ mod movement;
 mod tests;
 
 // Goals are copied into the independently owned body and turret machines.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum Goal {
     Object(usize),
     Position([f32; 3]),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum Phase {
     Aim,
     Fire,
@@ -28,6 +29,7 @@ pub(in crate::skirmish) enum Return {
     Failure,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     pub goal: Goal,
     phase: Phase,
@@ -40,6 +42,7 @@ pub(in crate::skirmish) struct State {
     movement: Movement,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Movement {
     previous_position: [f32; 3],
     approach_frame: u32,

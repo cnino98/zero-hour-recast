@@ -73,6 +73,7 @@ fn fixture() -> App {
     let models = (0..2)
         .map(|_| {
             vec![PreparedPart {
+                rigid_mesh: None,
                 light_bounds: None,
                 submission: None,
                 order: crate::model_render::RenderOrder::ordinary(),

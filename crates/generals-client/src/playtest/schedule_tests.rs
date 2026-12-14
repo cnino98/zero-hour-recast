@@ -32,6 +32,18 @@ fn actual_update_and_fixed_graphs_initialize_without_cycles() {
             .position(|name| name.ends_with(suffix))
             .unwrap()
     };
+    let detail = position("graphics_settings::update");
+    let options = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| name.ends_with("playtest_ui::options::update"))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(options.len(), 2, "shell and match Options handlers");
+    assert!(options.into_iter().all(|index| index < detail));
+    assert!(detail < position("sway::update"));
+    assert!(detail < position("tree_buffer::draw"));
+    assert!(detail < position("tracks::update_tracks"));
     let flashes = position("selection_feedback::update_flashes");
     let fade = position("stealth_view::fade");
     let render = position("playtest_view::render");

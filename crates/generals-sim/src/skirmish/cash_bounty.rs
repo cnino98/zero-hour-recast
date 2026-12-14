@@ -4,6 +4,7 @@ use super::{
     progression::{integer_real, real_unsigned},
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub amount: u32,

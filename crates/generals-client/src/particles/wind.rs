@@ -21,6 +21,7 @@ impl Motion {
     }
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub angle: f32,
     change: f32,
@@ -30,6 +31,12 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn valid_saved(&self) -> bool {
+        [self.angle, self.change, self.start, self.end]
+            .into_iter()
+            .all(f32::is_finite)
+    }
+
     pub const fn new(start: f32, end: f32, angle: f32) -> Self {
         Self {
             angle,
@@ -40,7 +47,7 @@ impl State {
         }
     }
 
-    pub fn update(&mut self, rules: &Template, random: &mut impl FnMut(f32, f32) -> f32) {
+    pub fn update(&mut self, rules: &Template, random: &mut impl crate::particles::Random) {
         match rules.wind_motion {
             Motion::Unused => {}
             Motion::PingPong => {

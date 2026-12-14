@@ -256,6 +256,12 @@ mod tests {
                 Mesh3d(particle.clone()),
                 crate::particles::ParticleVisual {
                     system: 1,
+                    draw_order: 1,
+                    batchable: false,
+                    ground_aligned: false,
+                    points: 1,
+                    batch_barrier: 0,
+                    sections: Vec::new(),
                     generation: 1,
                     bounded: false,
                 },

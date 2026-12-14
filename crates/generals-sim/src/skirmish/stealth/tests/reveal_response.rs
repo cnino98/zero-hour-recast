@@ -84,6 +84,7 @@ fn reveal_uses_observing_players_directional_relationship() {
     use crate::skirmish::map_scripts::SideDefinition;
     let mut game = tests::game();
     let side = |name: &str, enemies: Vec<String>| SideDefinition {
+        color: None,
         gatherers: [0; 3],
         name: name.into(),
         faction: "FactionCivilian".into(),

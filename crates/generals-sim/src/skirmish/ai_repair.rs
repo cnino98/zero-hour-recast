@@ -5,6 +5,7 @@ const BRIDGE_REPAIR_INTERVAL: i32 = 30;
 
 use super::{Skirmish, ai_goals::COMMAND_FROM_AI, movement::distance_squared};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) queue: Vec<usize>,
     timer: i32,
@@ -13,6 +14,7 @@ pub(super) struct State {
     origin: [f32; 3],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Idle,
     Queued,

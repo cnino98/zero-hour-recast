@@ -34,6 +34,7 @@ const NO_SLOW_DOWN: u8 = 64;
 const BIGNUM: f32 = 99_999.0;
 const DONUT_FRAMES: u64 = 75;
 
+#[derive(serde::Serialize)]
 pub enum GroundAppearance {
     Legs,
     Climber,
@@ -45,6 +46,7 @@ pub enum GroundAppearance {
 }
 
 /// Source ground locomotor and `PhysicsBehavior` data in logic-frame units.
+#[derive(serde::Serialize)]
 pub struct GroundRules {
     /// Native width and length factors; only `TWO_LEGS` applies the sideways offset.
     pub wander: Option<[f32; 2]>,
@@ -70,6 +72,7 @@ struct Force<'a> {
     terrain: &'a super::TerrainContext<'a>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GroundGoal {
     pub height: f32,
     pub position: [f32; 2],
@@ -79,11 +82,13 @@ pub struct GroundGoal {
     pub ultra_accurate: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum GroundRequest {
     Path(GroundGoal),
     Angle(f32),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum GoalKind {
     None,
     Angle,
@@ -91,6 +96,7 @@ enum GoalKind {
     OnPath,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct SavedGroundState {
     wander: Option<wander::State>,
     braking_factor: f32,
@@ -115,6 +121,7 @@ impl SavedGroundState {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GroundMotion {
     pub(in crate::skirmish) climb_heights: [f32; 3],
     wander: Option<wander::State>,

@@ -1,32 +1,45 @@
 //! SH GameLOD.cpp712–747 and W3DDisplay.cpp1018–1048/1857: displayed FPS selects slow-death scale.
 use bevy::prelude::*;
 use generals_assets::{content, virtual_assets::VirtualAssets};
-use std::{error::Error, path::Path, time::Instant};
-
-// W3DDisplay::updateAverageFPS keeps thirty rendered samples, independent of logic Hz.
-const FPS_HISTORY_SIZE: usize = 30;
-const FPS_HISTORY_DIVISOR: f32 = 30.0;
+use std::error::Error;
 
 struct Level {
     minimum_fps: i32,
     slow_death_scale: f32,
+    particle_minimum: u8,
+    particle_skip_minimum: u8,
+    particle_skip_mask: u32,
 }
 
 #[derive(Resource)]
 pub struct DynamicLod {
     levels: [Level; 4],
     enabled: bool,
-    history: [f32; FPS_HISTORY_SIZE],
-    offset: usize,
-    last_frame: Option<Instant>,
     occluded: bool,
+    particle_maximum: usize,
 }
 
-pub fn load(assets: &VirtualAssets, root: &Path) -> Result<DynamicLod, Box<dyn Error>> {
+pub fn load(
+    assets: &VirtualAssets,
+    detail: &crate::graphics_settings::GameLod,
+) -> Result<DynamicLod, Box<dyn Error>> {
     let source = content::scan(assets.read("data/ini/gamelod.ini")?)?;
+    let levels = levels(&source)?;
+    Ok(DynamicLod {
+        particle_maximum: detail.max_particles,
+        levels,
+        enabled: detail.switches[6],
+        occluded: false,
+    })
+}
+
+fn levels(source: &content::ContentFile) -> Result<[Level; 4], Box<dyn Error>> {
     let mut levels = std::array::from_fn(|_| Level {
         minimum_fps: 0,
         slow_death_scale: 1.0,
+        particle_minimum: 1,
+        particle_skip_minimum: 1,
+        particle_skip_mask: 0,
     });
     for (index, name) in ["Low", "Medium", "High", "VeryHigh"]
         .into_iter()
@@ -42,6 +55,21 @@ pub fn load(assets: &VirtualAssets, root: &Path) -> Result<DynamicLod, Box<dyn E
                     "MinimumFPS" => {
                         levels[index].minimum_fps = crate::skirmish_data::scalar(line)?.parse()?;
                     }
+                    "MinParticlePriority" => {
+                        levels[index].particle_minimum = crate::particles::admission::priority(
+                            crate::skirmish_data::scalar(line)?,
+                        )?;
+                    }
+                    "MinParticleSkipPriority" => {
+                        levels[index].particle_skip_minimum =
+                            crate::particles::admission::priority(crate::skirmish_data::scalar(
+                                line,
+                            )?)?;
+                    }
+                    "ParticleSkipMask" => {
+                        levels[index].particle_skip_mask =
+                            crate::skirmish_data::scalar(line)?.parse()?;
+                    }
                     "SlowDeathScale" => {
                         levels[index].slow_death_scale = crate::skirmish_data::finite_number(
                             crate::skirmish_data::scalar(line)?,
@@ -52,51 +80,35 @@ pub fn load(assets: &VirtualAssets, root: &Path) -> Result<DynamicLod, Box<dyn E
             }
         }
     }
-    let options = match std::fs::read_to_string(root.join("UserData/Options.ini")) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
-    };
-    let option = |name| {
-        options
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .filter(|(key, _)| key.trim() == name)
-            .map(|(_, value)| value.trim())
-            .next_back()
-    };
-    // Static presets retain GameLODInfo's true default; custom reads OptionPreferences.
-    let enabled = option("StaticGameLOD").is_none_or(|name| !name.eq_ignore_ascii_case("Custom"))
-        || option("DynamicLOD").is_none_or(|value| value.eq_ignore_ascii_case("Yes"));
-    Ok(DynamicLod {
-        levels,
-        enabled,
-        history: [0.0; FPS_HISTORY_SIZE],
-        offset: 0,
-        last_frame: None,
-        occluded: false,
-    })
+    Ok(levels)
 }
 
 impl DynamicLod {
-    fn scale(&self, fps: f32) -> f32 {
+    fn level(&self, fps: f32) -> usize {
         let integer_fps = fps.trunc();
-        let index = if self.enabled {
+        if self.enabled {
             (0..self.levels.len())
                 .rev()
                 .find(|&index| f64::from(self.levels[index].minimum_fps) < f64::from(integer_fps))
                 .unwrap_or(0)
         } else {
             3
-        };
-        self.levels[index].slow_death_scale
+        }
+    }
+    #[cfg(test)]
+    fn scale(&self, fps: f32) -> f32 {
+        self.levels[self.level(fps)].slow_death_scale
     }
 }
 
 pub fn update(
     mut data: ResMut<DynamicLod>,
+    frames: Res<crate::frame_stats::PresentedFrames>,
     mut battle: ResMut<crate::playtest::Match>,
+    mut particles: ResMut<crate::particles::Particles>,
     mut occlusion: MessageReader<bevy::window::WindowOccluded>,
+    scripts: Option<Res<crate::shell_presentation::Settings>>,
+    detail: Option<Res<crate::graphics_settings::GameLod>>,
 ) {
     for event in occlusion.read() {
         data.occluded = event.occluded;
@@ -104,16 +116,26 @@ pub fn update(
     if data.occluded {
         return;
     }
-    let now = Instant::now();
-    let fps = data
-        .last_frame
-        .map_or(0.0, |last| 1.0 / now.duration_since(last).as_secs_f32());
-    data.last_frame = Some(now);
-    let offset = data.offset;
-    data.history[offset] = fps;
-    data.offset = (offset + 1) % FPS_HISTORY_SIZE;
-    let sum = data.history.iter().fold(0.0, |sum, &sample| sum + sample);
-    battle.simulation.slow_death_scale = data.scale(sum / FPS_HISTORY_DIVISOR);
+    let average_fps = frames.into_inner().average();
+    if let Some(detail) = detail {
+        data.enabled = detail.switches[6];
+        data.particle_maximum = detail.max_particles;
+    }
+    let index = if scripts.is_none_or(|s| s.enabled(crate::shell_presentation::Switch::DynamicLod))
+    {
+        data.level(average_fps)
+    } else {
+        3
+    };
+    let level = &data.levels[index];
+    battle.simulation.slow_death_scale = level.slow_death_scale;
+    particles.admission.maximum = data.particle_maximum;
+    particles.admission.level(
+        index,
+        level.particle_minimum,
+        level.particle_skip_minimum,
+        level.particle_skip_mask,
+    );
 }
 
 #[cfg(test)]
@@ -127,24 +149,34 @@ mod tests {
                 Level {
                     minimum_fps: 0,
                     slow_death_scale: 0.0,
+                    particle_minimum: 1,
+                    particle_skip_minimum: 1,
+                    particle_skip_mask: 0,
                 },
                 Level {
                     minimum_fps: 10,
                     slow_death_scale: 0.3,
+                    particle_minimum: 1,
+                    particle_skip_minimum: 1,
+                    particle_skip_mask: 0,
                 },
                 Level {
                     minimum_fps: 20,
                     slow_death_scale: 0.5,
+                    particle_minimum: 1,
+                    particle_skip_minimum: 1,
+                    particle_skip_mask: 0,
                 },
                 Level {
                     minimum_fps: 25,
                     slow_death_scale: 1.0,
+                    particle_minimum: 1,
+                    particle_skip_minimum: 1,
+                    particle_skip_mask: 0,
                 },
             ],
             enabled: true,
-            history: [0.0; 30],
-            offset: 0,
-            last_frame: None,
+            particle_maximum: 2500,
             occluded: false,
         };
         assert_eq!(lod.scale(25.99).to_bits(), 0.5_f32.to_bits());

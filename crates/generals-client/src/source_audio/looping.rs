@@ -24,9 +24,16 @@ pub(super) struct Template {
     pub previous: usize,
     pub randomized: bool,
     pub delay: [f32; 2],
-    pub pending: Arc<Mutex<Option<(usize, f32)>>>,
+    pub remaining: i32,
+    pub pending: Arc<Mutex<Option<Continuation>>>,
     pub random: Arc<Mutex<Random>>,
     pub stop: Arc<AtomicBool>,
+}
+
+pub(super) struct Continuation {
+    index: usize,
+    delay_ms: f32,
+    remaining: i32,
 }
 
 pub(super) enum Decoder {
@@ -42,14 +49,15 @@ pub(super) struct Loop {
 
 impl Template {
     pub(super) fn take_continuation(&mut self) -> Option<f32> {
-        let (index, delay) = self
+        let continuation = self
             .pending
             .lock()
             .expect("audio continuation lock")
             .take()?;
-        self.previous = index;
+        self.previous = continuation.index;
+        self.remaining = continuation.remaining;
         self.attack = None;
-        Some(delay)
+        Some(continuation.delay_ms)
     }
 
     pub(super) fn can_start(&self) -> bool {
@@ -102,7 +110,13 @@ impl Iterator for Decoder {
                 if source.decaying {
                     return None;
                 }
-                if source.source.stop.load(Ordering::Acquire) {
+                // notifyOfAudioCompletion counts the initial portion, including
+                // attack, before startNextLoop. Zero means permanent playback.
+                let last = source.source.remaining != 0 && source.source.remaining <= 1;
+                if source.source.remaining > 1 {
+                    source.source.remaining -= 1;
+                }
+                if last || source.source.stop.load(Ordering::Acquire) {
                     source.decaying = true;
                     source.current = source.source.portion(source.source.decay.clone());
                 } else {
@@ -123,7 +137,11 @@ impl Iterator for Decoder {
                             .source
                             .pending
                             .lock()
-                            .expect("audio continuation lock") = Some((index, delay));
+                            .expect("audio continuation lock") = Some(Continuation {
+                            index,
+                            delay_ms: delay,
+                            remaining: source.source.remaining,
+                        });
                         // A stopped source must stay exhausted while its already
                         // selected continuation waits for the game-thread update.
                         source.decaying = true;
@@ -193,10 +211,59 @@ mod tests {
             previous: 0,
             randomized: true,
             delay: [0.0; 2],
+            remaining: 0,
             pending: Arc::new(Mutex::new(None)),
             random: Arc::new(Mutex::new(Random::new(5))),
             stop: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    #[test]
+    fn negative_native_loop_count_plays_initial_portion_then_decay_without_reselection() {
+        let mut template = fixture();
+        for count in [-1, i32::MIN] {
+            template.remaining = count;
+            let mut expected = Random::new(5);
+            assert_eq!(
+                template.decoder().collect::<Vec<_>>(),
+                [0.1, 0.1, 0.1, 0.5, 0.5, 0.5]
+            );
+            assert!(template.take_continuation().is_none());
+            assert_eq!(
+                template.random.lock().unwrap().index(10_000),
+                expected.index(10_000)
+            );
+            // Each iteration starts with the same source seed for the next probe.
+            template.random = Arc::new(Mutex::new(Random::new(5)));
+        }
+    }
+
+    #[test]
+    fn finite_loop_count_includes_attack_and_preserves_remaining_count_across_delay() {
+        let mut template = fixture();
+        template.remaining = 1;
+        // Native notifyOfAudioCompletion decrements even when completing attack.
+        assert_eq!(
+            template.decoder().collect::<Vec<_>>(),
+            [0.1, 0.1, 0.1, 0.5, 0.5, 0.5]
+        );
+        template.attack = None;
+        template.remaining = 1;
+        assert_eq!(
+            template.decoder().collect::<Vec<_>>(),
+            [0.2, 0.2, 0.2, 0.5, 0.5, 0.5]
+        );
+        template.remaining = 2;
+        template.randomized = false;
+        template.delay = [100.0; 2];
+        assert_eq!(template.decoder().collect::<Vec<_>>(), [0.2; 3]);
+        assert_eq!(template.take_continuation(), Some(100.0));
+        assert_eq!(template.remaining, 1);
+        assert_eq!(
+            template.decoder().collect::<Vec<_>>(),
+            [0.3, 0.3, 0.3, 0.5, 0.5, 0.5]
+        );
+        assert!(template.take_continuation().is_none());
     }
 
     #[test]

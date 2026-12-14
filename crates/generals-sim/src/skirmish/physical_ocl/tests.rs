@@ -1315,3 +1315,53 @@ fn finalized_physical_debris_never_reenters_legacy_physics_or_death_updates() {
         assert_eq!(game.presentation.object_fx_events.len(), effects);
     }
 }
+
+#[test]
+fn physical_fallback_keeps_living_stamp_and_same_frame_death_deferred() {
+    let (mut game, source) = fixture();
+    let Death::Slow(death) = &mut game
+        .catalog
+        .last_mut()
+        .unwrap()
+        .physical
+        .as_mut()
+        .unwrap()
+        .death
+    else {
+        unreachable!()
+    };
+    death.sink_delay = [0, 0];
+    death.destruction_delay = [1, 0];
+    let id = game.create_physical_ocl(source, &list()).unwrap()[0];
+    let state = game.entities[id].physical.take();
+    let random = game.random;
+    let effects = game.presentation.weapon_fx.len();
+    game.update_physical_slow_death(id);
+    assert!(game.entities[id].physical.is_none());
+    game.entities[id].physical = state;
+    game.update_physical_slow_death(id);
+    assert_eq!(
+        game.entities[id].physical.as_ref().unwrap().normal_frame,
+        Some(game.tick)
+    );
+    assert_eq!(game.random, random);
+    assert_eq!(game.presentation.weapon_fx.len(), effects);
+
+    game.kill_physical_object(id);
+    let random = game.random;
+    let height = game.object_position(id)[2];
+    game.update_physical_slow_death(id);
+    assert_eq!(game.object_position(id)[2].to_bits(), height.to_bits());
+    game.tick += 1;
+    game.update_physical_slow_death(id);
+    assert!(game.object_position(id)[2] < height);
+    assert!(game.update_objects[game.entities[id].update_owner].destroy_requested);
+    assert!(
+        game.entities[id].exists(),
+        "source teardown remains deferred"
+    );
+    let height = game.object_position(id)[2].to_bits();
+    game.update_physical_slow_death(id);
+    assert_eq!(game.object_position(id)[2].to_bits(), height);
+    assert_eq!(game.random, random);
+}

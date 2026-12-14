@@ -21,13 +21,7 @@ use num_traits::ToPrimitive;
 use std::{
     collections::{BTreeMap, VecDeque},
     error::Error,
-    path::Path,
 };
-
-// GlobalData constructor defaults, overridden by the existing original data fields.
-const DEFAULT_MAX_EDGES: usize = 100;
-const DEFAULT_OPAQUE_EDGES: usize = 25;
-const DEFAULT_FADE_MILLISECONDS: u32 = 300_000;
 
 const LENGTH: f32 = 10.0;
 const GROUND_OFFSET: f32 = 2.0;
@@ -254,6 +248,19 @@ impl TerrainTracks {
             .any(|track| track.visual.is_some())
     }
 
+    fn set_detail(&mut self, detail: &crate::graphics_settings::GameLod) {
+        // W3DTerrainTracks::setDetail clears segments while retaining attached modules.
+        for track in &mut self.tracks {
+            track.anchor = None;
+            track.capped = true;
+            track.edges.clear();
+            track.odd = false;
+        }
+        self.limits.edges = detail.track_edges;
+        self.limits.opaque = detail.track_opaque_edges;
+        self.limits.fade_ms = detail.track_fade_ms;
+    }
+
     fn unbind(&mut self, key: (usize, usize)) {
         if let Some(index) = self.bound.remove(&key) {
             self.tracks[index].owner = None;
@@ -278,7 +285,7 @@ impl TerrainTracks {
 
 pub fn load_tracks(
     assets: &VirtualAssets,
-    root: &Path,
+    detail: &crate::graphics_settings::GameLod,
     animations: &Animations,
 ) -> Result<TerrainTracks, Box<dyn Error>> {
     let globals = [content::scan(assets.read("data/ini/gamedata.ini")?)?];
@@ -291,41 +298,12 @@ pub fn load_tracks(
         .map(scalar)
         .transpose()?
         .map_or(Ok(0), str::parse)?;
-    let mut limits = Limits {
+    let limits = Limits {
         tracks: if enabled { max_tracks } else { 0 },
-        edges: DEFAULT_MAX_EDGES,
-        opaque: DEFAULT_OPAQUE_EDGES,
-        fade_ms: DEFAULT_FADE_MILLISECONDS,
+        edges: detail.track_edges,
+        opaque: detail.track_opaque_edges,
+        fade_ms: detail.track_fade_ms,
     };
-    let options = match std::fs::read_to_string(root.join("UserData/Options.ini")) {
-        Ok(options) => options,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
-    };
-    let level = options
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .filter(|(key, _)| key.trim() == "StaticGameLOD")
-        .map(|(_, level)| level.trim())
-        .next_back();
-    if let Some(level) = level.filter(|level| !level.eq_ignore_ascii_case("Custom")) {
-        let settings = content::scan(assets.read("data/ini/gamelod.ini")?)?;
-        for lod in settings
-            .declarations
-            .iter()
-            .filter(|lod| lod.kind == "StaticGameLOD" && lod.name.eq_ignore_ascii_case(level))
-        {
-            if let Some(value) = field(&lod.lines, 0, "MaxTankTrackEdges") {
-                limits.edges = scalar(value)?.parse()?;
-            }
-            if let Some(value) = field(&lod.lines, 0, "MaxTankTrackOpaqueEdges") {
-                limits.opaque = scalar(value)?.parse()?;
-            }
-            if let Some(value) = field(&lod.lines, 0, "MaxTankTrackFadeDelay") {
-                limits.fade_ms = scalar(value)?.parse()?;
-            }
-        }
-    }
     if limits.edges < 2
         || limits.opaque > limits.edges
         || limits.fade_ms == 0
@@ -372,6 +350,7 @@ struct TrackVisualMesh;
 
 #[derive(SystemParam)]
 pub struct TrackArtResources<'w, 's> {
+    detail: Option<Res<'w, crate::graphics_settings::GameLod>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     images: ResMut<'w, Assets<Image>>,
     materials: ResMut<'w, Assets<SourceMaterial>>,
@@ -396,6 +375,11 @@ pub fn update_tracks(
         tracks.tracks.clear();
         tracks.bound.clear();
         tracks.attempted.clear();
+    }
+    if let Some(detail) = &art.detail
+        && detail.is_changed()
+    {
+        tracks.set_detail(detail);
     }
     tracks.frame = clock.committed_milliseconds();
     tracks.previous_sync = clock.previous_sync_milliseconds();
@@ -432,6 +416,9 @@ impl TerrainTracks {
                 }
                 let draw_type = players.draw_type(unit.type_index);
                 for (module, player) in players.0.iter().enumerate() {
+                    if player.omitted() {
+                        continue;
+                    }
                     let Some(draw) = animations.draws[draw_type].get(module) else {
                         continue;
                     };
@@ -860,6 +847,80 @@ mod tests {
         assert!(world.get_entity(current_entity).is_ok());
         assert!(world.resource::<Assets<Mesh>>().get(&old).is_none());
         assert!(world.resource::<Assets<Mesh>>().get(&current).is_some());
+    }
+
+    #[test]
+    fn changing_track_detail_clears_strip_geometry_and_anchor_without_detaching_its_owner() {
+        let mut track = Track::new((4, 0), "extiretrack03.tga", 14.0);
+        for (time, x) in [(0, 0.0), (20, 10.0), (40, 20.0), (60, 30.0)] {
+            track.update(&sample(x, 0.0), time, 100);
+        }
+        let mut tracks = TerrainTracks {
+            limits: Limits {
+                tracks: 100,
+                edges: 100,
+                opaque: 25,
+                fade_ms: 60_000,
+            },
+            art: BTreeMap::new(),
+            tracks: vec![track],
+            bound: BTreeMap::from([((4, 0), 0)]),
+            attempted: BTreeMap::new(),
+            generation: Some(1),
+            frame: 60,
+            previous_sync: 60,
+            color: [1.0; 3],
+        };
+        let detail = crate::graphics_settings::GameLod {
+            switches: [true; 10],
+            level: 0,
+            max_particles: 500,
+            texture_reduction: 0,
+            fps_limit: true,
+            tree_sway: true,
+            track_edges: 30,
+            track_opaque_edges: 15,
+            track_fade_ms: 5000,
+        };
+        assert_eq!(
+            strip_mesh(tracks.tracks.iter(), &tracks.limits, 60, [1.0; 3])
+                .indices()
+                .unwrap()
+                .len(),
+            12
+        );
+        tracks.set_detail(&detail);
+        assert_eq!(tracks.bound.get(&(4, 0)), Some(&0));
+        assert_eq!(tracks.tracks[0].owner, Some((4, 0)));
+        assert_eq!(tracks.tracks[0].texture, "extiretrack03.tga");
+        assert_eq!(tracks.limits.edges, 30);
+        assert_eq!(tracks.limits.opaque, 15);
+        assert_eq!(tracks.limits.fade_ms, 5000);
+        assert!(
+            strip_mesh(tracks.tracks.iter(), &tracks.limits, 60, [1.0; 3])
+                .indices()
+                .unwrap()
+                .is_empty()
+        );
+        let track = &mut tracks.tracks[0];
+        assert!(track.anchor.is_none() && track.capped && !track.odd);
+        // The unchanged drawable transform must not manufacture a new edge.
+        track.update(&sample(30.0, 0.0), 80, 30);
+        assert!(track.anchor.is_none());
+        track.update(&sample(100.0, 0.0), 100, 30);
+        assert_eq!(track.anchor, Some(Vec3::new(100.0, 0.0, 0.0)));
+        assert!(track.edges.is_empty());
+        track.update(&sample(110.0, 0.0), 120, 30);
+        assert_eq!(track.edges[0].v.to_bits(), 1.0_f32.to_bits());
+        assert!(!track.edges[0].opaque);
+        track.update(&sample(120.0, 0.0), 140, 30);
+        assert_eq!(
+            strip_mesh(tracks.tracks.iter(), &tracks.limits, 140, [1.0; 3])
+                .indices()
+                .unwrap()
+                .len(),
+            6
+        );
     }
 
     #[test]

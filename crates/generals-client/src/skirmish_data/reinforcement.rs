@@ -1,5 +1,6 @@
 //! Authored OCL timers and contained `DeliverPayload` lists.
-use super::{blocks, definition, duration_frames, field, scalar};
+use super::{blocks, definition, field, scalar};
+use crate::skirmish_data::fields::{module_frames, module_number};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{deliver_payload, reinforcement_timer};
@@ -61,8 +62,8 @@ pub(super) fn timer(
         });
     }
     Ok(Some(reinforcement_timer::Rules {
-        min_delay: duration(module, "MinDelay")?,
-        max_delay: duration(module, "MaxDelay")?,
+        min_delay: module_frames(module, "MinDelay")?,
+        max_delay: module_frames(module, "MaxDelay")?,
         ocl: field(module, 1, "OCL")
             .map(scalar)
             .transpose()?
@@ -171,7 +172,7 @@ fn delivery_fields(
     verify_delivery_fields(name, module)?;
     let text = |key| delivery_text(module, key);
     let payload = delivery_payloads(module)?;
-    let number = |key, default| delivery_number(module, key, default);
+    let number = |key, default| module_number(module, key, default);
     let unsigned = |key, default| delivery_unsigned(module, key, default);
     let coordinate = |key| {
         field(module, 1, key)
@@ -202,11 +203,11 @@ fn delivery_fields(
         transport_start: deliver_payload::TransportStart {
             preferred_height: boolean(module, "StartAtPreferredHeight", true)?,
             max_speed: boolean(module, "StartAtMaxSpeed", false)?,
-            delay_delivery_max: duration(module, "DelayDeliveryMax")?,
+            delay_delivery_max: module_frames(module, "DelayDeliveryMax")?,
         },
         release: deliver_payload::Release {
             drop_offset: coordinate("DropOffset")?,
-            drop_delay: duration(module, "DropDelay")?,
+            drop_delay: module_frames(module, "DropDelay")?,
             parachute_directly: boolean(module, "ParachuteDirectly", false)?,
             drop_variance: coordinate("DropVariance")?,
             inherit_velocity: boolean(module, "InheritTransportVelocity", false)?,
@@ -238,13 +239,6 @@ fn delivery_text(module: &[ContentLine], key: &str) -> Result<String, Box<dyn Er
         .transpose()?
         .unwrap_or("")
         .into())
-}
-
-fn delivery_number(module: &[ContentLine], key: &str, default: f32) -> Result<f32, Box<dyn Error>> {
-    field(module, 1, key)
-        .map(scalar)
-        .transpose()?
-        .map_or(Ok(default), super::finite_number)
 }
 
 fn delivery_unsigned(
@@ -354,7 +348,7 @@ fn delivery_dive(
     module: &[ContentLine],
 ) -> Result<Option<deliver_payload::Dive>, Box<dyn Error>> {
     let text = |key| delivery_text(module, key);
-    let number = |key, default| delivery_number(module, key, default);
+    let number = |key, default| module_number(module, key, default);
     let dive_start = number("DiveStartDistance", 0.0)?;
     Ok(if dive_start > 0.0 {
         let slot = match text("StrafingWeaponSlot")?.as_str() {
@@ -399,7 +393,7 @@ pub(super) fn transport(
         .unwrap_or_default();
     let unit_sounds = blocks(&object.lines, 0, "UnitSpecificSounds")?;
     Ok(Some(deliver_payload::TransportRules {
-        door_delay: duration(module, "DoorDelay")?,
+        door_delay: module_frames(module, "DoorDelay")?,
         exit_bone: field(contain, 1, "ExitBone")
             .map(scalar)
             .transpose()?
@@ -419,10 +413,6 @@ pub(super) fn transport(
             .into(),
         strafe_effects: Vec::new(),
     }))
-}
-
-fn duration(module: &[ContentLine], key: &str) -> Result<u32, Box<dyn Error>> {
-    field(module, 1, key).map_or(Ok(0), duration_frames)
 }
 
 fn boolean(module: &[ContentLine], key: &str, default: bool) -> Result<bool, Box<dyn Error>> {

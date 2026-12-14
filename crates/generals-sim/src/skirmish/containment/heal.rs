@@ -1,6 +1,7 @@
 //! `HealContain::{update,doHeal}` and `ActionManager` admission, SH 2bfaea60.
 use super::Skirmish;
 
+#[derive(serde::Serialize)]
 pub struct HealRules {
     pub full_heal_frames: u32,
     pub allow_enemies: bool,

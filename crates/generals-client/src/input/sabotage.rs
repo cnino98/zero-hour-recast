@@ -29,22 +29,6 @@ pub fn can_target(battle: &Match, target: usize) -> bool {
         .any(|&id| locally_controlled(battle, id) && battle.simulation.can_sabotage(id, target))
 }
 
-pub fn context_target(battle: &Match, mouse: &Mouse, target: Option<usize>) -> Option<usize> {
-    if mouse.waypoint_mode || !matches!(mouse.pending_command, CommandMode::Normal) {
-        return None;
-    }
-    let target = target?;
-    // Repair/get-healed precede sabotage in evaluateContextCommand.
-    if battle
-        .selected
-        .iter()
-        .any(|&id| locally_controlled(battle, id) && battle.simulation.can_repair(id, target))
-    {
-        return None;
-    }
-    can_target(battle, target).then_some(target)
-}
-
 pub fn issue(battle: &mut Match, mouse: &mut Mouse, target: usize) -> bool {
     if !can_target(battle, target) {
         return false;

@@ -3,12 +3,7 @@ use crate::source_material::{Parameters, SourceMaterial};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-type Key = (
-    Vec<u32>,
-    Option<AssetId<Image>>,
-    Option<AssetId<Image>>,
-    Option<AssetId<Image>>,
-);
+type Key = (Vec<u32>, [Option<AssetId<Image>>; 5]);
 
 pub(super) struct Cache(BTreeMap<Key, Handle<SourceMaterial>>);
 
@@ -33,10 +28,13 @@ fn key(material: &SourceMaterial) -> Key {
     // Destructure all fields so additions cannot silently alias distinct passes.
     // Float bits also preserve signed zero and exact alpha-mask thresholds.
     let SourceMaterial {
+        render_asset_id: _,
         mapper,
         parameters,
         texture,
         detail_texture,
+        sampler_overrides,
+        noise,
         shroud,
         alpha_mode,
         double_sided,
@@ -65,6 +63,7 @@ fn key(material: &SourceMaterial) -> Key {
         detail_color,
         detail_alpha,
         shroud_mode,
+        terrain_noise,
     } = parameters;
     let mut bits = Vec::with_capacity(256);
     bits.extend(mapper.map_or([0, 0, 0], |binding| {
@@ -74,6 +73,9 @@ fn key(material: &SourceMaterial) -> Key {
             u32::from(binding.freeze_primary),
         ]
     }));
+    for sampler in sampler_overrides {
+        bits.extend(sampler_bits(sampler.as_ref()));
+    }
     bits.push(*terrain_lights);
     bits.push(*shroud_mode);
     bits.extend([*detail_color, *detail_alpha]);
@@ -85,6 +87,7 @@ fn key(material: &SourceMaterial) -> Key {
         shroud_extent,
         uv_transform,
         detail_uv_transform,
+        terrain_noise,
     ]
     .into_iter()
     .chain(light_color)
@@ -116,9 +119,30 @@ fn key(material: &SourceMaterial) -> Key {
     });
     (
         bits,
-        texture.as_ref().map(Handle::id),
-        shroud.as_ref().map(Handle::id),
-        detail_texture.as_ref().map(Handle::id),
+        [texture, shroud, detail_texture, &noise[0], &noise[1]]
+            .map(|image| image.as_ref().map(Handle::id)),
+    )
+}
+
+fn sampler_bits(sampler: Option<&bevy::image::ImageSamplerDescriptor>) -> Vec<u32> {
+    sampler.map_or_else(
+        || vec![0],
+        |sampler| {
+            vec![
+                1,
+                sampler.address_mode_u as u32,
+                sampler.address_mode_v as u32,
+                sampler.address_mode_w as u32,
+                sampler.mag_filter as u32,
+                sampler.min_filter as u32,
+                sampler.mipmap_filter as u32,
+                sampler.lod_min_clamp.to_bits(),
+                sampler.lod_max_clamp.to_bits(),
+                sampler.compare.map_or(0, |value| value as u32 + 1),
+                u32::from(sampler.anisotropy_clamp),
+                sampler.border_color.map_or(0, |value| value as u32 + 1),
+            ]
+        },
     )
 }
 

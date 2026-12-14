@@ -1,4 +1,5 @@
 //! Native `isPassengerAllowedToFire` virtual dispatch, SH 2bfaea60.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) allowed: bool,
     pub(super) aim_target: Option<usize>,

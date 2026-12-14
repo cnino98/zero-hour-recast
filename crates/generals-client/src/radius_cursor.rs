@@ -14,6 +14,7 @@ use crate::{
 };
 use bevy::{
     camera::visibility::{NoFrustumCulling, RenderLayers},
+    ecs::system::SystemParam,
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
     window::PrimaryWindow,
@@ -365,17 +366,29 @@ pub fn setup(
     ));
 }
 
+#[derive(SystemParam)]
+pub struct CursorView<'w> {
+    terrain: Res<'w, Terrain>,
+    data: Res<'w, UiData>,
+    promotions: Res<'w, PromotionTransition>,
+    radar: Res<'w, Radar>,
+    controls: Option<Res<'w, crate::playtest_ui::replay_controls::Controls>>,
+}
+
+impl CursorView<'_> {
+    fn bar_visible(&self) -> bool {
+        self.controls
+            .as_deref()
+            .is_none_or(crate::playtest_ui::replay_controls::Controls::bar_visible)
+    }
+}
+
 pub fn update(
     mut cursor: ResMut<RadiusCursor>,
     game: (Res<Match>, ResMut<Mouse>),
-    view: (
-        Res<Terrain>,
-        Res<UiData>,
-        Res<PromotionTransition>,
-        Res<Radar>,
-    ),
+    view: CursorView,
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera: Single<(&Camera, &GlobalTransform, &Projection), With<WorldCamera>>,
     visual: Single<(&mut Visibility, &mut MeshMaterial3d<SourceMaterial>), With<RadiusVisual>>,
     assets: (ResMut<Assets<Mesh>>, ResMut<Assets<SourceMaterial>>),
 ) {
@@ -384,20 +397,19 @@ pub fn update(
     let (battle, mut mouse) = game;
     mouse.advance_guard_hint();
     let hint = mouse.guard_hint();
-    let (terrain, data, promotions, radar) = view;
+    let bar_visible = view.bar_visible();
+    let CursorView {
+        terrain,
+        data,
+        promotions,
+        radar,
+        ..
+    } = view;
     let (mut meshes, mut materials) = assets;
     let (mut visibility, mut visual_material) = visual.into_inner();
     let (current, power_radius) = cursor.command_style(&mouse.pending_command, hint.is_some());
-    if cursor.current != current {
-        cursor.current = current;
-        cursor.radius = None;
-        visual_material.0 = cursor.styles[current].material.clone();
-    }
-    if cursor.generation != battle.generation {
-        cursor.generation = battle.generation;
-        cursor.radius = None;
-    }
-    if !battle.started
+    cursor.select_style(current, battle.generation, &mut visual_material);
+    if !battle.in_game()
         || battle.paused
         || battle.simulation.end_game_at.is_some()
         || battle.placing.is_some()
@@ -423,16 +435,21 @@ pub fn update(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let radar_point = battle
-        .simulation
-        .has_radar(battle.viewed_player())
+    let radar_point = (bar_visible && battle.simulation.has_radar(battle.viewed_player()))
         .then(|| radar.mouse_world(&data, window, pointer))
         .flatten();
     // createCommandHint clears the old radius before its opaque-window early
     // return. The original radar input window is explicitly exempt from it.
     if hint.is_none()
         && radar_point.is_none()
-        && crate::playtest_ui::captures_pointer(&battle, window, pointer, &data, &promotions)
+        && crate::playtest_ui::captures_pointer(
+            &battle,
+            window,
+            pointer,
+            &data,
+            &promotions,
+            bar_visible,
+        )
     {
         cursor.radius = None;
         visibility.set_if_neq(Visibility::Hidden);
@@ -449,10 +466,10 @@ pub fn update(
         cursor.position = Vec2::ZERO;
     }
     cursor.radius = Some(radius);
-    let point = hint.map(|(point, _)| point).or(radar_point).or_else(|| {
-        let ray = camera.0.viewport_to_world(camera.1, pointer).ok()?;
-        terrain.ray_point(ray).map(|point| point * RENDER_TO_SOURCE)
-    });
+    let point = hint
+        .map(|(point, _)| point)
+        .or(radar_point)
+        .or_else(|| ground_point(&terrain, camera, pointer));
     if let Some(point) = point {
         rebuild |= cursor.position != point;
         cursor.position = point;
@@ -478,6 +495,25 @@ pub fn update(
         );
     }
     visibility.set_if_neq(Visibility::Inherited);
+}
+
+impl RadiusCursor {
+    fn select_style(
+        &mut self,
+        current: usize,
+        generation: u32,
+        material: &mut MeshMaterial3d<SourceMaterial>,
+    ) {
+        if self.current != current {
+            self.current = current;
+            self.radius = None;
+            material.0 = self.styles[current].material.clone();
+        }
+        if self.generation != generation {
+            self.generation = generation;
+            self.radius = None;
+        }
+    }
 }
 
 fn rebuild_mesh(
@@ -555,6 +591,17 @@ impl RadiusCursor {
         };
         (current, None)
     }
+}
+
+fn ground_point(
+    terrain: &Terrain,
+    camera: (&Camera, &GlobalTransform, &Projection),
+    pointer: Vec2,
+) -> Option<Vec2> {
+    let segment = crate::input::picking::pick_segment(camera, pointer)?;
+    terrain
+        .cast_ray(segment)
+        .map(|point| Vec2::new(point.x, -point.z) * RENDER_TO_SOURCE)
 }
 
 #[cfg(test)]

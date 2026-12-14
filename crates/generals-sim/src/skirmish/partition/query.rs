@@ -78,6 +78,10 @@ impl Partition {
         let maximum = crate::native_real::ceil(radius * inverse)
             .to_f32()
             .expect("native partition radius");
+        self.range_cells_at(center, maximum)
+    }
+
+    fn range_cells_at(&self, center: [f32; 2], maximum: f32) -> Vec<(f64, usize)> {
         let edges = std::array::from_fn::<_, 2, _>(|axis| {
             let limit = f32::from(self.dimensions[axis] - 1);
             [
@@ -94,15 +98,16 @@ impl Partition {
         let mut cells = Vec::new();
         for y in edges[1][0]..=edges[1][1] {
             for x in edges[0][0]..=edges[0][1] {
+                let index = usize::from(y) * usize::from(self.dimensions[0]) + usize::from(x);
+                if self.cells[index].is_empty() {
+                    continue;
+                }
                 let offset = [f32::from(x) - center[0], f32::from(y) - center[1]];
-                let distance = min_radius(offset, self.cell_size);
+                let distance = self.cell_radius(offset);
                 if distance > f64::from(maximum) {
                     continue;
                 }
-                let index = usize::from(y) * usize::from(self.dimensions[0]) + usize::from(x);
-                if !self.cells[index].is_empty() {
-                    cells.push((distance, index));
-                }
+                cells.push((distance, index));
             }
         }
         cells
@@ -158,6 +163,26 @@ impl Partition {
                 .to_f32()
                 .expect("native partition coordinate")
         });
+        // FASTER_GCO caps finite-radius queries before scanning offsets. Reuse
+        // the existing range bounds without another world-to-cell rounding.
+        // Public callers supply integer native ceil radii; fractional direct
+        // queries retain the original axis precheck and capped-radius behavior.
+        // Outside binary32's exact integer domain retain the whole-map oracle:
+        // a rounded subtraction can otherwise admit cells beyond the bounds.
+        let exact_integer_limit = f64::from(1_u32 << f32::MANTISSA_DIGITS);
+        if let Some(radius) = maximum.to_f32().filter(|radius| {
+            maximum.is_finite()
+                && *radius >= 0.0
+                && radius.fract().abs().to_bits() == 0.0_f32.to_bits()
+                && f64::from(*radius).to_bits() == maximum.to_bits()
+                && center.iter().all(|coordinate| {
+                    f64::from(coordinate.abs()) + maximum + 1.0 <= exact_integer_limit
+                })
+        }) {
+            let mut cells = self.range_cells_at(center, radius);
+            cells.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+            return cells;
+        }
         let mut cells = Vec::new();
         for (index, members) in self.cells.iter().enumerate() {
             if members.is_empty() {
@@ -173,7 +198,7 @@ impl Partition {
             {
                 continue;
             }
-            let radius = min_radius(offset, self.cell_size);
+            let radius = self.cell_radius(offset);
             if radius <= maximum {
                 cells.push((radius, index));
             }
@@ -182,6 +207,19 @@ impl Partition {
         // cells have no observable effect; retain that order among occupied cells.
         cells.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
         cells
+    }
+
+    fn cell_radius(&self, offset: [f32; 2]) -> f64 {
+        let [x, y] = offset.map(f32::abs);
+        if x < f32::from(self.dimensions[0]) && y < f32::from(self.dimensions[1]) {
+            let x = x.to_u16().expect("bounded partition column offset");
+            let y = y.to_u16().expect("bounded partition row offset");
+            self.radii[usize::from(y) * usize::from(self.dimensions[0]) + usize::from(x)]
+        } else {
+            // Queries outside the map can exceed calcRadiusVec's offset extent.
+            // Retain the previous signed arithmetic for those occupied cells.
+            min_radius(offset, self.cell_size)
+        }
     }
 
     fn ordered_objects(&self, position: [f32; 2], maximum: f64) -> Vec<usize> {
@@ -341,7 +379,7 @@ impl crate::skirmish::Skirmish {
     }
 }
 
-fn min_radius(offset: [f32; 2], cell_size: f32) -> f64 {
+pub(super) fn min_radius(offset: [f32; 2], cell_size: f32) -> f64 {
     let half = cell_size * 0.5;
     let center = [[-half, -half], [half, -half], [-half, half], [half, half]];
     let point = offset.map(|value| value * cell_size);
@@ -365,8 +403,110 @@ fn min_radius(offset: [f32; 2], cell_size: f32) -> f64 {
 }
 
 #[cfg(test)]
+mod ordered_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_signed_offsets_match_uncached_native_corner_distances() {
+        for size in [1.0, 2.5, 40.0, 53.25] {
+            let partition = Partition::new(size, [size * 7.5, size * 5.5]);
+            // Includes reflected axes, all table edges and out-of-map offsets.
+            for y in -10_i16..=10 {
+                for x in -10_i16..=10 {
+                    let offset = [f32::from(x), f32::from(y)];
+                    assert_eq!(
+                        partition.cell_radius(offset).to_bits(),
+                        min_radius(offset, size).to_bits(),
+                        "cell size {size}, signed offset {offset:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cached_range_cells_match_uncached_full_map_scan_at_signed_boundaries() {
+        for size in [2.5, 40.0, 53.25] {
+            let mut partition = Partition::new(size, [size * 7.5, size * 5.5]);
+            // Sparse cells, including all map corners and duplicate COIs.
+            for (id, cells) in [
+                vec![[0, 0], [1, 0]],
+                vec![[7, 0]],
+                vec![[0, 5]],
+                vec![[7, 5]],
+                vec![[3, 2], [4, 2]],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                partition.observe(id, [0.0; 3], 0.0);
+                partition.replace_cells(id, cells);
+            }
+            for position in [
+                [-size * 12.0, size * 2.5],
+                [-size * 0.5, -size * 0.5],
+                [0.0, 0.0],
+                [size * 0.5, size * 0.5],
+                [size * 7.0, size * 5.0],
+                [size * 8.0, size * 6.0],
+                [size * 20.0, size * 15.0],
+            ] {
+                let inverse = 1.0 / size;
+                let center = position.map(|coordinate| {
+                    crate::native_real::floor(coordinate * inverse)
+                        .to_f32()
+                        .expect("reference native coordinate")
+                });
+                for range in [0.0, size * 0.25, size, size * 3.0, size * 20.0] {
+                    let maximum = f64::from(crate::native_real::ceil(range * inverse));
+                    // Independent enumeration: visit the entire map, without the
+                    // optimized query's bounds, empty-cell path or radius table.
+                    let mut expected = Vec::new();
+                    for y in 0..partition.dimensions[1] {
+                        for x in 0..partition.dimensions[0] {
+                            let offset = [f32::from(x) - center[0], f32::from(y) - center[1]];
+                            let radius = min_radius(offset, size);
+                            let index = usize::from(y) * usize::from(partition.dimensions[0])
+                                + usize::from(x);
+                            if radius <= maximum && !partition.cells[index].is_empty() {
+                                expected.push((radius, index));
+                            }
+                        }
+                    }
+                    assert_eq!(
+                        partition.range_cells(position, range),
+                        expected,
+                        "cell size {size}, position {position:?}, range {range}"
+                    );
+                    expected.sort_by(|left, right| {
+                        left.0.total_cmp(&right.0).then(left.1.cmp(&right.1))
+                    });
+                    assert_eq!(partition.ordered_cells(position, maximum), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zero_range_from_negative_cell_preserves_map_corner_and_tie_order() {
+        let mut partition = Partition::new(40.0, [200.0; 2]);
+        for (id, cell) in [[0, 0], [1, 0], [0, 1], [1, 1]].into_iter().enumerate() {
+            partition.observe(id, [0.0; 3], 0.0);
+            partition.replace_cells(id, vec![cell]);
+        }
+        assert_eq!(partition.outward_range_rings([-20.0; 2], 0.0), [(0.0, 0)]);
+        assert_eq!(
+            partition.outward_range_rings([20.0; 2], 0.0),
+            [(0.0, 0), (0.0, 1), (0.0, 2), (0.0, 3)]
+        );
+        assert_eq!(
+            partition.fastest_range_objects([20.0; 2], 0.0),
+            [3, 2, 1, 0]
+        );
+    }
 
     #[test]
     fn native_fastest_range_keeps_ring_cell_coi_prepend_order_and_excludes_distant_records() {

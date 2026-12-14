@@ -8,6 +8,8 @@ impl Particles {
     pub(super) fn clear_emitters(&mut self) {
         self.emitters.clear();
         self.emitter_indices.clear();
+        self.next_particle = 0;
+        self.field_particle_count = 0;
     }
 
     // ParticleSystemManager::findParticleSystem uses its ID map; the separate
@@ -35,7 +37,7 @@ impl Particles {
         index: usize,
         pose: Pose,
         attachment: Option<u64>,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) -> u64 {
         let rules = &self.templates[index];
         let id = self.next_id;
@@ -43,8 +45,9 @@ impl Particles {
         let delay = rules.initial_delay.sample(random).trunc();
         let start = rules.wind_start.sample(random);
         let end = rules.wind_end.sample(random);
-        let angle = random(start, end);
+        let angle = random.real(start, end);
         let mut emitter = Emitter {
+            saveable: true,
             id,
             template: index,
             particles: Vec::new(),
@@ -94,6 +97,23 @@ impl Particles {
         id
     }
 
+    /// Model, tank and truck draws mark their particle system and its slave chain unsaveable.
+    pub(super) fn create_draw_system(
+        &mut self,
+        template: usize,
+        pose: Pose,
+        random: &mut impl crate::particles::Random,
+    ) -> u64 {
+        let id = self.create(template, pose, None, random);
+        let mut next = Some(id);
+        while let Some(index) = next.and_then(|id| self.emitter_index(id)) {
+            let system = &mut self.emitters[index];
+            system.saveable = false;
+            next = system.slave;
+        }
+        id
+    }
+
     pub(super) fn begin(&mut self, generation: u32, frame: u64) {
         if self.generation != generation {
             self.clear_emitters();
@@ -124,7 +144,7 @@ impl Particles {
     pub(super) fn logic(
         &mut self,
         frame: u64,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
         ground: &impl Fn([f32; 2]) -> f32,
     ) {
         let mut index = 0;
@@ -155,10 +175,11 @@ impl Particles {
                 for particle in &emitter.particles {
                     self.smudges.push(super::smudge::Smudge {
                         system: emitter.id,
+                        particle: particle.order,
                         position: particle.position,
                         size: particle.size,
                         opacity: particle.alpha,
-                        offset: [random(-0.06, 0.06), random(-0.06, 0.06)],
+                        offset: [random.real(-0.06, 0.06), random.real(-0.06, 0.06)],
                     });
                 }
             }
@@ -168,7 +189,7 @@ impl Particles {
     pub(super) fn advance_frame(
         &mut self,
         frame: u64,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
         ground: &impl Fn([f32; 2]) -> f32,
     ) {
         if self.advanced != Some(frame) {
@@ -181,7 +202,7 @@ impl Particles {
         &mut self,
         index: usize,
         frame: u64,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
         ground: &impl Fn([f32; 2]) -> f32,
     ) {
         if self.emitters[index].delay > 0.0 {
@@ -229,7 +250,7 @@ impl Particles {
             if let Some(index) = self.emitter_index(id) {
                 let emitter = &mut self.emitters[index];
                 emitter.control_particle = None;
-                emitter.lifecycle.destroyed = true;
+                self.destroy(id);
             }
         }
     }
@@ -262,13 +283,20 @@ impl Particles {
         index: usize,
         count: u16,
         frame: u64,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
         ground: &impl Fn([f32; 2]) -> f32,
     ) {
         for number in 0..count {
             let rules = &self.templates[self.emitters[index].template];
             let emitter = &mut self.emitters[index];
-            let particle = emitter.generate(rules, self.scale, number, count, frame, random);
+            let particle = emitter.generate(
+                rules,
+                self.scale,
+                (number, count),
+                frame,
+                &mut self.velocity_scratch,
+                random,
+            );
             // Generate all source attributes before the terrain gate; rejected
             // attempts retain their RNG/size effects but create no personality,
             // attached system or slave particle.
@@ -278,11 +306,15 @@ impl Particles {
                 continue;
             }
             let personality = particle.personality;
-            emitter.personality = emitter.personality.wrapping_add(1);
-            emitter.particles.push(particle);
             let parent = emitter.id;
             let slave_id = emitter.slave;
-            if let Some(template) = rules.attached {
+            let attached = rules.attached;
+            let priority = rules.priority;
+            if !self.admit(index, particle, priority) {
+                continue;
+            }
+            self.emitters[index].personality = self.emitters[index].personality.wrapping_add(1);
+            if let Some(template) = attached {
                 let child = self.create(template, Pose::at([0.0; 3]), None, random);
                 let emitter = self
                     .emitters
@@ -300,16 +332,31 @@ impl Particles {
             }
             if let Some(slave_id) = slave_id {
                 let rules = &self.templates[self.emitters[index].template];
-                let mut info =
-                    self.emitters[index].generate(rules, self.scale, 1, 1, frame, random);
+                let mut info = self.emitters[index].generate(
+                    rules,
+                    self.scale,
+                    (1, 1),
+                    frame,
+                    &mut self.velocity_scratch,
+                    random,
+                );
                 let slave_index = self.emitter_index(slave_id).expect("live particle slave");
                 let slave = &mut self.emitters[slave_index];
                 let slave_rules = &self.templates[slave.template];
-                let slave_info = slave.generate(slave_rules, self.scale, 1, 1, frame, random);
+                let slave_info = slave.generate(
+                    slave_rules,
+                    self.scale,
+                    (1, 1),
+                    frame,
+                    &mut self.velocity_scratch,
+                    random,
+                );
                 info.merge(&slave_info, slave_rules.slave_offset);
                 info.personality = slave.personality;
-                slave.personality = slave.personality.wrapping_add(1);
-                slave.particles.push(info);
+                if self.admit(slave_index, info, priority) {
+                    self.emitters[slave_index].personality =
+                        self.emitters[slave_index].personality.wrapping_add(1);
+                }
             }
         }
     }

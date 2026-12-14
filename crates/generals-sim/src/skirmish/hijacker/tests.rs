@@ -199,7 +199,10 @@ fn splatted_airborne_host_releases_driver_through_an_opening_and_landing_parachu
     assert!(game.entities[actor].masked());
     let start = game.entities.len();
     let losses = game.players[0].statistics.units_lost;
+    let kills = game.players[1].statistics.units_destroyed;
     game.kill_object(host, DeathType::Splatted);
+    assert!(game.entities[host].damage_state.last_attacker.is_none());
+    assert_eq!(game.players[0].statistics.units_lost, losses);
     assert!(game.entities[host].exists());
     assert!(!game.entities[host].alive());
     game.step();
@@ -240,7 +243,10 @@ fn splatted_airborne_host_releases_driver_through_an_opening_and_landing_parachu
     assert!(!game.entities[actor].parachute_rider());
     assert!(game.entities[actor].selectable(&game.catalog[5]));
     assert_eq!(game.height_above_ground(actor).to_bits(), 0.0_f32.to_bits());
-    assert_eq!(game.players[0].statistics.units_lost, losses + 1);
+    // Explicit Object::kill on the host and natural chute retirement both
+    // have INVALID_ID; this differs from the paid enemy-killer scenario.
+    assert_eq!(game.players[0].statistics.units_lost, losses);
+    assert_eq!(game.players[1].statistics.units_destroyed, kills);
     assert!(!game.entities[chute].alive());
     assert_eq!(
         game.entities[start..]

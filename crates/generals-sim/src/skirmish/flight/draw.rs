@@ -1,6 +1,7 @@
 //! Original locomotor coefficients and `PhysicsBehavior` input for drawable banking.
 use super::super::{Entity, UnitType};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub stiffness: [f32; 2],
     pub damping: [f32; 2],

@@ -6,7 +6,11 @@ const END_GAME_DELAY_FRAMES: u64 = 120;
 use super::Skirmish;
 
 /// Native player-owned advice counters already produced by gameplay.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct AcademyStats {
+    pub actions: super::academy::Actions,
+    pub production: super::academy::production::Production,
+    pub timing: super::academy::timing::Timing,
     pub special_powers_used: u32,
     pub units_entered_tunnel: u32,
     pub mines_cleared: u32,
@@ -14,7 +18,9 @@ pub(super) struct AcademyStats {
     pub buildings_captured: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ScoreKeeper {
+    pub objects_built: std::collections::BTreeMap<String, u32>,
     pub units_built: u32,
     pub units_lost: u32,
     pub units_destroyed: u32,
@@ -28,6 +34,7 @@ pub struct ScoreKeeper {
 impl ScoreKeeper {
     pub(super) const fn new() -> Self {
         Self {
+            objects_built: std::collections::BTreeMap::new(),
             units_built: 0,
             units_lost: 0,
             units_destroyed: 0,
@@ -43,10 +50,14 @@ impl ScoreKeeper {
     #[must_use]
     pub const fn calculate_score(&self) -> u32 {
         // Object::scoreTheKill credits destroyed objects only to an enemy;
-        // destroyed objects do not include allied or neutral casualties.
-        (self.units_built + self.buildings_built + self.units_destroyed + self.buildings_destroyed)
-            * SCORE_PER_OBJECT
-            + self.money_earned
+        // destroyed objects do not include allied or neutral casualties. Preserve
+        // the 32-bit native Int arithmetic; ScoreScreen interprets its signed key.
+        self.units_built
+            .wrapping_add(self.buildings_built)
+            .wrapping_add(self.units_destroyed)
+            .wrapping_add(self.buildings_destroyed)
+            .wrapping_mul(SCORE_PER_OBJECT)
+            .wrapping_add(self.money_earned)
     }
 }
 
@@ -63,6 +74,11 @@ impl Skirmish {
             return;
         }
         let statistics = &mut self.players[entity.owner].statistics;
+        let built = statistics
+            .objects_built
+            .entry(unit.name.clone())
+            .or_default();
+        *built = built.wrapping_add(1);
         if unit.kind.is_building() {
             statistics.buildings_built += 1;
         } else {
@@ -138,33 +154,67 @@ impl Skirmish {
             if !defeated || self.defeated[owner] {
                 continue;
             }
-            self.defeated[owner] = true;
             self.reveal_defeated_player(owner);
-            for id in 0..self.entities.len() {
-                if self.entities[id].owner == owner && self.entities[id].alive() {
-                    if self.catalog[self.entities[id].type_index]
-                        .maintenance
-                        .has_kind(super::MaintenanceRules::TECH_BUILDING)
-                    {
-                        self.transfer_maintenance_owner(id, self.neutral_owner());
-                        continue;
-                    }
-                    self.entities[id].health = 0.0;
-                    if self.catalog[self.entities[id].type_index]
-                        .body_kind
-                        .is_active()
-                    {
-                        self.entities[id].refresh_body_health();
-                    }
-                    // Player::killPlayer has INVALID_ID: no attacker/loss credit.
-                    self.finish_death(id, None);
-                }
-            }
+            self.kill_defeated_player(owner);
             self.players[owner].cash = 0;
         }
         self.update_visibility();
     }
+
+    fn evacuate_defeated_team(&mut self, team: usize) {
+        // Team::evacuateTeam first collects containers in intrusive member order.
+        // Removal can transfer an emptied civilian building to its original team.
+        let containers: Vec<_> = self
+            .team_membership
+            .team_objects(team)
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.entities[id].exists()
+                    && !self.entities[id].is_effectively_dead()
+                    && !self.passengers(id).is_empty()
+            })
+            .collect();
+        for id in containers {
+            self.remove_all_contained(id);
+        }
+    }
+
+    fn kill_defeated_player(&mut self, owner: usize) {
+        // Player::killPlayer evacuates every team before marking the player dead;
+        // Team::killTeam evacuates again, then snapshots its current membership.
+        // Allied passengers survive; this player's ejected units are still killed.
+        for team in self.team_membership.player_teams(owner) {
+            self.evacuate_defeated_team(team);
+        }
+        self.defeated[owner] = true;
+        for team in self.team_membership.player_teams(owner) {
+            self.evacuate_defeated_team(team);
+            let objects: Vec<_> = self
+                .team_membership
+                .team_objects(team)
+                .iter()
+                .copied()
+                .filter(|&id| self.entities[id].alive())
+                .collect();
+            for id in objects {
+                if self.catalog[self.entities[id].type_index]
+                    .maintenance
+                    .has_kind(super::MaintenanceRules::TECH_BUILDING)
+                {
+                    self.transfer_maintenance_owner(id, self.neutral_owner());
+                    continue;
+                }
+                // Object::kill preserves body admission and its already-dead guard:
+                // an earlier member's death weapon may have killed this entry.
+                self.kill_object(id, super::DeathType::Normal);
+            }
+        }
+    }
 }
+
+#[cfg(test)]
+mod tests;
 
 impl Skirmish {
     pub(in crate::skirmish) fn record_special_power_used(&mut self, id: usize, ordinal: usize) {

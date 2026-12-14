@@ -153,7 +153,8 @@ void AIUpdateInterface::doPathfind(Pathfinder* path) {
 
 
 def rust_source():
-    source = (PROJECT / 'crates/generals-sim/src/skirmish/path_service.rs').read_text()
+    source = reference_support.without_persistence_annotations(
+        (PROJECT / 'crates/generals-sim/src/skirmish/path_service.rs').read_text())
     budget = reference_support.rust_constant(source, 'PATHFIND_CELLS_PER_FRAME')
     service = extract(source, 'pub(super) struct Service') + '\n' + extract(source, 'impl Service')
     process = extract(source, '    pub(super) fn process_path_service(')

@@ -8,6 +8,7 @@ const MAX_RESCAN_JITTER_FRAMES: u32 = 3;
 #[cfg(test)]
 pub(super) mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub weapon: WeaponRules,
     pub primary: Vec<String>,
@@ -17,6 +18,7 @@ pub struct Rules {
     pub predict_velocity: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Shot {
     pub weapon_type: usize,
     pub frame: u64,
@@ -29,6 +31,7 @@ pub struct Shot {
     pub lifetime: Option<u32>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     target: Option<usize>,
     in_range: bool,

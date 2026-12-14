@@ -1,4 +1,5 @@
 //! `SpectreGunshipUpdate` CRC=0: client-only constructor RNG then impact jitter.
+use super::Random;
 use super::{Particles, Pose, random};
 use crate::{model_animation::Animations, playtest::Match};
 
@@ -20,8 +21,8 @@ impl Particles {
         self.begin(battle.generation, game.tick);
         let mut random = random(animations, battle.generation);
         let emitter = self.create(template, Pose::at([0.0; 3]), None, &mut random);
-        let x = event.position[0] + random(-5.0, 5.0);
-        let y = event.position[1] + random(-5.0, 5.0);
+        let x = event.position[0] + random.real(-5.0, 5.0);
+        let y = event.position[1] + random.real(-5.0, 5.0);
         let position = [x, y, game.ground_height([x, y])];
         self.emitters
             .iter_mut()

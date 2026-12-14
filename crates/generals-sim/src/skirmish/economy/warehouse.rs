@@ -9,6 +9,15 @@ use super::supply_distance_squared;
 use crate::skirmish::{Skirmish, Supply, object_sounds};
 
 impl Skirmish {
+    /// Dollar value of the boxes still in this supply warehouse.
+    #[must_use]
+    pub fn warehouse_value(&self, id: usize) -> Option<u32> {
+        self.supplies
+            .iter()
+            .find(|supply| supply.object == id)
+            .map(|supply| supply.boxes.wrapping_mul(self.rules.supply_value))
+    }
+
     pub(in crate::skirmish) fn construct_warehouse_module(&mut self, id: usize) {
         self.construct_dock_module(id);
         let rules = self.catalog[self.entities[id].type_index]

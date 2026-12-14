@@ -1,5 +1,6 @@
 //! Authored physical OCLs; unsupported creation forms are rejected before admission.
-use super::{blocks, definition, duration_frames, field, locomotor, scalar};
+use super::{blocks, definition, field, locomotor, scalar};
+use crate::skirmish_data::fields::module_frames;
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::physical_ocl::{
@@ -305,7 +306,7 @@ pub(super) fn nugget(module: &[ContentLine]) -> Result<Nugget, Box<dyn Error>> {
             };
         }
     }
-    let maximum = frames(module, "MaxLifetime")?;
+    let maximum = module_frames(module, "MaxLifetime")?;
     let rule = Nugget {
         ignore_primary_obstacle: boolean(module, "IgnorePrimaryObstacle", false)?,
         orient_in_force_direction: boolean(module, "OrientInForceDirection", false)?,
@@ -350,7 +351,7 @@ pub(super) fn nugget(module: &[ContentLine]) -> Result<Nugget, Box<dyn Error>> {
         ],
         health: [percent(module, "MinHealth")?, percent(module, "MaxHealth")?],
         lifetime: (maximum > 0)
-            .then(|| frames(module, "MinLifetime").map(|minimum| [minimum, maximum]))
+            .then(|| module_frames(module, "MinLifetime").map(|minimum| [minimum, maximum]))
             .transpose()?,
     };
     if rule.debris_mass.is_some_and(|mass| mass <= 0.0)
@@ -420,9 +421,6 @@ fn debris_draw(module: &[ContentLine]) -> Result<DebrisDrawRules, Box<dyn Error>
     })
 }
 
-fn frames(module: &[ContentLine], key: &str) -> Result<u32, Box<dyn Error>> {
-    field(module, 1, key).map_or(Ok(0), duration_frames)
-}
 pub(super) fn coordinate(line: &ContentLine) -> Result<[f32; 3], Box<dyn Error>> {
     let mut result = [0.0; 3];
     let mut tokens = line.tokens[1..].iter();

@@ -4,6 +4,7 @@ use super::{
     weapons::Lock,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Assistance {
     pub requester: usize,
     pub assistant: usize,
@@ -11,6 +12,7 @@ pub struct Assistance {
     pub frame: u64,
 }
 
+#[derive(serde::Serialize)]
 pub struct AssistedTargeting {
     pub clip_size: i32,
     pub weapon_slot: usize,

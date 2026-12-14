@@ -1,10 +1,7 @@
 //! Original `Drawable` ambient-loop admission, retry and removal for poison fields.
 use super::{SourceAudio, data};
 use bevy::prelude::Vec3;
-use generals_sim::{
-    collision_geometry::Body,
-    skirmish::{Skirmish, UnitType, visibility::Status},
-};
+use generals_sim::skirmish::{Skirmish, UnitType, visibility::Status};
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -81,21 +78,10 @@ impl SourceAudio {
             let rules = game.catalog[field.template_type]
                 .hazard_rules(field.origin)
                 .expect("hazard rules");
-            let clear = self.events.get(&rules.ambient).is_none_or(|event| {
-                event.restrictions & data::ST_SHROUDED == 0
-                    || matches!(
-                        game.visibility_footprint(
-                            observer,
-                            &Body {
-                                position: field.position,
-                                angle: 0.0,
-                                geometry: &rules.geometry,
-                            }
-                        ),
-                        Status::Clear | Status::Partial
-                    )
-            });
             let [x, y, z] = field.position;
+            // GameSounds tests the Drawable's sound position, not whether any
+            // part of its collision footprint is visible. Source XY stays XY.
+            let clear = matches!(game.visibility_cell(observer, [x, y]), Status::Clear);
             self.hazard_sound(field.id, &rules.ambient, Vec3::new(x, z, -y), clear);
         }
     }
@@ -106,6 +92,7 @@ impl SourceAudio {
         };
         // Drawable::startAmbientSound checks maximum distance before audio RNG.
         let in_range = event.priority == 4
+            || event.restrictions & data::ST_GLOBAL != 0
             || position.distance_squared(self.listener) < event.max_range * event.max_range;
         if !in_range {
             self.hazards.retain(|other| other != id);
@@ -119,7 +106,10 @@ impl SourceAudio {
         {
             return;
         }
-        let hidden = event.priority != 4 && event.restrictions & data::ST_SHROUDED != 0 && !clear;
+        let hidden = event.priority != 4
+            && event.restrictions & data::ST_GLOBAL == 0
+            && event.restrictions & data::ST_SHROUDED != 0
+            && !clear;
         let count = self.requests.len();
         let _ = self.queue(name, None, Some(position), None, false);
         if hidden {
@@ -146,6 +136,11 @@ impl SourceAudio {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/source_audio/hazards/installed.rs"
+    ));
     use super::*;
 
     fn fixture() -> SourceAudio {
@@ -191,5 +186,28 @@ mod tests {
         let stop = audio.requests[1].looping.as_ref().unwrap().stop.clone();
         audio.hazards.reset();
         assert!(stop.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn global_ambient_bypasses_constructor_range_and_final_cell_shroud() {
+        let mut audio = fixture();
+        audio.events.get_mut("click").unwrap().restrictions = data::ST_GLOBAL | data::ST_SHROUDED;
+        audio.hazard_sound(1, "click", Vec3::new(101.0, 0.0, 0.0), false);
+        assert_eq!(audio.requests.len(), 1);
+        assert_eq!(audio.requests[0].position, Some(Vec3::new(101.0, 0.0, 0.0)));
+        audio.hazard_sound(1, "click", Vec3::new(102.0, 0.0, 0.0), false);
+        assert_eq!(
+            audio.requests.len(),
+            1,
+            "pending ambient still owns its handle"
+        );
+        assert!(
+            !audio.requests[0]
+                .looping
+                .as_ref()
+                .unwrap()
+                .stop
+                .load(Ordering::Acquire)
+        );
     }
 }

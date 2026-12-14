@@ -22,7 +22,7 @@ impl Animations {
             &mut player,
             unit,
             0,
-            &flags,
+            &generals_sim::skirmish::ModelFlags::from_set(&flags),
             &FrameTime::logic_tick(game.tick),
             false,
         );
@@ -30,7 +30,7 @@ impl Animations {
             &mut player,
             unit,
             0,
-            &flags,
+            &generals_sim::skirmish::ModelFlags::from_set(&flags),
             &FrameTime::logic_tick(game.tick + 1),
             false,
         );
@@ -43,7 +43,7 @@ impl Animations {
             &mut player,
             unit,
             0,
-            &flags,
+            &generals_sim::skirmish::ModelFlags::from_set(&flags),
             &FrameTime::logic_tick(game.tick + 15),
             false,
         );
@@ -55,7 +55,7 @@ impl Animations {
             &mut player,
             unit,
             0,
-            &flags,
+            &generals_sim::skirmish::ModelFlags::from_set(&flags),
             &FrameTime::logic_tick(game.tick + 16),
             false,
         );
@@ -63,8 +63,7 @@ impl Animations {
             - FrameTime::logic_tick(game.tick + 15).milliseconds;
         let state = &self.draws[unit.type_index][0].states[player.state];
         let rate = self.clips[&state.motions[player.choice].name].frame_rate;
-        let elapsed_frame =
-            f32::from(rate) * player.speed * f32::from(u16::try_from(elapsed)?) * 0.001;
+        let elapsed_frame = rate * player.speed * f32::from(u16::try_from(elapsed)?) * 0.001;
         let resumed = frame + elapsed_frame;
         if player.frame.to_bits() != resumed.to_bits() {
             return Err("restored Gattling animation did not resume at its one-frame rate".into());

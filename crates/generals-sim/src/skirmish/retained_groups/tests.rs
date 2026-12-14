@@ -224,3 +224,156 @@ fn finalizer_does_not_repeat_client_deselection_after_actual_death() {
     assert!(!game.entities[actor].exists());
     assert!(game.selected_objects(0).is_empty());
 }
+
+#[test]
+fn deselection_cleans_only_materialized_members_and_preserves_other_retained_groups() {
+    let mut game = game();
+    let tank = game.type_for(0, Kind::Tank).unwrap();
+    let [a, b, foreign, unrelated, dead, masked] = std::array::from_fn(|index| {
+        game.spawn(tank, usize::from(index == 2), [305.0, 405.0], true)
+    });
+    game.kill_object(dead, crate::skirmish::DeathType::Normal);
+    game.mask_object(masked, true);
+    assert!(!game.entities[dead].alive());
+    assert!(game.entities[masked].masked());
+    game.materialize_native_group(&[a, foreign, unrelated, dead, masked]);
+    let retained = game.entities[unrelated].ai.command.ai_group;
+    assert!(retained.is_some());
+    let mut expected: Vec<_> = game
+        .entities
+        .iter()
+        .map(|actor| actor.ai.command.ai_group)
+        .collect();
+    for id in [a, b, foreign] {
+        expected[id] = None;
+    }
+    game.players[0].selected_objects = vec![a, b, a, foreign, b];
+    let before = game.next_ai_group_id;
+    let random = game.random;
+    let effects = game.presentation.weapon_fx.len();
+    game.deselect_object_for_player(0, b);
+    assert_eq!(game.selected_objects(0), [a, foreign]);
+    assert_eq!(game.next_ai_group_id, before.wrapping_add(1));
+    assert_eq!(
+        game.entities
+            .iter()
+            .map(|actor| actor.ai.command.ai_group)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for id in [unrelated, dead, masked] {
+        assert_eq!(game.entities[id].ai.command.ai_group, retained);
+    }
+    assert_eq!(game.random, random);
+    assert_eq!(game.presentation.weapon_fx.len(), effects);
+}
+
+#[test]
+fn deselection_keeps_empty_absent_and_deleted_target_group_advancement_exact() {
+    let mut game = game();
+    let tank = game.type_for(0, Kind::Tank).unwrap();
+    let [a, b, absent, deleted] =
+        std::array::from_fn(|_| game.spawn(tank, 0, [305.0, 405.0], true));
+    game.destroy_maintenance_object(deleted);
+    game.process_update_destruction();
+    assert!(!game.entities[deleted].exists());
+    game.players[0].selected_objects.clear();
+    game.next_ai_group_id = u32::MAX;
+    let random = game.random;
+    game.deselect_object_for_player(0, absent);
+    assert_eq!(
+        game.next_ai_group_id, 0,
+        "empty valid selection still creates a source group"
+    );
+    assert!(game.selected_objects(0).is_empty());
+    game.players[0].selected_objects = vec![a, b, a];
+    game.deselect_object_for_player(0, usize::MAX);
+    game.deselect_object_for_player(0, deleted);
+    assert_eq!(game.next_ai_group_id, 0);
+    assert_eq!(
+        game.selected_objects(0),
+        [a, b, a],
+        "invalid targets return before materializing selection"
+    );
+    game.deselect_object_for_player(0, absent);
+    assert_eq!(game.next_ai_group_id, 1);
+    assert_eq!(
+        game.selected_objects(0),
+        [b, a],
+        "absent member still deduplicates in source add order"
+    );
+    game.deselect_object_for_player(0, a);
+    game.deselect_object_for_player(0, a);
+    assert_eq!(
+        game.next_ai_group_id, 3,
+        "each existing target gets a separate group"
+    );
+    assert_eq!(game.selected_objects(0), [b]);
+    assert!(game.entities[a].ai.command.ai_group.is_none());
+    assert!(game.entities[b].ai.command.ai_group.is_none());
+    assert_eq!(game.random, random);
+}
+
+#[test]
+fn home_camera_uses_native_command_center_then_structure_cost_order() {
+    let mut game = game();
+    let center_type = game.type_for(0, Kind::CommandCenter).unwrap();
+    // The shared minimal fixture labels all buildings only STRUCTURE. Native H
+    // inspects the actual COMMANDCENTER KindOf flag, not the port's Kind enum.
+    game.catalog[center_type]
+        .kind_of
+        .push("COMMANDCENTER".into());
+    let original = game
+        .entities
+        .iter()
+        .position(|actor| actor.owner == 0 && actor.type_index == center_type)
+        .unwrap();
+    let original_position = game.entities[original].position;
+    let newer = game.spawn(center_type, 0, [505.0, 405.0], true);
+    assert_eq!(
+        game.team_membership
+            .player_objects(0)
+            .into_iter()
+            .filter(|&id| game.entities[id].type_index == center_type)
+            .collect::<Vec<_>>(),
+        [newer, original],
+    );
+    // Player team members prepend new objects. The callback overwrites each CC,
+    // so the older center reached last wins despite the comment saying "first".
+    assert_eq!(
+        game.home_camera_position(0).unwrap().map(f32::to_bits),
+        original_position.map(f32::to_bits)
+    );
+    game.destroy_maintenance_object(original);
+    assert_eq!(
+        game.home_camera_position(0).unwrap().map(f32::to_bits),
+        original_position.map(f32::to_bits),
+        "queued onDestroy retains team membership until Object destruction"
+    );
+    game.process_update_destruction();
+    assert_eq!(
+        game.home_camera_position(0).unwrap().map(f32::to_bits),
+        [505.0_f32, 405.0].map(f32::to_bits)
+    );
+    game.destroy_maintenance_object(newer);
+    game.process_update_destruction();
+    let barracks = game.type_for(0, Kind::Barracks).unwrap();
+    game.catalog[barracks].cost = 1700;
+    game.spawn(barracks, 0, [305.0, 405.0], true);
+    let last = game.spawn(barracks, 0, [355.0, 405.0], true);
+    assert_eq!(
+        game.home_camera_position(0).unwrap().map(f32::to_bits),
+        [355.0_f32, 405.0].map(f32::to_bits),
+        "equal cost keeps first in native traversal"
+    );
+    let tank = game.type_for(0, Kind::Tank).unwrap();
+    game.catalog[tank].cost = 50_000;
+    game.spawn(tank, 0, [605.0, 405.0], true);
+    assert_eq!(
+        game.home_camera_position(0).unwrap().map(f32::to_bits),
+        game.entities[last].position.map(f32::to_bits),
+        "vehicles never replace structures"
+    );
+    game.defeated[0] = true;
+    assert!(game.home_camera_position(0).is_none());
+}

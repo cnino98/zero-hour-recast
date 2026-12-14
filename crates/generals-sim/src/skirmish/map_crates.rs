@@ -1,11 +1,13 @@
 //! SH `CrateCollide`/`MoneyCrateCollide`; CRC=0, `PRESERVE_MULTI_CRATE_PICKUP=0`.
 use super::Skirmish;
 
+#[derive(serde::Serialize)]
 pub struct Boost {
     pub upgrade: String,
     pub amount: i32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub money: u32,
     pub forbidden: Vec<String>,
@@ -16,6 +18,7 @@ pub struct Rules {
     pub animation_rise: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub item: usize,

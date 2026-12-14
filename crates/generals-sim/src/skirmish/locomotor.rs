@@ -27,6 +27,7 @@ pub mod set {
 }
 
 /// Installed locomotor caps used by the current movement adapter.
+#[derive(serde::Serialize)]
 pub struct Locomotor {
     pub move_priority: i32,
     /// Native template constructor parameter, including zero-width and flight locomotors.

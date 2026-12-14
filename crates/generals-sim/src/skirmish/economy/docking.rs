@@ -6,13 +6,14 @@ use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{Order, Skirmish, ground_movement::MoveResult};
 
 // Commands retain this identity; warehouses map to their actual Object instance.
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum DockTarget {
     Warehouse(usize),
     Center(usize),
     Repair(usize),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Stage {
     Approach,
     Waiting,
@@ -38,6 +39,7 @@ impl Stage {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Docking {
     pub target: DockTarget,
     pub repair_drone: Option<usize>,
@@ -411,8 +413,7 @@ impl Skirmish {
         }
         let drone = self
             .team_membership
-            .player_objects(self.entities[id].owner)
-            .into_iter()
+            .iter_player_objects(self.entities[id].owner)
             .find(|&drone| {
                 self.attack_kind(drone, "DRONE")
                     && self.entities[drone].drone_producer() == Some(id)

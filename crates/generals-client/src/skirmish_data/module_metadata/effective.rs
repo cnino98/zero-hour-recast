@@ -12,42 +12,45 @@ fn copy(line: &ContentLine, depth: u32) -> ContentLine {
     }
 }
 
-fn module_lines(
+fn append_module_lines(
+    output: &mut Vec<ContentLine>,
     entry: &ModuleInfo,
     baseline: &[ContentFile],
     overrides: &[ContentFile],
-) -> Result<Vec<ContentLine>, String> {
+) -> Result<(), String> {
     let file = baseline
         .iter()
         .chain(overrides)
         .find(|file| file.path == entry.source.path && file.origin == entry.source.origin)
         .ok_or("effective module source file missing")?;
-    let lines = file
+    // Source headers stay in lexical order. An earlier Upgrade can contain
+    // fields merged from another file with the very same line number. Locate
+    // the owning object first, then search its original, unflattened lines.
+    let after = file
         .declarations
-        .iter()
-        .find_map(|declaration| {
-            declaration
-                .lines
-                .iter()
-                .position(|line| line.line == entry.source.line)
-                .map(|index| &declaration.lines[index..])
-        })
-        .ok_or("effective module source body missing")?;
+        .partition_point(|decl| decl.line < entry.source.line);
+    let object = file.declarations[..after]
+        .last()
+        .filter(|decl| matches!(decl.kind.as_str(), "Object" | "ObjectReskin"))
+        .ok_or("effective module source object missing")?;
+    let start = object
+        .lines
+        .binary_search_by_key(&entry.source.line, |line| line.line)
+        .map_err(|_| "effective module source body missing")?;
+    let lines = &object.lines[start..];
     let depth = lines[0]
         .depth
         .ok_or("effective module source depth missing")?;
     let end = super::end_of_block(lines, 0, depth)?;
-    lines[..=end]
-        .iter()
-        .map(|line| {
-            let relative = line
-                .depth
-                .ok_or("effective module source depth missing")?
-                .checked_sub(depth)
-                .ok_or("effective module body crosses source block")?;
-            Ok(copy(line, relative))
-        })
-        .collect()
+    for line in &lines[..=end] {
+        let relative = line
+            .depth
+            .ok_or("effective module source depth missing")?
+            .checked_sub(depth)
+            .ok_or("effective module body crosses source block")?;
+        output.push(copy(line, relative));
+    }
+    Ok(())
 }
 
 pub fn reconcile(
@@ -97,7 +100,7 @@ pub fn reconcile(
             }
             for entries in &value.modules {
                 for entry in entries {
-                    lines.extend(module_lines(entry, baseline, overrides)?);
+                    append_module_lines(&mut lines, entry, baseline, overrides)?;
                 }
             }
             for (key, tokens) in [

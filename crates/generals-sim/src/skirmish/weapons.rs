@@ -6,6 +6,7 @@ use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
 mod pitch;
 
+#[derive(serde::Serialize)]
 pub struct WeaponSetRules {
     pub initial_lock: Option<usize>,
     pub share_reload: bool,
@@ -14,6 +15,7 @@ pub struct WeaponSetRules {
 }
 
 /// Native `PLAYER_UPGRADE`, `CRATEUPGRADE_ONE` and `CRATEUPGRADE_TWO` conditions.
+#[derive(serde::Serialize)]
 pub struct WeaponTemplateSet {
     pub flags: u16,
     pub weapons: [Option<usize>; 3],
@@ -21,6 +23,7 @@ pub struct WeaponTemplateSet {
 }
 
 /// A source weapon instance keeps its authored set and physical slot for art binding.
+#[derive(serde::Serialize)]
 pub struct ConditionalWeapon {
     pub rules: WeaponRules,
     pub flags: u16,
@@ -45,12 +48,14 @@ impl WeaponSetRules {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct WeaponProjectile {
     pub calls_on_die: bool,
     pub stream: Option<String>,
     pub upgrade: Option<String>,
 }
 
+#[derive(serde::Serialize)]
 pub struct WeaponRules {
     pub projectile: WeaponProjectile,
     pub bonuses: super::containment::bonuses::BonusSet,
@@ -95,6 +100,7 @@ pub struct WeaponRules {
     pub preferred_against: Vec<String>,
 }
 
+#[derive(serde::Serialize)]
 pub enum Prefire {
     Shot,
     Attack,
@@ -102,6 +108,7 @@ pub enum Prefire {
 }
 
 /// Original `WeaponReloadType`; returning to base remains an aircraft command.
+#[derive(serde::Serialize)]
 pub enum ClipReload {
     Automatic,
     None,
@@ -516,6 +523,7 @@ impl Entity {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub status: super::firing::status::State,
     pub weapons: [super::firing::WeaponState; 3],
@@ -559,6 +567,7 @@ impl State {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum Lock {
     None,
     Temporary,

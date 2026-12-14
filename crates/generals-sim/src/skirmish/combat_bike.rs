@@ -26,6 +26,7 @@ pub fn rider_status_bit(name: &str) -> Option<u64> {
         .map(|index| 1 << (30 + index))
 }
 
+#[derive(serde::Serialize)]
 pub struct Rider {
     pub template: String,
     pub model: &'static str,
@@ -35,6 +36,7 @@ pub struct Rider {
     pub locomotor: u8,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub riders: Vec<Rider>,
     pub sluggish: Vec<LocomotorVariant>,
@@ -42,17 +44,21 @@ pub struct Rules {
     pub steering_frames: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Selection {
     pub from: usize,
     pub to: usize,
     pub dismount: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
-    pub(super) rider_model: Option<&'static str>,
+    #[serde(deserialize_with = "crate::skirmish::persistence::condition::optional")]
+    pub(super) rider_model: Option<crate::skirmish::persistence::condition::Name>,
     pub(super) rider_weapon: u16,
     pub(super) rider_trainable: Option<bool>,
-    pub(super) steering: Option<&'static str>,
+    #[serde(deserialize_with = "crate::skirmish::persistence::condition::optional")]
+    pub(super) steering: Option<crate::skirmish::persistence::condition::Name>,
     replacing: bool,
     scuttle_at: Option<u32>,
     next_steering: u32,
@@ -73,7 +79,19 @@ impl State {
 }
 
 /// Read-only inputs from `PhysicsBehavior` and the current native locomotor.
+pub struct DrawOverlap {
+    pub offset: [f32; 2],
+    pub combined_radius: f32,
+    pub height: f32,
+    pub flat: bool,
+}
+
 pub struct DrawMotion {
+    pub overlap: Option<DrawOverlap>,
+    pub previous_overlap: Option<usize>,
+    pub facing: f32,
+    pub radii: [f32; 2],
+    pub max_speed: f32,
     pub velocity: [f32; 3],
     pub acceleration: [f32; 2],
     pub normal: [f32; 3],
@@ -136,7 +154,40 @@ impl Skirmish {
         let point = actor.position;
         let (height, normal) = self.track_height_and_normal(actor.layer, point);
         let altitude = self.object_position(id)[2] - height;
+        let (overlap, previous_overlap) = actor.physics_draw_overlaps();
+        let overlap = overlap.and_then(|id| {
+            let other = self.entities.get(id).filter(|other| other.exists())?;
+            let other_unit = &self.catalog[other.type_index];
+            if other_unit.kind_of.iter().any(|kind| kind == "SHRUBBERY") {
+                return None;
+            }
+            let radius = |geometry: &crate::collision_geometry::Geometry| {
+                if matches!(geometry.shape, crate::collision_geometry::Shape::Box) {
+                    let major = geometry.major * geometry.major;
+                    let minor = geometry.minor * geometry.minor;
+                    (major + minor).sqrt()
+                } else {
+                    geometry.major
+                }
+            };
+            let flat = other_unit
+                .kind_of
+                .iter()
+                .any(|kind| matches!(kind.as_str(), "LOW_OVERLAPPABLE" | "INFANTRY"))
+                || other.damage_state.front_crushed && other.damage_state.back_crushed;
+            Some(DrawOverlap {
+                offset: [other.position[0] - point[0], other.position[1] - point[1]],
+                combined_radius: radius(&unit.geometry) + radius(&other_unit.geometry),
+                height: other_unit.geometry_bounds.max_height,
+                flat,
+            })
+        });
         Some(DrawMotion {
+            overlap,
+            previous_overlap,
+            facing: actor.facing,
+            radii: [unit.geometry.major, unit.geometry.minor],
+            max_speed: super::locomotor::speed(actor, unit) / LOGIC_FRAMES_PER_SECOND_REAL,
             velocity: actor.physics_velocity(),
             acceleration: actor.physics_control.wheel_acceleration,
             normal,

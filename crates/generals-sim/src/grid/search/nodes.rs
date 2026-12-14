@@ -4,17 +4,17 @@
 
 use super::Node;
 
-const PAGE_SIZE: usize = 64;
+use crate::grid::QUERY_PAGE_SIZE;
 
 pub(super) struct Pages {
-    pages: Vec<Option<Box<[Option<Node>; PAGE_SIZE]>>>,
+    pages: Vec<Option<Box<[Option<Node>; QUERY_PAGE_SIZE]>>>,
 }
 
 impl Pages {
     pub(super) fn new(cells: usize) -> Self {
         Self {
             pages: std::iter::repeat_with(|| None)
-                .take(cells.div_ceil(PAGE_SIZE))
+                .take(cells.div_ceil(QUERY_PAGE_SIZE))
                 .collect(),
         }
     }
@@ -26,23 +26,24 @@ impl Pages {
             .filter_map(|(index, page)| page.as_ref().map(|page| (index, page)))
             .flat_map(|(index, page)| {
                 page.iter().enumerate().filter_map(move |(offset, node)| {
-                    node.as_ref().map(|node| (index * PAGE_SIZE + offset, node))
+                    node.as_ref()
+                        .map(|node| (index * QUERY_PAGE_SIZE + offset, node))
                 })
             })
     }
 
     pub(super) fn get(&self, index: usize) -> Option<&Node> {
-        self.pages[index / PAGE_SIZE].as_ref()?[index % PAGE_SIZE].as_ref()
+        self.pages[index / QUERY_PAGE_SIZE].as_ref()?[index % QUERY_PAGE_SIZE].as_ref()
     }
 
     pub(super) fn get_mut(&mut self, index: usize) -> Option<&mut Node> {
-        self.pages[index / PAGE_SIZE].as_mut()?[index % PAGE_SIZE].as_mut()
+        self.pages[index / QUERY_PAGE_SIZE].as_mut()?[index % QUERY_PAGE_SIZE].as_mut()
     }
 
     pub(super) fn insert(&mut self, index: usize, node: Node) {
-        let page = self.pages[index / PAGE_SIZE]
+        let page = self.pages[index / QUERY_PAGE_SIZE]
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
-        page[index % PAGE_SIZE] = Some(node);
+        page[index % QUERY_PAGE_SIZE] = Some(node);
     }
 }
 

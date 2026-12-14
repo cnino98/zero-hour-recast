@@ -21,6 +21,7 @@ pub use collision::{CollisionRules, CrashWeapon};
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub motion: MotionRules,
     pub kill_when_resting: bool,
@@ -29,6 +30,7 @@ pub struct Rules {
     pub death: Death,
 }
 
+#[derive(serde::Serialize)]
 pub struct MotionRules {
     pub center_of_mass_offset: f32,
     pub mass: f32,
@@ -50,11 +52,13 @@ impl super::UnitType {
     }
 }
 
+#[derive(serde::Serialize)]
 pub enum Death {
     Slow(SlowDeath),
     Instant,
 }
 
+#[derive(serde::Serialize)]
 pub struct SlowDeath {
     pub probability: u32,
     pub sink_delay: [u32; 2],
@@ -63,7 +67,7 @@ pub struct SlowDeath {
 }
 
 /// Lists are copied out of immutable template data before callbacks create objects.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct List {
     pub name: String,
     pub initial_force: Option<RandomForce>,
@@ -72,7 +76,7 @@ pub struct List {
     pub ordinary_nuggets: Vec<(usize, super::object_creation::Object)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Nugget {
     pub names: Vec<String>,
     pub debris_mass: Option<f32>,
@@ -96,7 +100,7 @@ pub struct Nugget {
 }
 
 /// Native `ApplyRandomForce` nugget, before object creation in admitted lists.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct RandomForce {
     pub magnitude: [f32; 2],
     pub pitch: [f32; 2],
@@ -104,7 +108,7 @@ pub struct RandomForce {
 }
 
 /// Authored `W3DDebrisDraw` setup, selected by the game-logic OCL callback.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct DebrisDrawRules {
     pub animations: Vec<[String; 3]>,
     pub final_fx: String,
@@ -112,6 +116,7 @@ pub struct DebrisDrawRules {
 }
 
 /// Model/animation/color names captured by the native debris draw interface.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DebrisDraw {
     pub model: String,
     pub animations: Option<[String; 3]>,
@@ -189,6 +194,7 @@ pub fn lists(unit: &super::UnitType) -> impl Iterator<Item = &List> {
     )
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(in crate::skirmish) motion: Motion,
     bounce_sound: String,
@@ -204,6 +210,7 @@ pub(super) struct State {
     previous_overlap: Option<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Motion {
     pub(super) position: [f32; 3],
     pub(super) basis: [[f32; 3]; 3],
@@ -215,6 +222,7 @@ pub(super) struct Motion {
     pub(super) bouncing: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Living,
     Dying { sink: u64, destruction: u64 },
@@ -424,12 +432,10 @@ impl Skirmish {
     }
 
     pub(super) fn update_physical_slow_death(&mut self, id: usize) {
-        if self.registered_slow_death(id) {
-            return;
-        }
         let actor = &self.entities[id];
         let Some(state) = &actor.physical else { return };
-        if actor.masked() || state.normal_frame == Some(self.tick) {
+        if actor.masked() || state.normal_frame == Some(self.tick) || self.registered_slow_death(id)
+        {
             return;
         }
         self.entities[id]

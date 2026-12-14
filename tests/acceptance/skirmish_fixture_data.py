@@ -71,8 +71,8 @@ class Reader:
         for _ in range(self.number("H")):
             key = self.number("I")
             name = symbols[key >> DICT_TYPE_BITS]
-            if name in result:
-                raise ValueError("Duplicate native dictionary key")
+            # DataChunk::readDict applies Dict::set* in order, even when a
+            # later assignment changes the value's type.
             result[name] = self.value(key & DICT_TYPE_MASK)
         return result
 
@@ -365,8 +365,12 @@ def water_fixture(symbols, chunks):
             body += added
         if name == "SidesList":
             sides = Reader(body)
-            for _ in range(sides.number("i")):
-                sides.dictionary(symbols)
+            side_count = sides.number("i")
+            civilian = []
+            for index in range(side_count):
+                side = sides.dictionary(symbols)
+                if side.get("playerName") == "PlyrCivilian" and side.get("playerFaction") == "FactionCivilian":
+                    civilian.append(index)
                 for _ in range(sides.number("i")):
                     sides.string()
                     sides.string()
@@ -374,6 +378,8 @@ def water_fixture(symbols, chunks):
                     if version >= 3:
                         sides.string()
                         sides.take(7)
+            if len(civilian) != 1:
+                raise ValueError("Expected one retained PlyrCivilian side for the water timers")
             if version >= 2:
                 for _ in range(sides.number("i")):
                     sides.dictionary(symbols)
@@ -386,7 +392,7 @@ def water_fixture(symbols, chunks):
                 child, child_version, scripts = lists.chunk(symbols)
                 if child != "ScriptList":
                     raise ValueError("Expected original ScriptList")
-                if not rebuilt:
+                if len(rebuilt) == civilian[0]:
                     condition = call("CONDITION_TRUE", CONDITION_TRUE, [])
                     actions = [call("SET_RANDOM_TIMER", ACTION_SET_RANDOM_TIMER,
                                     [(PARAM_COUNTER, name + "Timer", 0.0),
@@ -396,8 +402,8 @@ def water_fixture(symbols, chunks):
                     scripts += init + water_script("WaterRise", 55.0, 0.5)
                     scripts += water_script("WaterLower", 7.0, -1.0)
                 rebuilt.append(chunk(child, child_version, scripts))
-            if not rebuilt:
-                raise ValueError("Original map has no script lists")
+            if len(rebuilt) != side_count:
+                raise ValueError("Original script lists do not match the map's sides")
             body = prefix + chunk(nested, nested_version, b"".join(rebuilt))
         updated.append((name, version, body))
     return encode_map(symbols, updated)

@@ -103,7 +103,7 @@ impl Particles {
         id: usize,
         source: usize,
         sample: &Sample,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         let binding = self.model_states.wheel_bindings[&source];
         let mut state = self
@@ -165,13 +165,13 @@ impl Particles {
         binding: Binding,
         sample: &Sample,
         object: usize,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         for (system, template) in state.systems.iter_mut().zip(binding.effects) {
             if system.is_none()
                 && let Some(template) = template
             {
-                *system = Some(self.create(template, sample.pose.clone(), None, random));
+                *system = Some(self.create_draw_system(template, sample.pose.clone(), random));
                 let emitter = self.emitters.last_mut().expect("created wheel particles");
                 emitter.object_attachment = Some((object, Pose::at([0.0; 3])));
                 emitter.wind_origin = Some(sample.pose.position);
@@ -274,6 +274,11 @@ mod tests {
                 visibility: Visibility::Draw,
                 motorcycle,
                 motion: DrawMotion {
+                    max_speed: 1.0,
+                    overlap: None,
+                    previous_overlap: None,
+                    facing: 0.0,
+                    radii: [1.0; 2],
                     velocity: [1.0, 0.0, 0.0],
                     acceleration: [0.02, 0.0],
                     normal: [0.0, 0.0, 1.0],

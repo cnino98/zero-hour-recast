@@ -217,15 +217,26 @@ impl TerrainTiles {
     }
 
     fn validate(&self) -> Result<(), AssetError> {
-        if self
-            .base_tiles
-            .iter()
-            .any(|&tile| self.class_for_tile(tile).is_none())
+        // Class coverage is shared by every sample and blend. The low two tile
+        // bits select a quadrant and do not affect texture-class membership.
+        let mut covered =
+            vec![false; usize::try_from(MAX_TERRAIN_TILES).expect("bounded tile count")];
+        for class in &self.texture_classes {
+            let first = usize::from(class.first_tile);
+            covered[first..first + usize::from(class.tile_count)].fill(true);
+        }
+        let has_class = |tile: u16| {
+            covered
+                .get(usize::from(tile >> 2))
+                .copied()
+                .unwrap_or(false)
+        };
+        if self.base_tiles.iter().any(|&tile| !has_class(tile))
             || self
                 .blends
                 .iter()
                 .flatten()
-                .any(|blend| self.class_for_tile(blend.tile).is_none())
+                .any(|blend| !has_class(blend.tile))
         {
             return Err(AssetError::Invalid("terrain tile has no texture class"));
         }

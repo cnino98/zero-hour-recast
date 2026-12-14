@@ -13,17 +13,20 @@ mod tests;
 
 #[derive(Clone, Copy, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum Identity {
     Actor(usize),
     Map(usize),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Dirty {
     None,
     Collision,
     Cells,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Record {
     position: [f32; 3],
     angle: f32,
@@ -80,10 +83,14 @@ impl ContactList {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Partition {
     cell_size: f32,
     dimensions: [u16; 2],
     cells: Vec<Vec<Identity>>,
+    // calcRadiusVec computes map-bounded cell-offset radii once per reset.
+    // Reflected corner pairs have identical distances, so store one quadrant.
+    radii: Vec<f64>,
     map_records: Vec<Option<Record>>,
     records: Vec<Option<Record>>,
     // Appending is native prepend; popping visits the current linked-list head.
@@ -95,9 +102,16 @@ impl Partition {
         let cell_size = cell_size.max(1.0);
         let inverse = 1.0 / cell_size;
         let dimensions = world_size.map(|extent| ceil_dimension(extent.max(1.0) * inverse));
+        let mut radii = Vec::with_capacity(usize::from(dimensions[0]) * usize::from(dimensions[1]));
+        for y in 0..dimensions[1] {
+            for x in 0..dimensions[0] {
+                radii.push(query::min_radius([f32::from(x), f32::from(y)], cell_size));
+            }
+        }
         Self {
             cell_size,
             dimensions,
+            radii,
             cells: (0..usize::from(dimensions[0]) * usize::from(dimensions[1]))
                 .map(|_| Vec::new())
                 .collect(),
@@ -490,4 +504,41 @@ impl Skirmish {
 fn ceil_dimension(value: f32) -> u16 {
     assert!(value.is_finite() && value > 0.0 && value <= f32::from(u16::MAX));
     u16::try_from(crate::native_real::ceil(value)).expect("native partition dimension")
+}
+
+impl Partition {
+    pub(super) fn validate_persistence(
+        &self,
+        actors: usize,
+        map_objects: usize,
+    ) -> Result<(), &'static str> {
+        let count = usize::from(self.dimensions[0]) * usize::from(self.dimensions[1]);
+        let invalid = |identity: &Identity| match identity {
+            Identity::Actor(id) => *id >= actors,
+            Identity::Map(id) => *id >= map_objects,
+        };
+        if count == 0
+            || !self.cell_size.is_finite()
+            || self.cell_size <= 0.0
+            || self.cells.len() != count
+            || self.radii.len() != count
+            || self.records.len() > actors
+            || self.map_records.len() > map_objects
+            || self.cells.iter().flatten().any(invalid)
+            || self.dirty.iter().any(invalid)
+            || self
+                .records
+                .iter()
+                .chain(&self.map_records)
+                .flatten()
+                .any(|record| {
+                    record.cells.iter().any(|&cell| cell >= count)
+                        || !record.position.into_iter().all(f32::is_finite)
+                        || !record.angle.is_finite()
+                })
+        {
+            return Err("Invalid saved partition dimensions or references");
+        }
+        Ok(())
+    }
 }

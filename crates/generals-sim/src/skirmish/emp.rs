@@ -7,6 +7,7 @@ use super::{DeathType, Entity, Skirmish, startup};
 use crate::collision_geometry::Shape;
 use std::f32::consts::PI;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub lifetime: u32,
     pub fade_frame: u32,
@@ -22,6 +23,7 @@ pub struct Rules {
     pub ignore_own_buildings: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Sparks {
     pub target: usize,
     pub name: String,
@@ -30,13 +32,14 @@ pub struct Sparks {
     pub height: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Tint {
     pub frame: u32,
     pub peak: [f32; 3],
     pub attack_frames: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     die_frame: u32,
     fade_frame: u32,

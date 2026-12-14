@@ -9,6 +9,7 @@ use super::{
 };
 use crate::skirmish::object_state::OBJECT_STATUS_BOOBY_TRAPPED;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     // Source parses this field but never reads it; the bomb follows target XYZ.
     pub attach_bone: String,
@@ -19,6 +20,7 @@ pub struct Rules {
     pub ping_sound: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     target: Option<usize>,
     die_frame: u32,

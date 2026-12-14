@@ -2,6 +2,7 @@
 use super::{Skirmish, module_updates::FOREVER, startup};
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub triggers: Vec<String>,
     pub conflicts: Vec<String>,
@@ -26,6 +27,7 @@ impl super::Projectile {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     active: bool,
     available: u32,
@@ -54,6 +56,23 @@ impl State {
             flares: Vec::new(),
         }
     }
+}
+
+pub(super) fn details(game: &Skirmish, id: usize) -> String {
+    game.entities[id]
+        .behaviors
+        .countermeasures
+        .iter()
+        .enumerate()
+        .map(|(ordinal, state)| {
+            format!(
+                "module={ordinal} active={} available={} active_count={} incoming={} diverted={} reaction={} next_volley={} reload={} flares={:?}",
+                state.active, state.available, state.active_count, state.incoming,
+                state.diverted, state.reaction, state.next_volley, state.reload, state.flares
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 impl Skirmish {

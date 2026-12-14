@@ -7,6 +7,7 @@ pub use propaganda::{Propaganda, Pulse};
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Upgrade {
     pub trigger: String,
     pub conflicts: Vec<String>,
@@ -64,6 +65,7 @@ pub(super) fn validate(
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) parent: Option<usize>,
     child: Option<usize>,
@@ -110,7 +112,7 @@ impl Entity {
 }
 
 impl Skirmish {
-    pub(in crate::skirmish) fn notify_containment_body_state(
+    pub(in crate::skirmish) fn notify_body_damage_state_change(
         &mut self,
         id: usize,
         previous: usize,
@@ -131,6 +133,9 @@ impl Skirmish {
                 .count();
             match module.family.as_str() {
                 "BridgeBehavior" => self.bridge_body_state_changed(id, ordinal, previous, state),
+                "TransitionDamageFX" => {
+                    self.structure_damage_transition(id, ordinal, previous, state);
+                }
                 "BoneFXDamage" => self.bone_body_changed(id, state),
                 "GarrisonContain" => self.garrison_body_state_changed(id, state),
                 "SupplyWarehouseCripplingBehavior" => {

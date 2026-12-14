@@ -20,6 +20,7 @@ use std::{
 };
 
 mod admission;
+pub use admission::preset_trees;
 mod ambient;
 mod bridges;
 mod environment;
@@ -37,7 +38,13 @@ pub const SOURCE_TO_RENDER: f32 = 0.1;
 /// Native game world units for one Bevy world unit.
 pub const RENDER_TO_SOURCE: f32 = 10.0;
 
+pub enum HeightLimit {
+    Enforced,
+    Unrestricted,
+}
+
 pub struct CameraSettings {
+    pub observer_position: [f32; 2],
     pub pitch: f32,
     pub yaw: f32,
     pub min_height: f32,
@@ -49,6 +56,13 @@ pub struct CameraSettings {
     pub horizontal_scroll: f32,
     pub vertical_scroll: f32,
     pub scroll_factor: f32,
+    pub adjust_speed: f32,
+    pub scroll_cutoff: f32,
+    pub rotate_speed: f32,
+    pub height_limit: HeightLimit,
+    pub draw_entire_terrain: bool,
+    pub default_yaw: f32,
+    pub default_pitch: f32,
 }
 
 pub use map_content::MapContent;
@@ -90,7 +104,7 @@ pub fn camera_settings(
     // Defaults from GlobalData::GlobalData; all supplied overrides are read verbatim.
     let mut scroll_factor = number(global, "KeyboardDefaultScrollSpeedFactor", 0.5)?;
     // OptionPreferences::getScrollFactor replaces the INI keyboard factor.
-    match std::fs::read_to_string(root.join("UserData/Options.ini")) {
+    match crate::options_preferences::active_options(root) {
         Ok(options) => {
             scroll_factor = crate::options_preferences::scroll_factor(&options, scroll_factor)?;
         }
@@ -98,10 +112,12 @@ pub fn camera_settings(
         Err(error) => return Err(error.into()),
     }
     Ok(CameraSettings {
+        // GameLogic::startGame fallback when InitialCameraPosition is absent.
+        observer_position: [50.0; 2],
         pitch: number(global, "CameraPitch", 0.0)?.to_radians(),
         yaw: number(global, "CameraYaw", 0.0)?.to_radians(),
-        min_height: number(global, "MinCameraHeight", 0.0)? * SOURCE_TO_RENDER,
-        max_height: number(global, "MaxCameraHeight", 0.0)? * SOURCE_TO_RENDER,
+        min_height: number(global, "MinCameraHeight", 100.0)? * SOURCE_TO_RENDER,
+        max_height: number(global, "MaxCameraHeight", 300.0)? * SOURCE_TO_RENDER,
         viewport_height: number(global, "ViewportHeightScale", 0.8)?,
         adjust_cliffs: value(global, "AdjustCliffTextures")
             .is_some_and(|text| text.eq_ignore_ascii_case("Yes")),
@@ -112,6 +128,20 @@ pub fn camera_settings(
         horizontal_scroll: number(global, "HorizontalScrollSpeedFactor", 1.0)?,
         vertical_scroll: number(global, "VerticalScrollSpeedFactor", 1.0)?,
         scroll_factor,
+        adjust_speed: number(global, "CameraAdjustSpeed", 0.1)?,
+        scroll_cutoff: number(global, "ScrollAmountCutoff", 10.0)?,
+        rotate_speed: number(global, "KeyboardCameraRotateSpeed", 0.1)?,
+        height_limit: if value(global, "EnforceMaxCameraHeight")
+            .is_none_or(|text| text.eq_ignore_ascii_case("Yes"))
+        {
+            HeightLimit::Enforced
+        } else {
+            HeightLimit::Unrestricted
+        },
+        draw_entire_terrain: value(global, "DrawEntireTerrain")
+            .is_some_and(|text| text.eq_ignore_ascii_case("Yes")),
+        default_yaw: number(global, "CameraYaw", 0.0)?.to_radians(),
+        default_pitch: number(global, "CameraPitch", 0.0)?.to_radians(),
     })
 }
 
@@ -124,7 +154,36 @@ pub fn load(
     map_time: Option<u32>,
 ) -> Result<(MapLayout, WorldObjects), Box<dyn Error>> {
     let settings = admission::installed(assets, &generals_assets::game_root()?)?;
-    load_with_admission(assets, records, terrain, types, models, &settings, map_time)
+    load_with_admission(
+        assets,
+        records,
+        terrain,
+        types,
+        models,
+        &settings,
+        (map_time, false),
+    )
+}
+
+/// `GAME_SHELL` retains authored sides and does not require skirmish start markers.
+pub fn load_shell(
+    assets: &VirtualAssets,
+    records: &[MapObject],
+    terrain: &Terrain,
+    types: &[generals_sim::skirmish::UnitType],
+    models: &mut Vec<Model>,
+    map_time: Option<u32>,
+) -> Result<(MapLayout, WorldObjects), Box<dyn Error>> {
+    let settings = admission::installed(assets, &generals_assets::game_root()?)?;
+    load_with_admission(
+        assets,
+        records,
+        terrain,
+        types,
+        models,
+        &settings,
+        (map_time, true),
+    )
 }
 
 fn load_with_admission(
@@ -134,10 +193,10 @@ fn load_with_admission(
     types: &[generals_sim::skirmish::UnitType],
     models: &mut Vec<Model>,
     settings: &admission::Settings,
-    map_time: Option<u32>,
+    (map_time, shell): (Option<u32>, bool),
 ) -> Result<(MapLayout, WorldObjects), Box<dyn Error>> {
     let definitions = object_definitions(assets)?;
-    let mut layout = map_layout(assets, records)?;
+    let mut layout = map_layout(assets, records, shell)?;
     layout.model_environment = environment::load(assets, map_time)?;
     layout.height_map = Some(terrain.height_map());
     let mut placed = bridges::draw(assets, records, terrain, models)?;
@@ -164,10 +223,10 @@ fn load_with_admission(
             continue;
         }
         let Some(object) = definitions.get(&record.template) else {
-            omitted.insert(format!(
-                "{}: no Object template (road/bridge rendering pending)",
-                record.template
-            ));
+            // W3DTerrainVisual submits authored scorches to the terrain renderer.
+            if record.scorch_type().is_none() {
+                omitted.insert(format!("{}: no Object template", record.template));
+            }
             continue;
         };
         let chain = reskin_chain(object, &definitions)?;
@@ -222,7 +281,7 @@ fn load_with_admission(
             )?);
         }
     }
-    if layout.supplies.is_empty() {
+    if !shell && layout.supplies.is_empty() {
         return Err("Map has no resolved supply sources".into());
     }
     for reason in omitted {
@@ -438,12 +497,19 @@ fn map_models(
 ) -> Result<Vec<MapDraw>, Box<dyn Error>> {
     let draws = skirmish_data::blocks(&object.lines, 0, "Draw")?;
     let mut result = Vec::new();
-    // Supply sources own multiple draw modules on one Drawable: omitting the
-    // secondary W3DSupplyDraw makes the full warehouse look empty.
+    // Each authored model module owns an independent render object and animation.
+    // Supply drawers additionally control their numbered crate subobjects.
     for (draw_index, draw) in draws.into_iter().enumerate() {
         let module = draw[0].tokens.get(1).map(String::as_str);
+        // W3DDefaultDraw owns no render object in the source runtime profile.
+        // Its optional LTA/test-art body is behind RTS_DEBUG/LOAD_TEST_ASSETS;
+        // placed ambient emitters retain their already-registered audio/logic.
+        if module == Some("W3DDefaultDraw") {
+            continue;
+        }
         if draw_index > 0
-            && (!is_supply || !matches!(module, Some("W3DSupplyDraw" | "W3DModelDraw")))
+            && module != Some("W3DModelDraw")
+            && !(is_supply && module == Some("W3DSupplyDraw"))
         {
             continue;
         }
@@ -487,7 +553,9 @@ fn map_models(
             .transpose()?;
         models.push(model);
         result.push(MapDraw {
-            animation: (is_supply && draw_index > 0 && module == Some("W3DModelDraw")).then(|| {
+            animation: (module == Some("W3DModelDraw")
+                && crate::model_animation::world_animation(draw, conditions)?)
+            .then(|| {
                 Arc::new(crate::model_animation::WorldDraw {
                     template: object.name.clone(),
                     module: draw[0].tokens.get(2).cloned().unwrap_or_default(),
@@ -551,10 +619,7 @@ pub fn validate_map_objects(
         // an Object template. Static scorch/light rendering remains separate.
         if record.waypoint_id().is_some()
             || record.flags & 0x36 != 0
-            || matches!(
-                record.properties.get("scorchType"),
-                Some(generals_assets::map::MapValue::Int(_))
-            )
+            || record.scorch_type().is_some()
             || matches!(
                 record.properties.get("lightHeightAboveTerrain"),
                 Some(generals_assets::map::MapValue::Real(_))
@@ -695,13 +760,21 @@ fn partition_cell_size(assets: &VirtualAssets) -> Result<f32, Box<dyn Error>> {
     Ok(number(global, "PartitionCellSize", 0.0)?.max(1.0))
 }
 
-fn map_layout(assets: &VirtualAssets, records: &[MapObject]) -> Result<MapLayout, Box<dyn Error>> {
-    let starts = player_starts(records)?;
+fn map_layout(
+    assets: &VirtualAssets,
+    records: &[MapObject],
+    shell: bool,
+) -> Result<MapLayout, Box<dyn Error>> {
+    let starts = if shell {
+        Vec::new()
+    } else {
+        player_starts(records)?
+    };
     Ok(MapLayout {
         ambient: Vec::new(),
         model_environment: generals_sim::skirmish::ModelEnvironment::default(),
         partition_cell_size: partition_cell_size(assets)?,
-        random_seed: 1,
+        random_seed: u32::from(!shell),
         starts,
         neutral_objects: Vec::new(),
         regular_bridges: Vec::new(),

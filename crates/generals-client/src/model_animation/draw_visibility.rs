@@ -4,13 +4,38 @@ use bevy::{mesh::MeshTag, prelude::*};
 use generals_sim::skirmish::{Projectile, Skirmish, visibility::Status};
 use std::collections::BTreeMap;
 
-#[derive(Resource)]
+#[derive(Resource, serde::Serialize, serde::Deserialize)]
 pub struct DrawVisibility {
     generation: Option<u32>,
     observer: usize,
-    clear: BTreeMap<usize, (u64, u64)>,
+    clear: BTreeMap<usize, (u64, u32)>,
 }
 impl DrawVisibility {
+    pub(super) const fn rebind_saved(&mut self, generation: u32) {
+        self.generation = Some(generation);
+    }
+    pub(super) fn current(&self, battle: &Match) -> bool {
+        self.generation == Some(battle.generation) && self.observer == battle.viewed_player()
+    }
+
+    pub(super) fn validate_saved(&self, game: &Skirmish) -> Result<(), String> {
+        // ReplayObserver is a real read-only view, represented by players.len().
+        // It is not an object owner, but is legal for this presentation cache.
+        if self.observer > game.observer_viewer()
+            || self.clear.keys().any(|id| *id >= game.entities.len())
+        {
+            return Err(format!(
+                "Invalid saved drawable shroud cache: generation={:?}, viewer={}, allowed_viewers=0..={}, max_object={:?}, objects={}",
+                self.generation,
+                self.observer,
+                game.observer_viewer(),
+                self.clear.keys().next_back(),
+                game.entities.len()
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) const fn new() -> Self {
         Self {
             generation: None,
@@ -22,12 +47,7 @@ impl DrawVisibility {
         self.obscured_at(
             battle,
             id,
-            !matches!(
-                battle
-                    .simulation
-                    .visibility_status(battle.viewed_player(), id),
-                Status::Clear | Status::Partial
-            ),
+            raw_obscured(&battle.simulation, id, battle.viewed_player()),
         )
     }
     pub(crate) fn obscured_at(&self, battle: &Match, id: usize, obscured: bool) -> bool {
@@ -49,33 +69,37 @@ impl DrawVisibility {
                     .map(|&(_, frame)| frame)
             })
             .flatten();
-        expired(clear, game.tick, game.entities[id].is_effectively_dead())
+        expired(
+            clear,
+            game.update_frame(),
+            game.entities[id].is_effectively_dead(),
+        )
     }
 }
 
-fn obscured(game: &Skirmish, id: usize, observer: usize, clear: Option<u64>) -> bool {
-    if matches!(
-        game.visibility_status(observer, id),
-        Status::Clear | Status::Partial
-    ) {
-        return false;
-    }
-    expired(clear, game.tick, game.entities[id].is_effectively_dead())
+fn raw_obscured(game: &Skirmish, id: usize, observer: usize) -> bool {
+    let projectile = game.projectile_visibility(observer, id);
+    let status = projectile
+        .as_ref()
+        .unwrap_or_else(|| game.visibility_status(observer, id));
+    matches!(status, Status::Fogged | Status::Shrouded)
 }
 
-fn expired(clear: Option<u64>, frame: u64, dead: bool) -> bool {
+pub fn fully_obscured(cache: Option<&DrawVisibility>, battle: &Match, id: usize) -> bool {
+    cache.map_or_else(
+        || raw_obscured(&battle.simulation, id, battle.viewed_player()),
+        |cache| cache.obscured(battle, id),
+    )
+}
+
+fn expired(clear: Option<u32>, frame: u32, dead: bool) -> bool {
     let grace = if dead { 150 } else { 60 };
-    clear.is_none_or(|clear| frame >= clear.saturating_add(grace))
+    clear.is_none_or(|clear| clear == u32::MAX || frame >= clear.wrapping_add(grace))
 }
 
 pub fn hidden(cache: Option<&DrawVisibility>, battle: &Match, id: usize) -> bool {
     let actor = &battle.simulation.entities[id];
-    actor.drawable_effectively_hidden()
-        || actor.masked()
-        || cache.map_or_else(
-            || obscured(&battle.simulation, id, battle.viewed_player(), None),
-            |cache| cache.obscured(battle, id),
-        )
+    actor.drawable_effectively_hidden() || actor.masked() || fully_obscured(cache, battle, id)
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -154,13 +178,15 @@ pub fn record(
         }
         let clear = roots.clear(&battle, parent.parent(), |id| shots.get(&id).copied());
         if let Some(id) = clear {
-            cache
-                .clear
-                .insert(id, (game.entities[id].drawable_birth(), game.tick));
+            cache.clear.insert(
+                id,
+                (game.entities[id].drawable_birth(), game.update_frame()),
+            );
         }
         // The tag belongs to the mesh instance. A neighboring actor using the
         // same asset can still receive the native Partial/fog shroud pass.
-        let desired = u32::from(clear.is_some());
+        let desired = (tag.map_or(0, |tag| tag.0) & !crate::model_render::CLEAR_DRAWABLE)
+            | u32::from(clear.is_some());
         if tag.map_or(0, |tag| tag.0) != desired {
             commands.entity(part).insert(MeshTag(desired));
         }
@@ -173,13 +199,7 @@ fn clear_projectile(game: &Skirmish, projectile: &Projectile, observer: usize) -
     if !actor.has_drawable() || actor.masked() || actor.drawable_effectively_hidden() {
         return None;
     }
-    let (position, axes) = projectile.effect_transform(&game.entities)?;
-    let body = generals_sim::collision_geometry::Body {
-        position,
-        angle: axes[0][1].atan2(axes[0][0]),
-        geometry: &game.catalog[actor.type_index].geometry,
-    };
-    matches!(game.visibility_footprint(observer, &body), Status::Clear).then_some(id)
+    matches!(game.projectile_visibility(observer, id)?, Status::Clear).then_some(id)
 }
 
 #[cfg(test)]
@@ -188,6 +208,10 @@ mod tests {
     #[test]
     fn rendered_clear_grace_uses_logic_frames_and_extends_only_effective_death() {
         assert!(expired(None, 0, false));
+        assert!(expired(Some(u32::MAX), 0, false));
+        assert!(expired(Some(u32::MAX - 29), u32::MAX - 20, false));
+        assert!(!expired(Some(u32::MAX - 29), 29, false));
+        assert!(expired(Some(u32::MAX - 29), 30, false));
         assert!(!expired(Some(100), 159, false));
         assert!(expired(Some(100), 160, false));
         assert!(!expired(Some(100), 249, true));

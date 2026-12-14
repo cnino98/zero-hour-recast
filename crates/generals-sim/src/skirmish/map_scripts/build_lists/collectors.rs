@@ -9,6 +9,7 @@ use crate::skirmish::{
     movement::{bounding_radius, distance_squared},
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Quota {
     desired: i32,
     current: i32,

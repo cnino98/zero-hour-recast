@@ -13,6 +13,7 @@ pub(in crate::skirmish) use creation::Impact;
 mod tests;
 mod wander;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub body: Body,
     pub ambient: String,
@@ -21,11 +22,13 @@ pub struct Rules {
     pub storm: Option<Storm>,
 }
 
+#[derive(serde::Serialize)]
 pub enum Body {
     Inactive,
     Immortal,
 }
 
+#[derive(serde::Serialize)]
 pub struct Storm {
     pub geometry: geometry::Rules,
     pub interval: f32,
@@ -37,6 +40,7 @@ pub struct Storm {
     pub scorch: f32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Weapon {
     pub firing: Option<Creation>,
     pub impact: Option<Creation>,
@@ -44,24 +48,26 @@ pub struct Weapon {
     pub historic: Option<Historic>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Historic {
     pub rules: history::Rules,
     pub creation: Creation,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Creation {
     pub names: Vec<String>,
     pub count: u32,
     pub disposition: Disposition,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub enum Disposition {
     GroundAligned,
     ExistingWithVelocity,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     created: u64,
     height: f32,

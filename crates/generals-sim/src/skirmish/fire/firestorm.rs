@@ -3,6 +3,7 @@ use super::geometry;
 use crate::skirmish::{DamageType, DeathType, Skirmish};
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub geometry: geometry::Rules,
     pub interval: f32,
@@ -14,6 +15,7 @@ pub struct Rules {
     pub scorch: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     geometry: geometry::State,
     effects_fired: bool,
@@ -21,6 +23,7 @@ pub(in crate::skirmish) struct State {
     last_damage: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Event {
     Start {
         object: usize,
@@ -108,6 +111,14 @@ impl Skirmish {
                 ],
             });
         }
+        if start {
+            let owner = self.entities[id].owner;
+            self.players[owner].academy.actions.firestorms = self.players[owner]
+                .academy
+                .actions
+                .firestorms
+                .wrapping_add(1);
+        }
         if let Some(effect) = effect {
             self.object_fx(id, effect);
             self.entities[id].behaviors.firestorms[ordinal].effects_fired = true;
@@ -126,37 +137,34 @@ impl Skirmish {
             self.entities[id].behaviors.firestorms[ordinal].scorch_placed = true;
         }
         if damage {
-            // Native FROM_BOUNDINGSPHERE_2D iterator includes self and effectively dead objects.
-            let geometry = self.body_geometry(id);
-            let radius = if matches!(geometry.shape, crate::collision_geometry::Shape::Box) {
-                let mut squared = geometry.major * geometry.major;
-                let minor_squared = geometry.minor * geometry.minor;
-                squared += minor_squared;
-                squared.sqrt()
-            } else {
-                geometry.major
-            };
-            if radius != 0.0 {
-                for target in self.firestorm_damage_targets(id, radius) {
-                    if self.object_position(target)[2] > position[2] + damage_height {
-                        continue;
-                    }
-                    let Some(target) = self.hive_damage_target(target, id, DamageType::Flame)
-                    else {
-                        continue;
-                    };
-                    self.apply_weapon_hit(
-                        target,
-                        id,
-                        damage_amount,
-                        DamageType::Flame,
-                        DeathType::Burned,
-                    );
-                }
-            }
+            self.apply_firestorm_damage(id, position[2] + damage_height, damage_amount);
             self.entities[id].behaviors.firestorms[ordinal].last_damage = now;
         }
         1
+    }
+
+    fn apply_firestorm_damage(&mut self, id: usize, height: f32, amount: f32) {
+        // Native FROM_BOUNDINGSPHERE_2D iterator includes self and effectively dead objects.
+        let geometry = self.body_geometry(id);
+        let radius = if matches!(geometry.shape, crate::collision_geometry::Shape::Box) {
+            let mut squared = geometry.major * geometry.major;
+            let minor_squared = geometry.minor * geometry.minor;
+            squared += minor_squared;
+            squared.sqrt()
+        } else {
+            geometry.major
+        };
+        if radius != 0.0 {
+            for target in self.firestorm_damage_targets(id, radius) {
+                if self.object_position(target)[2] > height {
+                    continue;
+                }
+                let Some(target) = self.hive_damage_target(target, id, DamageType::Flame) else {
+                    continue;
+                };
+                self.apply_weapon_hit(target, id, amount, DamageType::Flame, DeathType::Burned);
+            }
+        }
     }
 
     fn record_firestorm_event(&mut self, event: Event) {

@@ -8,6 +8,8 @@ mod attack;
 mod hierarchy;
 pub(super) mod obstacles;
 mod position;
+#[cfg(test)]
+mod zone_tests;
 
 use super::{
     CELL_SIZE, Cell, Footprint, MovementSurface, Order, STEP_SECONDS, Skirmish, locomotor, startup,
@@ -449,6 +451,10 @@ impl Skirmish {
         let mut from_world = self.object_position(id);
         from_world[0] = from[0];
         from_world[1] = from[1];
+        // AIPathfind::findPath rejects before allocating hierarchical INFO.
+        if !self.quick_path_exists(id, from_world, target) {
+            return crate::grid::SearchResult::empty();
+        }
         let query = self.hierarchy_query(id, from_world, target);
         let hierarchy = self.hierarchical_path(&query);
         let mut result = self.search_movement_path(id, from, target, hierarchy.blocks.as_ref());
@@ -524,26 +530,31 @@ impl Skirmish {
 
     pub(super) fn move_destination_adjusts(&self, id: usize) -> bool {
         let actor = &self.entities[id];
-        let state_adjusts = actor.ai.blocking.temporary_adjusts().unwrap_or_else(|| {
-            if actor.ai.docking.is_some()
-                || matches!(
-                    actor.ai.command.main_state,
-                    super::ai_goals::MainState::Chinook
-                        | super::ai_goals::MainState::Jet
-                        | super::ai_goals::MainState::Repulsors
-                        | super::ai_goals::MainState::WanderInPlace
-                        | super::ai_goals::MainState::Wander
-                        | super::ai_goals::MainState::Panic
-                )
-            {
-                actor.ai.command.move_to.adjusts
-            } else {
-                !matches!(
-                    actor.ai.order,
-                    Order::Move(_) | Order::FollowPath | Order::Exit(_)
-                ) || actor.ai.command.move_to.adjusts
-            }
-        });
+        let ultra_accurate = actor.ai.motion.ultra_accurate() || actor.flight_ultra_accurate();
+        let state_adjusts = actor
+            .ai
+            .blocking
+            .temporary_adjusts(ultra_accurate)
+            .unwrap_or_else(|| {
+                if actor.ai.docking.is_some()
+                    || matches!(
+                        actor.ai.command.main_state,
+                        super::ai_goals::MainState::Chinook
+                            | super::ai_goals::MainState::Jet
+                            | super::ai_goals::MainState::Repulsors
+                            | super::ai_goals::MainState::WanderInPlace
+                            | super::ai_goals::MainState::Wander
+                            | super::ai_goals::MainState::Panic
+                    )
+                {
+                    actor.ai.command.move_to.adjusts
+                } else {
+                    !matches!(
+                        actor.ai.order,
+                        Order::Move(_) | Order::FollowPath | Order::Exit(_)
+                    ) || actor.ai.command.move_to.adjusts
+                }
+            });
         state_adjusts
             && !actor.parachute_rider()
             && !actor.landed()
@@ -619,7 +630,7 @@ impl Skirmish {
         &self,
         id: usize,
     ) -> (
-        std::collections::BTreeMap<u8, crate::grid::RouteUnits>,
+        std::collections::BTreeMap<u8, crate::grid::RouteUnits<'_>>,
         std::collections::BTreeMap<u8, BTreeSet<Cell>>,
     ) {
         let layers = std::iter::once(1).chain(self.movement_terrain.path_layers());
@@ -988,22 +999,37 @@ impl Skirmish {
         if !full && !cleared.is_empty() {
             self.grid.clear_ground_barriers(cleared);
         }
-        let navigation = self.grid.clone().with_navigation_obstacles(
-            blocked,
-            &self.movement_terrain,
-            self.navigation_obstacles.layer_cells(),
-            self.navigation_obstacles.fence_cells(),
-        );
-        let previous = std::mem::replace(&mut self.navigation, navigation);
-        if !full && self.tick > 0 {
-            if self
+        let dirty = if !full
+            && self.tick > 0
+            && self
                 .navigation
-                .inherit_source_zones(&previous, &modifications)
-            {
-                self.path_service.mark_zones_dirty(self.tick);
-            }
+                .can_update_ground_footprints(&self.movement_terrain)
+            && self.navigation_obstacles.layer_cells().next().is_none()
+            && self
+                .navigation_obstacles
+                .fence_cells()
+                .all(|node| node.layer == 1)
+        {
+            self.navigation
+                .update_ground_footprints(blocked, &modifications)
         } else {
-            self.navigation.recalculate_source_zones();
+            let navigation = self.grid.clone().with_navigation_obstacles(
+                blocked,
+                &self.movement_terrain,
+                self.navigation_obstacles.layer_cells(),
+                self.navigation_obstacles.fence_cells(),
+            );
+            let previous = std::mem::replace(&mut self.navigation, navigation);
+            if !full && self.tick > 0 {
+                self.navigation
+                    .inherit_source_zones(&previous, &modifications)
+            } else {
+                self.navigation.recalculate_source_zones();
+                false
+            }
+        };
+        if dirty {
+            self.path_service.mark_zones_dirty(self.tick);
         }
         // Native zones classify terrain once for all locomotor surface masks.
         // The cliff view changes admission, not cell kinds or zone inputs.

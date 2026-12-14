@@ -62,7 +62,6 @@ fn test_style() -> Style {
     Style {
         font: Some(Font::from_bytes(Vec::new())),
         points: 8.0,
-        font_adjustment: 0.7,
         delay: Duration::from_millis(800),
         fill: Duration::from_millis(250),
         width_fraction: 0.2,

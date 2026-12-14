@@ -4,6 +4,7 @@ use super::{
 };
 use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub conditions: Conditions,
     pub ground: Option<List>,

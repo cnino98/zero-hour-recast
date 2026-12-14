@@ -49,3 +49,56 @@ include!(concat!(
     env!("GENERALS_LOCAL_VALIDATION"),
     "/client/physical_debris/tests/installed_items.rs"
 ));
+
+#[test]
+fn independent_snapshot_preserves_nonorthogonal_world_and_child_matrices_after_propagation() {
+    let matrix = Mat4::from_cols_array(&[
+        1.0, 0.125, 0.0, 0.0, 0.25, 0.75, -0.125, 0.0, 0.0625, 0.0, 1.125, 0.0, 10.0, 20.0, -30.0,
+        1.0,
+    ]);
+    let draw = Draw(
+        Some(GlobalTransform::from(matrix)),
+        animation::Playback::new(),
+    );
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin))
+        .add_systems(
+            PostUpdate,
+            transform_frozen.after(bevy::transform::TransformSystems::Propagate),
+        );
+    let root = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(10.0, 20.0, -30.0),
+            draw.snapshot_transform().unwrap(),
+        ))
+        .id();
+    let child = app
+        .world_mut()
+        .spawn((ChildOf(root), Transform::from_xyz(2.0, 3.0, 4.0)))
+        .id();
+    for _ in 0..3 {
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<GlobalTransform>(root)
+                .unwrap()
+                .to_matrix()
+                .to_cols_array()
+                .map(f32::to_bits),
+            matrix.to_cols_array().map(f32::to_bits),
+        );
+        // Independently expand the three columns against the child translation.
+        let position = app
+            .world()
+            .get::<GlobalTransform>(child)
+            .unwrap()
+            .translation();
+        assert_eq!(position, Vec3::new(13.0, 22.5, -25.875));
+        app.world_mut()
+            .get_mut::<Transform>(root)
+            .unwrap()
+            .translation
+            .x += 1.0;
+    }
+}

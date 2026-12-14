@@ -46,6 +46,7 @@ pub struct AttackPointer;
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CursorUi<'w> {
+    controls: Option<Res<'w, crate::playtest_ui::replay_controls::Controls>>,
     scale: Res<'w, UiScale>,
     data: Res<'w, crate::control_bar::UiData>,
     promotions: Res<'w, crate::playtest_ui::PromotionTransition>,
@@ -183,6 +184,7 @@ pub fn update(
     let mouse = mouse.into_inner();
     let time = time.into_inner();
     let CursorUi {
+        controls,
         scale,
         data,
         promotions,
@@ -195,12 +197,23 @@ pub fn update(
     let results = results.into_inner();
     let (window, mut options) = window.into_inner();
     let (mut node, mut image) = pointer.into_inner();
+    let bar_visible = controls
+        .as_deref()
+        .is_none_or(crate::playtest_ui::replay_controls::Controls::bar_visible);
     let point = window.cursor_position().filter(|&point| {
         window.focused
             && (mouse.guard_hint().is_some()
-                || (battle.simulation.has_radar(battle.viewed_player())
+                || (bar_visible
+                    && battle.simulation.has_radar(battle.viewed_player())
                     && radar.mouse_world(data, window, point).is_some())
-                || !crate::playtest_ui::captures_pointer(battle, window, point, data, promotions))
+                || !crate::playtest_ui::captures_pointer(
+                    battle,
+                    window,
+                    point,
+                    data,
+                    promotions,
+                    bar_visible,
+                ))
     });
     // InGameUI leaves its cursor unchanged while area selection is active.
     let desired = if mouse.dragging {
@@ -208,9 +221,7 @@ pub fn update(
     } else {
         let world = point
             .and_then(|point| {
-                battle
-                    .simulation
-                    .has_radar(battle.viewed_player())
+                (bar_visible && battle.simulation.has_radar(battle.viewed_player()))
                     .then(|| radar.mouse_world(data, window, point))
                     .flatten()
             })
@@ -285,7 +296,7 @@ fn power_cursor(
 }
 
 fn context_at(battle: &mut Match, mouse: &Mouse, position: Option<Vec3>) -> Option<usize> {
-    if !battle.started
+    if !battle.in_game()
         || battle.paused
         || battle.simulation.end_game_at.is_some()
         || battle.placing.is_some()
@@ -342,14 +353,8 @@ fn context_at(battle: &mut Match, mouse: &Mouse, position: Option<Vec3>) -> Opti
         return targeted(battle, mouse);
     }
     let target = mouse.hovered?;
-    if crate::input::hijacker::context_target(battle, mouse, Some(target)).is_some() {
-        return Some(10);
-    }
-    if crate::input::car_bomb::context_target(battle, mouse, Some(target)).is_some() {
-        return Some(10);
-    }
-    if crate::input::sabotage::context_target(battle, mouse, Some(target)).is_some() {
-        // InGameUI's MSG_SABOTAGE_HINT selects ENTER_AGGRESSIVELY.
+    if crate::input::aggressive_entry(battle, mouse, Some(target)).is_some() {
+        // InGameUI maps all three action hints to ENTER_AGGRESSIVELY.
         return Some(10);
     }
     if crate::input::salvage::can_target(battle, target) {

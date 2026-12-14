@@ -11,6 +11,13 @@ use std::{
 
 mod backend;
 mod mesh_changes;
+#[cfg(local_validation)]
+mod model_population {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/render_performance/model_population.rs"
+    ));
+}
 
 pub type Samples = BTreeMap<&'static str, (u32, Duration)>;
 
@@ -19,6 +26,9 @@ pub struct Timings {
     started: Option<Instant>,
     samples: Arc<Mutex<Samples>>,
     frames: u32,
+    sample_frames: u32,
+    #[cfg(local_validation)]
+    completion_pending: bool,
     previous: Option<Instant>,
     intervals: Vec<Duration>,
     changed: [usize; 3],
@@ -34,6 +44,11 @@ pub struct Span<'a> {
 
 const WARMUP_FRAMES: u32 = 120;
 const SAMPLE_FRAMES: u32 = 300;
+// Acceptance threshold for reporting; this does not cap rendering or game logic.
+const TARGET_DISPLAY_HZ: u128 = 120;
+// Private measurement bound limits retained wall-frame intervals to 36,000 entries.
+#[cfg(local_validation)]
+const MAX_PRIVATE_PROFILE_FRAMES: u32 = 36_000;
 
 impl Timings {
     fn new() -> Self {
@@ -41,8 +56,13 @@ impl Timings {
             started: None,
             samples: Arc::new(Mutex::new(BTreeMap::new())),
             frames: 0,
+            sample_frames: SAMPLE_FRAMES,
+            #[cfg(local_validation)]
+            completion_pending: false,
             previous: None,
-            intervals: Vec::with_capacity(300),
+            intervals: Vec::with_capacity(
+                usize::try_from(SAMPLE_FRAMES).expect("sample count fits usize"),
+            ),
             changed: [0; 3],
             mesh_changes: mesh_changes::Changes::new(),
             peak: SceneCounts::empty(),
@@ -58,7 +78,7 @@ impl Timings {
         self.frames += 1;
         if let Some(previous) = self.previous.replace(now)
             && self.frames > WARMUP_FRAMES
-            && self.frames <= WARMUP_FRAMES + SAMPLE_FRAMES
+            && self.frames <= WARMUP_FRAMES + self.sample_frames
         {
             self.intervals.push(now.duration_since(previous));
         }
@@ -71,6 +91,33 @@ impl Timings {
         self.changed = [0; 3];
         self.mesh_changes.reset_counts();
         self.peak = SceneCounts::empty();
+    }
+
+    #[cfg(local_validation)]
+    pub(crate) const fn require_profile_completion(&mut self) {
+        self.completion_pending = true;
+    }
+
+    #[cfg(local_validation)]
+    pub(crate) const fn finish_profile_completion(&mut self) {
+        self.completion_pending = false;
+    }
+
+    #[cfg(local_validation)]
+    pub(crate) const fn profile_window(&self) -> (u32, u32, u32) {
+        (self.frames, WARMUP_FRAMES, self.sample_frames)
+    }
+
+    #[cfg(local_validation)]
+    pub(crate) fn set_profile_samples(&mut self, frames: u32) -> Result<(), &'static str> {
+        if !(SAMPLE_FRAMES..=MAX_PRIVATE_PROFILE_FRAMES).contains(&frames) {
+            return Err("private profile sample count must be between 300 and 36000");
+        }
+        self.sample_frames = frames;
+        eprintln!(
+            "live-profile-window-override warmup_frames={WARMUP_FRAMES} sampled_frames={frames} frame_clock=wall_interval"
+        );
+        Ok(())
     }
 
     pub fn span(&self, name: &'static str) -> Span<'_> {
@@ -98,6 +145,9 @@ pub fn record(samples: &Mutex<Samples>, name: &'static str, elapsed: Duration) {
 
 /// Installs only on an explicitly requested live profiling run.
 pub fn install(app: &mut App) {
+    #[cfg(local_validation)]
+    app.init_resource::<crate::playtest_view::pass_visibility::PassCounts>()
+        .init_resource::<crate::playtest_view::visibility_traversal::TraversalCounts>();
     app.insert_resource(Timings::new())
         .insert_resource(crate::model_upload::diagnostics::Counters::new())
         .add_plugins(backend::Plugin)
@@ -166,6 +216,10 @@ struct LiveScene<'w, 's> {
     meshes: Res<'w, Assets<Mesh>>,
     materials: Res<'w, Assets<crate::source_material::SourceMaterial>>,
     images: Res<'w, Assets<Image>>,
+    #[cfg(local_validation)]
+    population: model_population::Population<'w, 's>,
+    #[cfg(local_validation)]
+    pass_counts: Option<Res<'w, crate::playtest_view::pass_visibility::PassCounts>>,
     entities: Query<'w, 's, Entity>,
     visuals: Query<'w, 's, Option<&'static ViewVisibility>, With<Mesh3d>>,
     mesh_sources: Query<'w, 's, mesh_changes::Source<'static>, Changed<Mesh3d>>,
@@ -176,6 +230,17 @@ struct LiveScene<'w, 's> {
 }
 
 impl LiveScene<'_, '_> {
+    #[cfg(local_validation)]
+    fn print_population(&self) {
+        self.population.print(&self.meshes);
+        if let Some(passes) = &self.pass_counts {
+            eprintln!(
+                "live-pass-population eligible={} empty_skipped={} remaining_active={}",
+                passes.globally_active, passes.visible_empty, passes.active
+            );
+        }
+    }
+
     fn print_battle(&self, stage: &str) {
         let game = &self.battle.simulation;
         if let Ok(window) = self.window.single() {
@@ -263,7 +328,7 @@ fn report(
     let surface = surface.into_inner();
     // Keep source ownership during loading too: Changed<Mesh3d> is relative to
     // this system's previous invocation even if its readiness guard returned.
-    let sample = (WARMUP_FRAMES..WARMUP_FRAMES + SAMPLE_FRAMES).contains(&timings.frames)
+    let sample = (WARMUP_FRAMES..WARMUP_FRAMES + timings.sample_frames).contains(&timings.frames)
         && surface.available();
     let changed = scene.changes(&mut timings.mesh_changes, sample);
     if timings.frames == 0 && (!capture.pipelines_ready() || !surface.available()) {
@@ -273,7 +338,9 @@ fn report(
         }
         return;
     }
-    if timings.frames > 0 && timings.frames < WARMUP_FRAMES + SAMPLE_FRAMES && !surface.available()
+    if timings.frames > 0
+        && timings.frames < WARMUP_FRAMES + timings.sample_frames
+        && !surface.available()
     {
         eprintln!(
             "Live profile lost its drawable; discarding incomplete samples and restarting warmup"
@@ -286,7 +353,11 @@ fn report(
         scene.print_battle("ready");
     }
     timings.record_frame(Instant::now());
-    if timings.frames > WARMUP_FRAMES + SAMPLE_FRAMES {
+    if timings.frames > WARMUP_FRAMES + timings.sample_frames {
+        #[cfg(local_validation)]
+        if timings.completion_pending {
+            return;
+        }
         if capture.ready_for_scenario() {
             capture.finish_scenario();
         }
@@ -312,7 +383,7 @@ fn report(
     for (total, count) in timings.changed.iter_mut().zip(changed) {
         *total += count;
     }
-    if timings.frames != WARMUP_FRAMES + SAMPLE_FRAMES {
+    if timings.frames != WARMUP_FRAMES + timings.sample_frames {
         return;
     }
     allocations.finish();
@@ -340,6 +411,8 @@ fn report(
     }
     // Emit the larger owner report after the timing summary, outside its lock.
     allocations.print_owners();
+    #[cfg(local_validation)]
+    scene.print_population();
     if !capture.is_pending() {
         exit.write(bevy::app::AppExit::Success);
     }
@@ -355,10 +428,13 @@ pub fn frame_summary(samples: &mut [Duration]) -> String {
     samples.sort_unstable();
     let millis = |index: usize| samples[index].as_secs_f64() * 1000.0;
     format!(
-        "p50_ms={:.3} p95_ms={:.3} max_ms={:.3} over_60hz={} over_30hz={} over_100ms={}",
+        "p50_ms={:.3} p95_ms={:.3} max_ms={:.3} over_120hz={} over_60hz={} over_30hz={} over_100ms={}",
         millis(samples.len() / 2),
         millis(samples.len() * 95 / 100),
         millis(samples.len() - 1),
+        samples.len()
+            - samples
+                .partition_point(|sample| sample.as_nanos() * TARGET_DISPLAY_HZ <= 1_000_000_000),
         samples.len() - samples.partition_point(|sample| sample.as_nanos() * 60 <= 1_000_000_000),
         samples.len() - samples.partition_point(|sample| sample.as_nanos() * 30 <= 1_000_000_000),
         samples.len() - samples.partition_point(|sample| *sample <= Duration::from_millis(100)),
@@ -433,6 +509,8 @@ mod tests {
     #[test]
     fn display_budget_counts_keep_exact_frame_boundaries() {
         let mut frames = [
+            8_333_333,
+            8_333_334,
             100_000_001,
             16_666_666,
             33_333_334,
@@ -442,7 +520,8 @@ mod tests {
         ]
         .map(Duration::from_nanos);
         assert!(
-            super::frame_summary(&mut frames).ends_with("over_60hz=5 over_30hz=3 over_100ms=1")
+            super::frame_summary(&mut frames)
+                .ends_with("over_120hz=7 over_60hz=5 over_30hz=3 over_100ms=1")
         );
     }
 

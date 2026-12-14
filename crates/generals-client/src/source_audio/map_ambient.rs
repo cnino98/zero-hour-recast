@@ -52,22 +52,7 @@ impl State {
     }
 
     pub(super) fn stopped(&self, handle: Option<&Arc<()>>) -> bool {
-        handle.is_some_and(|handle| {
-            self.stopped
-                .iter()
-                .any(|old| old.ptr_eq(&Arc::downgrade(handle)))
-        })
-    }
-
-    pub(super) fn owns_handle(&self, handle: Option<&Arc<()>>) -> bool {
-        handle.is_some_and(|handle| {
-            self.bindings.iter().any(|binding| {
-                binding
-                    .playing
-                    .as_ref()
-                    .is_some_and(|playing| playing.handle.ptr_eq(&Arc::downgrade(handle)))
-            })
-        })
+        super::handle_stopped(&self.stopped, handle)
     }
 
     pub(super) fn owns(&self, id: usize) -> bool {
@@ -114,10 +99,7 @@ fn customize(event: &mut data::Event, placement: &Placement) -> Result<bool, Box
         && let Some(count) = placement.loop_count
     {
         modified = true;
-        if count != 0 {
-            return Err("unsupported nonzero objectSoundAmbientLoopCount".into());
-        }
-        event.loop_count = 0;
+        event.loop_count = count;
     }
     if let Some(volume) = placement.volume {
         event.volume = volume;
@@ -141,15 +123,26 @@ fn customize(event: &mut data::Event, placement: &Placement) -> Result<bool, Box
     Ok(modified)
 }
 
-const fn local_audience(event: &data::Event, owner: Option<usize>, viewer: usize) -> bool {
-    if event.restrictions & (data::ST_PLAYER | data::ST_REQUIRES_OWNER) == 0 {
-        return true;
+const fn local_audience(
+    event: &data::Event,
+    owner: Option<usize>,
+    viewer: usize,
+    relationship: Option<u8>,
+) -> bool {
+    if event.restrictions & (data::ST_PLAYER | data::ST_ALLIES | data::ST_ENEMIES) == 0 {
+        return event.restrictions & data::ST_REQUIRES_OWNER == 0;
     }
-    match (owner, event.restrictions & data::ST_PLAYER != 0) {
-        (Some(owner), true) => owner == viewer,
-        (Some(_), false) => false,
-        (None, _) => event.restrictions & data::ST_REQUIRES_OWNER == 0,
+    let Some(owner) = owner else {
+        return event.restrictions & data::ST_PLAYER != 0
+            && event.restrictions & data::ST_REQUIRES_OWNER == 0;
+    };
+    if event.restrictions & data::ST_PLAYER != 0 {
+        return owner == viewer;
     }
+    if event.restrictions & data::ST_ALLIES != 0 {
+        return owner != viewer && matches!(relationship, Some(2));
+    }
+    event.restrictions & data::ST_ENEMIES != 0 && matches!(relationship, Some(0))
 }
 
 fn custom_event(
@@ -188,16 +181,6 @@ impl SourceAudio {
                     .ok_or_else(|| format!("Missing placed ambient AudioEvent {name}"))?;
                 data::load_event(assets, &self.settings, event, &mut self.samples)?;
                 self.events.insert(name.clone(), event.clone());
-            }
-            for name in placement.sounds.iter().chain(placement.name.iter()) {
-                if let Some(event) = self.events.get(name)
-                    && event.restrictions & data::ST_REQUIRES_OWNER != 0
-                    && event.restrictions & data::ST_PLAYER == 0
-                {
-                    return Err(
-                        format!("{name}: unsupported ALLIES/ENEMIES ambient audience").into(),
-                    );
-                }
             }
             let base = placement.name.as_deref().unwrap_or(&placement.sounds[0]);
             let mut custom = placement.name.clone();
@@ -251,7 +234,21 @@ impl SourceAudio {
             self.map_ambient.bindings[index].object = id;
             self.map_ambient.bindings[index].owner = Some(owner);
             let clear = matches!(game.visibility_cell(viewer, [x, y]), Status::Clear);
-            self.map_ambient_sound(index, category, Vec3::new(x, z, -y), clear, viewer);
+            let relationship = self.map_ambient.bindings[index].owner.map(|owner| {
+                if game.allied(owner, viewer) {
+                    2
+                } else {
+                    u8::from(!game.enemies(owner, viewer))
+                }
+            });
+            self.map_ambient_sound(
+                index,
+                category,
+                Vec3::new(x, z, -y),
+                clear,
+                viewer,
+                relationship,
+            );
         }
     }
 
@@ -262,6 +259,7 @@ impl SourceAudio {
         position: Vec3,
         clear: bool,
         viewer: usize,
+        relationship: Option<u8>,
     ) {
         let binding = &mut self.map_ambient.bindings[index];
         let changed = binding.category.is_some_and(|old| old != category);
@@ -300,11 +298,12 @@ impl SourceAudio {
             return;
         }
         // Fixed-profile GameAudio rejects audience before filename/play RNG.
-        if !local_audience(event, binding.owner, viewer) {
+        if !local_audience(event, binding.owner, viewer, relationship) {
             return;
         }
         let hidden = event.world
             && event.priority != 4
+            && event.restrictions & data::ST_GLOBAL == 0
             && event.restrictions & data::ST_SHROUDED != 0
             && !clear;
         let count = self.requests.len();

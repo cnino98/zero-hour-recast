@@ -186,8 +186,8 @@ fn last_general_has_five_row_viewport_and_exact_physical_focus_boundary() {
         let actual = Rect::from_center_size(transform.translation, node.size());
         let scale = size.as_vec2() / Vec2::new(800.0, 600.0);
         let expected = Rect::from_corners(
-            Vec2::new(283.0, 136.0) * scale + Vec2::new(2.0, 70.0),
-            Vec2::new(491.0, 136.0) * scale + Vec2::new(-25.0, 87.0),
+            Vec2::new(283.0, 136.0) * scale + Vec2::new(2.0, 66.0),
+            Vec2::new(491.0, 136.0) * scale + Vec2::new(-25.0, 82.0),
         );
         for (actual, expected) in [actual.min.x, actual.min.y, actual.max.x, actual.max.y]
             .into_iter()
@@ -200,7 +200,18 @@ fn last_general_has_five_row_viewport_and_exact_physical_focus_boundary() {
         {
             assert!((actual - expected).abs() <= 1.0);
         }
-        assert!(app.world().get::<ComputedNode>(list).unwrap().size().y >= actual.height());
+        // Fifteen-pixel native text cells advance by16; popup sizing independently
+        // reserves17 per MAXDISPLAY row plus4 border pixels.
+        assert_eq!(node.size().y.to_bits(), 16.0_f32.to_bits());
+        assert_eq!(
+            app.world()
+                .get::<ComputedNode>(list)
+                .unwrap()
+                .size()
+                .y
+                .to_bits(),
+            89.0_f32.to_bits()
+        );
         assert_thumb_endpoints(&mut app, list, thumb, scale);
         // Half a physical pixel either side of the rendered bottom boundary.
         for (y, hovered) in [(actual.max.y - 0.5, true), (actual.max.y + 0.5, false)] {

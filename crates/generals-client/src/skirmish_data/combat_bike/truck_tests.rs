@@ -2,17 +2,17 @@ use super::*;
 use generals_assets::{content, virtual_assets::Asset};
 
 #[test]
-fn truck_motion_requires_actual_draw_physics_and_supported_suspension_not_template_name() {
+fn wheel_body_motion_requires_actual_physics_and_locomotor_not_draw_class_or_tire_options() {
     for (draw, physics, normal, appearance, suspension, bounce, expected) in [
         ("W3DTruckDraw", true, true, "FOUR_WHEELS", "Yes", 0, true),
         ("W3DTruckDraw", true, true, "MOTORCYCLE", "Yes", 0, true),
-        ("W3DModelDraw", true, true, "FOUR_WHEELS", "Yes", 0, false),
+        ("W3DModelDraw", true, true, "FOUR_WHEELS", "Yes", 0, true),
         ("W3DTruckDraw", false, true, "FOUR_WHEELS", "Yes", 0, false),
         ("W3DTruckDraw", true, false, "FOUR_WHEELS", "Yes", 0, false),
         ("W3DTruckDraw", true, true, "HOVER", "Yes", 0, false),
-        ("W3DTruckDraw", true, true, "TREADS", "Yes", 0, false),
-        ("W3DTruckDraw", true, true, "FOUR_WHEELS", "No", 0, false),
-        ("W3DTruckDraw", true, true, "FOUR_WHEELS", "Yes", 50, false),
+        ("W3DTruckDraw", true, true, "TREADS", "Yes", 0, true),
+        ("W3DTruckDraw", true, true, "FOUR_WHEELS", "No", 0, true),
+        ("W3DTruckDraw", true, true, "FOUR_WHEELS", "Yes", 50, true),
     ] {
         let text = format!(
             "Object AuthoredAlias\nDraw={draw} DrawTag\nEnd\n{}{}End\nLocomotor SourceMotion\nAppearance={appearance}\nHasSuspension={suspension}\nBounceAmount={bounce}\nEnd\n",
@@ -45,7 +45,7 @@ fn truck_suspension_checks_actual_sluggish_variants_as_well_as_normal() {
     for (appearance, bounce, expected) in [
         ("FOUR_WHEELS", 0, true),
         ("HOVER", 0, false),
-        ("FOUR_WHEELS", 50, false),
+        ("FOUR_WHEELS", 50, true),
     ] {
         let text = format!(
             "Object AuthoredAlias\nDraw=W3DTruckDraw DrawTag\nEnd\nBehavior=PhysicsBehavior Physics\nEnd\nLocomotor=SET_NORMAL Normal\nLocomotor=SET_SLUGGISH Sluggish\nEnd\nLocomotor Normal\nAppearance=FOUR_WHEELS\nHasSuspension=Yes\nEnd\nLocomotor Sluggish\nAppearance={appearance}\nHasSuspension=Yes\nBounceAmount={bounce}\nEnd\n"

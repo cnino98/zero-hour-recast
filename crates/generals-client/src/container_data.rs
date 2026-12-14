@@ -40,14 +40,7 @@ pub fn load(
         .tokens
         .get(1)
         .is_some_and(|name| name == "HelixContain");
-    if unit.preferred_height > 0.0
-        && unit.chinook.is_none()
-        && unit.deliver_payload.is_none()
-        && !parachute
-        && !helix
-    {
-        return Err("air transport lacks a translated landing state machine".into());
-    }
+    validate_air_transport(unit, parachute, helix)?;
     let garrison = garrison_rules(module)?;
     let (cave_index, tunnel) = network_rules(module)?;
     let heal = heal_rules(module)?;
@@ -118,6 +111,28 @@ pub fn load(
             fire_points: Vec::new(),
         }),
     });
+    Ok(())
+}
+
+fn validate_air_transport(
+    unit: &UnitType,
+    parachute: bool,
+    helix: bool,
+) -> Result<(), Box<dyn Error>> {
+    // Surface-relative amphibious hovercraft keep the ordinary ground
+    // TransportAIUpdate state machine despite a positive PreferredHeight.
+    if unit.preferred_height > 0.0
+        && matches!(
+            unit.movement_surface,
+            generals_sim::skirmish::MovementSurface::Air
+        )
+        && unit.chinook.is_none()
+        && unit.deliver_payload.is_none()
+        && !parachute
+        && !helix
+    {
+        return Err("air transport lacks a translated landing state machine".into());
+    }
     Ok(())
 }
 

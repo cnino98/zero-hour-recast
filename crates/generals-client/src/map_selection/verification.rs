@@ -167,7 +167,7 @@ fn advance(world: &mut World, check: &mut Check) -> Result<(), &'static str> {
     }
     if check.stage == 7 {
         let battle = world.resource::<Match>();
-        if !battle.started {
+        if !battle.in_game() {
             return Ok(());
         }
         let game = &battle.simulation;

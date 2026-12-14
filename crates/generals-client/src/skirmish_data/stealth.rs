@@ -1,5 +1,6 @@
 //! Original stealth status masks and independently scheduled detector modules.
 use super::{blocks, duration_frames, field, scalar, text};
+use crate::skirmish_data::fields::module_number;
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::stealth::{self, Detector, Rules};
@@ -32,7 +33,7 @@ pub(super) fn load(
         module_order: order,
         delay: field(module, 1, "StealthDelay").map_or(Ok(u32::MAX), duration_frames)?,
         forbidden: forbidden(module)?,
-        threshold_speed: real(module, "MoveThresholdSpeed", 0.0)?
+        threshold_speed: module_number(module, "MoveThresholdSpeed", 0.0)?
             * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL),
         required_status: statuses(module, "RequiredStatus")?,
         forbidden_status: statuses(module, "ForbiddenStatus")?,
@@ -46,7 +47,7 @@ pub(super) fn load(
             stealth::Wake::Automatic
         },
         upgrades,
-        reveal_distance: real(module, "RevealDistanceFromTarget", 0.0)?,
+        reveal_distance: module_number(module, "RevealDistanceFromTarget", 0.0)?,
         black_market_frames: field(module, 1, "BlackMarketCheckDelay")
             .map_or(Ok(0), duration_frames)?,
         friendly_opacity: [
@@ -115,7 +116,7 @@ pub(super) fn detectors(object: &Declaration) -> Result<Vec<Detector>, Box<dyn E
         result.push(Detector {
             module_order: order,
             rate: field(module, 1, "DetectionRate").map_or(Ok(1), duration_frames)?,
-            range: real(module, "DetectionRange", 0.0)?,
+            range: module_number(module, "DetectionRange", 0.0)?,
             initially_disabled: boolean(module, "InitiallyDisabled", false)?,
             required_kind: words(module, "ExtraRequiredKindOf"),
             forbidden_kind: words(module, "ExtraForbiddenKindOf"),
@@ -217,10 +218,6 @@ fn boolean(lines: &[ContentLine], key: &str, default: bool) -> Result<bool, Box<
         "No" => Ok(false),
         _ => Err(format!("invalid stealth boolean {key}").into()),
     }
-}
-
-fn real(lines: &[ContentLine], key: &str, default: f32) -> Result<f32, Box<dyn Error>> {
-    field(lines, 1, key).map_or(Ok(default), |line| super::finite_number(scalar(line)?))
 }
 
 fn percent(lines: &[ContentLine], key: &str, default: f32) -> Result<f32, Box<dyn Error>> {

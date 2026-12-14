@@ -66,7 +66,12 @@ impl Skirmish {
             let color = if active {
                 rules.multiplayer_colors[self.player_colors[owner].expect("validated slot color")]
             } else {
-                template.preferred_color
+                self.layout
+                    .map_sides
+                    .iter()
+                    .find(|side| self.map_side_state.owners.get(&side.name) == Some(&owner))
+                    .and_then(|side| side.color)
+                    .unwrap_or(template.preferred_color)
             };
             player.color = Some(color | 0xff00_0000);
         }

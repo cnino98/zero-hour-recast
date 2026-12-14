@@ -3,6 +3,7 @@ use super::super::{BodyKind, Skirmish};
 use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Hole {
     spawner: Option<usize>,
     template: Option<usize>,

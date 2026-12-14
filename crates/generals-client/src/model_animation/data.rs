@@ -1,13 +1,16 @@
 //! `W3DModelDraw` condition parsing and `SparseMatchFinder` selection, EA GPL-3.0+.
 use super::{Animations, State};
-use crate::skirmish_data::{blocks, definition, field, scalar, state_model};
+mod selection;
+use crate::skirmish_data::{blocks, definition, field, optional_state_model, scalar};
 use generals_assets::{
-    AssetError,
     content::{self, ContentLine},
     virtual_assets::VirtualAssets,
     w3d::{Model, animation::Clip},
 };
+use generals_sim::skirmish::ModelFlags;
 use generals_sim::skirmish::UnitType;
+pub(super) use selection::Selection;
+use std::sync::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -40,7 +43,10 @@ pub(super) struct Motion {
 }
 
 pub(super) struct Draw {
+    pub minimum_lod: usize,
     pub states: Vec<State>,
+    // Conditions/ignored flags are immutable after parse; world state replacement rebuilds this.
+    pub selection: Mutex<Selection>,
     pub ignored: BTreeSet<String>,
     pub recoil: super::muzzle::Rules,
     pub requires_power: bool,
@@ -50,33 +56,27 @@ pub(super) struct Draw {
     pub upgrade_show: Vec<String>,
     pub supply: BTreeMap<usize, std::sync::Arc<crate::supply_presentation::SupplyDraw>>,
     pub treads: Option<super::treads::Rules>,
+    pub police: bool,
     pub truck_wheels: Option<super::combat_bike::Rules>,
     pub track: Option<String>,
 }
 
 impl Draw {
     pub fn select(&self, conditions: &BTreeSet<String>) -> usize {
-        let mut best = 0;
-        let mut best_yes = 0;
-        let mut best_extra = usize::MAX;
-        for (index, state) in self.states.iter().enumerate() {
-            if state.transition.is_some() {
-                continue;
-            }
-            for flags in state.conditions.iter().rev() {
-                let yes = flags
-                    .iter()
-                    .filter(|flag| conditions.contains(*flag) && !self.ignored.contains(*flag))
-                    .count();
-                let extra = flags.len() - yes;
-                if yes > best_yes || (yes >= best_yes && extra < best_extra) {
-                    best = index;
-                    best_yes = yes;
-                    best_extra = extra;
-                }
-            }
-        }
-        best
+        self.select_compact(&ModelFlags::from_set(conditions))
+    }
+
+    pub fn select_compact(&self, conditions: &ModelFlags) -> usize {
+        self.selection.lock().expect("model selection lock").select(
+            &self.states,
+            &self.ignored,
+            conditions,
+        )
+    }
+
+    fn rebuild_selection(&mut self) {
+        *self.selection.get_mut().expect("model selection lock") =
+            Selection::compile(&self.states, &self.ignored);
     }
 }
 
@@ -154,7 +154,7 @@ pub fn load(
     }
     let thresholds = damage_thresholds(assets)?;
     eprintln!(
-        "Original animation preload: {} model draw modules, {} raw/timecoded clips; {checked_pairs} model/clip pairs checked, {changing_pairs} change pose between start and midpoint",
+        "Original animation preload: {} model draw modules, {} animation clips; {checked_pairs} model/clip pairs checked, {changing_pairs} change pose between start and midpoint",
         draws.iter().map(Vec::len).sum::<usize>(),
         clips.len()
     );
@@ -162,6 +162,12 @@ pub fn load(
     animations.tree_draws = trees;
     animations.prepare_logical_bones(&files, models, types)?;
     animations.bind_weapon_templates(types);
+    for (index, unit) in types.iter().enumerate() {
+        let object = definition(&files, "Object", &unit.name)?;
+        if let Some(rules) = super::thrust::Rules::load(&files, object)? {
+            animations.thrust.insert(index, rules);
+        }
+    }
     Ok(animations)
 }
 
@@ -241,12 +247,11 @@ fn truck_wheels(
 ) -> Result<Option<super::combat_bike::Rules>, Box<dyn Error>> {
     use super::combat_bike::Rules;
     let family = draw[0].tokens[1].as_str();
-    if family == "W3DTruckDraw"
-        && (stats.combat_bike.is_some()
-            || stats
-                .live_physics
-                .as_ref()
-                .is_some_and(|rules| rules.truck_suspension))
+    if stats.combat_bike.is_some()
+        || stats
+            .live_physics
+            .as_ref()
+            .is_some_and(|rules| rules.truck_suspension)
     {
         return Rules::load(files, object, draw).map(Some);
     }
@@ -413,29 +418,26 @@ impl Animations {
                 .find(|lines| lines[0].tokens.get(2) == Some(&source.module))
                 .ok_or("world animation module missing")?;
             let mut draw = parse(lines)?;
-            if draw.states.iter().any(|state| {
-                state.transition.is_some()
-                    || state
-                        .conditions
-                        .iter()
-                        .flatten()
-                        .any(|flag| !matches!(flag.as_str(), "NIGHT" | "SNOW"))
-            }) {
-                return Err(format!(
-                    "{} {} needs unported world model conditions",
-                    source.template, source.module
-                )
-                .into());
-            }
             let selected = draw.select(&source.conditions);
             let mut state = draw.states.remove(selected);
             let mut variants = ModelVariants::new();
             load_state(assets, &mut state, models, &mut self.clips, &mut variants)?;
             draw.states = vec![state];
+            draw.rebuild_selection();
             self.world_draws.insert(object.model_index, draw);
         }
         Ok(())
     }
+}
+
+/// Noncatalog map draws have fixed authored environment conditions. Catalog
+/// actors use the ordinary player path with live simulation conditions instead.
+pub fn world_animation(
+    lines: &[ContentLine],
+    conditions: &BTreeSet<String>,
+) -> Result<bool, Box<dyn Error>> {
+    let draw = parse(lines)?;
+    Ok(!draw.states[draw.select(conditions)].motions.is_empty())
 }
 
 pub fn condition_state(
@@ -497,7 +499,6 @@ pub(super) fn load_state(
     if state.name.is_empty() || state.name.eq_ignore_ascii_case("NONE") {
         return Ok((0, 0));
     }
-    let path = format!("art/w3d/{}.w3d", state.name.to_ascii_lowercase());
     let key = (
         state.name.to_ascii_lowercase(),
         state
@@ -516,17 +517,8 @@ pub(super) fn load_state(
     let loaded = if existing.is_some() {
         None
     } else {
-        match state_model(assets, &state.name, &state_lines(state)) {
-            Ok(model) => Some(model),
-            Err(error) if matches!(error.downcast_ref::<AssetError>(), Some(AssetError::Missing(missing)) if missing == &path) =>
-            {
-                // W3DModelDraw::setModelState retains a null render object when
-                // Create_Render_Obj cannot find the authored model prototype.
-                eprintln!("Original draw model unavailable: {}", state.name);
-                None
-            }
-            Err(error) => return Err(format!("{} model: {error}", state.name).into()),
-        }
+        optional_state_model(assets, &state.name, &state_lines(state))
+            .map_err(|error| format!("{} model: {error}", state.name))?
     };
     let model = existing.map(|index| &models[index]).or(loaded.as_ref());
     let (checked_pairs, changing) = validate_motions(assets, state, model, clips)?;
@@ -560,7 +552,7 @@ fn validate_motions(
             continue;
         }
         if !clips.contains_key(&motion.name) {
-            let Some(clip) = load_motion(assets, &motion.name)? else {
+            let Some(clip) = Clip::load_asset(assets, &motion.name, clips)? else {
                 continue;
             };
             clips.insert(motion.name.clone(), clip);
@@ -595,28 +587,9 @@ fn validate_motions(
     Ok((checked_pairs, changing))
 }
 
+#[cfg(test)]
 fn load_motion(assets: &VirtualAssets, name: &str) -> Result<Option<Clip>, Box<dyn Error>> {
-    let suffix = name.rsplit('.').next().ok_or("animation name missing")?;
-    let path = format!("art/w3d/{suffix}.w3d");
-    let asset = match generals_assets::w3d::read_asset(assets, suffix) {
-        Ok(asset) => asset,
-        // Get_HAnim returns null after an unsuccessful file load and exact-name
-        // retry. Decoder and I/O failures remain explicit admission errors.
-        Err(AssetError::Missing(missing)) if missing == path => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let Some(mut clip) =
-        Clip::load(&asset.bytes).map_err(|error| format!("{name} ({path}): {error}"))?
-    else {
-        return Ok(None);
-    };
-    if !clip.name.eq_ignore_ascii_case(name) {
-        return Ok(None);
-    }
-    let hierarchy_path = format!("art/w3d/{}.w3d", clip.hierarchy);
-    clip.bind_hierarchy(&generals_assets::w3d::read_asset(assets, &clip.hierarchy)?.bytes)
-        .map_err(|error| format!("{name} hierarchy {hierarchy_path}: {error}"))?;
-    Ok(Some(clip))
+    Clip::load_asset(assets, name, &mut BTreeMap::new())
 }
 
 pub(super) fn parse(lines: &[ContentLine]) -> Result<Draw, Box<dyn Error>> {
@@ -687,6 +660,11 @@ pub(super) fn parse(lines: &[ContentLine]) -> Result<Draw, Box<dyn Error>> {
     let ignored = field(lines, 1, "IgnoreConditionStates")
         .map_or_else(BTreeSet::new, |line| flags(&line.tokens[1..]));
     Ok(Draw {
+        minimum_lod: minimum_lod(lines)?,
+        police: lines[0]
+            .tokens
+            .get(1)
+            .is_some_and(|name| name == "W3DPoliceCarDraw"),
         truck_wheels: None,
         treads: super::treads::Rules::load(lines)?,
         track: field(lines, 1, "TrackMarks")
@@ -700,24 +678,43 @@ pub(super) fn parse(lines: &[ContentLine]) -> Result<Draw, Box<dyn Error>> {
             .transpose()?
             .map(str::to_owned),
         attach_offset: [0.0; 3],
-        receives_dynamic_lights: field(lines, 1, "ReceivesDynamicLights")
-            .map(scalar)
-            .transpose()?
-            .map_or(Ok(true), |value| {
-                match value.to_ascii_uppercase().as_str() {
-                    "YES" => Ok(true),
-                    "NO" => Ok(false),
-                    _ => Err("invalid ReceivesDynamicLights"),
-                }
-            })?,
+        receives_dynamic_lights: receives_dynamic_lights(lines)?,
         requires_power: field(lines, 1, "AnimationsRequirePower")
             .map(scalar)
             .transpose()?
             .is_none_or(|value| !value.eq_ignore_ascii_case("No")),
+        selection: Mutex::new(Selection::compile(&states, &ignored)),
         states,
         ignored,
         recoil: super::muzzle::Rules::parse(lines)?,
     })
+}
+
+fn minimum_lod(lines: &[ContentLine]) -> Result<usize, Box<dyn Error>> {
+    field(lines, 1, "MinLODRequired")
+        .map(scalar)
+        .transpose()?
+        .map_or(Ok(0), |name| match name.to_ascii_lowercase().as_str() {
+            "low" => Ok(0),
+            "medium" => Ok(1),
+            "high" => Ok(2),
+            "veryhigh" => Ok(3),
+            "custom" => Ok(4),
+            _ => Err(format!("invalid draw MinLODRequired {name}").into()),
+        })
+}
+
+fn receives_dynamic_lights(lines: &[ContentLine]) -> Result<bool, Box<dyn Error>> {
+    field(lines, 1, "ReceivesDynamicLights")
+        .map(scalar)
+        .transpose()?
+        .map_or(Ok(true), |value| {
+            match value.to_ascii_uppercase().as_str() {
+                "YES" => Ok(true),
+                "NO" => Ok(false),
+                _ => Err("invalid ReceivesDynamicLights".into()),
+            }
+        })
 }
 
 fn flags(tokens: &[String]) -> BTreeSet<String> {

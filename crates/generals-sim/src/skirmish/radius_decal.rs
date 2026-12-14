@@ -2,7 +2,7 @@
 use super::{Entity, Skirmish, module_updates::FOREVER};
 
 // OCL callbacks copy their immutable decal template into the live update module.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Template {
     pub texture: String,
     pub opacity: [f32; 2],
@@ -12,6 +12,7 @@ pub struct Template {
     pub additive: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     template: Template,
     position: [f32; 3],

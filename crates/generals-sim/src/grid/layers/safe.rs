@@ -10,7 +10,7 @@ impl Grid {
         query: &LayerQuery,
         repulsors: [[f32; 2]; 2],
         safe_range: f32,
-        units: &BTreeMap<u8, RouteUnits>,
+        units: &BTreeMap<u8, RouteUnits<'_>>,
         unavailable: &BTreeMap<u8, BTreeSet<super::Cell>>,
     ) -> SearchResult {
         let Some(mut search) = Search::new(self, query, units, false, false) else {

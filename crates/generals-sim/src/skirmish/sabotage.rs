@@ -4,6 +4,7 @@ use super::{DeathType, Order, Skirmish};
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub enum Effect {
     PowerPlant { frames: u32 },
     Superweapon,
@@ -14,12 +15,14 @@ pub enum Effect {
     InternetCenter { frames: u32 },
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub effect: Effect,
     pub required: Vec<String>,
     pub forbidden: Vec<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub source: usize,

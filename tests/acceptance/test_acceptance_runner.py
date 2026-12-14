@@ -41,6 +41,15 @@ def help_fixture():
 
 
 class AcceptanceInventoryTests(unittest.TestCase):
+    def test_invalid_timeout_fails_before_runtime_preparation_or_help_launch(self):
+        for value in (float("nan"), float("inf"), float("-inf"), 0, -1, 1e300):
+            with self.subTest(timeout=value), patch.object(RUNNER, "prepare_environment") as prepare, \
+                    patch.object(RUNNER.subprocess, "run") as launch:
+                with self.assertRaisesRegex(ValueError, "timeout must be"):
+                    RUNNER.run(argparse.Namespace(case_timeout=value))
+                prepare.assert_not_called()
+                launch.assert_not_called()
+
     def test_alpine_train_requires_every_segment_before_and_after_image(self):
         source = (PROJECT / "crates/generals-client/src/world_interaction_capture.rs").read_text()
         declared = source.split("const TRAIN_IMAGES:", 1)[1].split("\n];", 1)[0]
@@ -623,7 +632,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         self.case.update(id="profiles-profile-defenses", group="profiles",
                          arguments=["--profile-defenses"])
         timing = ("live-frames count=300 p50_ms=10.000 p95_ms=15.500 max_ms=20.000 "
-                  "over_60hz=1 over_30hz=0 over_100ms=0\n")
+                  "over_120hz=2 over_60hz=1 over_30hz=0 over_100ms=0\n")
         for index, (lines, save, file, expected) in enumerate([
             ("", True, "playtest.png", "fail"),
             (timing.replace("300", "299"), True, "playtest.png", "fail"),
@@ -846,6 +855,33 @@ print('exact accepted child output')
         self.assertNotEqual(RUNNER.source_identity(self.project)["sha256"], previous["sha256"])
         os.environ.pop("GENERALS_LOCAL_VALIDATION")
         self.assertEqual(RUNNER.source_identity(self.project), built)
+
+    def test_local_references_and_persistence_fixtures_are_frozen_without_generated_outputs(self):
+        local = self.project / "validation"
+        paths = [local / "client/treads/tests/side-points.txt",
+                 local / "fixtures/persistence/native.json",
+                 local / "fixtures/persistence/native.sav",
+                 local / "fixtures/persistence/records.rep"]
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("original fixture")
+        with patch.dict(os.environ, {"GENERALS_LOCAL_VALIDATION": str(local)}):
+            previous = RUNNER.source_identity(self.project)
+            for path in paths:
+                with self.subTest(input=path):
+                    path.write_text("changed fixture")
+                    current = RUNNER.source_identity(self.project)
+                    self.assertNotEqual(current["sha256"], previous["sha256"])
+                    previous = current
+            for relative in ("client/output/capture.txt", "client/.cache/generated.txt",
+                             "fixtures/output/result.json", "fixtures/output/generated.sav",
+                             "fixtures/UserData/Save/actual-user.sav", "fixtures/runtime/last.rep",
+                             "UserData/Save/actual-user.sav", "client/session.log",
+                             "client/._reference.txt", "client/__pycache__/generated.py"):
+                path = local / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("generated")
+            self.assertEqual(RUNNER.source_identity(self.project), previous)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 //! Wheel transforms from SH `Drawable::calcPhysicsXformMotorcycle` and `Drawable::calcPhysicsXformWheels`
 //! and `W3DTruckDraw::doDrawModule`, using the committed WW3D sync clock.
+mod tread_body;
+
 use crate::world_data::SOURCE_TO_RENDER;
 use crate::{
     light_environment::DrawPose,
@@ -24,12 +26,16 @@ pub(super) struct Rules {
     bones: [Option<String>; 10],
     spin: f32,
     powerslide_spin: f32,
+    reverse_spin: bool,
     normal: Vec<Suspension>,
     sluggish: Vec<Suspension>,
 }
 
 struct Suspension {
     four_wheels: bool,
+    treads: bool,
+    wheel_offsets: bool,
+    bounce: f32,
     roll_stiffness: f32,
     roll_damping: f32,
     lateral_acceleration: f32,
@@ -86,6 +92,11 @@ impl Rules {
             bones,
             spin: signed_real(draw, 1, "TireRotationMultiplier", 0.0)?,
             powerslide_spin: signed_real(draw, 1, "PowerslideRotationAddition", 0.0)?,
+            // W3DTankTruckDraw keeps magnitude-only wheel spin, unlike W3DTruckDraw.
+            reverse_spin: draw[0]
+                .tokens
+                .get(1)
+                .is_none_or(|kind| kind != "W3DTankTruckDraw"),
             normal: Vec::new(),
             sluggish: Vec::new(),
         })
@@ -94,26 +105,26 @@ impl Rules {
 
 impl Suspension {
     fn load(lines: &[ContentLine]) -> Result<Self, Box<dyn Error>> {
-        if field(lines, 0, "HasSuspension")
-            .map(scalar)
-            .transpose()?
-            .is_none_or(|value| !value.eq_ignore_ascii_case("yes"))
-            || signed_real(lines, 0, "BounceAmount", 0.0)? != 0.0
-        {
-            return Err("wheel suspension requires its installed zero-bounce locomotor".into());
-        }
         let radians = |key| -> Result<f32, Box<dyn Error>> {
             Ok(signed_real(lines, 0, key, 0.0)? * (PI / 180.0))
         };
         let acceleration = radians("AccelerationPitchLimit")?;
         let deceleration = radians("DecelerationPitchLimit")?;
-        let four_wheels = match field(lines, 0, "Appearance").map(scalar).transpose()? {
-            Some("FOUR_WHEELS") => true,
+        let appearance = field(lines, 0, "Appearance").map(scalar).transpose()?;
+        let four_wheels = match appearance {
+            Some("FOUR_WHEELS" | "TREADS") => true,
             Some("MOTORCYCLE") => false,
-            _ => return Err("unsupported wheel suspension appearance".into()),
+            _ => return Err("unsupported ground suspension appearance".into()),
         };
         Ok(Self {
             four_wheels,
+            treads: appearance == Some("TREADS"),
+            wheel_offsets: field(lines, 0, "HasSuspension")
+                .map(scalar)
+                .transpose()?
+                .is_some_and(|value| value.eq_ignore_ascii_case("yes")),
+            bounce: signed_real(lines, 0, "BounceAmount", 0.0)?
+                * ((1.0 / generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL) * (PI / 180.0)),
             roll_stiffness: signed_real(lines, 0, "RollStiffness", 0.1)?,
             roll_damping: signed_real(lines, 0, "RollDamping", 0.9)?,
             lateral_acceleration: signed_real(lines, 0, "LateralAccelerationRollFactor", 0.0)?,
@@ -135,6 +146,7 @@ impl Suspension {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Wheels {
     pitch: f32,
     pitch_rate: f32,
@@ -150,8 +162,11 @@ pub(super) struct Wheels {
     powersliding: bool,
     changed: bool,
     chassis: Chassis,
+    overlap_height: f32,
+    overlap_velocity: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Chassis {
     totals: [f32; 3],
     previous: [f32; 3],
@@ -206,6 +221,28 @@ impl Chassis {
 }
 
 impl Wheels {
+    pub(super) fn valid_saved(&self) -> bool {
+        [
+            self.pitch,
+            self.pitch_rate,
+            self.acceleration_pitch,
+            self.acceleration_pitch_rate,
+            self.roll,
+            self.roll_rate,
+            self.acceleration_roll,
+            self.acceleration_roll_rate,
+            self.steer,
+            self.overlap_height,
+            self.overlap_velocity,
+        ]
+        .iter()
+        .chain(&self.heights)
+        .chain(&self.rotation)
+        .chain(&self.chassis.totals)
+        .chain(&self.chassis.previous)
+        .all(|value| value.is_finite())
+    }
+
     pub(super) const fn new() -> Self {
         Self {
             pitch: 0.0,
@@ -222,6 +259,8 @@ impl Wheels {
             powersliding: false,
             changed: false,
             chassis: Chassis::new(),
+            overlap_height: 0.0,
+            overlap_velocity: 0.0,
         }
     }
 
@@ -230,12 +269,11 @@ impl Wheels {
         rules: &Rules,
         suspension: &Rules,
         motion: &DrawMotion,
-        facing: f32,
-        radii: [f32; 2],
         clock: &super::Clock,
+        random: &mut super::playback::Random,
     ) {
         let previous = self.chassis.totals;
-        self.update(rules, suspension, motion, facing, radii);
+        self.update(rules, suspension, motion, random);
         self.chassis.commit(
             previous,
             clock.previous_sync_milliseconds(),
@@ -252,8 +290,7 @@ impl Wheels {
         rules: &Rules,
         suspension: &Rules,
         motion: &DrawMotion,
-        facing: f32,
-        radii: [f32; 2],
+        random: &mut super::playback::Random,
     ) {
         let suspension = if motion.locomotor_set == generals_sim::skirmish::locomotor_set::SLUGGISH
         {
@@ -263,7 +300,11 @@ impl Wheels {
         };
         let suspension = &suspension[motion.surface];
         let old = self.sample();
-        self.suspend(suspension, motion, facing, radii);
+        if suspension.treads {
+            self.suspend_treads(suspension, motion, random);
+        } else {
+            self.suspend(suspension, motion, random);
+        }
         let [x, y, z] = motion.velocity;
         let speed = dot([x, y], [x, y]);
         let vertical_squared = z * z;
@@ -273,7 +314,11 @@ impl Wheels {
         } else {
             0.0
         };
-        let direction = if motion.backwards { -1.0 } else { 1.0 };
+        let direction = if rules.reverse_spin && motion.backwards {
+            -1.0
+        } else {
+            1.0
+        };
         let front_spin = rules.spin * (direction * speed);
         let rear_spin = rules.spin * (direction * (speed + slide));
         self.rotation[0] = wrap(self.rotation[0] + front_spin);
@@ -283,8 +328,14 @@ impl Wheels {
         self.changed |= self.sample() != old;
     }
 
-    fn suspend(&mut self, rules: &Suspension, motion: &DrawMotion, facing: f32, radii: [f32; 2]) {
-        let direction = [facing.cos(), facing.sin()];
+    fn suspend(
+        &mut self,
+        rules: &Suspension,
+        motion: &DrawMotion,
+        random: &mut super::playback::Random,
+    ) {
+        let direction = [motion.facing.cos(), motion.facing.sin()];
+        let radii = motion.radii;
         let lateral = [-direction[1], direction[0]];
         let normal = [motion.normal[0], motion.normal[1]];
         let ground_pitch = dot(normal, direction) * FRAC_PI_2;
@@ -296,8 +347,10 @@ impl Wheels {
             } else {
                 0.0
             };
-            for offset in &mut self.heights[2..] {
-                *offset += (target - *offset) / 2.0;
+            if rules.wheel_offsets {
+                for offset in &mut self.heights[2..] {
+                    *offset += (target - *offset) / 2.0;
+                }
             }
             if rules.four_wheels {
                 let pitch_height =
@@ -308,13 +361,17 @@ impl Wheels {
                 return;
             }
         }
-        let pitch = self.update_pitch(rules, motion, direction, rest_pitch);
+        self.bounce(rules, motion, random);
+        let pitch = self.update_pitch(rules, motion, direction, rest_pitch, true);
         // The motorcycle's authored roll condition is impossible, leaving total roll zero.
-        let roll = if rules.four_wheels {
-            self.update_roll(rules, motion, lateral, ground_roll)
-        } else {
-            0.0
-        };
+        let roll = self.update_roll(
+            rules,
+            motion,
+            lateral,
+            if motion.airborne { 0.0 } else { ground_roll },
+            true,
+        );
+        let roll = if rules.four_wheels { roll } else { 0.0 };
         let pitch_error = pitch - ground_pitch;
         let pitch_height = radii[0] * pitch_error.sin();
         let roll_height = radii[1] * (roll - ground_roll).sin();
@@ -327,6 +384,9 @@ impl Wheels {
                 chassis_height(pitch_error.abs(), pitch_height, roll_height)
             },
         ];
+        if !rules.wheel_offsets {
+            return;
+        }
         self.suspend_axles(rules, pitch_height, roll_height);
         let mut desired = f32::from(motion.turning) * rules.wheel_turn;
         if dot([motion.velocity[0], motion.velocity[1]], direction) < 0.0 {
@@ -335,18 +395,56 @@ impl Wheels {
         self.steer += (desired - self.steer) / 10.0;
     }
 
+    // Drawable::calcPhysicsXformWheels/Motorcycle consume one shared client RNG
+    // integer only after the native speed and both rate thresholds admit a kick.
+    fn bounce(
+        &mut self,
+        rules: &Suspension,
+        motion: &DrawMotion,
+        random: &mut super::playback::Random,
+    ) {
+        if motion.airborne {
+            return;
+        }
+        let squared = motion.velocity.map(|value| value * value);
+        let speed = (squared[0] + squared[1] + squared[2]).sqrt();
+        if speed <= motion.max_speed / 10.0 {
+            return;
+        }
+        let factor = speed / motion.max_speed;
+        let kick = rules.bounce * factor;
+        if self.pitch_rate.abs() < factor * rules.bounce / 4.0
+            && self.roll_rate.abs() < factor * rules.bounce / 8.0
+        {
+            let choice = random.index(4);
+            if choice & 1 == 0 {
+                self.pitch_rate -= kick;
+            } else {
+                self.pitch_rate += kick;
+            }
+            if choice < 2 {
+                self.roll_rate -= kick / 2.0;
+            } else {
+                self.roll_rate += kick / 2.0;
+            }
+        }
+    }
+
     fn update_pitch(
         &mut self,
         rules: &Suspension,
         motion: &DrawMotion,
         direction: [f32; 2],
         rest_pitch: f32,
+        grounded: bool,
     ) -> f32 {
-        let spring = -rules.pitch_stiffness * (self.pitch - rest_pitch);
-        let damper = -rules.pitch_damping * self.pitch_rate;
-        self.pitch_rate += spring + damper;
-        if rules.four_wheels && self.pitch_rate > 0.0 {
-            self.pitch_rate *= 0.5;
+        if grounded {
+            let spring = -rules.pitch_stiffness * (self.pitch - rest_pitch);
+            let damper = -rules.pitch_damping * self.pitch_rate;
+            self.pitch_rate += spring + damper;
+            if rules.four_wheels && self.pitch_rate > 0.0 {
+                self.pitch_rate *= 0.5;
+            }
         }
         let pitch_step = self.pitch_rate * rules.axial_damping;
         self.pitch += pitch_step;
@@ -413,10 +511,13 @@ impl Wheels {
         motion: &DrawMotion,
         lateral: [f32; 2],
         ground_roll: f32,
+        grounded: bool,
     ) -> f32 {
-        let spring = -rules.roll_stiffness * (self.roll - ground_roll);
-        let damper = -rules.roll_damping * self.roll_rate;
-        self.roll_rate += spring + damper;
+        if grounded {
+            let spring = -rules.roll_stiffness * (self.roll - ground_roll);
+            let damper = -rules.roll_damping * self.roll_rate;
+            self.roll_rate += spring + damper;
+        }
         let roll_step = self.roll_rate * rules.axial_damping;
         self.roll += roll_step;
         let spring = -rules.roll_stiffness * self.acceleration_roll;
@@ -511,6 +612,96 @@ mod tests {
     use super::*;
 
     #[test]
+    fn halftrack_wheel_spin_keeps_magnitude_while_truck_reverse_changes_direction() {
+        // W3DTankTruckDraw::doDrawModule uses Get_Velocity_Magnitude directly;
+        // W3DTruckDraw negates that magnitude only for backwards AI movement.
+        for family in ["W3DTankTruckDraw", "W3DTruckDraw"] {
+            let source = format!(
+                "Object Vehicle\nDraw = {family} DrawModule\nLeftFrontTireBone=Tire01\nTireRotationMultiplier=0.25\nEnd\nLocomotor=SET_NORMAL Ground\nEnd\nLocomotor Ground\nAppearance=FOUR_WHEELS\nEnd\n"
+            );
+            let file = generals_assets::content::scan(generals_assets::virtual_assets::Asset {
+                path: "wheel-direction.ini".into(),
+                origin: "source draw-family wheel spin".into(),
+                bytes: source.into_bytes(),
+            })
+            .unwrap();
+            let files = std::slice::from_ref(&file);
+            let object = definition(files, "Object", "Vehicle").unwrap();
+            let draws = crate::skirmish_data::blocks(&object.lines, 0, "Draw").unwrap();
+            let rules = Rules::load(files, object, draws[0]).unwrap();
+            for (backwards, speed) in [(false, 2.0), (true, 2.0), (true, 0.0)] {
+                let motion = DrawMotion {
+                    overlap: None,
+                    previous_overlap: None,
+                    facing: 0.0,
+                    radii: [12.0, 6.0],
+                    max_speed: 2.0,
+                    velocity: [if backwards { -speed } else { speed }, 0.0, 0.0],
+                    acceleration: [0.0; 2],
+                    normal: [0.0, 0.0, 1.0],
+                    altitude: 0.0,
+                    airborne: false,
+                    motive: speed > 0.0,
+                    turning: 0,
+                    backwards,
+                    locomotor_set: generals_sim::skirmish::locomotor_set::NORMAL,
+                    surface: 0,
+                };
+                let mut wheels = Wheels::new();
+                wheels.update(
+                    &rules,
+                    &rules,
+                    &motion,
+                    &mut super::super::playback::Random::new(0),
+                );
+                let expected = if speed == 0.0 {
+                    0.0_f32
+                } else if backwards && family == "W3DTruckDraw" {
+                    -0.5
+                } else {
+                    0.5
+                };
+                assert_eq!(
+                    wheels.rotation.map(f32::to_bits),
+                    [expected.to_bits(); 2],
+                    "{family}, backwards={backwards}"
+                );
+                let mut model = Model::null();
+                model.bone_names = vec!["ROOT".into(), "Tire01".into()];
+                let mut controls = Vec::new();
+                wheels.controls(&rules, &model, &mut controls);
+                // A point above the axle moves towards +X for native positive spin.
+                // Rz(+0) * Ry(spin) retains negative zero in its Y column
+                // component for reverse spin: +0 * sin(-0.5) is -0.
+                let lateral = if expected < 0.0 { -0.0_f32 } else { 0.0 };
+                assert_eq!(
+                    controls[0].axes[2].map(f32::to_bits),
+                    [expected.sin(), lateral, expected.cos()].map(f32::to_bits)
+                );
+                assert_eq!(
+                    controls[0].translation.map(f32::to_bits),
+                    [0.0_f32.to_bits(); 3]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bounce_amount_uses_native_grouped_angular_velocity_conversion() {
+        let file = generals_assets::content::scan(generals_assets::virtual_assets::Asset {
+            path: "bounce.ini".into(),
+            origin: "native angular velocity regression".into(),
+            bytes: b"Locomotor Wheeled\nAppearance=FOUR_WHEELS\nBounceAmount=10\nEnd\n".to_vec(),
+        })
+        .unwrap();
+        let rules = Suspension::load(&file.declarations[0].lines).unwrap();
+        // GameCommon.h: degrees*((1.0f/30.0f)*(PI/180.0f)). Dividing the
+        // already-radian result by 30 instead produces 0x3bbea2f1.
+        assert_eq!(rules.bounce.to_bits(), 0x3bbe_a2f2);
+        assert!(!rules.wheel_offsets);
+    }
+
+    #[test]
     fn truck_chassis_interpolates_consecutive_syncs_and_snaps_after_hidden_sync() {
         let mut chassis = Chassis::new();
         chassis.totals = [0.25, 0.5, 2.0];
@@ -550,6 +741,7 @@ mod tests {
     #[test]
     fn bomb_truck_mid_front_wheels_follow_their_front_axle_side() {
         let rules = Rules {
+            reverse_spin: true,
             bones: [
                 Some("Tire01"),
                 Some("Tire02"),
@@ -567,6 +759,9 @@ mod tests {
             powerslide_spin: 0.0,
             normal: vec![Suspension {
                 four_wheels: true,
+                treads: false,
+                wheel_offsets: true,
+                bounce: 0.0,
                 roll_stiffness: 0.025,
                 roll_damping: 0.3,
                 lateral_acceleration: 0.33,
@@ -581,6 +776,11 @@ mod tests {
             sluggish: Vec::new(),
         };
         let mut motion = DrawMotion {
+            overlap: None,
+            previous_overlap: None,
+            facing: 0.0,
+            radii: [12.0, 6.0],
+            max_speed: 2.0,
             velocity: [2.0, 0.0, 0.0],
             acceleration: [0.0; 2],
             normal: [0.0, -0.25, 0.968_245_86],
@@ -593,7 +793,12 @@ mod tests {
             surface: 0,
         };
         let mut wheels = Wheels::new();
-        wheels.update(&rules, &rules, &motion, 0.0, [12.0, 6.0]);
+        wheels.update(
+            &rules,
+            &rules,
+            &motion,
+            &mut super::super::playback::Random::new(0),
+        );
         let mut model = Model::null();
         model.bone_names.push("ROOT".into());
         model
@@ -617,15 +822,84 @@ mod tests {
         motion.airborne = true;
         motion.altitude = 2.0;
         motion.turning = -1;
-        wheels.update(&rules, &rules, &motion, 0.0, [12.0, 6.0]);
+        wheels.update(
+            &rules,
+            &rules,
+            &motion,
+            &mut super::super::playback::Random::new(0),
+        );
         assert_eq!(wheels.steer.to_bits(), steer);
         assert_eq!(wheels.heights[0].to_bits(), front);
+    }
+
+    #[test]
+    fn wheel_body_bounce_runs_without_tire_suspension_and_consumes_one_native_choice() {
+        let rules = Rules {
+            reverse_spin: true,
+            bones: std::array::from_fn(|_| None),
+            spin: 0.0,
+            powerslide_spin: 0.0,
+            normal: vec![Suspension {
+                four_wheels: true,
+                treads: false,
+                wheel_offsets: false,
+                bounce: 0.125,
+                roll_stiffness: 0.0,
+                roll_damping: 0.0,
+                lateral_acceleration: 0.0,
+                pitch_stiffness: 0.0,
+                pitch_damping: 0.0,
+                axial_damping: 1.0,
+                acceleration_pitch: 0.0,
+                pitch_limits: [-1.0, 1.0],
+                wheel_extension: -2.0,
+                wheel_turn: 0.5,
+            }],
+            sluggish: Vec::new(),
+        };
+        let motion = DrawMotion {
+            overlap: None,
+            previous_overlap: None,
+            facing: 0.0,
+            radii: [12.0, 6.0],
+            max_speed: 2.0,
+            velocity: [2.0, 0.0, 0.0],
+            acceleration: [0.0; 2],
+            normal: [0.0, 0.0, 1.0],
+            altitude: 0.0,
+            airborne: false,
+            motive: true,
+            turning: 1,
+            backwards: false,
+            locomotor_set: generals_sim::skirmish::locomotor_set::NORMAL,
+            surface: 0,
+        };
+        let mut random = super::super::playback::Random::new(0);
+        let mut expected = super::super::playback::Random::new(0);
+        assert_eq!(expected.index(4), 1);
+        let mut wheels = Wheels::new();
+        wheels.update(&rules, &rules, &motion, &mut random);
+        // Native choice 1 kicks pitch positive and roll negative. Only the
+        // positive four-wheel pitch rate receives the additional half damping.
+        assert_eq!(wheels.chassis.totals[0].to_bits(), 0.0625_f32.to_bits());
+        assert_eq!(wheels.chassis.totals[1].to_bits(), (-0.0625_f32).to_bits());
+        assert_eq!(wheels.heights.map(f32::to_bits), [0.0_f32.to_bits(); 4]);
+        assert_eq!(wheels.steer.to_bits(), 0.0_f32.to_bits());
+        // Existing nonzero rates reject the next kick without advancing RNG.
+        wheels.update(&rules, &rules, &motion, &mut random);
+        assert_eq!(
+            random.real(0.0, 1.0).to_bits(),
+            expected.real(0.0, 1.0).to_bits()
+        );
     }
 
     #[test]
     fn bike_wheel_spin_uses_the_previous_turn_and_front_steering_pose() {
         let suspension = Suspension {
             four_wheels: false,
+            treads: false,
+            wheel_offsets: true,
+            bounce: 0.0,
             roll_stiffness: 0.0,
             roll_damping: 0.05,
             lateral_acceleration: 0.6,
@@ -638,6 +912,7 @@ mod tests {
             wheel_turn: 0.017_453_292,
         };
         let rules = Rules {
+            reverse_spin: true,
             bones: [
                 Some("Tire01".into()),
                 None,
@@ -656,6 +931,11 @@ mod tests {
             sluggish: Vec::new(),
         };
         let motion = DrawMotion {
+            overlap: None,
+            previous_overlap: None,
+            facing: 0.0,
+            radii: [7.0, 2.0],
+            max_speed: 2.0,
             velocity: [2.0, 0.0, 0.0],
             acceleration: [0.0; 2],
             normal: [0.0, 0.0, 1.0],
@@ -668,10 +948,20 @@ mod tests {
             surface: 0,
         };
         let mut wheels = Wheels::new();
-        wheels.update(&rules, &rules, &motion, 0.0, [7.0, 2.0]);
+        wheels.update(
+            &rules,
+            &rules,
+            &motion,
+            &mut super::super::playback::Random::new(0),
+        );
         assert_eq!(wheels.rotation.map(f32::to_bits), [0.4_f32.to_bits(); 2]);
         assert!(wheels.take_change());
-        wheels.update(&rules, &rules, &motion, 0.0, [7.0, 2.0]);
+        wheels.update(
+            &rules,
+            &rules,
+            &motion,
+            &mut super::super::playback::Random::new(0),
+        );
         assert!((wheels.rotation[0] - 0.8).abs() < 0.000_001);
         assert!((wheels.rotation[1] - 1.3).abs() < 0.000_001);
         let mut model = Model::null();

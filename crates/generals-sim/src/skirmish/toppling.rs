@@ -7,6 +7,7 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub topple_fx: String,
     pub bounce_fx: String,
@@ -19,12 +20,14 @@ pub struct Rules {
     pub finish: FinishRules,
 }
 
+#[derive(serde::Serialize)]
 pub struct FinishRules {
     pub kill: bool,
     pub kill_stump: bool,
     pub reorient: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     delta: f32,
     turns: i32,
@@ -37,6 +40,7 @@ pub(super) struct State {
     stump: Option<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Upright,
     Falling,

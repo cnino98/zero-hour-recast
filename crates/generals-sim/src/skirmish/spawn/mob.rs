@@ -10,6 +10,7 @@ use crate::skirmish::{
 };
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct MobRules {
     pub catch_up: i32,
     pub no_catch_up: i32,
@@ -21,6 +22,7 @@ pub struct MobRules {
     pub panic_speed: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct MobState {
     pub(in crate::skirmish) parent: Option<usize>,
     wait: i32,

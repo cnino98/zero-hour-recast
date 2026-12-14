@@ -1,6 +1,7 @@
 //! SH `InstantDeathBehavior::onDie`, CRC=0: every applicable instance runs its effects.
 use super::{Skirmish, WeaponRules, physical_ocl};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub death_mask: u32,
     pub veterancy_mask: u8,

@@ -86,12 +86,16 @@ pub fn record(
             .begin_recording(battle.generation, battle.simulation.tick, events.len());
     let viewer = battle.viewed_player();
     for event in &events[start..] {
-        recorded.particles.flush_effect_sounds(&mut recorded.audio);
+        recorded
+            .particles
+            .flush_effect_sounds(&mut recorded.audio, &battle.simulation, viewer);
         recorded
             .audio
             .weapon_event(&battle.simulation, event, viewer);
         recorded.record_event(battle, &visuals, event);
-        recorded.particles.flush_effect_sounds(&mut recorded.audio);
+        recorded
+            .particles
+            .flush_effect_sounds(&mut recorded.audio, &battle.simulation, viewer);
     }
 }
 
@@ -149,7 +153,8 @@ impl RecordedEffects<'_> {
             | WeaponFxEvent::StopFiringSound(_)
             | WeaponFxEvent::RapidFire { .. }
             | WeaponFxEvent::Pilot(_)
-            | WeaponFxEvent::ObjectSound(_) => {} // Source audio owns these sound-only callbacks.
+            | WeaponFxEvent::ObjectSound(_)
+            | WeaponFxEvent::SoundCallback(_) => {} // Source audio owns these sound-only callbacks.
             WeaponFxEvent::AttachedParticle(index) => {
                 self.particles
                     .attach_particle(battle, *index, &mut self.animations);

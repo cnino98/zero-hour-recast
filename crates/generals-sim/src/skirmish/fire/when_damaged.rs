@@ -5,6 +5,7 @@ use crate::skirmish::{
     module_updates::FOREVER,
 };
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub reaction: [Option<WeaponRules>; 4],
     pub continuous: [Option<WeaponRules>; 4],
@@ -18,6 +19,7 @@ pub struct Rules {
     pub upgrade_fx: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     active: bool,
     reaction: [Option<WeaponState>; 4],

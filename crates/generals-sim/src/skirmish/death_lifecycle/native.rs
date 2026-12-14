@@ -11,6 +11,7 @@ const MIDPOINT: u8 = 2;
 const FLUNG: u8 = 4;
 const BOUNCED: u8 = 8;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum Extension {
     None,
     BattleBus(crate::skirmish::battle_bus::NativeState),
@@ -18,6 +19,7 @@ pub(in crate::skirmish) enum Extension {
     Helicopter(crate::skirmish::helicopter_death::NativeState),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     pub(in crate::skirmish) extension: Extension,
     sink: u32,

@@ -5,6 +5,7 @@ use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Random([u32; 6]);
 impl Random {
     pub fn new(seed: u32) -> Self {
@@ -246,7 +247,7 @@ pub(super) fn set_duration(
 
 fn natural_duration(state: &State, clips: &BTreeMap<String, Clip>) -> Option<f32> {
     let clip = clips.get(&state.motions.first()?.name)?;
-    Some(f32::from(clip.frame_count) * 1000.0 / f32::from(clip.frame_rate))
+    Some(f32::from(clip.frame_count) * 1000.0 / clip.frame_rate)
 }
 
 fn apply_duration(player: &mut Player, draw: &Draw, clips: &BTreeMap<String, Clip>, frames: f32) {
@@ -258,7 +259,7 @@ fn apply_duration(player: &mut Player, draw: &Draw, clips: &BTreeMap<String, Cli
         return;
     };
     let desired = (frames * (1000.0 / LOGIC_FRAMES_PER_SECOND_REAL)).ceil();
-    let natural = f32::from(clip.frame_count) * 1000.0 / f32::from(clip.frame_rate);
+    let natural = f32::from(clip.frame_count) * 1000.0 / clip.frame_rate;
     if desired > 0.0 && natural > 0.0 {
         player.speed = natural / desired;
     }
@@ -357,8 +358,7 @@ pub(super) fn update(
             .and_then(|(state, motion)| clips.get(&motion.name).map(|clip| (state, clip)))
         {
             let elapsed = milliseconds.to_f32().expect("native u32 elapsed time");
-            let animation_ms =
-                f32::from(clip.frame_rate) * player.speed * player.direction * elapsed;
+            let animation_ms = clip.frame_rate * player.speed * player.direction * elapsed;
             let delta = animation_ms * 0.001;
             player.frame += delta;
             wrap(player, &state.mode, f32::from(clip.frame_count - 1));
@@ -395,7 +395,7 @@ fn adjust_movement_speed(
             .to_f32()
             .expect("represented logic tick interval");
     if motion.distance > 0.0 && speed > 0.0 {
-        let natural_ms = f32::from(clip.frame_count) * 1000.0 / f32::from(clip.frame_rate);
+        let natural_ms = f32::from(clip.frame_count) * 1000.0 / clip.frame_rate;
         let desired_ms = motion.distance / speed * (1000.0 / LOGIC_FRAMES_PER_SECOND_REAL);
         player.speed = natural_ms / desired_ms;
     }
@@ -475,6 +475,7 @@ mod tests {
         super::Draw {
             states: vec![state],
             ignored: std::collections::BTreeSet::new(),
+            selection: std::sync::Mutex::new(crate::model_animation::data::Selection::new()),
             recoil: crate::model_animation::muzzle::Rules::new(),
             receives_dynamic_lights: true,
             requires_power: false,
@@ -483,6 +484,8 @@ mod tests {
             upgrade_show: Vec::new(),
             supply: std::collections::BTreeMap::new(),
             treads: None,
+            minimum_lod: 0,
+            police: false,
             truck_wheels: None,
             track: None,
         }
@@ -518,6 +521,8 @@ mod tests {
             idle: false,
         });
         let draw = Draw {
+            minimum_lod: 0,
+            police: false,
             truck_wheels: None,
             treads: None,
             track: None,
@@ -529,6 +534,7 @@ mod tests {
             requires_power: false,
             states: vec![state.clone(), state],
             ignored: BTreeSet::new(),
+            selection: std::sync::Mutex::new(crate::model_animation::data::Selection::new()),
             recoil: crate::model_animation::muzzle::Rules::new(),
         };
         let mut player = Player::new([0.0; 2], 0);
@@ -566,6 +572,8 @@ mod tests {
             idle: false,
         });
         let draw = Draw {
+            minimum_lod: 0,
+            police: false,
             truck_wheels: None,
             treads: None,
             track: None,
@@ -577,6 +585,7 @@ mod tests {
             requires_power: true,
             states: vec![state.clone(), state],
             ignored: BTreeSet::new(),
+            selection: std::sync::Mutex::new(crate::model_animation::data::Selection::new()),
             recoil: crate::model_animation::muzzle::Rules::new(),
         };
         let mut player = Player::new([0.0; 2], 0);
@@ -634,6 +643,8 @@ mod tests {
         carrying.key = "trans_full".into();
         carrying.finish_key = "trans_pickingup".into();
         let draw = Draw {
+            minimum_lod: 0,
+            police: false,
             truck_wheels: None,
             treads: None,
             track: None,
@@ -645,6 +656,7 @@ mod tests {
             requires_power: true,
             states: vec![pickup, carrying],
             ignored: BTreeSet::new(),
+            selection: std::sync::Mutex::new(crate::model_animation::data::Selection::new()),
             recoil: crate::model_animation::muzzle::Rules::new(),
         };
         let mut player = Player::new([0.0; 2], 0);

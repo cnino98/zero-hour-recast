@@ -1,5 +1,6 @@
 //! `HTreeClass::Anim_Update` and single-bone `MeshGeometryClass` deformation.
-use super::{Error, Mesh, Model, Pivot, animation::Clip, rotate};
+use super::{Error, Mesh, Model, Pivot, animation::Clip, quaternion_axes};
+use std::sync::Arc;
 
 pub struct Hierarchy {
     name: String,
@@ -7,8 +8,8 @@ pub struct Hierarchy {
 }
 
 pub struct Deformation {
-    positions: Vec<[f32; 3]>,
-    normals: Option<Vec<[f32; 3]>>,
+    positions: Arc<[[f32; 3]]>,
+    normals: Option<Arc<[[f32; 3]]>>,
     bones: Vec<usize>,
     rigid: Option<usize>,
 }
@@ -21,10 +22,55 @@ pub struct BoneControl {
 }
 
 pub struct MeshPose {
+    /// Original local rigid geometry is shared; this affine replaces CPU vertices.
+    /// Legacy CPU pose calls leave this absent and retain positions/normals.
+    pub rigid_transform: Option<[[f32; 3]; 4]>,
+    /// Cached attach-to-module translation applied to the drawable HLOD root.
+    pub model_offset: [f32; 3],
     pub bound_transform: [[f32; 3]; 4],
     pub positions: Vec<[f32; 3]>,
     pub normals: Option<Vec<[f32; 3]>>,
     pub visible: bool,
+}
+
+enum Motion<'a> {
+    Single(Option<&'a Clip>, f32),
+    Blend((&'a Clip, f32), (&'a Clip, f32), f32),
+}
+impl Motion<'_> {
+    fn pivot_limit(&self, name: &str, count: usize) -> Result<usize, Error> {
+        match self {
+            Self::Single(clip, _) => clip
+                .map(|clip| clip.pivot_limit(name, count))
+                .transpose()
+                .map(|limit| limit.unwrap_or(0)),
+            Self::Blend((first, _), (second, _), _) => Ok(first
+                .pivot_limit(name, count)?
+                .min(second.pivot_limit(name, count)?)),
+        }
+    }
+    fn sample(&self, pivot: usize) -> ([f32; 3], [f32; 4], bool) {
+        match self {
+            Self::Single(clip, frame) => clip
+                .map_or(([0.0; 3], [0.0, 0.0, 0.0, 1.0], true), |clip| {
+                    clip.sample(pivot, *frame)
+                }),
+            Self::Blend((first, frame0), (second, frame1), ratio) => {
+                let (a, qa, va) = first.sample(pivot, *frame0);
+                let (b, qb, vb) = second.sample(pivot, *frame1);
+                let complement = 1.0 - *ratio;
+                (
+                    std::array::from_fn(|axis| {
+                        let first = complement * a[axis];
+                        let second = *ratio * b[axis];
+                        first + second
+                    }),
+                    super::animation::slerp(qa, qb, *ratio),
+                    va || vb,
+                )
+            }
+        }
+    }
 }
 
 struct Transform {
@@ -96,12 +142,17 @@ impl Hierarchy {
         frame: f32,
         controls: &[BoneControl],
     ) -> Result<(Vec<Transform>, Vec<bool>), Error> {
-        // HTreeClass::Anim_Update applies by index, not hierarchy/bone name.
-        // Damaged models can inherit a pristine model's animation.
-        let animated_pivots = clip
-            .map(|clip| clip.pivot_limit(&self.name, self.pivots.len()))
-            .transpose()?
-            .unwrap_or(0);
+        self.evaluate(&Motion::Single(clip, frame), controls)
+    }
+
+    fn evaluate(
+        &self,
+        motion: &Motion<'_>,
+        controls: &[BoneControl],
+    ) -> Result<(Vec<Transform>, Vec<bool>), Error> {
+        // HTreeClass applies by index, not hierarchy/bone name. Blends use the
+        // minimum animated pivot count, while pristine extra pivots keep base pose.
+        let animated_pivots = motion.pivot_limit(&self.name, self.pivots.len())?;
         let mut transforms = vec![Transform::identity()];
         let mut visible = vec![true];
         for (index, pivot) in self.pivots.iter().enumerate().skip(1) {
@@ -109,21 +160,21 @@ impl Hierarchy {
                 .parent
                 .and_then(|parent| transforms.get(parent))
                 .ok_or(Error::InvalidChunk("animation hierarchy parent order"))?;
-            let (translation, rotation, mut visibility) = clip
-                .filter(|_| index < animated_pivots)
-                .map_or(([0.0; 3], [0.0, 0.0, 0.0, 1.0], true), |clip| {
-                    clip.sample(index, frame)
-                });
-            let mut local = Transform::identity();
-            local.axes = local
-                .axes
-                .map(|axis| rotate(rotate(axis, rotation), pivot.rotation));
-            let translated = rotate(translation, pivot.rotation);
-            local.position = std::array::from_fn(|axis| translated[axis] + pivot.translation[axis]);
-            let mut transform = Transform {
-                axes: local.axes.map(|axis| parent.vector(axis)),
-                position: parent.point(local.position),
+            let (translation, rotation, mut visibility) = if index < animated_pivots {
+                motion.sample(index)
+            } else {
+                ([0.0; 3], [0.0, 0.0, 0.0, 1.0], true)
             };
+            // HTree builds parent * base first, translates in that basis,
+            // then post-multiplies animation. Keep the native rounding order.
+            let mut transform = Transform {
+                axes: quaternion_axes(pivot.rotation).map(|axis| parent.vector(axis)),
+                position: parent.point(pivot.translation),
+            };
+            if index < animated_pivots {
+                transform.position = transform.point(translation);
+                transform.axes = quaternion_axes(rotation).map(|axis| transform.vector(axis));
+            }
             if let Some(control) = controls
                 .iter()
                 .rev()
@@ -141,6 +192,52 @@ impl Hierarchy {
     }
 }
 
+/// Source vertices before the HLOD pristine attachment is baked into `Mesh`.
+pub struct RigidGeometry<'a> {
+    pub positions: &'a [[f32; 3]],
+    pub normals: Option<&'a [[f32; 3]]>,
+}
+
+/// Shared original FVF inputs, retained without allocating another vertex buffer.
+#[derive(Clone)]
+pub struct SharedRigidGeometry {
+    pub positions: Arc<[[f32; 3]]>,
+    pub normals: Option<Arc<[[f32; 3]]>>,
+}
+
+impl Mesh {
+    /// Native shadow geometry always reads the original mesh vertex array,
+    /// including standalone skins (only HLOD shadow admission excludes skin).
+    #[must_use]
+    pub fn shadow_positions(&self) -> &[[f32; 3]] {
+        self.deformation
+            .as_ref()
+            .map_or(&self.positions, |source| &source.positions)
+    }
+
+    /// Retain the original local arrays for lazy first-binding mesh preparation.
+    #[must_use]
+    pub fn shared_rigid_geometry(&self) -> Option<SharedRigidGeometry> {
+        let deformation = self.deformation.as_ref()?;
+        deformation.rigid?;
+        Some(SharedRigidGeometry {
+            positions: deformation.positions.clone(),
+            normals: deformation.normals.clone(),
+        })
+    }
+
+    /// Native rigid FVF input; skins have a separate dynamic vertex upload.
+    #[must_use]
+    pub fn rigid_geometry(&self) -> Option<RigidGeometry<'_>> {
+        let deformation = self.deformation.as_ref()?;
+        deformation.rigid?;
+        Some(RigidGeometry {
+            positions: &deformation.positions,
+            normals: deformation.normals.as_deref(),
+        })
+    }
+}
+
 impl Deformation {
     /// Original single-bone influence for a vertex, or the rigid mesh attachment.
     #[must_use]
@@ -151,8 +248,8 @@ impl Deformation {
 
     pub(super) fn skin(mesh: &Mesh, influences: &[u8]) -> Self {
         Self {
-            positions: mesh.positions.clone(),
-            normals: mesh.normals.clone(),
+            positions: mesh.positions.clone().into(),
+            normals: mesh.normals.clone().map(Arc::from),
             bones: influences
                 .chunks_exact(8)
                 .map(|data| usize::from(u16::from_le_bytes([data[0], data[1]])))
@@ -162,38 +259,71 @@ impl Deformation {
     }
     pub(super) fn rigid(mesh: &Mesh, bone: usize) -> Self {
         Self {
-            positions: mesh.positions.clone(),
-            normals: mesh.normals.clone(),
+            positions: mesh.positions.clone().into(),
+            normals: mesh.normals.clone().map(Arc::from),
             bones: Vec::new(),
             rigid: Some(bone),
         }
     }
 
     fn pose(&self, transforms: &[Transform], visible: &[bool]) -> Result<MeshPose, Error> {
-        let transforms = self
-            .positions
-            .iter()
-            .enumerate()
-            .map(|(index, _)| {
-                let bone = self.rigid.unwrap_or_else(|| self.bones[index]);
-                transforms
-                    .get(bone)
-                    .ok_or(Error::InvalidChunk("animation skin bone missing"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(bone) = self.rigid.filter(|_| !self.positions.is_empty()) {
+            let transform = transforms
+                .get(bone)
+                .ok_or(Error::InvalidChunk("animation skin bone missing"))?;
+            // A rigid attachment uses this one bone for every vertex. Retain
+            // the same baked pose and arithmetic without allocating N references.
+            let positions = self
+                .positions
+                .iter()
+                .map(|&point| transform.point(point))
+                .collect();
+            let normals = self.normals.as_ref().map(|normals| {
+                normals
+                    .iter()
+                    .take(self.positions.len())
+                    .map(|&normal| transform.vector(normal))
+                    .collect()
+            });
+            return self.finish_pose(positions, normals, visible);
+        }
+        // Each source vertex has one influence. Resolve it directly instead of
+        // allocating a vertex-sized temporary array of transform references.
+        let transform = |index: usize| {
+            let bone = self.rigid.unwrap_or_else(|| self.bones[index]);
+            transforms
+                .get(bone)
+                .ok_or(Error::InvalidChunk("animation skin bone missing"))
+        };
         let positions = self
             .positions
             .iter()
-            .zip(&transforms)
-            .map(|(&point, transform)| transform.point(point))
-            .collect::<Vec<_>>();
-        let normals = self.normals.as_ref().map(|normals| {
-            normals
-                .iter()
-                .zip(&transforms)
-                .map(|(&normal, transform)| transform.vector(normal))
-                .collect::<Vec<_>>()
-        });
+            .enumerate()
+            .map(|(index, &point)| transform(index).map(|transform| transform.point(point)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let normals = self
+            .normals
+            .as_ref()
+            .map(|normals| {
+                normals
+                    .iter()
+                    .take(self.positions.len())
+                    .enumerate()
+                    .map(|(index, &normal)| {
+                        transform(index).map(|transform| transform.vector(normal))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        self.finish_pose(positions, normals, visible)
+    }
+
+    fn finish_pose(
+        &self,
+        positions: Vec<[f32; 3]>,
+        normals: Option<Vec<[f32; 3]>>,
+        visible: &[bool],
+    ) -> Result<MeshPose, Error> {
         if positions
             .iter()
             .flatten()
@@ -203,6 +333,8 @@ impl Deformation {
             return Err(Error::NonFinite);
         }
         Ok(MeshPose {
+            rigid_transform: None,
+            model_offset: [0.0; 3],
             bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
             positions,
             normals,
@@ -406,6 +538,78 @@ impl Model {
         Ok((meshes, bones))
     }
 
+    /// Evaluate one hierarchy, retaining native matrices for selected rigid meshes.
+    /// Unselected meshes use the unchanged CPU deformation path.
+    /// # Errors
+    /// Rejects invalid frames, selection masks, non-rigid selections and transforms.
+    pub fn controlled_render_pose_and_bones(
+        &self,
+        clip: Option<&Clip>,
+        frame: f32,
+        controls: &[BoneControl],
+        rigid: &[bool],
+    ) -> Result<(Vec<MeshPose>, Vec<BoneControl>), Error> {
+        validate_frame(clip, frame)?;
+        if rigid.len() != self.meshes.len() {
+            return Err(Error::InvalidChunk("rigid render mesh selection"));
+        }
+        let Some(hierarchy) = &self.hierarchy else {
+            if rigid.iter().any(|selected| *selected) {
+                return Err(Error::InvalidChunk("rigid render hierarchy missing"));
+            }
+            return Ok((self.pose_meshes(None)?, Vec::new()));
+        };
+        let (transforms, visibility) = hierarchy.pose(clip, frame, controls)?;
+        let poses = self
+            .meshes
+            .iter()
+            .zip(rigid)
+            .map(|(mesh, selected)| {
+                let mut pose = if *selected {
+                    let bone = mesh
+                        .deformation
+                        .as_ref()
+                        .and_then(|data| data.rigid)
+                        .ok_or(Error::InvalidChunk("rigid render skin selection"))?;
+                    let transform = transforms
+                        .get(bone)
+                        .ok_or(Error::InvalidChunk("animation rigid bone missing"))?;
+                    let matrix = [
+                        transform.axes[0],
+                        transform.axes[1],
+                        transform.axes[2],
+                        transform.position,
+                    ];
+                    if matrix.iter().flatten().any(|value| !value.is_finite()) {
+                        return Err(Error::NonFinite);
+                    }
+                    MeshPose {
+                        rigid_transform: Some(matrix),
+                        model_offset: [0.0; 3],
+                        bound_transform: matrix,
+                        positions: Vec::new(),
+                        normals: None,
+                        visible: visibility[bone],
+                    }
+                } else if let Some(deformation) = &mesh.deformation {
+                    deformation.pose(&transforms, &visibility)?
+                } else {
+                    MeshPose {
+                        rigid_transform: None,
+                        model_offset: [0.0; 3],
+                        bound_transform: mesh.bound_transform,
+                        positions: mesh.positions.clone(),
+                        normals: mesh.normals.clone(),
+                        visible: true,
+                    }
+                };
+                pose.bound_transform = mesh_transform(mesh, hierarchy, &transforms);
+                Ok(pose)
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        Ok((poses, hierarchy.bone_transforms(&transforms)))
+    }
+
     fn pose_meshes(
         &self,
         transformed: Option<&(Vec<Transform>, Vec<bool>)>,
@@ -419,6 +623,8 @@ impl Model {
                         deformation.pose(transforms, visibility)?
                     }
                     _ => MeshPose {
+                        rigid_transform: None,
+                        model_offset: [0.0; 3],
                         bound_transform: mesh.bound_transform,
                         positions: mesh.positions.clone(),
                         normals: mesh.normals.clone(),
@@ -481,22 +687,38 @@ impl Model {
 
     fn pristine_transform(&self, name: &str) -> Option<Transform> {
         let hierarchy = self.hierarchy.as_ref()?;
-        let mut index = hierarchy
+        let index = hierarchy
             .pivots
             .iter()
             .position(|pivot| pivot.name.eq_ignore_ascii_case(name))?;
-        let mut transform = Transform::identity();
-        // HTreeClass::Base_Update replaces pivot zero with the object transform.
-        while index > 0 {
-            let pivot = &hierarchy.pivots[index];
-            transform.axes = transform.axes.map(|axis| rotate(axis, pivot.rotation));
-            transform.position = rotate(transform.position, pivot.rotation);
-            for (component, offset) in transform.position.iter_mut().zip(pivot.translation) {
-                *component += offset;
-            }
-            index = pivot.parent?;
-        }
+        let value = super::base_bound_transform(index, &hierarchy.pivots).ok()?;
+        let transform = Transform {
+            axes: [value[0], value[1], value[2]],
+            position: value[3],
+        };
         Some(transform)
+    }
+
+    /// Native manual `DOUBLE_ANIM` pose: explicit clip frames and blend percentage.
+    /// No gameplay transition or clock progression is implied by this library API.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range frames, unresolved clips and invalid bones.
+    pub fn blend_pose(
+        &self,
+        first: (&Clip, f32),
+        second: (&Clip, f32),
+        percentage: f32,
+    ) -> Result<Vec<MeshPose>, Error> {
+        validate_frame(Some(first.0), first.1)?;
+        validate_frame(Some(second.0), second.1)?;
+        if !percentage.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let Some(hierarchy) = &self.hierarchy else {
+            return self.pose_meshes(None);
+        };
+        let pose = hierarchy.evaluate(&Motion::Blend(first, second, percentage), &[])?;
+        self.pose_meshes(Some(&pose))
     }
 
     /// Evaluates original animation deltas after the base hierarchy transforms.
@@ -523,8 +745,193 @@ fn validate_frame(clip: Option<&Clip>, frame: f32) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Clip, Deformation, Hierarchy, Mesh, Model, Pivot};
+    mod native_matrices;
+    use super::{Clip, Deformation, Error, Hierarchy, Mesh, MeshPose, Model, Pivot, Transform};
     use crate::w3d::Bounds;
+
+    // Independent pre-specialization traversal: resolve the bone per vertex,
+    // perform the original scalar operations, then validate the whole result.
+    fn reference_vertex_pose(
+        data: &Deformation,
+        transforms: &[Transform],
+        visible: &[bool],
+    ) -> Result<MeshPose, Error> {
+        let mut positions = Vec::new();
+        let mut normals = data.normals.as_ref().map(|_| Vec::new());
+        for (index, point) in data.positions.iter().enumerate() {
+            let bone = data.rigid.unwrap_or_else(|| data.bones[index]);
+            let transform = transforms
+                .get(bone)
+                .ok_or(Error::InvalidChunk("animation skin bone missing"))?;
+            let vector = |value: [f32; 3]| {
+                std::array::from_fn(|axis| {
+                    let x = transform.axes[0][axis] * value[0];
+                    let y = transform.axes[1][axis] * value[1];
+                    let z = transform.axes[2][axis] * value[2];
+                    x + y + z
+                })
+            };
+            let rotated = vector(*point);
+            positions.push(std::array::from_fn(|axis| {
+                rotated[axis] + transform.position[axis]
+            }));
+            if let Some(normal) = data.normals.as_ref().and_then(|normals| normals.get(index)) {
+                normals.as_mut().unwrap().push(vector(*normal));
+            }
+        }
+        if positions
+            .iter()
+            .flatten()
+            .chain(normals.iter().flatten().flatten())
+            .any(|value| !value.is_finite())
+        {
+            return Err(Error::NonFinite);
+        }
+        Ok(MeshPose {
+            rigid_transform: None,
+            model_offset: [0.0; 3],
+            bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
+            positions,
+            normals,
+            visible: data.rigid.is_none_or(|bone| visible[bone]),
+        })
+    }
+
+    fn same_vertex_pose(data: &Deformation, transforms: &[Transform], visible: &[bool]) {
+        match (
+            reference_vertex_pose(data, transforms, visible),
+            data.pose(transforms, visible),
+        ) {
+            (Ok(expected), Ok(actual)) => {
+                assert!(
+                    actual
+                        .positions
+                        .iter()
+                        .map(|point| point.map(f32::to_bits))
+                        .eq(expected
+                            .positions
+                            .iter()
+                            .map(|point| point.map(f32::to_bits)))
+                );
+                assert_eq!(
+                    actual.normals.as_ref().map(|normals| normals
+                        .iter()
+                        .map(|normal| normal.map(f32::to_bits))
+                        .collect::<Vec<_>>()),
+                    expected.normals.as_ref().map(|normals| normals
+                        .iter()
+                        .map(|normal| normal.map(f32::to_bits))
+                        .collect::<Vec<_>>())
+                );
+                assert_eq!(
+                    actual.bound_transform.map(|row| row.map(f32::to_bits)),
+                    expected.bound_transform.map(|row| row.map(f32::to_bits))
+                );
+                assert_eq!(actual.visible, expected.visible);
+            }
+            (Err(Error::NonFinite), Err(Error::NonFinite)) => {}
+            (Err(Error::InvalidChunk(expected)), Err(Error::InvalidChunk(actual))) => {
+                assert_eq!(actual, expected);
+            }
+            _ => panic!("pose differs from original vertex traversal"),
+        }
+    }
+
+    #[test]
+    fn skin_direct_influences_preserve_scalar_bits_and_error_semantics() {
+        let transforms = [
+            Transform::identity(),
+            Transform {
+                axes: [[2.0, 0.5, -0.0], [-3.0, 1.0, 0.0], [0.0, -0.0, 0.25]],
+                position: [10.0, -20.0, 30.0],
+            },
+        ];
+        for normals in [
+            None,
+            Some(vec![[0.0, -0.0, 1.0]; 3]),
+            Some(vec![[1.0, 2.0, -4.0]; 2]),
+            Some(vec![[1.0, 2.0, -4.0], [0.0; 3], [1.0; 3], [f32::NAN; 3]]),
+        ] {
+            let mut data = Deformation {
+                positions: vec![[0.0, -0.0, 0.0], [1.0, 2.0, -4.0], [-0.0, 0.25, -0.5]].into(),
+                normals: normals.map(std::sync::Arc::from),
+                bones: vec![1, 0, 1],
+                rigid: None,
+            };
+            same_vertex_pose(&data, &transforms, &[false; 2]);
+            data.bones[2] = 2;
+            same_vertex_pose(&data, &transforms, &[true; 2]);
+            data.bones[2] = 1;
+            std::sync::Arc::make_mut(&mut data.positions)[1][0] = f32::INFINITY;
+            same_vertex_pose(&data, &transforms, &[true; 2]);
+        }
+        let empty = Deformation {
+            positions: Vec::new().into(),
+            normals: Some(vec![[f32::NAN; 3]].into()),
+            bones: Vec::new(),
+            rigid: None,
+        };
+        same_vertex_pose(&empty, &[], &[]);
+    }
+
+    #[test]
+    fn rigid_single_bone_matches_original_scalar_pose_bits_and_visibility() {
+        let transforms = [
+            Transform::identity(),
+            Transform {
+                axes: [[0.0, 2.0, -0.0], [-3.0, 0.0, 0.0], [0.0, -0.0, 0.5]],
+                position: [10.0, -20.0, 30.0],
+            },
+        ];
+        for bone in [0, 1] {
+            for shown in [false, true] {
+                for normals in [
+                    None,
+                    Some(vec![[0.0, -0.0, 1.0]; 3]),
+                    Some(vec![[1.0, 2.0, -4.0]; 2]),
+                ] {
+                    let data = Deformation {
+                        positions: vec![[0.0, -0.0, 0.0], [1.0, 2.0, -4.0], [-0.0, 0.25, -0.5]]
+                            .into(),
+                        normals: normals.map(std::sync::Arc::from),
+                        bones: Vec::new(),
+                        rigid: Some(bone),
+                    };
+                    same_vertex_pose(&data, &transforms, &[shown; 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rigid_specialization_retains_missing_bone_nonfinite_and_empty_behavior() {
+        let mut data = Deformation {
+            positions: vec![[1.0; 3]].into(),
+            normals: None,
+            bones: Vec::new(),
+            rigid: Some(0),
+        };
+        same_vertex_pose(&data, &[], &[true]);
+        assert!(matches!(
+            data.pose(&[], &[true]),
+            Err(Error::InvalidChunk("animation skin bone missing"))
+        ));
+        for point in [[f32::NAN, 0.0, 0.0], [f32::INFINITY, 1.0, 1.0]] {
+            std::sync::Arc::make_mut(&mut data.positions)[0] = point;
+            same_vertex_pose(&data, &[Transform::identity()], &[false]);
+            assert!(matches!(
+                data.pose(&[Transform::identity()], &[false]),
+                Err(Error::NonFinite)
+            ));
+        }
+        data.positions = vec![[1.0; 3]].into();
+        data.normals = Some(vec![[f32::INFINITY; 3]].into());
+        same_vertex_pose(&data, &[Transform::identity()], &[true]);
+        data.normals = Some(vec![[1.0; 3], [f32::NAN; 3]].into());
+        same_vertex_pose(&data, &[Transform::identity()], &[true]);
+        data.positions = std::sync::Arc::from([]);
+        same_vertex_pose(&data, &[], &[false]);
+    }
 
     fn chunk(id: u32, body: &[u8]) -> Vec<u8> {
         let mut bytes = id.to_le_bytes().to_vec();
@@ -579,6 +986,7 @@ mod tests {
         let model = Model {
             hlod: true,
             emitter: None,
+            shadow_lod: None,
             scene_sphere: None,
             scene_bounds: crate::w3d::Bounds {
                 min: [0.0; 3],
@@ -682,6 +1090,150 @@ mod tests {
         assert_eq!(hidden(&model), [true, false, false, false, false, false]);
     }
 
+    fn container(id: u32, body: &[u8]) -> Vec<u8> {
+        let mut data = chunk(id, body);
+        data[7] |= 0x80;
+        data
+    }
+
+    #[test]
+    fn adaptive_original_packet_decodes_through_rigid_hierarchy_pose() {
+        let (model, raw) = animated_fixture();
+        let mut header = [0_u8; 44];
+        header[..4].copy_from_slice(&1_u32.to_le_bytes());
+        header[4..8].copy_from_slice(b"MOVE");
+        header[20..23].copy_from_slice(b"RIG");
+        header[36..40].copy_from_slice(&2_u32.to_le_bytes());
+        header[40..42].copy_from_slice(&30_u16.to_le_bytes());
+        header[42..44].copy_from_slice(&1_u16.to_le_bytes());
+        let mut channel = 2_u32.to_le_bytes().to_vec();
+        channel.extend(1_u16.to_le_bytes());
+        channel.extend([1, 0]);
+        channel.extend(1.0_f32.to_le_bytes());
+        channel.extend(0.0_f32.to_le_bytes());
+        channel.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        let mut body = chunk(0x281, &header);
+        body.extend(chunk(0x282, &channel));
+        let adaptive = Clip::parse(&container(0x280, &body)).unwrap();
+        for frame in [0.0, 0.25, 0.5, 1.0] {
+            let actual = model.pose(&adaptive, frame).unwrap();
+            let expected = model.pose(&raw, frame).unwrap();
+            assert_eq!(actual[0].positions, expected[0].positions);
+            assert_eq!(actual[0].normals, expected[0].normals);
+            assert_eq!(actual[0].visible, expected[0].visible);
+        }
+        channel.pop();
+        let mut malformed = chunk(0x281, &header);
+        malformed.extend(chunk(0x282, &channel));
+        assert!(Clip::parse(&container(0x280, &malformed)).is_err());
+    }
+
+    #[test]
+    fn morph_serialized_routing_fractional_rate_and_pose_keys_reach_original_geometry() {
+        let (model, raw) = animated_fixture();
+        let mut alternate = raw.clone();
+        alternate.name = "RIG.OTHER".into();
+        let mut header = [0_u8; 48];
+        // HMorphAnimClass ignores Version entirely (Save_W3D never initializes it).
+        header[..4].copy_from_slice(&0xdead_beef_u32.to_le_bytes());
+        header[4..9].copy_from_slice(b"MORPH");
+        header[20..23].copy_from_slice(b"RIG");
+        header[36..40].copy_from_slice(&7_u32.to_le_bytes());
+        header[40..44].copy_from_slice(&29.5_f32.to_le_bytes());
+        header[44..48].copy_from_slice(&2_u32.to_le_bytes());
+        let mut body = chunk(0x2c1, &header);
+        for (name, keys) in [("RIG.MOVE", [0_u32, 0, 6, 0]), ("RIG.OTHER", [0, 1, 6, 0])] {
+            let mut channel = chunk(0x2c3, &[name.as_bytes(), &[0]].concat());
+            channel.extend(chunk(
+                0x2c4,
+                &keys
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            ));
+            body.extend(container(0x2c2, &channel));
+        }
+        body.extend(chunk(
+            0x2c5,
+            &[0_u32, 1]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>(),
+        ));
+        let mut morph = Clip::parse(&container(0x2c0, &body)).unwrap();
+        assert_eq!(morph.frame_rate.to_bits(), 29.5_f32.to_bits());
+        assert!(model.pose(&morph, 3.0).is_err());
+        morph.bind_hierarchy(&animation_hierarchy(2)).unwrap();
+        morph
+            .bind_morph_poses(vec![raw.clone(), alternate])
+            .unwrap();
+        for (frame, pose) in [(0.0, 1.0), (1.5, 0.75), (3.0, 0.5), (6.0, 0.0)] {
+            let actual = model.pose(&morph, frame).unwrap();
+            let expected = model.pose(&raw, pose).unwrap();
+            assert_eq!(actual[0].positions, expected[0].positions);
+            assert_eq!(actual[0].normals, expected[0].normals);
+            assert!(actual[0].visible);
+        }
+        // Routing is serialized channel identity, not recomputed from last motion.
+        let end = body.len();
+        body[end - 4..].copy_from_slice(&2_u32.to_le_bytes());
+        assert!(Clip::parse(&container(0x2c0, &body)).is_err());
+    }
+
+    fn rotation_clip(rotation: [f32; 4], visible: bool) -> Clip {
+        let mut header = [0_u8; 44];
+        header[..4].copy_from_slice(&0x40001_u32.to_le_bytes());
+        header[4..8].copy_from_slice(b"TURN");
+        header[20..23].copy_from_slice(b"RIG");
+        header[36..40].copy_from_slice(&1_u32.to_le_bytes());
+        header[40..44].copy_from_slice(&30_u32.to_le_bytes());
+        let mut channel = [0_u16, 0, 4, 6, 1, 0]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        channel.extend(rotation.into_iter().flat_map(f32::to_le_bytes));
+        let mut visibility = [0_u16, 0, 0, 1]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        visibility.extend([0, u8::from(visible)]);
+        let mut body = chunk(0x201, &header);
+        body.extend(chunk(0x202, &channel));
+        body.extend(chunk(0x203, &visibility));
+        Clip::parse(&container(0x200, &body)).unwrap()
+    }
+
+    #[test]
+    fn native_two_clip_rotation_blend_ors_authored_visibility_before_skinning() {
+        let (model, _) = animated_fixture();
+        let hidden = rotation_clip([0.0, 0.0, 0.0, 1.0], false);
+        let shown = rotation_clip([0.0, 0.0, 1.0, 0.0], true);
+        assert!(!model.pose(&hidden, 0.0).unwrap()[0].visible);
+        let blend = model
+            .blend_pose((&hidden, 0.0), (&shown, 0.0), 0.5)
+            .unwrap();
+        assert!(blend[0].visible);
+        for value in blend[0].positions[0] {
+            assert!(value.abs() < 0.000_01);
+        }
+        let both_hidden = model
+            .blend_pose((&hidden, 0.0), (&hidden, 0.0), 0.5)
+            .unwrap();
+        assert!(!both_hidden[0].visible);
+    }
+
+    #[test]
+    fn native_manual_two_clip_blend_uses_weighted_deltas_before_base_pivot() {
+        let (model, clip) = animated_fixture();
+        for ratio in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let blend = model.blend_pose((&clip, 0.0), (&clip, 1.0), ratio).unwrap();
+            let expected = model.pose(&clip, ratio).unwrap();
+            assert_eq!(blend[0].positions, expected[0].positions);
+            assert_eq!(blend[0].normals, expected[0].normals);
+        }
+        assert!(model.blend_pose((&clip, 0.0), (&clip, 2.0), 0.5).is_err());
+    }
+
     #[test]
     fn animated_translation_is_post_multiplied_after_base_rotation() {
         let (model, clip) = animated_fixture();
@@ -694,6 +1246,90 @@ mod tests {
             assert!((actual - expected).abs() < 0.000_01);
         }
         assert!(model.pose(&clip, 2.0).is_err());
+    }
+
+    #[test]
+    fn rigid_render_pose_retains_local_vertices_and_exact_captured_affine() {
+        let (model, clip) = animated_fixture();
+        let control = super::BoneControl {
+            name: "BONE".into(),
+            axes: [[1.0, 0.0, 0.0], [0.5, 2.0, 0.0], [0.0, 0.0, 3.0]],
+            translation: [-0.5, 0.0, 2.0],
+        };
+        let (poses, bones) = model
+            .controlled_render_pose_and_bones(Some(&clip), 0.5, &[control], &[true])
+            .unwrap();
+        let matrix = poses[0].rigid_transform.unwrap();
+        let expected = [
+            [0.0, 1.0, 0.0],
+            [-2.0, 0.5, 0.0],
+            [0.0, 0.0, 3.0],
+            [1.0, 0.5, 2.0],
+        ];
+        for (actual, expected) in matrix
+            .into_iter()
+            .flatten()
+            .zip(expected.into_iter().flatten())
+        {
+            assert!((actual - expected).abs() < 0.000_001);
+        }
+        assert!(poses[0].positions.is_empty());
+        assert!(poses[0].normals.is_none());
+        let local = model.meshes[0].rigid_geometry().unwrap();
+        assert_eq!(local.positions, [[1.0, 0.0, 0.0]]);
+        assert_eq!(local.normals.unwrap(), [[1.0, 0.0, 0.0]]);
+        assert_eq!(
+            bones[0].translation.map(f32::to_bits),
+            matrix[3].map(f32::to_bits)
+        );
+        let shared = model.meshes[0].shared_rigid_geometry().unwrap();
+        let source = model.meshes[0].deformation.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&shared.positions, &source.positions));
+        assert!(std::sync::Arc::ptr_eq(
+            shared.normals.as_ref().unwrap(),
+            source.normals.as_ref().unwrap()
+        ));
+        let retained = shared.clone();
+        assert!(std::sync::Arc::ptr_eq(
+            &shared.positions,
+            &retained.positions
+        ));
+        drop(model);
+        assert_eq!(
+            retained.positions[0].map(f32::to_bits),
+            [1.0_f32, 0.0, 0.0].map(f32::to_bits)
+        );
+    }
+
+    #[test]
+    fn rigid_selection_keeps_cpu_fallback_and_rejects_skin_selection() {
+        let (mut model, clip) = animated_fixture();
+        let expected = model.controlled_pose(Some(&clip), 0.5, &[]).unwrap();
+        let (poses, _) = model
+            .controlled_render_pose_and_bones(Some(&clip), 0.5, &[], &[false])
+            .unwrap();
+        assert!(poses[0].rigid_transform.is_none());
+        assert_eq!(poses[0].positions, expected[0].positions);
+        assert_eq!(poses[0].normals, expected[0].normals);
+        assert_eq!(poses[0].bound_transform, expected[0].bound_transform);
+        let deformation = model.meshes[0].deformation.as_mut().unwrap();
+        deformation.rigid = None;
+        deformation.bones = vec![1];
+        assert!(model.meshes[0].rigid_geometry().is_none());
+        assert!(
+            model
+                .controlled_render_pose_and_bones(Some(&clip), 0.5, &[], &[true])
+                .is_err()
+        );
+        let (skin, _) = model
+            .controlled_render_pose_and_bones(Some(&clip), 0.5, &[], &[false])
+            .unwrap();
+        assert_eq!(skin[0].positions, expected[0].positions);
+        assert!(
+            model
+                .controlled_render_pose_and_bones(Some(&clip), 0.5, &[], &[])
+                .is_err()
+        );
     }
 
     #[test]

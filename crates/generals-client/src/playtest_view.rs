@@ -26,9 +26,11 @@ mod placed_height_tests {
         "/client/playtest_view/placed_height_tests.rs"
     ));
 }
+pub mod pass_visibility;
 mod placement_preview;
 mod prepared_materials;
 pub mod prepared_meshes;
+pub mod visibility_traversal;
 #[cfg(local_validation)]
 pub use placement_preview::Placement;
 pub use placement_preview::update as placement;
@@ -95,6 +97,9 @@ pub struct WorldObject {
 #[derive(Component)]
 pub struct SupplyVisual(pub usize);
 
+#[derive(Component)]
+pub struct WorldPlacement(pub usize);
+
 #[derive(Resource)]
 pub struct WorldObjects(pub Vec<WorldObject>);
 
@@ -117,6 +122,7 @@ impl Models {
             .material
             .parameters;
         let mut roads = crate::road_view::load(assets, records, terrain)?;
+        let terrain_filter = source_texture::terrain_filter::load(assets)?;
         for part in &mut roads {
             part.material.parameters.shroud_mode = 1;
             part.material.parameters.scene_ambient = lighting.scene_ambient;
@@ -129,10 +135,10 @@ impl Models {
                 image.texture_descriptor.format =
                     image.texture_descriptor.format.remove_srgb_suffix();
                 // RoadType requests MIP_LEVELS_3. The DDS chain remains shared
-                // storage; the sampler limits the effective original levels.
-                if let ImageSampler::Descriptor(sampler) = &mut image.sampler {
-                    sampler.lod_max_clamp = 2.0;
-                }
+                // storage; levels::select limits the view before LOD reduction.
+                image.sampler = ImageSampler::Descriptor(source_texture::filtering::road_sampler(
+                    &terrain_filter,
+                ));
                 self.textures.insert(key.clone(), image);
             }
         }
@@ -167,6 +173,13 @@ impl Models {
             .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).trunc() / 255.0)
     }
 
+    pub(crate) fn shadow_light_position(&self) -> [f32; 3] {
+        // W3DShadowManager::setTimeOfDay uses the first terrain-object light.
+        const SUN_DISTANCE_FROM_GROUND: f32 = 10_000.0;
+        let ray = -Vec3::from_array(self.tree_lighting.lights[0].1);
+        (ray.normalize_or_zero() * SUN_DISTANCE_FROM_GROUND).to_array()
+    }
+
     pub(crate) fn scorch_color(&self) -> [f32; 4] {
         let material = &self
             .terrain
@@ -188,25 +201,7 @@ impl Models {
         terrain: &Terrain,
         map_lighting: Option<&generals_assets::map::MapLighting>,
     ) -> Result<Self, Box<dyn Error>> {
-        let (models, logical_only) = source;
-        let mut models = models
-            .iter()
-            .enumerate()
-            .map(|(index, model)| {
-                if logical_only.contains(&index) {
-                    Ok(Vec::new())
-                } else {
-                    model_render::parts(model)
-                }
-            })
-            .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-        eprintln!(
-            "Original model preparation: slots={} logical_only={} prepared_slots={} prepared_parts={}",
-            models.len(),
-            logical_only.len(),
-            models.iter().filter(|parts| !parts.is_empty()).count(),
-            models.iter().map(Vec::len).sum::<usize>(),
-        );
+        let mut models = prepare_model_parts(source.0, source.1)?;
         let mut terrain = terrain_parts(assets, terrain)?;
         let object_lighting = lighting(assets, time_of_day, "TerrainObjectsLighting")?;
         let terrain_lighting = lighting(assets, time_of_day, "TerrainLighting")?;
@@ -226,13 +221,16 @@ impl Models {
             colors.push([1.0; 3]);
         }
         let mut owner_textures = BTreeMap::new();
+        let terrain_filter = source_texture::terrain_filter::load(assets)?;
         for part in models.iter().flatten().chain(&terrain) {
             for key in part.texture.iter().chain(part.detail_texture.iter()) {
                 if textures.contains_key(key) {
                     continue;
                 }
                 let mut image = if let Some(extent) = part.texture_extent {
-                    source_texture::load_terrain(assets, &key.0, extent)?
+                    let mut image = source_texture::load_terrain(assets, &key.0, extent)?;
+                    image.sampler = ImageSampler::Descriptor(terrain_filter.clone());
+                    image
                 } else {
                     source_texture::load_w3d(assets, &key.0)?
                 };
@@ -264,6 +262,16 @@ impl Models {
                 textures.insert(key.clone(), image);
             }
         }
+        for name in crate::source_material::terrain::NOISE_TEXTURES {
+            let mut image = source_texture::load_w3d(assets, name)?;
+            if name == "tsnoiseurb.tga" {
+                image.sampler = source_texture::terrain_filter::noise();
+            } else {
+                image.sampler = source_texture::terrain_filter::cloud();
+            }
+            image.texture_descriptor.format = image.texture_descriptor.format.remove_srgb_suffix();
+            textures.insert((name.into(), 0), image);
+        }
         let mut models = Self {
             parts: models,
             terrain,
@@ -279,6 +287,40 @@ impl Models {
         }
         Ok(models)
     }
+    /// `Player::initFromDict` and `PlayerTemplate` preferred colors are not limited
+    /// to the multiplayer color table. Keep existing indices and append only
+    /// the actual scene colors before preparing house-color materials/textures.
+    pub(crate) fn add_player_colors(
+        &mut self,
+        game: &generals_sim::skirmish::Skirmish,
+    ) -> Result<(), Box<dyn Error>> {
+        for packed in game.players.iter().filter_map(|player| player.color) {
+            let color = unpack_player_color(packed);
+            if self
+                .colors
+                .iter()
+                .any(|existing| existing.map(f32::to_bits) == color.map(f32::to_bits))
+            {
+                continue;
+            }
+            for (key, variants) in &mut self.owner_textures {
+                let name = key
+                    .0
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&key.0)
+                    .to_ascii_lowercase();
+                variants.push(source_texture::recolor(
+                    &self.textures[key],
+                    color,
+                    name.starts_with("zhcd"),
+                )?);
+            }
+            self.colors.push(color);
+        }
+        Ok(())
+    }
+
     fn set_lighting(
         &mut self,
         map: &generals_assets::map::MapLighting,
@@ -302,6 +344,12 @@ impl Models {
         self.tree_lighting = objects;
         Ok(())
     }
+}
+
+fn unpack_player_color(color: u32) -> [f32; 3] {
+    [16, 8, 0].map(|shift| {
+        f32::from(u8::try_from((color >> shift) & 255).expect("packed channel")) / 255.0
+    })
 }
 
 pub fn player_colors(assets: &VirtualAssets) -> Result<Vec<[f32; 3]>, Box<dyn Error>> {
@@ -363,6 +411,36 @@ fn placement_opacity(assets: &VirtualAssets) -> Result<f32, Box<dyn Error>> {
     Ok(opacity)
 }
 
+fn prepare_model_parts(
+    models: &[Model],
+    logical_only: &BTreeSet<usize>,
+) -> Result<Vec<Vec<model_render::Part>>, Box<dyn Error>> {
+    let parts = models
+        .iter()
+        .enumerate()
+        .map(|(index, model)| {
+            if logical_only.contains(&index) {
+                Ok(Vec::new())
+            } else {
+                model_render::parts(model)
+            }
+        })
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    eprintln!(
+        "Original model preparation: slots={} logical_only={} prepared_slots={} prepared_parts={} eligible_rigid_parts={}",
+        parts.len(),
+        logical_only.len(),
+        parts.iter().filter(|parts| !parts.is_empty()).count(),
+        parts.iter().map(Vec::len).sum::<usize>(),
+        parts
+            .iter()
+            .flatten()
+            .filter(|part| part.rigid_mesh.is_some())
+            .count(),
+    );
+    Ok(parts)
+}
+
 fn terrain_parts(
     assets: &VirtualAssets,
     terrain: &Terrain,
@@ -384,6 +462,7 @@ fn terrain_parts(
                 .and_then(|line| line.tokens.get(1))
                 .ok_or("terrain class lacks Texture")?;
             Ok(model_render::Part {
+                rigid_mesh: None,
                 light_bounds: None,
                 submission: None,
                 order: model_render::RenderOrder::ordinary(),
@@ -640,6 +719,7 @@ pub struct Geometry {
 }
 
 struct PreparedPart {
+    rigid_mesh: Option<prepared_meshes::RigidMesh>,
     light_bounds: Option<crate::light_environment::Bounds>,
     submission: Option<crate::sorted_view::submission::ModelSubmission>,
     order: model_render::RenderOrder,
@@ -651,13 +731,43 @@ struct PreparedPart {
 }
 
 impl Geometry {
+    #[cfg(local_validation)]
+    pub(crate) fn rigid_preparation_counts(&self) -> (usize, usize) {
+        self.models
+            .iter()
+            .flatten()
+            .filter_map(|part| part.rigid_mesh.as_ref())
+            .fold((0, 0), |(eligible, bound), rigid| {
+                (eligible + 1, bound + usize::from(rigid.is_bound()))
+            })
+    }
+
+    fn player_color_bits(&self, index: usize) -> [u32; 3] {
+        self.colors[index]
+    }
+
     pub(crate) fn packed_color_index(&self, color: u32) -> Option<usize> {
-        let rgb = [16, 8, 0].map(|shift| {
-            f32::from(u8::try_from((color >> shift) & 255).expect("packed channel")) / 255.0
-        });
+        let rgb = unpack_player_color(color);
         self.colors
             .iter()
             .position(|entry| *entry == rgb.map(f32::to_bits))
+    }
+
+    pub(crate) fn player_color(
+        &self,
+        game: &generals_sim::skirmish::Skirmish,
+        owner: usize,
+    ) -> Option<usize> {
+        game.player_colors
+            .get(owner)
+            .copied()
+            .flatten()
+            .or_else(|| {
+                game.players
+                    .get(owner)
+                    .and_then(|player| player.color)
+                    .and_then(|color| self.packed_color_index(color))
+            })
     }
 
     pub fn spawn_unit_parts(
@@ -669,27 +779,61 @@ impl Geometry {
         meshes: &mut Assets<Mesh>,
         frame: &crate::model_animation::Frame,
     ) {
+        self.spawn_module_parts(commands, entity, (0, model), owner, meshes, frame);
+    }
+
+    pub fn spawn_module_parts(
+        &self,
+        commands: &mut Commands,
+        entity: Entity,
+        (module, model): (usize, usize),
+        owner: Option<usize>,
+        meshes: &mut Assets<Mesh>,
+        frame: &crate::model_animation::Frame,
+    ) {
         let instance = crate::sorted_view::RenderInstance::new();
         commands.entity(entity).with_children(|parent| {
             for part in &self.models[model] {
                 let mut visible = true;
-                let mesh = if let Some(pose) = &frame.meshes {
-                    let Some(mut mesh) = meshes.get(&part.mesh).cloned() else {
-                        continue;
-                    };
-                    if let Some(binding) = &part.binding {
-                        match model_render::deform(&mut mesh, binding, pose) {
-                            Ok(value) => visible = value,
-                            Err(error) => {
-                                error!("Original animation binding: {error}");
-                                continue;
+                let rigid_pose = frame
+                    .meshes
+                    .as_ref()
+                    .and_then(|poses| {
+                        part.binding
+                            .as_ref()
+                            .and_then(|binding| poses.get(binding.mesh))
+                    })
+                    .and_then(|pose| {
+                        pose.rigid_transform
+                            .map(|matrix| (matrix, pose.model_offset, pose.visible))
+                    });
+                let mesh =
+                    if let Some((_, _, pose_visible)) = rigid_pose {
+                        visible = pose_visible;
+                        let Some(mesh) = part.rigid_mesh.as_ref().and_then(|rigid| {
+                            rigid.bind(&part.mesh, part.binding.as_ref()?, meshes)
+                        }) else {
+                            error!("Original rigid pose lacks prepared local geometry");
+                            continue;
+                        };
+                        mesh
+                    } else if let Some(pose) = &frame.meshes {
+                        let Some(mut mesh) = meshes.get(&part.mesh).cloned() else {
+                            continue;
+                        };
+                        if let Some(binding) = &part.binding {
+                            match model_render::deform(&mut mesh, binding, pose) {
+                                Ok(value) => visible = value,
+                                Err(error) => {
+                                    error!("Original animation binding: {error}");
+                                    continue;
+                                }
                             }
                         }
-                    }
-                    meshes.add(mesh)
-                } else {
-                    part.mesh.clone()
-                };
+                        meshes.add(mesh)
+                    } else {
+                        part.mesh.clone()
+                    };
                 if let Some((_, boxes, draw)) = &frame.supply
                     && let Some(binding) = &part.binding
                 {
@@ -708,6 +852,12 @@ impl Geometry {
                     part.order,
                     RenderLayers::layer(part.order.layer(1.0)),
                 ));
+                if let Some((matrix, offset, _)) = rigid_pose {
+                    child.insert(model_render::RigidMesh::new(matrix, offset));
+                    if let Some(submission) = &part.submission {
+                        child.insert(submission.mesh.bounds);
+                    }
+                }
                 if let Some(mut bounds) = part.light_bounds {
                     bounds.native_height = frame.height_offset;
                     child.insert(bounds);
@@ -717,7 +867,7 @@ impl Geometry {
                 }
                 if let Some(submission) = &part.submission {
                     let mut submission = submission.clone();
-                    submission.color = owner.map_or([0; 3], |owner| self.colors[owner]);
+                    submission.color = owner.map_or([0; 3], |owner| self.player_color_bits(owner));
                     if let Some(pose) = &frame.meshes {
                         submission.set_pose(&pose[submission.mesh_order]);
                     }
@@ -730,6 +880,7 @@ impl Geometry {
                 }
                 if let Some(binding) = &part.binding {
                     child.insert(crate::model_animation::AnimatedPart {
+                        module,
                         model,
                         binding: Arc::clone(binding),
                     });
@@ -773,10 +924,7 @@ pub fn setup(
     } = assets;
     let objects = objects.into_inner();
     let terrain = terrain.into_inner();
-    let textures: BTreeMap<_, _> = std::mem::take(&mut models.textures)
-        .into_iter()
-        .map(|(key, image)| (key, images.add(image)))
-        .collect();
+    let (textures, owner_textures) = models.take_texture_handles(&mut commands, &mut images);
     setup_tree_buffer(&mut commands, &mut models, objects, terrain);
     let mut model_parts = std::mem::take(&mut models.parts);
     commands.insert_resource(crate::source_material::mappers::Mappers::new(
@@ -790,17 +938,6 @@ pub fn setup(
         .collect();
     let terrain_parts = std::mem::take(&mut models.terrain);
     let road_parts = std::mem::take(&mut models.roads);
-    let owner_textures: BTreeMap<_, _> = std::mem::take(&mut models.owner_textures)
-        .into_iter()
-        .map(|(key, pair)| {
-            (
-                key,
-                pair.into_iter()
-                    .map(|image| images.add(image))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
     let colors = &models.colors;
     let mut prepared_materials = prepared_materials::Cache::new();
     let mut prepare = |part| {
@@ -815,8 +952,11 @@ pub fn setup(
         )
     };
 
+    let noise = crate::source_material::terrain::NOISE_TEXTURES
+        .map(|name| textures[&(name.into(), 0)].clone());
     let mut shroud_meshes = Vec::new();
-    for (index, part) in terrain_parts.into_iter().enumerate() {
+    for (index, mut part) in terrain_parts.into_iter().enumerate() {
+        part.material.noise = noise.clone().map(Some);
         let base = matches!(part.material.alpha_mode, AlphaMode::Opaque);
         let part = prepare(part);
         if base {
@@ -828,7 +968,8 @@ pub fn setup(
             crate::terrain::changes::Surface(index),
         ));
     }
-    for part in road_parts {
+    for mut part in road_parts {
+        part.material.noise = noise.clone().map(Some);
         let part = prepare(part);
         commands.spawn((
             crate::terrain::changes::Road,
@@ -856,7 +997,13 @@ pub fn setup(
         &handles,
         &mut source_materials,
         &shroud,
+        Some(&noise[0]),
     );
+    let noise_passes = source_materials
+        .iter()
+        .filter_map(|(id, material)| (material.noise[0].as_ref() == Some(&noise[0])).then_some(id))
+        .collect();
+    commands.insert_resource(crate::source_material::terrain::Noise::new(noise_passes));
     commands.insert_resource(placement_preview::Previews::new(models.placement_opacity));
     commands.insert_resource(Geometry {
         colors: colors.iter().map(|color| color.map(f32::to_bits)).collect(),
@@ -866,6 +1013,39 @@ pub fn setup(
     });
     commands.remove_resource::<Models>();
     cameras(&mut commands, &static_levels);
+}
+
+type TextureHandles<T> = BTreeMap<(String, u16), T>;
+impl Models {
+    fn take_texture_handles(
+        &mut self,
+        commands: &mut Commands,
+        images: &mut Assets<Image>,
+    ) -> (
+        TextureHandles<Handle<Image>>,
+        TextureHandles<Vec<Handle<Image>>>,
+    ) {
+        let mut texture_levels = source_texture::levels::Textures::default();
+        let textures: BTreeMap<_, _> = std::mem::take(&mut self.textures)
+            .into_iter()
+            .map(|(key, image)| {
+                let handle = texture_levels.add(images, &key, image);
+                (key, handle)
+            })
+            .collect();
+        let owner_textures: BTreeMap<_, _> = std::mem::take(&mut self.owner_textures)
+            .into_iter()
+            .map(|(key, pair)| {
+                let handles = pair
+                    .into_iter()
+                    .map(|image| texture_levels.add(images, &key, image))
+                    .collect();
+                (key, handles)
+            })
+            .collect();
+        commands.insert_resource(texture_levels);
+        (textures, owner_textures)
+    }
 }
 
 fn setup_tree_buffer(
@@ -910,6 +1090,7 @@ fn spawn_world_objects(
     handles: &[Vec<PreparedPart>],
     materials: &mut Assets<SourceMaterial>,
     shroud: &Handle<SourceMaterial>,
+    cloud: Option<&Handle<Image>>,
 ) {
     let mut bridge_materials = BTreeMap::new();
     for (index, object) in objects.0.iter().enumerate() {
@@ -917,14 +1098,21 @@ fn spawn_world_objects(
             continue;
         }
         let mut entity = commands.spawn((
+            WorldPlacement(index),
             Transform::from_translation(source_position(object.position))
                 .with_rotation(Quat::from_rotation_y(object.angle))
                 .with_scale(Vec3::splat(crate::sorted_view::source_scale(object.scale))),
-            crate::sorted_view::SourceScale(crate::sorted_view::source_scale(object.scale)),
+            crate::sorted_view::SourceScale(object.scale),
             Visibility::Visible,
         ));
         if let Some(index) = object.native_object {
             entity.insert(ghosts::NativeWorld::new(index));
+            if object.prop_radius.is_none() && !object.terrain_bridge {
+                entity.insert(crate::model_shadows::WorldCaster {
+                    index,
+                    model: object.model_index,
+                });
+            }
         }
         if object.tree || object.prop_radius.is_some() {
             entity.insert(crate::scenery_clear::Scenery::new(index));
@@ -951,6 +1139,7 @@ fn spawn_world_objects(
                                 .expect("prepared bridge material")
                                 .clone();
                             material.parameters.shroud_mode = 1;
+                            material.noise[0] = cloud.cloned();
                             materials.add(material)
                         })
                         .clone()
@@ -978,6 +1167,12 @@ fn spawn_world_objects(
                 ));
                 if !object.terrain_bridge {
                     child.insert(part.order);
+                    if object.native_object.is_some()
+                        && object.prop_radius.is_none()
+                        && let Some(binding) = &part.binding
+                    {
+                        child.insert(crate::model_shadows::StaticShadowPart(binding.mesh));
+                    }
                 }
                 if object.supply.is_some() && part.pickable {
                     child.insert(model_render::Pickable);
@@ -1014,7 +1209,7 @@ fn cameras(commands: &mut Commands, static_levels: &std::collections::BTreeSet<u
     // RTS3DScene::Flush: opaque/occluded objects, tree decals, trees, static lists.
     let mut layers = vec![11];
     layers.extend(crate::source_material::terrain::PASSES);
-    layers.extend([1, 2, 12, 13]);
+    layers.extend([crate::model_shadows::DECAL_LAYER, 1, 2, 12, 13]);
     layers.extend(
         static_levels
             .iter()
@@ -1030,10 +1225,16 @@ fn cameras(commands: &mut Commands, static_levels: &std::collections::BTreeSet<u
     let final_pass = layers.len() - 1;
     for (index, layer) in layers.into_iter().enumerate() {
         let order = isize::try_from(index + 1).expect("bounded original scene passes");
-        commands.spawn((
+        let mut pass = commands.spawn((
             Camera3d {
                 depth_load_op: Camera3dDepthLoadOp::Load,
-                ..default()
+                depth_texture_usages: if layer == 13 {
+                    (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT
+                        | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING)
+                        .into()
+                } else {
+                    Camera3d::default().depth_texture_usages
+                },
             },
             // All scene passes must share the world's color/depth sample count.
             Msaa::Off,
@@ -1062,20 +1263,42 @@ fn cameras(commands: &mut Commands, static_levels: &std::collections::BTreeSet<u
             Transform::default(),
             RenderLayers::from_layers(&[layer]),
         ));
+        if layer == crate::source_material::terrain::SHROUD {
+            pass.insert(crate::occlusion::OcclusionPreparePass);
+        } else if layer == 2 {
+            pass.insert(crate::occlusion::OcclusionResolvePass);
+        }
+        if layer == 13 {
+            pass.insert(crate::model_shadow_volume::ShadowVolumePass);
+        }
     }
 }
 
 type ScenePassFilter = (With<ScenePassCamera>, Without<WorldCamera>);
 
 pub fn sync_pass_cameras(
-    main: Single<(&Transform, &Projection, &Camera), With<WorldCamera>>,
+    main: Single<(&Transform, Ref<Projection>, &Camera), With<WorldCamera>>,
     mut passes: Query<(&mut Transform, &mut Projection, &mut Camera), ScenePassFilter>,
 ) {
     let (main_transform, main_projection, main_camera) = main.into_inner();
     for (mut transform, mut projection, mut camera) in &mut passes {
         transform.set_if_neq(*main_transform);
-        projection.clone_from(main_projection);
-        camera.viewport.clone_from(&main_camera.viewport);
+        if projection.is_added() || main_projection.is_changed() {
+            projection.clone_from(&main_projection);
+        }
+        let same_viewport = match (&camera.viewport, &main_camera.viewport) {
+            (None, None) => true,
+            (Some(current), Some(main)) => {
+                current.physical_position == main.physical_position
+                    && current.physical_size == main.physical_size
+                    && current.depth.start.to_bits() == main.depth.start.to_bits()
+                    && current.depth.end.to_bits() == main.depth.end.to_bits()
+            }
+            _ => false,
+        };
+        if !same_viewport {
+            camera.viewport.clone_from(&main_camera.viewport);
+        }
     }
 }
 
@@ -1121,7 +1344,9 @@ fn prepare_part(
     // allocating GPU buffers for models that have never been instantiated.
     let mut mesh = part.mesh;
     mesh.asset_usage = bevy::asset::RenderAssetUsages::MAIN_WORLD;
+    let rigid_mesh = part.rigid_mesh.map(prepared_meshes::RigidMesh::new);
     PreparedPart {
+        rigid_mesh,
         light_bounds: part.light_bounds,
         submission: part.submission,
         order: part.order,
@@ -1897,7 +2122,7 @@ mod transform_tests {
             passes.sort_by_key(|(camera, _, _)| camera.order);
             // BaseHeightMap draws placed scorches before transient marks;
             // HeightMap then draws bridges, tracks and the terrain shroud.
-            let mut expected = vec![11, 65, 60, 61, 64, 62, 63, 1, 2, 12, 13];
+            let mut expected = vec![11, 65, 60, 61, 64, 62, 63, 14, 1, 2, 12, 13];
             if !levels.is_empty() {
                 expected.push(20);
             }
@@ -1951,6 +2176,7 @@ mod transform_tests {
         ));
         let shroud = materials.add(crate::source_material::terrain::shroud_material());
         let parts = vec![vec![PreparedPart {
+            rigid_mesh: None,
             light_bounds: None,
             submission: None,
             order: model_render::RenderOrder::ordinary(),
@@ -1974,7 +2200,14 @@ mod transform_tests {
             supply_draw: None,
         }]);
         let mut commands = Commands::new(&mut queue, &world);
-        spawn_world_objects(&mut commands, &objects, &parts, &mut materials, &shroud);
+        spawn_world_objects(
+            &mut commands,
+            &objects,
+            &parts,
+            &mut materials,
+            &shroud,
+            None,
+        );
         cameras(&mut commands, &std::collections::BTreeSet::new());
         queue.apply(&mut world);
         let mut meshes: Vec<_> = world
@@ -2094,6 +2327,109 @@ mod transform_tests {
 
     #[derive(Resource)]
     struct Changes(Vec<Entity>);
+
+    #[derive(Resource, Default)]
+    struct PassChanges([usize; 3]);
+
+    #[test]
+    fn idle_pass_projection_and_viewport_do_not_recompute_frusta_but_real_changes_do() {
+        use bevy::camera::{
+            Viewport,
+            primitives::{Frustum, Sphere},
+        };
+        let mut app = App::new();
+        app.init_resource::<PassChanges>().add_systems(
+            Update,
+            (
+                sync_pass_cameras,
+                bevy::camera::visibility::update_frusta,
+                |projections: Query<(), (With<ScenePassCamera>, Changed<Projection>)>,
+                 cameras: Query<(), (With<ScenePassCamera>, Changed<Camera>)>,
+                 frusta: Query<(), (With<ScenePassCamera>, Changed<Frustum>)>,
+                 mut changes: ResMut<PassChanges>| {
+                    changes.0 = [
+                        projections.iter().count(),
+                        cameras.iter().count(),
+                        frusta.iter().count(),
+                    ];
+                },
+            )
+                .chain(),
+        );
+        let main = app
+            .world_mut()
+            .spawn((
+                WorldCamera,
+                Transform::IDENTITY,
+                GlobalTransform::IDENTITY,
+                Frustum::default(),
+                Projection::Perspective(PerspectiveProjection {
+                    fov: 1.0,
+                    ..default()
+                }),
+                Camera::default(),
+            ))
+            .id();
+        let pass = app
+            .world_mut()
+            .spawn((
+                ScenePassCamera,
+                Transform::IDENTITY,
+                GlobalTransform::IDENTITY,
+                Frustum::default(),
+                Projection::default(),
+                Camera::default(),
+            ))
+            .id();
+        app.update();
+        let point = Sphere {
+            center: bevy::math::Vec3A::new(0.8, 0.0, -2.0),
+            radius: 0.01,
+        };
+        assert!(
+            app.world()
+                .get::<Frustum>(pass)
+                .unwrap()
+                .intersects_sphere(&point, true)
+        );
+        app.update();
+        assert_eq!(app.world().resource::<PassChanges>().0, [0, 0, 0]);
+        *app.world_mut().get_mut::<Projection>(main).unwrap() =
+            Projection::Perspective(PerspectiveProjection {
+                fov: 0.5,
+                ..default()
+            });
+        app.update();
+        assert_eq!(app.world().resource::<PassChanges>().0, [1, 0, 1]);
+        assert!(
+            !app.world()
+                .get::<Frustum>(pass)
+                .unwrap()
+                .intersects_sphere(&point, true)
+        );
+        app.world_mut().get_mut::<Camera>(main).unwrap().viewport = Some(Viewport {
+            physical_position: UVec2::new(10, 20),
+            physical_size: UVec2::new(640, 480),
+            depth: 0.2..0.9,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<PassChanges>().0, [0, 1, 0]);
+        let viewport = app
+            .world()
+            .get::<Camera>(pass)
+            .unwrap()
+            .viewport
+            .as_ref()
+            .unwrap();
+        assert_eq!(viewport.physical_position, UVec2::new(10, 20));
+        assert_eq!(viewport.physical_size, UVec2::new(640, 480));
+        assert_eq!(
+            [viewport.depth.start.to_bits(), viewport.depth.end.to_bits()],
+            [0.2_f32.to_bits(), 0.9_f32.to_bits()]
+        );
+        app.update();
+        assert_eq!(app.world().resource::<PassChanges>().0, [0, 0, 0]);
+    }
 
     #[test]
     fn idle_pass_roots_stop_reporting_transform_changes_and_camera_movement_propagates() {

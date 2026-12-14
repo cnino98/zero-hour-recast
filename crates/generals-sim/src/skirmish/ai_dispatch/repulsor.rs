@@ -5,6 +5,7 @@ use crate::skirmish::{
 };
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     pub(in crate::skirmish) repaths: u8,
     check_path: bool,
@@ -208,6 +209,7 @@ impl Skirmish {
                 .model_conditions
                 .set_flag(crate::skirmish::ModelConditions::PANICKING, false);
         }
+        self.stop_move_audio(id);
     }
 }
 

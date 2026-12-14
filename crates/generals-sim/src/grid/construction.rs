@@ -230,6 +230,7 @@ fn straight_fallback(nodes: &[Node], allow_diagonal_step: bool) -> bool {
     (allow_diagonal_step && diagonal_step) || might_be_passable
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CellFlags {
     pub(crate) cliff: bool,
     pub(crate) pinched: bool,

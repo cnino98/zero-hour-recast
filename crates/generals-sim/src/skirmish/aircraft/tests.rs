@@ -233,10 +233,28 @@ fn unproduced_aircraft_use_normal_flight_and_ground_draw_offset_is_visual_only()
 #[test]
 fn no_airfield_attrition_has_no_attacker_or_enemy_kill_credit() {
     let (mut game, id) = aircraft();
-    game.apply_native_damage(id, None, 200.0, DeathType::Normal);
+    game.entities[id].weapon_set.weapons[0].clip_remaining = 0;
+    game.enter_aircraft_phase(id, Phase::CircleDead);
+    assert!(game.entities[id].aircraft.as_ref().unwrap().phase == Phase::CircleDead);
+    let before = game.entities[id].health;
+    let damage = (0.1 * (1.0 / 30.0)) * game.entities[id].max_health;
+    game.update_aircraft(id);
+    assert_eq!(
+        game.entities[id].health.to_bits(),
+        (before - damage).to_bits()
+    );
+    for _ in 0..400 {
+        if !game.entities[id].alive() {
+            break;
+        }
+        game.tick += 1;
+        game.update_aircraft(id);
+    }
     assert!(!game.entities[id].alive());
     assert!(game.entities[id].damage_state.last_attacker.is_none());
-    assert_eq!(game.players[0].statistics.units_lost, 1);
+    // JetAIUpdate.cpp389 explicitly uses INVALID_ID; ActiveBody670–677
+    // calls scoreTheKill only for a valid damager, so neither side is credited.
+    assert_eq!(game.players[0].statistics.units_lost, 0);
     assert_eq!(game.players[1].statistics.units_destroyed, 0);
 }
 
@@ -1053,4 +1071,85 @@ fn explicit_heli_approach_replaces_angle_and_brakes_into_landing_threshold() {
     }
     let position = game.entities[id].position;
     assert!((goal[0] - position[0]).hypot(goal[1] - position[1]) <= 3.0);
+}
+
+#[test]
+fn snapshot_restores_paid_jet_queue_door_reservations_and_taxi_state() {
+    use crate::skirmish::persistence;
+    let setup = || {
+        let (mut game, prototype) = aircraft();
+        let center = game.type_for(0, Kind::CommandCenter).unwrap();
+        game.catalog[center].energy = 1;
+        game.update_power();
+        let index = game.entities[prototype].type_index;
+        game.catalog[index].build_seconds = 1.0 / 30.0;
+        let producer = airfield(&mut game);
+        (game, index, producer)
+    };
+    let (mut original, index, producer) = setup();
+    original.queue_unit(producer, index).unwrap();
+    original.queue_unit(producer, index).unwrap();
+    for _ in 0..63 {
+        original.step();
+    }
+    assert!(
+        original
+            .entities
+            .iter()
+            .any(|actor| actor.producer == Some(producer))
+    );
+    assert!(!original.entities[producer].queue.is_empty());
+    let identity = persistence::identity(&original, [31; 32], [41; 32], [93; 32]).unwrap();
+    let bytes = persistence::encode(&original, &identity).unwrap();
+    let mut restored = persistence::restore(&bytes, setup().0, &identity).unwrap();
+    assert_eq!(bytes, persistence::encode(&restored, &identity).unwrap());
+    for _ in 0..240 {
+        original.step();
+        restored.step();
+        assert_eq!(
+            persistence::digest(&original).unwrap(),
+            persistence::digest(&restored).unwrap()
+        );
+    }
+}
+
+#[test]
+fn snapshot_rejects_invalid_deferred_and_recent_aircraft_waypoints() {
+    use crate::skirmish::{
+        AiWaypoint, WaypointRules,
+        ai_dispatch::stored_command::{Command, Kind},
+        persistence,
+    };
+    for recent in [false, true] {
+        let (baseline, _) = aircraft();
+        let identity = persistence::identity(&baseline, [1; 32], [2; 32], [3; 32]).unwrap();
+        let (mut invalid, id) = aircraft();
+        let command = Command {
+            source: crate::skirmish::ai_goals::COMMAND_FROM_AI,
+            kind: Kind::FollowWaypoint {
+                graph: std::sync::Arc::new(WaypointRules {
+                    points: vec![AiWaypoint {
+                        name: "Start".into(),
+                        id: 1,
+                        position: [200.0; 2],
+                        labels: Vec::new(),
+                        links: Vec::new(),
+                        bidirectional: false,
+                    }],
+                    group_fudge: 1.0,
+                }),
+                waypoint: 1,
+                as_team: false,
+                attacking: false,
+            },
+        };
+        let state = invalid.entities[id].aircraft.as_mut().unwrap();
+        if recent {
+            state.recent = Some(command);
+        } else {
+            state.pending = Some(command);
+        }
+        let bytes = persistence::encode(&invalid, &identity).unwrap();
+        assert!(persistence::restore(&bytes, baseline, &identity).is_err());
+    }
 }

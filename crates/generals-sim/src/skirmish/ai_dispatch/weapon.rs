@@ -2,7 +2,7 @@
 use super::native_frame;
 use crate::skirmish::{Entity, UnitType};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum Status {
     PreAttack,
     Ready,

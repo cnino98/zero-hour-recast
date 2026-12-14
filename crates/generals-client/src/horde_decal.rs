@@ -432,7 +432,7 @@ fn fake_visible(battle: &Match, owner: usize) -> bool {
     // Drawable::changedTeam and GameClient::updateFakeDrawables expose the
     // authored shadow texture to allies/neutral observers, never enemies.
     battle
-        .resource_owner()
+        .observed_army()
         .is_none_or(|viewer| !battle.simulation.enemies(viewer, owner))
 }
 

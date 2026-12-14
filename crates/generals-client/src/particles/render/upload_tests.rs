@@ -108,3 +108,36 @@ include!(concat!(
     env!("GENERALS_LOCAL_VALIDATION"),
     "/client/particles/render/upload_tests/installed_tests.rs"
 ));
+
+#[test]
+fn culled_particles_do_not_reach_uploaded_quads_or_volume_first_size() {
+    use crate::particles::{Pose, Style, tests};
+    let mut rules = tests::template("ground-edge-cloud");
+    rules.drawing.style = Style::Volume(2);
+    rules.burst_count = crate::particles::Range {
+        low: 2.0,
+        high: 2.0,
+    };
+    let mut particles = tests::system(vec![rules]);
+    particles.create(0, Pose::at([0.0; 3]), None, &mut |low, _| low);
+    particles.logic(0, &mut |low, _| low, &|_| 0.0);
+    let emitter = &mut particles.emitters[0];
+    emitter.particles[0].culled = true;
+    emitter.particles[0].size = 1000.0;
+    emitter.particles[1].position = [0.0, 100.0, 0.0];
+    emitter.particles[1].size = 10.0;
+    let camera = Transform::IDENTITY.compute_affine();
+    let mesh = super::mesh(emitter, &particles.templates[0], camera.inverse(), camera).unwrap();
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("particle positions");
+    };
+    // One surviving native point, two volume layers, four vertices per quad.
+    assert_eq!(positions.len(), 8);
+    assert_eq!(mesh.indices().unwrap().len(), 12);
+    // The second layer moves toward camera by first visible size * 0.1/depth,
+    // converted from source units to render units: 10 * 0.05 / 10 = 0.05.
+    assert_eq!(positions[0][2].to_bits(), (-10.0_f32).to_bits());
+    assert_eq!(positions[4][2].to_bits(), (-9.95_f32).to_bits());
+}

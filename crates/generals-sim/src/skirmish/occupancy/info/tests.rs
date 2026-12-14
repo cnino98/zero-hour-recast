@@ -21,7 +21,7 @@ fn pinned_native_info_lifecycles_preserve_coordinates_and_release_conditions() {
         let mut occupancy = Occupancy::new();
         assert_eq!(occupancy.claim_info(node), values[1] != 0);
         if mode & 2 != 0 {
-            occupancy.positions.insert(node, 1);
+            occupancy.set_position_owner(node, Some(1));
         }
         if mode & 4 != 0 {
             occupancy.aircraft_goals.insert(node.cell, 2);
@@ -34,7 +34,7 @@ fn pinned_native_info_lifecycles_preserve_coordinates_and_release_conditions() {
             assert_eq!(i32::from(coordinate.coordinate.cell.x), values[4]);
             assert_eq!(i32::from(coordinate.coordinate.cell.y), values[5]);
         }
-        occupancy.positions.clear();
+        occupancy.set_position_owner(node, None);
         occupancy.aircraft_goals.clear();
         occupancy.release_info(node, false);
         assert_eq!(occupancy.infos.contains_key(&node), values[7] != 0);

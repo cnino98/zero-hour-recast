@@ -120,6 +120,7 @@ fn frame_with_clear(
             sequence: u64::try_from(index).unwrap(),
             submission: None,
             particle: false,
+            particle_batch: None,
             unbounded: false,
         });
     }

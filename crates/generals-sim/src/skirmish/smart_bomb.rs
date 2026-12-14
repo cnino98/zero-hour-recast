@@ -2,10 +2,12 @@
 use super::Skirmish;
 use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub course_scalar: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     target: Option<[f32; 3]>,
 }

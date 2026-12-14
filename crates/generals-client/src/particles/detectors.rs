@@ -104,7 +104,7 @@ impl Particles {
     pub(super) fn emit_detector_scans(
         &mut self,
         scans: Vec<Scan>,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         for scan in scans {
             for template in scan.templates.into_iter().flatten() {

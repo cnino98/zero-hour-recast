@@ -3,6 +3,7 @@ use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::module_updates::SLEEP_FOREVER;
 use crate::skirmish::{Skirmish, UnitType};
 
+#[derive(serde::Serialize)]
 pub struct Regeneration {
     pub percent_per_second: f32,
     pub delay: u32,

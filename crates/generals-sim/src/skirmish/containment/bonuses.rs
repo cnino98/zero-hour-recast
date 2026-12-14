@@ -36,6 +36,7 @@ pub const RANGE: usize = 2;
 pub const RATE: usize = 3;
 pub const PRE_ATTACK: usize = 4;
 
+#[derive(serde::Serialize)]
 pub struct BonusSet {
     pub global: [[f32; 5]; 27],
     pub template: [[f32; 5]; 27],

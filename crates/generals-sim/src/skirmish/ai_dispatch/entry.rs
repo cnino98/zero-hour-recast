@@ -7,6 +7,7 @@ use crate::skirmish::{
 
 /// State for the actual AI module. A native object has one AI interface.
 /// Registration index is its authored UPDATE identity, never its Entity index.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub(in crate::skirmish) registration: Option<usize>,
     pub(in crate::skirmish) completed_waypoint: Option<i32>,
@@ -52,6 +53,7 @@ pub struct State {
     pub(in crate::skirmish) ignored_producer: Option<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Idle {
     pub(in crate::skirmish) needs_init: bool,
     pub(in crate::skirmish) sleep_offset: u32,

@@ -134,7 +134,7 @@ impl Particles {
         projectile: &generals_sim::skirmish::Projectile,
         region: [[f32; 2]; 2],
         hidden: bool,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         let kind = projectile.weapon_type;
         let Some(templates) = self.fires.projectile_bindings.get(&(

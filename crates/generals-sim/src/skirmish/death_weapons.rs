@@ -7,6 +7,7 @@ mod projectile_tests;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub weapon: Option<WeaponRules>,
     pub veterancy_mask: u8,

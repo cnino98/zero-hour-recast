@@ -2,6 +2,7 @@
 use crate::skirmish::{Entity, Skirmish, ai_dispatch::native_frame};
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub frames: u32,
     pub cursor: String,
@@ -27,6 +28,7 @@ impl Rules {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Drawable {
     pub template: usize,
     pub position: [f32; 3],

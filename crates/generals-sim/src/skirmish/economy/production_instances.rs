@@ -2,6 +2,7 @@
 use crate::skirmish::{Entity, Production, Skirmish, UnitType, parking};
 use std::collections::VecDeque;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub quantities: Vec<(String, u32)>,
     pub queue_limit: i32,
@@ -9,6 +10,7 @@ pub struct Rules {
     pub doors: parking::DoorRules,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     queue: VecDeque<Production>,
     next_id: i32,

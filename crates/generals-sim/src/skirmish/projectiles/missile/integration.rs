@@ -304,6 +304,12 @@ impl Skirmish {
             && self.clearable_garrison(target)
             && self.clear_garrison(snapshot.source, target, count, &allowed, &forbidden) > 0
         {
+            let owner = self.entities[id].owner;
+            self.players[owner].academy.actions.cleared_garrisons = self.players[owner]
+                .academy
+                .actions
+                .cleared_garrisons
+                .wrapping_add(1);
             self.record_garrison_kill_fx(&snapshot, target);
             self.destroy_maintenance_object(id);
             return;

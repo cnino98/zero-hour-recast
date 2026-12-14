@@ -6,7 +6,7 @@ use crate::skirmish::{
 
 const KNIFE: usize = 1;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BurtonCharge {
     Timed,
     Remote,

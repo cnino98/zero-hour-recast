@@ -1,6 +1,7 @@
 //! Native object-bound audio callbacks preserve ordering with weapon and object FX.
 use super::{Skirmish, WeaponFxEvent, visibility::Status};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Action {
     Play,
     PlayAtPosition,
@@ -12,6 +13,7 @@ pub enum Action {
     StopAmbient,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub volume: Option<f32>,
     pub object: usize,

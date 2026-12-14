@@ -11,6 +11,158 @@ fn node(x: u16, y: u16, layer: u8) -> LayerCell {
     }
 }
 
+#[test]
+fn rebuilding_shared_navigation_removes_bridge_state_before_layer_fallback() {
+    let (base, layer) = bridge(false);
+    let ground = node(5, 5, 1);
+    let upper = node(20, 12, layer);
+    let fence = node(21, 12, layer);
+    let original = base
+        .with_layer_obstacles([ground, upper])
+        .with_fence_cells([fence]);
+    assert!(original.layer_obstacle(ground));
+    assert!(original.layer_obstacle(upper));
+    assert!(original.layer_obstacle(fence));
+    assert!(!original.bridge_ends.is_empty());
+    assert!(!original.ground_connections.is_empty());
+    assert_eq!(original.resolve_layer(upper).layer, layer);
+    let retained = original.clone();
+    let old_zones = original.source_zones.clone().unwrap();
+
+    let mut replacement = TerrainMap::classify(48, 32, [], []).unwrap();
+    replacement.set_ground_heights(|_| 7.0);
+    replacement.set_path_pinched(ground.cell, true);
+    let mut rebuilt = original.with_navigation_obstacles([], &replacement, [upper], [fence]);
+    rebuilt.recalculate_source_zones();
+
+    // The removed layer must resolve to ground before new obstacle/fence writes.
+    assert!(rebuilt.layers.is_empty());
+    assert!(rebuilt.bridge_ends.is_empty());
+    assert!(rebuilt.ground_connections.is_empty());
+    assert_eq!(rebuilt.resolve_layer(upper).layer, 1);
+    assert!(!rebuilt.layer_obstacle(ground));
+    assert!(rebuilt.layer_obstacle(node(20, 12, 1)));
+    assert!(rebuilt.layer_obstacle(node(21, 12, 1)));
+    assert!(rebuilt.pinched.contains(ground.cell));
+    assert_eq!(
+        rebuilt.ground_height_at(ground.cell).to_bits(),
+        7.0_f32.to_bits()
+    );
+
+    // Every preceding published snapshot retains its bridge/admission/terrain.
+    assert_eq!(retained.resolve_layer(upper).layer, layer);
+    assert!(retained.layer_obstacle(ground));
+    assert!(retained.layer_obstacle(upper));
+    assert!(retained.layer_obstacle(fence));
+    assert!(!retained.bridge_ends.is_empty());
+    assert!(!retained.ground_connections.is_empty());
+    assert!(!retained.pinched.contains(ground.cell));
+    assert_eq!(
+        retained.ground_height_at(ground.cell).to_bits(),
+        0.0_f32.to_bits()
+    );
+    assert!(matches!(
+        retained.source_cell_kind(ground),
+        Some(crate::terrain::CellType::Obstacle)
+    ));
+    assert!(matches!(
+        rebuilt.source_cell_kind(ground),
+        Some(crate::terrain::CellType::Clear)
+    ));
+    assert!(!Arc::ptr_eq(&retained.source_kinds, &rebuilt.source_kinds));
+    assert!(!Arc::ptr_eq(
+        &retained.ground_heights,
+        &rebuilt.ground_heights
+    ));
+    assert!(Arc::ptr_eq(
+        retained.source_zones.as_ref().unwrap(),
+        &old_zones
+    ));
+}
+
+#[test]
+fn empty_obstacle_replacement_keeps_untouched_source_kinds_shared() {
+    let original = Grid::new(12, 8, []).unwrap();
+    let retained = original.clone();
+    let replacement = original.with_obstacles([]);
+    assert!(Arc::ptr_eq(
+        &retained.source_kinds,
+        &replacement.source_kinds
+    ));
+}
+
+#[test]
+fn sparse_bridge_and_wall_layers_match_ground_fallback_at_every_cell() {
+    let mut terrain = TerrainMap::classify(48, 32, [], []).unwrap();
+    let bridge = terrain
+        .add_bridge(
+            BridgeGeometry {
+                from: [120.0, 120.0, 20.0],
+                to: [360.0, 120.0, 20.0],
+                corners: [
+                    [120.0, 80.0, 20.0],
+                    [120.0, 160.0, 20.0],
+                    [360.0, 80.0, 20.0],
+                    [360.0, 160.0, 20.0],
+                ],
+            },
+            |_| 0.0,
+        )
+        .unwrap();
+    terrain.allocate_wall_layer(
+        80.0,
+        &[crate::skirmish::Footprint {
+            position: [105.0, 205.0],
+            major: 25.0,
+            minor: 15.0,
+            shape: crate::collision_geometry::Shape::Box,
+            angle: 0.0,
+        }],
+    );
+    for destroyed in [false, true, false] {
+        terrain.set_bridge_destroyed(bridge, destroyed).unwrap();
+        // The smaller view also exercises cells allocated outside its extent.
+        for [width, height] in [[48, 32], [24, 16]] {
+            let grid = Grid::new(width, height, [])
+                .unwrap()
+                .with_bridge_layers(&terrain);
+            let mut ground = BTreeMap::new();
+            for layer in terrain.path_layers() {
+                let actual = &grid.layers[&layer];
+                let mut cells = BTreeSet::new();
+                let mut blocked = BTreeSet::new();
+                let mut connections = BTreeSet::new();
+                // Independent dense oracle uses the public getCell contract,
+                // including destroyed padding, rather than the sparse iterator.
+                for y in 0..height {
+                    for x in 0..width {
+                        let cell = Cell { x, y };
+                        if let Some(upper) = terrain.bridge_cell(layer, cell)
+                            && !matches!(upper.kind, crate::terrain::CellType::Impassable)
+                        {
+                            cells.insert(cell);
+                            if !matches!(upper.kind, crate::terrain::CellType::Clear) {
+                                blocked.insert(cell);
+                            }
+                            if upper.connect_ground {
+                                connections.insert(cell);
+                            }
+                        }
+                        if let Some(layer) = terrain.ground_bridge(cell) {
+                            ground.insert(cell, layer);
+                        }
+                    }
+                }
+                assert!(actual.cells == cells);
+                assert!(actual.blocked == blocked);
+                assert!(actual.connections == connections);
+            }
+            assert!(*grid.ground_connections == ground);
+            assert_eq!(grid.bridge_ends.contains_key(&bridge), !destroyed);
+        }
+    }
+}
+
 fn query(start: LayerCell, goal: LayerCell) -> LayerQuery {
     LayerQuery {
         start,
@@ -345,7 +497,7 @@ fn line_predicates_preserve_collected_callback_order_and_clipping() {
         // Missing upper layers use the same native ground fallback.
         (node(1, 1, 255), node(5, 4, 255)),
     ] {
-        let old_line = crate::grid::search::line_cells(&grid, from.cell, to.cell);
+        let old_line: Vec<_> = grid.line_cells(from.cell, to.cell).collect();
         assert_eq!(grid.unpinched_line(from, to), !old_line.contains(&pinched));
         for rejected in [None, Some(Cell { x: 1, y: 2 }), Some(Cell { x: 4, y: 3 })] {
             let mut expected_calls = Vec::new();

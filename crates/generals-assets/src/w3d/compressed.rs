@@ -1,9 +1,9 @@
 //! Timecoded W3D motion from `HCompressedAnimClass` and
 //! `TimeCodedMotionChannelClass`/`TimeCodedBitChannelClass`, EA GPL-3.0-or-later,
-//! pinned `SuperHackers` 2bfaea60. Adaptive delta remains explicitly unsupported.
+//! pinned `SuperHackers` 2bfaea60. Flavor1 uses the native adaptive cache.
 use super::{
-    Chunks, Error, MAX_PIVOTS, animation::slerp, chunk_ids, read_float, read_name, read_u32,
-    set_once,
+    Chunks, Error, MAX_PIVOTS, animation::slerp, chunk_ids, read_float, read_name, read_u16,
+    read_u32, set_once,
 };
 use std::collections::BTreeMap;
 
@@ -20,6 +20,7 @@ pub(super) struct Compressed {
     pub frame_count: u16,
     pub frame_rate: u16,
     channels: BTreeMap<(usize, u8), Vec<Key>>,
+    adaptive: BTreeMap<(usize, u8), super::adaptive::Adaptive>,
     visibility: BTreeMap<usize, Vec<(u16, bool)>>,
 }
 
@@ -44,12 +45,13 @@ impl Compressed {
                 "compressed animation header version/size",
             ));
         }
-        if u16_at(header, 42)? != 0 {
-            return Err(Error::Unsupported("adaptive-delta animation"));
+        let flavor = read_u16(header, 42)?;
+        if flavor > 1 {
+            return Err(Error::Unsupported("compressed animation flavor"));
         }
         let frame_count = u16::try_from(read_u32(header, 36)?)
             .map_err(|_| Error::LimitExceeded("compressed animation frames"))?;
-        let frame_rate = u16_at(header, 40)?;
+        let frame_rate = read_u16(header, 40)?;
         if frame_count == 0 || frame_rate == 0 {
             return Err(Error::InvalidChunk("empty compressed animation duration"));
         }
@@ -61,14 +63,20 @@ impl Compressed {
             frame_count,
             frame_rate,
             channels: BTreeMap::new(),
+            adaptive: BTreeMap::new(),
             visibility: BTreeMap::new(),
         };
         for chunk in Chunks::new(bytes) {
             let chunk = chunk?;
             match chunk.id {
                 chunk_ids::COMPRESSED_ANIMATION_CHANNEL => {
-                    let (pivot, kind, keys) = motion(chunk.body, frame_count)?;
-                    clip.channels.insert((pivot, kind), keys);
+                    if flavor == 0 {
+                        let (pivot, kind, keys) = motion(chunk.body, frame_count)?;
+                        clip.channels.insert((pivot, kind), keys);
+                    } else {
+                        let (pivot, kind, channel) = super::adaptive::Adaptive::parse(chunk.body)?;
+                        clip.adaptive.insert((pivot, kind), channel);
+                    }
                 }
                 chunk_ids::COMPRESSED_BIT_CHANNEL => {
                     let (pivot, bits) = visibility(chunk.body, frame_count)?;
@@ -83,6 +91,9 @@ impl Compressed {
     pub fn sample(&self, pivot: usize, frame: f32) -> ([f32; 3], [f32; 4], bool) {
         let translation = std::array::from_fn(|axis| {
             let kind = u8::try_from(axis).expect("three translation axes");
+            if let Some(channel) = self.adaptive.get(&(pivot, kind)) {
+                return channel.sample(frame)[0];
+            }
             self.channels.get(&(pivot, kind)).map_or(0.0, |keys| {
                 let (first, next) = interval(keys, frame);
                 next.map_or(first.value[0], |next| {
@@ -105,6 +116,10 @@ impl Compressed {
                     slerp(first.value, next.value, ratio)
                 })
             });
+        let rotation = self
+            .adaptive
+            .get(&(pivot, 6))
+            .map_or(rotation, |channel| channel.sample(frame));
         let visible = self.visibility.get(&pivot).is_none_or(|keys| {
             // TimeCodedBitChannelClass uses the first key even before its time;
             // it loads DefaultVal but does not use it when sampling.
@@ -147,12 +162,6 @@ fn motion(bytes: &[u8], frames: u16) -> Result<(usize, u8, Vec<Key>), Error> {
         for (component, target) in value.iter_mut().take(width).enumerate() {
             *target = read_float(bytes, offset + 4 + component * 4)?;
         }
-        if kind == QUATERNION_CHANNEL
-            && value.iter().map(|value| value * value).sum::<f32>()
-                < super::animation::MIN_QUATERNION_LENGTH_SQUARED
-        {
-            return Err(Error::InvalidChunk("zero compressed animation quaternion"));
-        }
         keys.push(Key {
             frame,
             binary: encoded & BINARY_MOVEMENT_FLAG != 0,
@@ -193,7 +202,7 @@ fn channel_header(bytes: &[u8], frames: u16) -> Result<(usize, usize), Error> {
     if count == 0 || count > usize::from(frames) {
         return Err(Error::InvalidChunk("compressed animation key count"));
     }
-    let pivot = usize::from(u16_at(bytes, 4)?);
+    let pivot = usize::from(read_u16(bytes, 4)?);
     if pivot >= MAX_PIVOTS {
         return Err(Error::LimitExceeded("compressed animation pivot"));
     }
@@ -207,16 +216,6 @@ fn key_time(encoded: u32, frames: u16) -> Result<u16, Error> {
         return Err(Error::InvalidChunk("compressed animation key time"));
     }
     Ok(frame)
-}
-
-fn u16_at(bytes: &[u8], offset: usize) -> Result<u16, Error> {
-    Ok(u16::from_le_bytes(
-        bytes
-            .get(offset..offset + 2)
-            .ok_or(Error::Truncated)?
-            .try_into()
-            .map_err(|_| Error::Truncated)?,
-    ))
 }
 
 #[cfg(test)]
@@ -281,6 +280,32 @@ mod tests {
     fn binary_and_final_quaternions_preserve_stored_values() {
         let first = [0.0_f32, 0.0, 0.0, 0.999_95];
         let last = [0.0_f32, 0.0, 0.600_1, 0.800_1];
+        let mut bytes = animation(&[(0, 0.0)], &[]);
+        let mut channel = 2_u32.to_le_bytes().to_vec();
+        channel.extend([1, 0, 4, 6]);
+        for (time, value) in [(0_u32, first), (0x8000_0004, last)] {
+            channel.extend(time.to_le_bytes());
+            for component in value {
+                channel.extend(component.to_le_bytes());
+            }
+        }
+        bytes.extend(chunk(0x282, &channel));
+        let clip = Compressed::parse(&bytes).unwrap();
+        assert_eq!(
+            clip.sample(1, 3.5).1.map(f32::to_bits),
+            first.map(f32::to_bits)
+        );
+        assert_eq!(
+            clip.sample(1, 5.5).1.map(f32::to_bits),
+            last.map(f32::to_bits)
+        );
+    }
+
+    #[test]
+    fn timecoded_quaternions_admit_native_zero_and_small_stored_values() {
+        // Binary/final sampling returns the original four floats directly.
+        let first = [0.0_f32; 4];
+        let last = [0.0_f32, 0.0, 0.0, 0.000_1];
         let mut bytes = animation(&[(0, 0.0)], &[]);
         let mut channel = 2_u32.to_le_bytes().to_vec();
         channel.extend([1, 0, 4, 6]);

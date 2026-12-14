@@ -3,11 +3,13 @@ use super::{Skirmish, startup};
 
 #[cfg(test)]
 mod tests;
+#[derive(serde::Serialize)]
 pub struct FactionOcl {
     pub faction: String,
     pub ocl: String,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub min_delay: u32,
     pub max_delay: u32,
@@ -25,6 +27,7 @@ pub(super) struct Facts<'a> {
     pub faction: Option<&'a str>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     next_creation: u32,
     timer_started: u32,

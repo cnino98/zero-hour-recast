@@ -10,12 +10,14 @@ mod land_mine;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub enum Placement {
     Smart { skip_interior: bool },
     Border,
     Footprint,
 }
 
+#[derive(serde::Serialize)]
 pub struct GeneratorRules {
     pub mine_name: String,
     pub upgraded_name: String,
@@ -31,6 +33,7 @@ pub struct GeneratorRules {
     pub skip_under_structure: f32,
 }
 
+#[derive(serde::Serialize)]
 pub struct MineRules {
     pub weapon: Option<WeaponRules>,
     pub detonated_by: u8,
@@ -45,11 +48,13 @@ pub struct MineRules {
     pub creation: Option<super::object_creation::List>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     generators: Vec<Generator>,
     mines: Vec<LandMine>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Generator {
     target: Option<[f32; 3]>,
     generated: bool,
@@ -57,6 +62,7 @@ struct Generator {
     mines: Vec<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct LandMine {
     next_death_check: u32,
     scoot_frames: u32,

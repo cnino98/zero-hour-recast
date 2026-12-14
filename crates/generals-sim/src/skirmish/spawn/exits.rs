@@ -6,10 +6,12 @@ pub(super) enum Exit {
     Production,
     Contain,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct WorldPoint {
     position: [f32; 2],
     angle: f32,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct ExitState {
     points: Option<Vec<WorldPoint>>,
     occupants: [Option<usize>; 10],

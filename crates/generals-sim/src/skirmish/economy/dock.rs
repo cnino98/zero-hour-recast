@@ -1,6 +1,7 @@
 //! Native `DockUpdate` reservations and NORMAL-phase clearance callback.
 use crate::skirmish::{ModelConditions, Skirmish, docking_flags};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     open: bool,
     crippled: bool,
@@ -12,6 +13,7 @@ pub(in crate::skirmish) struct State {
 }
 
 // DockUpdate loads pristine bones once, on the first call with a Drawable.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Positions {
     enter: [f32; 3],
     action: [f32; 3],

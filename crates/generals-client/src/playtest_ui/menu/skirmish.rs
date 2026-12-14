@@ -9,6 +9,7 @@ mod controls;
 #[cfg(test)]
 mod dropdown_tests;
 mod faction_list;
+pub(super) mod honors;
 mod options;
 pub use options::{
     boxes as option_boxes, checkbox as option_checkbox, labels as option_labels,
@@ -122,6 +123,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, capacity: usize) {
     let name_entry = name_entry::setup(commands, data);
     local_player_choice(commands, data, name_entry);
     options::setup(commands, data);
+    honors::setup(commands, data);
     commands.spawn((
         Layer::SkirmishUnderlying,
         WindowRect(data.windows["SkirmishGameOptionsMenu.wnd:SubParent"]),
@@ -443,7 +445,7 @@ fn list(commands: &mut Commands, data: &UiData, dropdown: Dropdown, area: Rect) 
         row(
             commands,
             data,
-            dropdown,
+            (dropdown, index),
             Rect::new(area.min.x + 2.0, top, area.max.x - 2.0, top + row_height),
             action,
             label,
@@ -454,11 +456,12 @@ fn list(commands: &mut Commands, data: &UiData, dropdown: Dropdown, area: Rect) 
 fn row(
     commands: &mut Commands,
     data: &UiData,
-    dropdown: Dropdown,
+    choice: (Dropdown, usize),
     area: Rect,
     action: Action,
     label: &str,
 ) -> Entity {
+    let (dropdown, index) = choice;
     let color = match action {
         Action::ChooseColor {
             color: Some(index), ..
@@ -471,6 +474,11 @@ fn row(
             action,
             ReleaseButton { armed: false },
             Layer::Dropdown(dropdown),
+            super::keyboard::Choice {
+                dropdown,
+                index,
+                initial: label.chars().next(),
+            },
             at(area),
             ZIndex(45),
         ))

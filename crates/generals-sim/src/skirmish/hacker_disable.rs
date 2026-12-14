@@ -2,12 +2,14 @@
 use super::special_ability::PowerType;
 use super::{Entity, Skirmish};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Effect {
     Disabled { target: usize, lifetime: u32 },
     DisabledEdge { target: usize },
     Reenabled { target: usize },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub object: usize,
     pub frame: u64,

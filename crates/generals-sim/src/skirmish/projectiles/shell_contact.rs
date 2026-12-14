@@ -87,6 +87,12 @@ impl Skirmish {
                 let forbidden = clear.forbidden.clone();
                 let event = projectile.callback_snapshot(&self.entities);
                 if self.clear_garrison(event.source, target, count, &allowed, &forbidden) > 0 {
+                    let owner = self.entities[id].owner;
+                    self.players[owner].academy.actions.cleared_garrisons = self.players[owner]
+                        .academy
+                        .actions
+                        .cleared_garrisons
+                        .wrapping_add(1);
                     self.record_garrison_kill_fx(&event, target);
                     self.destroy_maintenance_object(id);
                     return;

@@ -10,6 +10,7 @@ pub(super) use exits::ExitState;
 pub use mob::MobRules;
 pub(super) use mob::MobState;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub templates: Vec<String>,
     pub count: i32,
@@ -37,11 +38,13 @@ const ACTIVE: u8 = 1;
 const NEXUS: u8 = 2;
 const INITIALIZED: u8 = 8;
 
+#[derive(serde::Serialize)]
 pub struct Point {
     pub position: [f32; 3],
     pub basis: [[f32; 3]; 3],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     flags: u8,
     self_taskers: i32,

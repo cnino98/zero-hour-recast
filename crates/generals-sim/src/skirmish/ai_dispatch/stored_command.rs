@@ -1,12 +1,24 @@
 //! `AICommandParms::store/reconstitute` owns complete arguments across subclass deferral.
 use crate::skirmish::{Skirmish, combat::attack::Goal};
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Command {
     pub source: i32,
     pub kind: Kind,
 }
 
-#[derive(Clone)]
+impl Command {
+    pub(in crate::skirmish) fn validate_saved_waypoint(&self) -> Result<(), &'static str> {
+        if let Kind::FollowWaypoint {
+            graph, waypoint, ..
+        } = &self.kind
+        {
+            graph.validate_saved(*waypoint)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum Kind {
     Idle,
     HackInternet,
@@ -36,7 +48,7 @@ pub(in crate::skirmish) enum Kind {
         exit_production: bool,
     },
     FollowWaypoint {
-        rules: std::sync::Arc<crate::skirmish::OpponentRules>,
+        graph: std::sync::Arc<crate::skirmish::WaypointRules>,
         waypoint: usize,
         as_team: bool,
         attacking: bool,
@@ -114,12 +126,12 @@ impl Skirmish {
                 exit_production,
             } => self.native_follow_path_from(id, points, ignore, source, exit_production),
             Kind::FollowWaypoint {
-                rules,
+                graph,
                 waypoint,
                 as_team,
                 attacking,
             } => {
-                self.enter_native_waypoint_follow(id, rules, waypoint, as_team, source, attacking);
+                self.enter_native_waypoint_follow(id, graph, waypoint, as_team, source, attacking);
             }
             Kind::AppendPath(position) => self.native_append_path_from(id, position, source),
             Kind::Face(goal) => self.native_face_from(id, goal, source),

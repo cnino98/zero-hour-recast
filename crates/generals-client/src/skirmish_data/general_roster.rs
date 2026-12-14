@@ -66,6 +66,46 @@ const FACTIONS: [Faction; 13] = [
 // PlayerTemplate.cpp registers StartingUnit0 through StartingUnit9.
 const STARTING_UNIT_COUNT: usize = 10;
 
+/// Shell `GameLogic` retains the authored `PlayerTemplate` rather than skirmish slots.
+pub(super) fn shell_factions(
+    metadata: &generals_assets::scripts::MapScripts,
+) -> Result<Vec<Faction>, BoxError> {
+    let mut factions = Vec::new();
+    for side in &metadata.sides {
+        let name = match side.properties.get("playerFaction") {
+            Some(generals_assets::map::MapValue::Ascii(name)) => name.as_str(),
+            None => "",
+            _ => return Err("Shell playerFaction must be text".into()),
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let faction = FACTIONS
+            .into_iter()
+            .find(|faction| faction.player_template().eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("Unsupported shell PlayerTemplate {name}"))?;
+        if faction != Faction::Civilian && !factions.contains(&faction) {
+            factions.push(faction);
+        }
+    }
+    Ok(factions)
+}
+
+pub(super) fn classify_shell(
+    assets: &VirtualAssets,
+    files: &[ContentFile],
+    roster: &mut [(String, Faction, Kind)],
+) -> Result<(), BoxError> {
+    let players = [content::scan(assets.read("data/ini/playertemplate.ini")?)?];
+    let sides = sides(&players)?;
+    for (name, faction, kind) in roster {
+        let object = definition(files, "Object", name)?;
+        *faction = object_faction(object, &sides)?;
+        *kind = object_kind(files, object)?;
+    }
+    Ok(())
+}
+
 pub(super) fn extend(
     assets: &VirtualAssets,
     factions: &[Faction],
@@ -220,15 +260,10 @@ fn object_kind(files: &[ContentFile], object: &Declaration) -> Result<Kind, BoxE
         }
     }
     if has("VEHICLE") || has("AIRCRAFT") {
-        let normal = object.lines.iter().find(|line| {
-            line.depth == Some(0)
-                && line.tokens.first().is_some_and(|key| key == "Locomotor")
-                && line
-                    .tokens
-                    .get(1)
-                    .is_some_and(|condition| condition == "SET_NORMAL")
-        });
-        if let Some(name) = normal.and_then(|line| line.tokens.get(2)) {
+        // AIUpdateModuleData::parseLocomotorSet recognizes None as an empty
+        // set. Reuse the admitted ordered names rather than resolving the sentinel.
+        let normal = super::locomotor::normal_set(&object.lines)?;
+        if let Some(name) = normal.first() {
             let locomotor = definition(files, "Locomotor", name)?;
             if field(&locomotor.lines, 0, "Appearance")
                 .map(scalar)

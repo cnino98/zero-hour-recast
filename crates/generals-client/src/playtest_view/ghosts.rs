@@ -1,4 +1,5 @@
 //! SH `GameClient::update` and `W3DGhostObject::snapShot`, before drawable update.
+pub mod saved;
 use super::{Geometry, UnitVisual};
 use crate::{
     light_environment::{Bounds, DrawPose},
@@ -33,7 +34,7 @@ impl Memory {
 
 #[derive(Component)]
 pub struct NativeWorld {
-    index: usize,
+    pub(crate) index: usize,
 }
 
 impl NativeWorld {
@@ -61,6 +62,8 @@ type Root = (
     Option<&'static NativeWorld>,
     &'static Transform,
     Option<&'static DrawPose>,
+    Option<&'static crate::physical_debris::Draw>,
+    Option<&'static crate::sorted_view::SourceScale>,
     Option<&'static Children>,
     Option<&'static mut Memory>,
     &'static mut Visibility,
@@ -75,6 +78,7 @@ type Part = (
     Option<&'static AnimatedPart>,
     Option<&'static ModelSubmission>,
     Option<&'static Bounds>,
+    Option<&'static crate::model_render::RigidMesh>,
 );
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -97,7 +101,9 @@ pub fn update(
     mut roots: Roots,
     parts: Parts,
     mut ghosts: Query<(Entity, &Ghost, &mut Visibility), Without<UnitVisual>>,
+    timings: Option<Res<crate::render_performance::Timings>>,
 ) {
+    let _span = timings.map(|timings| timings.into_inner().span("ghost_snapshots"));
     let battle = battle.into_inner();
     let viewer = battle.viewed_player();
     let track_all = battle.simulation.player_observer_enabled();
@@ -115,7 +121,9 @@ pub fn update(
     if !battle.started || battle.paused {
         return;
     }
-    for (root, visual, native, transform, pose, children, memory, mut visible) in &mut roots {
+    for (root, visual, native, transform, pose, physical, scale, children, memory, mut visible) in
+        &mut roots
+    {
         if visual.is_some_and(|visual| visual.generation != battle.generation) {
             continue;
         }
@@ -174,6 +182,8 @@ pub fn update(
                 },
                 *transform,
                 pose,
+                physical.and_then(crate::physical_debris::Draw::snapshot_transform),
+                scale,
                 owner == viewer,
             );
             snapshot_parts(&mut commands, &mut resources, ghost, drawable_parts);
@@ -236,6 +246,8 @@ fn snapshot_root(
     ghost: Ghost,
     transform: Transform,
     pose: Option<&DrawPose>,
+    physical: Option<crate::physical_debris::FrozenTransform>,
+    scale: Option<&crate::sorted_view::SourceScale>,
     visible: bool,
 ) -> Entity {
     let entity = commands
@@ -251,6 +263,14 @@ fn snapshot_root(
         .id();
     if let Some(pose) = pose {
         commands.entity(entity).insert(*pose);
+    }
+    if let Some(physical) = physical {
+        commands.entity(entity).insert(physical);
+    }
+    if let Some(scale) = scale {
+        commands
+            .entity(entity)
+            .insert(crate::sorted_view::SourceScale(scale.0));
     }
     entity
 }
@@ -268,16 +288,17 @@ fn snapshot_parts(
         mappers,
     } = resources;
     let instance = RenderInstance::new();
-    for (mesh, material, transform, visible, order, layers, animated, submission, bounds) in
+    for (mesh, material, transform, visible, order, layers, animated, submission, bounds, rigid) in
         drawable_parts
     {
         // Only private deformed instance vertices need copying. Original
         // immutable geometry and texture handles remain shared.
-        let original = animated.is_none_or(|part| {
-            geometry.models[part.model]
-                .iter()
-                .any(|source| source.mesh == mesh.0)
-        });
+        let original = rigid.is_some()
+            || animated.is_none_or(|part| {
+                geometry.models[part.model]
+                    .iter()
+                    .any(|source| source.mesh == mesh.0)
+            });
         let mesh = if original {
             mesh.0.clone()
         } else {
@@ -306,6 +327,12 @@ fn snapshot_parts(
             instance.clone(),
             ChildOf(ghost),
         ));
+        if let Some(rigid) = rigid {
+            child.insert(*rigid);
+            if let Some(submission) = submission {
+                child.insert(submission.mesh.bounds);
+            }
+        }
         if let Some(submission) = submission {
             child.insert(submission.clone());
         }
@@ -331,5 +358,13 @@ mod rocks_tests {
     include!(concat!(
         env!("GENERALS_LOCAL_VALIDATION"),
         "/client/playtest_view/ghosts/rocks_tests.rs"
+    ));
+}
+
+#[cfg(all(test, local_validation))]
+mod topple_tests {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/playtest_view/ghosts/topple_tests.rs"
     ));
 }

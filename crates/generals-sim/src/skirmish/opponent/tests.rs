@@ -1672,3 +1672,135 @@ fn generic_team_scripts_follow_prototype_then_newest_instance_order() {
         crate::skirmish::Order::Guard(_)
     ));
 }
+
+#[test]
+fn snapshot_restores_ai_script_timers_and_scheduled_decision_state() {
+    use crate::skirmish::persistence;
+    let setup = || {
+        let mut game = super::super::tests::game();
+        let mut begin = script(
+            "SaveTimer",
+            vec![call("CONDITION_TRUE", vec![])],
+            vec![call(
+                "SET_TIMER",
+                vec![parameter("SavedClock", 0), parameter("", 120)],
+            )],
+        );
+        begin.flags |= 2 | 16;
+        let mut expired = script(
+            "SavedExpiry",
+            vec![call("TIMER_EXPIRED", vec![parameter("SavedClock", 0)])],
+            vec![call(
+                "INCREMENT_COUNTER",
+                vec![parameter("", 1), parameter("SavedRan", 0)],
+            )],
+        );
+        expired.flags |= 2 | 16;
+        game.configure_opponent(rules(vec![begin, expired]), 1, OpponentDifficulty::Hard)
+            .unwrap();
+        game
+    };
+    let mut original = setup();
+    for _ in 0..37 {
+        original.step();
+    }
+    assert!(
+        original.opponents[1]
+            .as_ref()
+            .unwrap()
+            .state
+            .counters
+            .contains_key("SavedClock")
+    );
+    let identity = persistence::identity(&original, [71; 32], [81; 32], [93; 32]).unwrap();
+    let bytes = persistence::encode(&original, &identity).unwrap();
+    let mut restored = persistence::restore(&bytes, setup(), &identity).unwrap();
+    assert_eq!(bytes, persistence::encode(&restored, &identity).unwrap());
+    for _ in 0..150 {
+        original.step();
+        restored.step();
+        assert_eq!(
+            persistence::digest(&original).unwrap(),
+            persistence::digest(&restored).unwrap()
+        );
+    }
+    assert!(
+        restored.opponents[1]
+            .as_ref()
+            .unwrap()
+            .state
+            .counters
+            .contains_key("SavedRan")
+    );
+}
+
+#[test]
+fn snapshot_ai_rules_are_external_and_cannot_be_replaced_by_a_saved_owner_graph() {
+    use crate::skirmish::persistence;
+    let baseline = || {
+        let mut game = super::super::tests::game();
+        let mut source = rules(Vec::new());
+        source
+            .build_facilities
+            .push("ImmutableSourceBindingNotStoredInTheMutableSnapshot".into());
+        game.configure_opponent(source, 1, OpponentDifficulty::Hard)
+            .unwrap();
+        game
+    };
+    let mut game = baseline();
+    let identity = persistence::identity(&game, [1; 32], [2; 32], [3; 32]).unwrap();
+    let bytes = persistence::encode(&game, &identity).unwrap();
+    let marker = b"ImmutableSourceBindingNotStoredInTheMutableSnapshot";
+    assert!(!bytes.windows(marker.len()).any(|part| part == marker));
+    let restored = persistence::restore(&bytes, baseline(), &identity).unwrap();
+    assert!(Arc::ptr_eq(
+        &restored.opponents[1].as_ref().unwrap().rules,
+        restored.opponent_rules.as_ref().unwrap()
+    ));
+    let mut replacement = rules(Vec::new());
+    replacement
+        .build_facilities
+        .push("DifferentUnboundRule".into());
+    game.opponents[1].as_mut().unwrap().rules = Arc::new(replacement);
+    let tampered = persistence::encode(&game, &identity).unwrap();
+    assert!(persistence::restore(&tampered, baseline(), &identity).is_err());
+}
+
+#[test]
+fn snapshot_keeps_scriptless_dynamic_ai_production_teams_and_rejects_wrong_script_arrays() {
+    use crate::skirmish::persistence;
+    let baseline = || {
+        let mut game = super::super::tests::game();
+        let source = script("AuthoredScript", vec![], vec![]);
+        game.configure_opponent(rules(vec![source]), 1, OpponentDifficulty::Easy)
+            .unwrap();
+        game
+    };
+    let mut game = baseline();
+    // Both real collector production and bridge repair use this constructor:
+    // no template, no script array, but a retained request/team identity.
+    game.opponents[1]
+        .as_mut()
+        .unwrap()
+        .state
+        .teams
+        .push(Team::new(None, game.tick, 0));
+    let identity = persistence::identity(&game, [1; 32], [2; 32], [3; 32]).unwrap();
+    let bytes = persistence::encode(&game, &identity).unwrap();
+    let mut restored = persistence::restore(&bytes, baseline(), &identity).unwrap();
+    for _ in 0..90 {
+        game.step();
+        restored.step();
+        assert_eq!(
+            persistence::digest(&game).unwrap(),
+            persistence::digest(&restored).unwrap()
+        );
+    }
+    let team = &mut game.opponents[1].as_mut().unwrap().state.teams[0];
+    team.scripts.push(ScriptState {
+        active: true,
+        next: game.tick,
+    });
+    let malformed = persistence::encode(&game, &identity).unwrap();
+    assert!(persistence::restore(&malformed, baseline(), &identity).is_err());
+}

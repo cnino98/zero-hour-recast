@@ -13,7 +13,7 @@ use generals_sim::skirmish::{
 use num_traits::ToPrimitive;
 use std::{collections::BTreeMap, error::Error};
 
-mod startup;
+pub mod startup;
 
 fn dynamic_water_action(call: &ScriptCall) -> Result<Action, BoxError> {
     let name = named(call)?;
@@ -104,8 +104,15 @@ pub fn load(
     let mut result = Vec::new();
     for (side, list) in metadata.script_lists.iter().enumerate() {
         let civilian = metadata.sides.get(side).is_some_and(|side| {
-            matches!(side.properties.get("playerFaction"), Some(MapValue::Ascii(name)) if name == "FactionCivilian") || matches!(side.properties.get("playerName"), Some(MapValue::Ascii(name)) if name.is_empty())
+            matches!(side.properties.get("playerFaction"), Some(MapValue::Ascii(name)) if name == "FactionCivilian")
         });
+        // SidesList::prepareForMP_or_Skirmish keeps civilian scripts live,
+        // but the empty-name neutral side belongs to skirmish template data.
+        if !civilian && metadata.sides.get(side).is_some_and(|side| {
+            matches!(side.properties.get("playerName"), Some(MapValue::Ascii(name)) if name.is_empty())
+        }) {
+            continue;
+        }
         for (source, group) in
             list.scripts
                 .iter()

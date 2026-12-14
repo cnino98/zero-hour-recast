@@ -1,23 +1,27 @@
 //! SH `BoneFXUpdate` fixed-delay, one-shot FX/particle slots and object attachments.
 use super::{Skirmish, WeaponFxEvent, physical_ocl::transform};
 
+#[derive(serde::Serialize)]
 pub struct AtBone {
     pub bone: String,
     pub name: String,
     pub delay: i32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Slot {
     pub fx: Option<AtBone>,
     pub particle: Option<AtBone>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub slots: [[Slot; 8]; 4],
     pub damage_fx: u64,
     pub damage_particle: u64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub object: usize,
     pub module: usize,
@@ -25,6 +29,7 @@ pub struct Event {
     pub action: Action,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Action {
     Particle {
         slot: usize,
@@ -37,6 +42,7 @@ pub enum Action {
     Clear,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     active: bool,
     body: usize,

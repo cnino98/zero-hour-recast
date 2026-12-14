@@ -89,6 +89,8 @@ impl DrawPose {
 }
 
 struct Sample {
+    ambient: [f32; 3],
+    inner_radius: f32,
     position: [f32; 3],
     color: [f32; 3],
     outer_radius: f32,
@@ -108,6 +110,8 @@ impl Frame {
                 .map(|light| Sample {
                     position: light.position,
                     color: light.color,
+                    ambient: light.ambient,
+                    inner_radius: light.inner_radius,
                     outer_radius: light.outer_radius,
                 }),
         );
@@ -238,7 +242,9 @@ pub fn update(
         With<crate::terrain::changes::Surface>,
     >,
     mut terrain_state: Local<TerrainState>,
+    timings: Option<Res<crate::render_performance::Timings>>,
 ) {
+    let _span = timings.map(|timings| timings.into_inner().span("dynamic_lights"));
     resources.particles.pulses.advance_frame();
     update_terrain(&mut resources, &surfaces, &mut terrain_state);
     let Resources {
@@ -305,8 +311,8 @@ fn environment(parameters: &mut Parameters, center: Vec3, radius: f32, pulses: &
         }
         let delta = position - center;
         let distance = squared_length(delta).sqrt();
-        let attenuation = center_attenuation(distance, light.outer_radius);
-        ambient += color * attenuation;
+        let attenuation = center_attenuation(distance, light.inner_radius, light.outer_radius);
+        ambient += Vec3::from_array(light.ambient) * attenuation;
         insert(
             &mut lights,
             Input {
@@ -316,15 +322,18 @@ fn environment(parameters: &mut Parameters, center: Vec3, radius: f32, pulses: &
                     0.0,
                     0.0,
                     0.0,
-                    if (f64::from(light.outer_radius) - 1.0).abs() < 1e-5 {
+                    if (f64::from(light.outer_radius) - f64::from(light.inner_radius)).abs() < 1e-5
+                    {
                         0.0
                     } else {
-                        0.1
+                        (0.1_f64 / f64::from(light.inner_radius))
+                            .to_f32()
+                            .expect("native linear attenuation")
                     },
                 ),
                 point: (Vec3::new(position.x, position.z, -position.y) * SOURCE_TO_RENDER)
                     .extend(light.outer_radius),
-                ambient: color.extend(
+                ambient: Vec3::from_array(light.ambient).extend(
                     (8.0_f64 / (f64::from(light.outer_radius) * f64::from(light.outer_radius)))
                         .to_f32()
                         .expect("native attenuation"),
@@ -352,12 +361,12 @@ fn environment(parameters: &mut Parameters, center: Vec3, radius: f32, pulses: &
     }
 }
 
-fn center_attenuation(distance: f32, outer: f32) -> f32 {
-    let (distance, outer) = (f64::from(distance), f64::from(outer));
-    if (outer - 1.0).abs() < f64::from(0.0001_f32) {
-        if distance > 1.0 { 0.0 } else { 1.0 }
+fn center_attenuation(distance: f32, inner: f32, outer: f32) -> f32 {
+    let (distance, inner, outer) = (f64::from(distance), f64::from(inner), f64::from(outer));
+    if (outer - inner).abs() < f64::from(0.0001_f32) {
+        if distance > inner { 0.0 } else { 1.0 }
     } else {
-        (1.0 - (distance - 1.0) / (outer - 1.0))
+        (1.0 - (distance - inner) / (outer - inner))
             .to_f32()
             .expect("native attenuation")
             .clamp(0.0, 1.0)
@@ -375,6 +384,7 @@ fn update_terrain(
     let region = resources.terrain.draw_region();
     let mut positions = [Vec4::ZERO; MAX_ENABLED_DYNAMIC_LIGHTS];
     let mut colors = [Vec4::ZERO; MAX_ENABLED_DYNAMIC_LIGHTS];
+    let mut ambient = [Vec4::ZERO; MAX_ENABLED_DYNAMIC_LIGHTS];
     let mut count = 0;
     let mut regions = [None; MAX_ENABLED_DYNAMIC_LIGHTS];
     for light in resources.particles.pulses.lights_mut() {
@@ -410,6 +420,7 @@ fn update_terrain(
                 if light.enabled {
                     positions[count] = Vec3::from_array(light.position).extend(range);
                     colors[count] = Vec3::from_array(light.color).extend(0.0);
+                    ambient[count] = Vec3::from_array(light.ambient).extend(light.inner_radius);
                 }
                 count += 1;
                 if count == MAX_ENABLED_DYNAMIC_LIGHTS {
@@ -419,7 +430,9 @@ fn update_terrain(
         }
         light.prior_enabled = light.enabled;
     }
-    terrain::apply(resources, surfaces, state, &positions, &colors, &regions);
+    terrain::apply(
+        resources, surfaces, state, &positions, &colors, &ambient, &regions,
+    );
 }
 
 fn intersects(center: Vec3, radius: f32, other: Vec3, other_radius: f32) -> bool {

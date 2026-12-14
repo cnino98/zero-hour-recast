@@ -10,7 +10,7 @@ pub(in crate::skirmish) use raster::cells;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum OwnerId {
     Actor(usize),
     Static(usize),
@@ -18,18 +18,20 @@ pub(in crate::skirmish) enum OwnerId {
     Neutral(usize),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Owner {
     pub(in crate::skirmish) id: OwnerId,
     pub(in crate::skirmish) transparent: bool,
     pub(in crate::skirmish) player: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Claims {
     layers: Vec<Option<LayerClaims>>,
     modifications: Vec<crate::grid::ZoneModification>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct LayerClaims {
     origin: Cell,
     width: u16,
@@ -123,11 +125,13 @@ impl Claims {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct FenceRegistration {
     cells: BTreeSet<Cell>,
     owner: Owner,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Obstacles {
     map: Vec<Option<Registration>>,
     fences: Vec<Option<FenceRegistration>>,
@@ -138,6 +142,7 @@ pub(in crate::skirmish) struct Obstacles {
     claims: Claims,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Registration {
     footprint: Footprint,
     rubble: bool,

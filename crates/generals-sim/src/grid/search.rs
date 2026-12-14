@@ -2,6 +2,7 @@
 //! `examineCellsCallback`, `examineNeighboringCells`, `PathfindCell::costSoFar`,
 //! `iterateCellsAlongLine` and `Path::optimize`. See docs/PATHFINDING.md for the
 //! source profile and the terrain/occupancy systems not yet represented here.
+use crate::grid::occupancy as claims;
 // AIPathfind::findPath closest-screen fallback pruning, matching its layer variant.
 const CLOSEST_SCREEN_DISTANCE_FACTOR: f32 = 4.0;
 const CLOSEST_SCREEN_NEIGHBOR_LIMIT: u32 = 2000;
@@ -40,8 +41,8 @@ struct Node {
 
 struct Search<'a> {
     grid: &'a Grid,
-    units: &'a RouteUnits,
-    flags: Vec<u8>,
+    units: &'a RouteUnits<'a>,
+    flags: flags::Flags<'a>,
     start: Cell,
     goal: Cell,
     radius: i32,
@@ -63,7 +64,7 @@ pub(super) fn find_counted(
     radius: i32,
     centered: bool,
     tunneling: bool,
-    units: &RouteUnits,
+    units: &RouteUnits<'_>,
 ) -> SearchResult {
     let mut search = Search::new(grid, units, start, goal, radius, centered, tunneling);
     if !search.reserve_info(goal)
@@ -99,7 +100,7 @@ pub(super) fn closest_counted(
     radius: i32,
     centered: bool,
     unavailable: &BTreeSet<Cell>,
-    units: &RouteUnits,
+    units: &RouteUnits<'_>,
 ) -> SearchResult {
     closest_scored(
         grid,
@@ -119,7 +120,7 @@ pub(super) fn recovery_counted(
     radius: i32,
     centered: bool,
     unavailable: &BTreeSet<Cell>,
-    units: &RouteUnits,
+    units: &RouteUnits<'_>,
 ) -> SearchResult {
     closest_scored(
         grid,
@@ -139,7 +140,7 @@ fn closest_scored(
     radius: i32,
     centered: bool,
     cost: (&BTreeSet<Cell>, f32),
-    units: &RouteUnits,
+    units: &RouteUnits<'_>,
 ) -> SearchResult {
     let (unavailable, cost_factor) = cost;
     let mut search = Search::new(
@@ -234,7 +235,7 @@ pub(super) fn away_counted(
     indexed_start: Cell,
     radius: i32,
     centered: bool,
-    units: &RouteUnits,
+    units: &RouteUnits<'_>,
     mut destination: impl FnMut(Cell) -> bool,
 ) -> SearchResult {
     let mut search = Search::new(
@@ -277,7 +278,7 @@ pub(super) fn away_counted(
 /// then continues draining the open list after the 2000-cell expansion budget.
 pub(super) fn patch_counted(
     grid: &Grid,
-    units: &RouteUnits,
+    units: &RouteUnits<'_>,
     query: &super::patch::Patch<'_>,
 ) -> SearchResult {
     if query.raw.len() < 2 || !grid.contains(query.start) || !grid.contains(query.indexed_start) {
@@ -316,12 +317,9 @@ pub(super) fn patch_counted(
             .rev()
             .find(|&index| query.raw[index] == coordinate)
         {
-            let mut raw: Vec<_> = search
-                .path(current)
-                .raw
-                .into_iter()
-                .map(|node| node.cell)
-                .collect();
+            // Rejoin the old tail before optimizing. Shortcuts for the
+            // prefix alone would be discarded by the combined route.
+            let mut raw = search.raw_path(current);
             raw.extend_from_slice(&query.raw[match_index + 1..]);
             search.listed -= 1;
             return search.result(Some(search.optimize(raw, query.blocked)));
@@ -336,7 +334,7 @@ pub(super) fn patch_counted(
 impl<'a> Search<'a> {
     fn new(
         grid: &'a Grid,
-        units: &'a RouteUnits,
+        units: &'a RouteUnits<'a>,
         start: Cell,
         goal: Cell,
         radius: i32,
@@ -346,7 +344,7 @@ impl<'a> Search<'a> {
         Self {
             grid,
             units,
-            flags: flags::build(grid, units),
+            flags: flags::Flags::new(grid, units),
             start,
             goal,
             radius,
@@ -410,7 +408,12 @@ impl<'a> Search<'a> {
     }
 
     fn has(&self, cell: Cell, flag: u8) -> bool {
-        self.flags[self.index(cell)] & flag != 0
+        let dynamic = flags::FIXED | flags::MOVING | flags::ENEMY | flags::GOAL | flags::TRANSIENT;
+        let mut current = self.flags.at(cell);
+        if self.units.actor.is_some() && flag & dynamic != 0 {
+            current |= flags::actor(self.units, cell);
+        }
+        current & flag != 0
     }
 
     fn node(&self, cell: Cell) -> &Node {
@@ -668,7 +671,11 @@ impl<'a> Search<'a> {
         for x in i32::from(center.x) - radius..i32::from(center.x) + above {
             for y in i32::from(center.y) - radius..i32::from(center.y) + above {
                 if let Some(cell) = self.grid.signed_cell(x, y) {
-                    let flags = self.flags[self.index(cell)];
+                    let flags = if self.units.actor.is_some() {
+                        flags::actor(self.units, cell)
+                    } else {
+                        self.flags.at(cell)
+                    };
                     occupied.fixed |= flags & flags::FIXED != 0;
                     occupied.moving |= flags & flags::MOVING != 0;
                     occupied.enemy |= flags & flags::ENEMY != 0;
@@ -700,7 +707,11 @@ impl<'a> Search<'a> {
         })
     }
 
-    fn path(&self, mut cell: Cell) -> Route {
+    fn path(&self, cell: Cell) -> Route {
+        self.optimize(self.raw_path(cell), false)
+    }
+
+    fn raw_path(&self, mut cell: Cell) -> Vec<Cell> {
         let mut raw = vec![self.node(cell).coordinate];
         while let Some(parent) = self.node(cell).parent {
             raw.push(self.node(parent).coordinate);
@@ -710,7 +721,7 @@ impl<'a> Search<'a> {
         // prependCells prepends the actual object's position, not the start
         // info's shifted index. Route retains its cell; Path retains exact XY.
         raw[0] = cell;
-        self.optimize(raw, false)
+        raw
     }
 
     fn optimize(&self, raw: Vec<Cell>, transient: bool) -> Route {
@@ -745,11 +756,9 @@ impl<'a> Search<'a> {
 
     fn shortcut(&self, from: Cell, to: Cell, transient: bool) -> bool {
         line_passable(self.grid, from, to, self.radius, self.centered, |cell| {
-            self.units.fixed_allies.contains(&cell) || self.units.fixed_enemies.contains(&cell)
+            self.units.cell_flags(cell) & (claims::FIXED_ALLY | claims::FIXED_ENEMY) != 0
         }) && (!transient
-            || line_cells(self.grid, from, to)
-                .into_iter()
-                .all(|cell| !self.transient_occupied(cell)))
+            || line_cells_iter(self.grid, from, to).all(|cell| !self.transient_occupied(cell)))
     }
 }
 
@@ -784,7 +793,7 @@ pub(super) fn line_passable(
     mut fixed_unit: impl FnMut(Cell) -> bool,
 ) -> bool {
     let above = radius + i32::from(centered);
-    line_cells(grid, start, goal).into_iter().all(|cell| {
+    line_cells_iter(grid, start, goal).all(|cell| {
         if grid.is_blocked(cell)
             || i32::from(cell.x) < radius
             || i32::from(cell.y) < radius
@@ -844,7 +853,10 @@ pub(super) fn line_cells_iter(
     grid: &Grid,
     start: Cell,
     end: Cell,
-) -> impl Iterator<Item = Cell> + '_ {
+) -> impl Iterator<Item = Cell> + use<> {
+    // The line is geometric. Keep only the bounds so callbacks can move
+    // occupants without borrowing the navigation grid for the full traversal.
+    let bounds = [grid.width, grid.height];
     let dx = i32::from(start.x.abs_diff(end.x));
     let dy = i32::from(start.y.abs_diff(end.y));
     let sx = if end.x >= start.x { 1 } else { -1 };
@@ -862,7 +874,7 @@ pub(super) fn line_cells_iter(
         if remaining == 0 {
             return None;
         }
-        let Some(cell) = grid.signed_cell(point[0], point[1]) else {
+        let Some(cell) = Cell::within(point, bounds) else {
             remaining = 0;
             return None;
         };
@@ -886,10 +898,6 @@ pub(super) fn line_cells_iter(
         }
         Some(cell)
     })
-}
-
-pub(super) fn line_cells(grid: &Grid, start: Cell, end: Cell) -> Vec<Cell> {
-    line_cells_iter(grid, start, end).collect()
 }
 
 #[cfg(test)]

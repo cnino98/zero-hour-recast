@@ -4,16 +4,19 @@ const MAX_RESCAN_JITTER_FRAMES: u32 = 3;
 
 use super::{Entity, Order, Skirmish, movement::distance_squared, startup, weapons::Lock};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub slot: usize,
     pub scan_frames: u32,
     pub scan_range: f32,
 }
+#[derive(serde::Serialize)]
 pub struct AreaRules {
     pub range: f32,
     pub power: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     target: Option<usize>,
     scan_left: u32,

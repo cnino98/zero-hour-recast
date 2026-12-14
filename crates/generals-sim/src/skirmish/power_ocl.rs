@@ -4,6 +4,7 @@ mod tests;
 
 use super::{Skirmish, WeaponBinding, combat::attack::Goal, object_creation};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub power: String,
     pub location: Location,
@@ -13,6 +14,7 @@ pub struct Rules {
     pub upgrades: Vec<(String, List)>,
 }
 
+#[derive(serde::Serialize)]
 pub enum Location {
     NearSource,
     NearTarget,
@@ -23,13 +25,13 @@ pub enum Location {
 }
 
 // Creation callbacks can append objects while executing this immutable list.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct List {
     pub name: String,
     pub nuggets: Vec<Nugget>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub enum Nugget {
     Objects(object_creation::List),
     Delivery(String),

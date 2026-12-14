@@ -1,4 +1,7 @@
 use crate::world_data::SOURCE_TO_RENDER;
+pub use menu::keyboard::input as setup_keyboard;
+pub use menu::{update_pause, update_records, update_tooltips};
+pub use options::graphics::{present as graphics_present, update as graphics_update};
 pub mod preview_border;
 pub mod static_text;
 pub mod window_geometry;
@@ -17,11 +20,17 @@ pub const UI_DESIGN_HEIGHT: f32 = 600.0;
 
 mod cancellation;
 mod command_icons;
+pub mod command_tooltip;
+pub use command_tooltip::artwork::update as align_command_popup_art;
+pub mod library;
 mod menu;
 mod ocl_timer;
 pub mod options;
 mod release_input;
+pub mod replay_controls;
+pub use release_input::Releases;
 pub mod shell;
+mod text_entry;
 pub use cancellation::update as cancellation_update;
 pub use command_icons::update as update_command_icons;
 pub use ocl_timer::update as ocl_timer_update;
@@ -38,7 +47,7 @@ pub mod observer;
 mod power_shortcuts;
 mod promotion_icon;
 mod promotions;
-mod results;
+pub mod results;
 #[cfg(all(test, local_validation))]
 mod selected_command_tests {
     include!(concat!(
@@ -88,12 +97,15 @@ pub enum Action {
     Observe(Option<usize>),
     Start,
     SinglePlayer,
+    LoadReplay,
+    Library(library::Action),
     Skirmish,
     MainMenu,
     ExitGame,
     ConfirmExitGame,
     Options,
     OptionsBack,
+    Graphics(options::graphics::Action),
     OptionsAccept,
     OptionsDefaults,
     OptionsAlternate,
@@ -154,7 +166,6 @@ pub enum Action {
 #[derive(Component)]
 pub enum Field {
     Money,
-    Tooltip,
     MapCapacityError,
     Faction(usize),
     Opponent(usize),
@@ -177,6 +188,7 @@ pub enum Layer {
     ObserverList(usize),
     ObserverInfo,
     Game,
+    SuperweaponTimers,
     Results,
     ResultBanner(bool),
     LocalDefeat,
@@ -184,7 +196,10 @@ pub enum Layer {
     Promotions,
     Shell,
     Menu,
+    MenuLogo,
     SinglePlayer,
+    LoadReplay,
+    Library,
     Skirmish,
     SkirmishUnderlying,
     SkirmishPlayer,
@@ -220,9 +235,13 @@ pub fn captures_pointer(
     cursor: Vec2,
     data: &UiData,
     transition: &PromotionTransition,
+    bar_visible: bool,
 ) -> bool {
-    if !battle.started || battle.paused || battle.simulation.end_game_at.is_some() {
+    if !battle.in_game() || battle.paused || battle.simulation.end_game_at.is_some() {
         return true;
+    }
+    if !bar_visible {
+        return false;
     }
     if over_promotions(battle, window, cursor, data, transition) {
         return true;
@@ -296,10 +315,14 @@ pub fn setup(
         at(data.windows["ControlBar.wnd:CameoWindow"]),
         ZIndex(4),
     ));
+    let money_font = data.window_fonts.window("ControlBar.wnd:MoneyDisplay");
     commands.spawn((
         Field::Money,
+        crate::frame_stats::MoneyField,
         Layer::Game,
-        text("", 12.0),
+        text("", money_font.points),
+        money_font,
+        window_geometry::WindowRect(scheme.money),
         at(scheme.money),
         ZIndex(4),
     ));
@@ -342,6 +365,7 @@ pub fn setup(
     ));
     tooltip(&mut commands, data);
     menu::setup(&mut commands, data, battle);
+    replay_controls::setup(&mut commands, data);
     promotions::setup(&mut commands, data, &mut icons);
     results::setup(&mut commands, data);
     observer::setup(&mut commands, data, &mut icons);
@@ -356,6 +380,9 @@ fn register_assets(
 ) {
     register_camera(commands, clear_color);
     data.window_fonts.register(fonts);
+    if let Some(font) = data.tooltips.ready_font.take() {
+        data.tooltips.handle = fonts.add(font);
+    }
     for (name, image) in std::mem::take(&mut data.textures) {
         data.handles.insert(name, images.add(image));
     }
@@ -369,9 +396,17 @@ fn register_assets(
         .power_shortcuts
         .as_mut()
         .map(|shortcuts| &mut shortcuts.countdown)
-        && let Some(font) = countdown.ready_font.take()
     {
-        countdown.ready_handle = fonts.add(font);
+        if let Some(font) = countdown.normal_font.take() {
+            countdown.normal_handle = fonts.add(font);
+        }
+        if let Some(font) = countdown.ready_font.take() {
+            countdown.ready_handle = fonts.add(font);
+        }
+        countdown.ellipsis_handle = countdown
+            .ellipsis_font
+            .take()
+            .map_or_else(|| countdown.normal_handle.clone(), |font| fonts.add(font));
     }
 }
 
@@ -380,26 +415,7 @@ fn register_camera(commands: &mut Commands, clear_color: ClearColorConfig) {
 }
 
 fn tooltip(commands: &mut Commands, data: &UiData) {
-    let area = data.windows["ControlBarPopupDescription.wnd:Parent"];
-    // The source popup grows upward from its original bottom edge to fit text.
-    commands.spawn((
-        Field::Tooltip,
-        Layer::Game,
-        text("", 12.0),
-        Node {
-            position_type: PositionType::Absolute,
-            left: percent(area.min.x / (UI_DESIGN_WIDTH / 100.0)),
-            bottom: percent((UI_DESIGN_HEIGHT - area.max.y) / (UI_DESIGN_HEIGHT / 100.0)),
-            width: percent(area.width() / (UI_DESIGN_WIDTH / 100.0)),
-            min_height: percent(area.height() / (UI_DESIGN_HEIGHT / 100.0)),
-            padding: UiRect::all(px(8)),
-            border: UiRect::all(px(1)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.015, 0.025, 0.02, 0.94)),
-        BorderColor::all(Color::srgb(0.42, 0.48, 0.30)),
-        ZIndex(15),
-    ));
+    command_tooltip::setup(commands, data);
 }
 
 pub fn at(rect: Rect) -> Node {
@@ -523,6 +539,9 @@ type ButtonState<'a> = (
 );
 
 fn menu_action_allowed(menu: &Menu, action: &Action) -> bool {
+    if menu.library_open() {
+        return matches!(action, Action::Library(_));
+    }
     // Combo selection hides the native list immediately. A later queued UP
     // in the same display frame cannot select another row of that closed list.
     let dropdown = match *action {
@@ -555,6 +574,7 @@ fn menu_action_allowed(menu: &Menu, action: &Action) -> bool {
         || matches!(
             action,
             Action::OptionsBack
+                | Action::Graphics(_)
                 | Action::OptionsAccept
                 | Action::OptionsDefaults
                 | Action::OptionsAlternate
@@ -588,6 +608,13 @@ type MenuOverlays<'w> = (
     Option<ResMut<'w, options::Editor>>,
 );
 
+type ButtonControls<'w> = (
+    ResMut<'w, ButtonInput<MouseButton>>,
+    ResMut<'w, Mouse>,
+    ResMut<'w, release_input::Releases>,
+    Option<ResMut<'w, replay_controls::Controls>>,
+);
+
 pub fn buttons(
     mut query: Query<ButtonState<'_>>,
     ui: (
@@ -597,15 +624,11 @@ pub fn buttons(
         ResMut<ResultsScreen>,
     ),
     state: (ResMut<Menu>, ResMut<Match>, ResMut<CameraRig>),
-    input: (
-        ResMut<ButtonInput<MouseButton>>,
-        ResMut<Mouse>,
-        ResMut<release_input::Releases>,
-    ),
+    input: ButtonControls<'_>,
     map_state: MenuOverlays<'_>,
 ) {
     let (mut menu, mut battle, mut rig) = state;
-    let (mut mouse, mut pointer, mut releases) = input;
+    let (mut mouse, mut pointer, mut releases, mut controls) = input;
     let (mut maps, capture, mut options) = map_state;
     let capture = capture.map(Res::into_inner);
     let (data, mut transition, mut audio, mut results) = ui;
@@ -665,6 +688,13 @@ pub fn buttons(
         // Closing the source pause window must not also click the world behind it.
         mouse.clear_just_pressed(MouseButton::Left);
         mouse.clear_just_released(MouseButton::Left);
+        if matches!(action, Action::ConfirmRestart) && battle.commands.journal.replaying() {
+            if let Some(controls) = controls.as_deref_mut() {
+                controls.request_restart(battle.generation);
+            }
+            menu.clear_confirmation();
+            continue;
+        }
         if matches!(action, Action::ConfirmMenu) && menu.confirmation == Some(Confirmation::Exit) {
             results.enter(&mut battle, 120);
             menu.clear_confirmation();
@@ -792,6 +822,9 @@ fn button_enabled(
 }
 
 pub fn dispatch_command(battle: &mut Match, mouse: &mut Mouse, action: CommandAction) {
+    if battle.commands.journal.replaying() && !battle.commands.executing {
+        return;
+    }
     mouse.pending_command = CommandMode::Normal;
     if lotus_targeting(battle, mouse, action) {
         return;
@@ -804,7 +837,7 @@ pub fn dispatch_command(battle: &mut Match, mouse: &mut Mouse, action: CommandAc
 
 pub fn execute_command(battle: &mut Match, mouse: &mut Mouse, action: CommandAction) {
     match action {
-        CommandAction::Produce(product) => product_order(battle, product),
+        CommandAction::Produce(product) => product_order(battle, mouse, product),
         CommandAction::DetonateFake => {
             for id in battle.command_message_members() {
                 if let Err(error) = battle.simulation.detonate_fake(0, id) {
@@ -1264,11 +1297,19 @@ fn switch_weapon(battle: &mut Match, mouse: &mut Mouse, slot: usize) {
     mouse.voices.push(response);
 }
 
-fn product_order(battle: &mut Match, type_index: usize) {
+fn product_order(battle: &mut Match, mouse: &mut Mouse, type_index: usize) {
     let Some(&selected) = battle.selected.first() else {
         return;
     };
     if battle.simulation.catalog[type_index].kind.is_building() {
+        if battle
+            .simulation
+            .construction_admission(selected, type_index)
+            == Err("Not enough money")
+        {
+            mouse.insufficient_funds = true;
+            return;
+        }
         battle.placing = Some(crate::input::placement::Placement::new(
             type_index,
             selected,
@@ -1277,104 +1318,101 @@ fn product_order(battle: &mut Match, type_index: usize) {
     } else {
         drop(battle.command_message_members());
         if let Err(error) = battle.simulation.train(selected, type_index) {
+            mouse.insufficient_funds |= error == "Not enough money";
             eprintln!("Production order rejected: {error}");
         }
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct UiUpdate<'w> {
+    preferences: Option<Res<'w, crate::options_preferences::Preferences>>,
+    data: Res<'w, UiData>,
+    menu: Res<'w, Menu>,
+    screen: Res<'w, ResultsScreen>,
+    pointer: Res<'w, Mouse>,
+    timings: Option<Res<'w, crate::render_performance::Timings>>,
+    controls: Option<Res<'w, replay_controls::Controls>>,
+    options: Option<Res<'w, options::Editor>>,
+    tooltip_content: ResMut<'w, command_tooltip::Content>,
+}
+
 pub fn update(
     battle: Res<Match>,
-    ui: (Res<UiData>, Res<Menu>, Res<ResultsScreen>, Res<Mouse>),
+    ui: UiUpdate,
     mut layers: Query<(&Layer, &mut Visibility)>,
     portraits: Query<(&Picture, &Interaction)>,
     mut actions: Query<(&Action, &Interaction, Option<&mut ImageNode>, &mut Node)>,
     mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor), Without<Action>>,
     maps: Option<Res<crate::map_selection::MapSelection>>,
 ) {
-    let (data, menu, screen, pointer) = ui;
+    let UiUpdate {
+        preferences,
+        data,
+        menu,
+        screen,
+        pointer,
+        timings,
+        controls,
+        options,
+        mut tooltip_content,
+    } = ui;
+    let _span = timings.map(|timings| timings.into_inner().span("main_ui_labels"));
     let battle = battle.into_inner();
     let data = data.into_inner();
-    let simulation = &battle.simulation;
-    let scheme = &data.schemes[control_bar_index(simulation)];
     let menu = menu.into_inner();
     let maps = maps.map(Res::into_inner);
-    update_layers(battle, menu, &screen, maps, &mut layers);
+    update_layers(
+        battle,
+        menu,
+        &screen,
+        maps,
+        controls.as_deref(),
+        options.as_deref(),
+        &mut layers,
+    );
     let mut tooltip = selection_tooltip(battle, data, &portraits);
     update_actions(battle, data, &pointer, &mut actions, &mut tooltip);
-    for (field, mut text, mut node, mut color) in &mut fields {
-        let value = match field {
-            Field::Faction(slot) => {
-                // PopulatePlayerTemplateComboBox uses the source Random color
-                // (MultiplayerColorDefinition defaults to opaque white).
-                color.set_if_neq(TextColor(
-                    menu.selected_combo_color(Dropdown::Faction(*slot), Color::WHITE),
-                ));
-                menu.factions[*slot].map_or_else(
-                    || data.label("GUI:Random").to_owned(),
-                    |faction| data.faction_label(faction).to_owned(),
-                )
-            }
-            Field::Opponent(slot) => data.label(menu.opponents[*slot].label()).to_owned(),
-            Field::Team(slot) => {
-                color.set_if_neq(TextColor(
-                    menu.selected_combo_color(Dropdown::Team(*slot), Color::WHITE),
-                ));
-                data.label(&format!(
-                    "Team:{}",
-                    menu.teams[*slot].map_or(0, |team| team + 1)
-                ))
-                .to_owned()
-            }
-            Field::Color(slot) => {
-                let selected = menu.colors[*slot].map_or(Color::WHITE, |index| {
-                    Color::srgb_from_array(data.results.colors[index])
-                });
-                color.set_if_neq(TextColor(
-                    menu.selected_combo_color(Dropdown::Color(*slot), selected),
-                ));
-                menu.colors[*slot].map_or_else(
-                    || data.label("GUI:???").to_owned(),
-                    |index| data.color_labels[index].clone(),
-                )
-            }
-            Field::Start(position) => menu
-                .starts
-                .iter()
-                .position(|start| *start == Some(*position))
-                .map_or_else(String::new, |owner| {
-                    data.label(&format!("NUMBER:{}", owner + 1)).to_owned()
-                }),
-            Field::Money => {
-                let mut next = at(scheme.money);
-                if battle.resource_owner().is_none() {
-                    next.display = Display::None;
-                }
-                node.set_if_neq(next);
-                format!(
-                    "${}",
-                    battle
-                        .resource_owner()
-                        .map_or(0, |owner| simulation.players[owner].cash)
-                )
-            }
-            Field::MapCapacityError => data
-                .label("GUI:TooManyPlayers")
-                .replace("%d", &menu.capacity.to_string()),
-            Field::Tooltip => {
-                node.reborrow()
-                    .map_unchanged(|node| &mut node.display)
-                    .set_if_neq(if tooltip.is_empty() || battle.paused {
-                        Display::None
-                    } else {
-                        Display::Flex
-                    });
-                tooltip.clone()
-            }
-        };
-        text.reborrow()
-            .map_unchanged(|text| &mut text.0)
-            .set_if_neq(value);
+    tooltip_content.set_if_neq(if battle.paused {
+        command_tooltip::Content::default()
+    } else {
+        tooltip
+    });
+    for (field, mut text, mut node, color) in &mut fields {
+        if matches!(field, Field::Money) {
+            let money = money_field(battle, data, preferences.as_deref(), &mut node);
+            text.reborrow()
+                .map_unchanged(|text| &mut text.0)
+                .set_if_neq(money);
+        } else {
+            menu.update_setup_field(data, field, text, color);
+        }
     }
+}
+
+fn money_field(
+    battle: &Match,
+    data: &UiData,
+    preferences: Option<&crate::options_preferences::Preferences>,
+    node: &mut Node,
+) -> String {
+    // Native static text owns the wrapper's clip and integer alignment.
+    node.display = if battle.resource_owner().is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    battle.resource_owner().map_or_else(String::new, |owner| {
+        let player = &battle.simulation.players[owner];
+        let show_income = (data.hud.allow_player_income || !battle.local_player_active())
+            && preferences
+                .is_some_and(crate::options_preferences::Preferences::show_money_per_minute);
+        crate::frame_stats::money_label(
+            data,
+            player.cash,
+            show_income.then(|| player.cash_per_minute()),
+        )
+    })
 }
 
 fn update_actions(
@@ -1382,7 +1420,7 @@ fn update_actions(
     data: &UiData,
     pointer: &Mouse,
     actions: &mut Query<(&Action, &Interaction, Option<&mut ImageNode>, &mut Node)>,
-    tooltip: &mut String,
+    tooltip: &mut command_tooltip::Content,
 ) {
     let simulation = &battle.simulation;
     let scheme = &data.schemes[control_bar_index(simulation)];
@@ -1431,7 +1469,11 @@ fn update_actions(
     }
 }
 
-fn action_tooltip(action: &Action, battle: &Match, data: &UiData) -> Option<String> {
+fn action_tooltip(
+    action: &Action,
+    battle: &Match,
+    data: &UiData,
+) -> Option<command_tooltip::Content> {
     match *action {
         Action::Science { faction, index }
             if battle.promotions_open
@@ -1441,42 +1483,40 @@ fn action_tooltip(action: &Action, battle: &Match, data: &UiData) -> Option<Stri
             let cost = data
                 .label("TOOLTIP:ScienceCost")
                 .replace("%d", &science.cost.to_string());
-            Some(format!(
-                "{}\n{cost}\n{}",
-                science.label, science.description
-            ))
+            let mut content = command_tooltip::Content::new(&science.label, &science.description);
+            content.hotkey = science.label_hotkey;
+            if science.cost > 0 {
+                content.cost = cost;
+            }
+            Some(content)
         }
-        Action::Promotions => Some(format!(
-            "{}\n{}",
-            data.label("CONTROLBAR:GeneralsExperienceMenu"),
-            data.label("CONTROLBAR:GeneralsExperienceMenuDescription")
-        )),
+        Action::Promotions => {
+            let mut content = command_tooltip::Content::new(
+                data.label("CONTROLBAR:GeneralsExperienceMenu"),
+                data.label("CONTROLBAR:GeneralsExperienceMenuDescription"),
+            );
+            content.hotkey = data.promotions.label_hotkey;
+            Some(content)
+        }
         Action::Slot(slot) => {
             let command = selected_command(battle, data, slot)?;
-            Some(command.action.product().map_or_else(
-                || format!("{}\n{}", command.label, command.description),
-                |index| {
-                    format!(
-                        "{}\n${}\n{}",
-                        command.label,
-                        battle.simulation.build_cost(0, index),
-                        command.description
-                    )
-                },
-            ))
+            Some(command_tooltip::description(command, battle, data))
         }
-        Action::CancelConstruction => Some(format!(
-            "{}\n{}",
-            data.cancel_construction.label, data.cancel_construction.description
+        Action::CancelConstruction => Some(command_tooltip::description(
+            &data.cancel_construction,
+            battle,
+            data,
         )),
         Action::OclTimer => {
             let command = ocl_timer::command(battle, data)?;
-            Some(format!("{}\n{}", command.label, command.description))
+            Some(command_tooltip::description(command, battle, data))
         }
         Action::PowerShortcut { faction, slot } => {
             let command = power_shortcuts::command(battle, data, faction, slot)?;
-            let (label, description) = command_icons::power_text(battle, data, command);
-            Some(format!("{label}\n{description}"))
+            let (label, description, hotkey) = command_icons::power_text(battle, data, command);
+            let mut content = command_tooltip::Content::new(label, description);
+            content.hotkey = hotkey;
+            Some(content)
         }
         _ => None,
     }
@@ -1487,11 +1527,15 @@ fn update_layers(
     menu: &Menu,
     screen: &ResultsScreen,
     maps: Option<&crate::map_selection::MapSelection>,
+    controls: Option<&replay_controls::Controls>,
+    options: Option<&options::Editor>,
     layers: &mut Query<(&Layer, &mut Visibility)>,
 ) {
     for (layer, mut visibility) in layers {
         let visible = match layer {
-            Layer::Options => menu.options_open,
+            Layer::Options => {
+                menu.options_open && options.is_none_or(|editor| !editor.confirming_resolution())
+            }
             Layer::ObserverList(index) => {
                 battle.started
                     && !screen.scores()
@@ -1505,7 +1549,7 @@ fn update_layers(
                     && !battle.local_player_active()
                     && battle.observer_look_at_player.is_some()
             }
-            Layer::Game => battle.started && !screen.scores(),
+            Layer::Game | Layer::SuperweaponTimers => battle.started && !screen.scores(),
             Layer::Results => battle.started && screen.scores(),
             Layer::ResultBanner(victorious) => battle.started && screen.banner(*victorious),
             Layer::LocalDefeat => battle.started && screen.local_defeat(),
@@ -1518,7 +1562,12 @@ fn update_layers(
                     && battle.simulation.end_game_at.is_none()
             }
             Layer::Shell => !battle.started,
-            Layer::Menu => !battle.started && !matches!(menu.page, Page::Skirmish),
+            Layer::Menu => !battle.started && matches!(menu.page, Page::Main),
+            Layer::MenuLogo => {
+                !battle.started && !matches!(menu.page, Page::Skirmish) && !menu.library_open()
+            }
+            Layer::LoadReplay => !battle.started && matches!(menu.page, Page::LoadReplay),
+            Layer::Library => menu.library_open(),
             Layer::SinglePlayer => !battle.started && matches!(menu.page, Page::SinglePlayer),
             Layer::SkirmishUnderlying | Layer::SkirmishPlayer => {
                 !battle.started && matches!(menu.page, Page::Skirmish)
@@ -1540,7 +1589,9 @@ fn update_layers(
                     && matches!(menu.page, Page::Skirmish)
                     && menu.open == Some(*dropdown)
             }
-            Layer::Pause => battle.started && battle.paused && !screen.scores(),
+            Layer::Pause => {
+                !menu.library_open() && battle.started && battle.paused && !screen.scores()
+            }
             Layer::Confirmation(kind) => {
                 menu.confirmation == Some(*kind)
                     && if matches!(
@@ -1553,6 +1604,12 @@ fn update_layers(
                     }
             }
         };
+        let visible = visible
+            && (controls.is_none_or(replay_controls::Controls::bar_visible)
+                || !matches!(
+                    layer,
+                    Layer::Game | Layer::Promotions | Layer::ObserverList(_) | Layer::ObserverInfo
+                ));
         visibility.set_if_neq(if visible {
             Visibility::Inherited
         } else {
@@ -1565,7 +1622,7 @@ fn selection_tooltip(
     battle: &Match,
     data: &UiData,
     portraits: &Query<(&Picture, &Interaction)>,
-) -> String {
+) -> command_tooltip::Content {
     if portraits.iter().any(|(picture, interaction)| {
         matches!(picture, Picture::Portrait) && *interaction == Interaction::Hovered
     }) && let Some(unit) = battle
@@ -1574,12 +1631,12 @@ fn selection_tooltip(
         .and_then(|&id| battle.simulation.entities.get(id))
         .filter(|unit| unit.alive())
     {
-        return format!(
-            "{}\n{:.0} / {:.0}",
-            data.units[unit.type_index].name, unit.health, unit.max_health
+        return command_tooltip::Content::new(
+            &data.units[unit.type_index].name,
+            format!("{:.0} / {:.0}", unit.health, unit.max_health),
         );
     }
-    String::new()
+    command_tooltip::Content::default()
 }
 
 fn show_portrait(
@@ -1725,22 +1782,26 @@ type FontLabels<'w, 's> = Query<
     'w,
     's,
     (
-        &'static FontPoints,
+        AnyOf<(
+            &'static FontPoints,
+            &'static crate::control_bar::font_data::WindowFont,
+        )>,
         &'static mut TextFont,
+        &'static mut bevy::text::LineHeight,
         Option<&'static promotions::SerifFont>,
-        Option<&'static crate::control_bar::font_data::WindowFont>,
     ),
 >;
 
 fn update_fonts(data: &UiData, window: &Window, fonts: &mut FontLabels) {
     let render = window.physical_size().as_vec2();
     let output_scale = 1.0 / window.scale_factor();
-    for (size, mut font, serif, source) in fonts {
+    for ((size, source), mut font, mut line, serif) in fonts {
         if let Some(source) = source {
-            let (handle, pixels) = data.window_fonts.presentation(source, render, output_scale);
-            set_font(&mut font, handle, pixels);
+            data.window_fonts
+                .apply(source, render, output_scale, &mut font, &mut line);
             continue;
         }
+        let Some(size) = size else { continue };
         let handle = if serif.is_some() {
             data.serif_handle.clone()
         } else {
@@ -1754,8 +1815,19 @@ fn update_fonts(data: &UiData, window: &Window, fonts: &mut FontLabels) {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct UiAppearance<'w, 's> {
+    disabled_library: Query<'w, 's, (), With<library::DisabledButton>>,
+    data: Res<'w, UiData>,
+    menu: Res<'w, Menu>,
+    battle: Option<Res<'w, Match>>,
+    timings: Option<Res<'w, crate::render_performance::Timings>>,
+    keyboard: Option<Res<'w, menu::keyboard::Selection>>,
+    releases: Option<Res<'w, Releases>>,
+}
+
 pub fn appearance(
-    resources: (Res<UiData>, Res<Menu>, Option<Res<Match>>),
+    resources: UiAppearance,
     maps: Option<Res<crate::map_selection::MapSelection>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut fonts: FontLabels,
@@ -1763,33 +1835,39 @@ pub fn appearance(
     lists: Query<(&NativeList, &Interaction)>,
     mut parts: Query<(&MenuButtonPart, Option<&menu::DisabledPart>, &mut ImageNode)>,
 ) {
-    let (data, menu, battle) = resources;
+    let UiAppearance {
+        disabled_library,
+        data,
+        menu,
+        battle,
+        timings,
+        keyboard,
+        releases,
+    } = resources;
+    let _span = timings.map(|timings| timings.into_inner().span("main_ui_appearance"));
     let battle = battle.map(Res::into_inner);
     let maps = maps.map(Res::into_inner);
     let data = data.into_inner();
     let menu = menu.into_inner();
     let window = window.into_inner();
     update_fonts(data, window, &mut fonts);
-    let row_hovered = interactions.iter().any(|(action, interaction, _)| {
-        *interaction != Interaction::None
-            && row_dropdown(action).is_some_and(|list| menu.open == Some(list))
-    });
-    let list_hovered = row_hovered
-        || lists.iter().any(|(list, interaction)| {
-            menu.open == Some(list.0) && *interaction != Interaction::None
+    let pointer = releases.as_deref().is_none_or(Releases::pointer_highlights);
+    let row_hovered = pointer
+        && interactions.iter().any(|(action, interaction, _)| {
+            *interaction != Interaction::None
+                && row_dropdown(action).is_some_and(|list| menu.open == Some(list))
         });
+    let list_hovered = row_hovered
+        || pointer
+            && lists.iter().any(|(list, interaction)| {
+                menu.open == Some(list.0) && *interaction != Interaction::None
+            });
     for (part, disabled, mut image) in &mut parts {
-        if interactions.get(part.parent).is_ok_and(|(action, _, _)| {
-            maps.is_some_and(|maps| {
-                (matches!(action, Action::Start)
-                    && if battle.is_some() {
-                        !maps.maps[maps.current].admission.is_verified()
-                    } else {
-                        maps.maps[maps.current].admission.rejection().is_some()
-                    })
-                    || (maps.open && matches!(action, Action::MainMenu))
-            })
-        }) {
+        if disabled_library.contains(part.parent)
+            || interactions
+                .get(part.parent)
+                .is_ok_and(|(action, _, _)| map_button_disabled(action, maps, battle))
+        {
             let mut next = data.image(&part.images[0].replacen("Buttons-", "Buttons-Disabled-", 1));
             next.image_mode = image.image_mode.clone();
             set_image(&mut image, next);
@@ -1807,11 +1885,15 @@ pub fn appearance(
             Ok((action, interaction, _)) if row_dropdown(action).is_some() => {
                 // Requested pointer-row feedback is visual only; native selection
                 // still commits through the existing release dispatch.
-                if *interaction != Interaction::None {
+                if pointer && *interaction != Interaction::None {
                     2
                 } else if row_hovered {
                     0
-                } else if menu.selected(action) {
+                } else if keyboard
+                    .as_ref()
+                    .and_then(|keyboard| keyboard.entity)
+                    .map_or_else(|| menu.selected(action), |entity| entity == part.parent)
+                {
                     1 + usize::from(list_hovered)
                 } else {
                     0
@@ -1825,6 +1907,22 @@ pub fn appearance(
         next.image_mode = image.image_mode.clone();
         set_image(&mut image, next);
     }
+}
+
+fn map_button_disabled(
+    action: &Action,
+    maps: Option<&crate::map_selection::MapSelection>,
+    battle: Option<&Match>,
+) -> bool {
+    maps.is_some_and(|maps| {
+        (matches!(action, Action::Start)
+            && if battle.is_some_and(|battle| !battle.simulation.is_shell()) {
+                !maps.maps[maps.current].admission.is_verified()
+            } else {
+                maps.maps[maps.current].admission.rejection().is_some()
+            })
+            || (maps.open && matches!(action, Action::MainMenu))
+    })
 }
 
 const fn row_dropdown(action: &Action) -> Option<Dropdown> {

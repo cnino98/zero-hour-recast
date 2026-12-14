@@ -1,6 +1,7 @@
 //! SH `WeaponBonusUpdate` pulse and contained unit callback.
 use super::Skirmish;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub required: Vec<String>,
     pub forbidden: Vec<String>,

@@ -13,12 +13,13 @@ pub use power::PowerType;
 mod preparation;
 mod range;
 
+#[derive(serde::Serialize)]
 pub struct Power {
     pub name: String,
     pub kind: PowerType,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub struct Approach {
     pub start_range: f32,
     pub abort_range: f32,
@@ -27,7 +28,7 @@ pub struct Approach {
     pub flee_range: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub struct Timings {
     pub preparation: u32,
     pub persistent: u32,
@@ -38,6 +39,7 @@ pub struct Timings {
     pub variation: f32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Objects {
     pub name: String,
     pub bone: String,
@@ -47,21 +49,21 @@ pub struct Objects {
     pub persist_on_death: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Packing {
     pub skip_no_target: bool,
     pub flip_after_pack: bool,
     pub flip_after_unpack: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub struct Preparation {
     pub always_validate: bool,
     pub capture_fx: bool,
     pub persistence_recharges: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub struct Effects {
     pub value: i32,
     pub experience: i32,
@@ -69,6 +71,7 @@ pub struct Effects {
     pub lose_stealth: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Feedback {
     pub disable_particle: Option<String>,
     /// Pack, Unpack, `PrepSoundLoop`, `TriggerSound` in source field order.
@@ -77,6 +80,7 @@ pub struct Feedback {
     pub capture_tick: String,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub power: Option<Power>,
     pub approach: Approach,
@@ -88,7 +92,7 @@ pub struct Rules {
     pub feedback: Feedback,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) enum PackingState {
     None,
     Packed,
@@ -97,17 +101,20 @@ pub(super) enum PackingState {
     Packing,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Facing {
     initiated: bool,
     complete: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Preparing {
     frames: u32,
     within_start_range: bool,
     disable_particles: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     kind: PowerType,
     active: bool,
@@ -250,6 +257,7 @@ const RAISING_FLAG: u128 = 1 << 87;
 const ABILITY_MODEL_FLAGS: u128 = FIRING_A | PACKING | UNPACKING | RAISING_FLAG;
 
 /// Client effects retain the source/victim ownership at their actual callback.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum FeedbackEffect {
     Infiltration {
         building_stolen_warning: bool,
@@ -265,6 +273,7 @@ pub enum FeedbackEffect {
     },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct FeedbackEvent {
     pub object: usize,
     pub target: usize,

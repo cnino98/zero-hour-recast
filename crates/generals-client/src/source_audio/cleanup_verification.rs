@@ -80,6 +80,8 @@ pub mod tests {
             voices[voice.index()].name = "first".into();
         }
         audio.units.push(UnitAudio {
+            created: std::array::from_fn(|_| String::new()),
+            movement: std::array::from_fn(|_| String::new()),
             #[cfg(local_validation)]
             name: "Ambulance".into(),
             voices,

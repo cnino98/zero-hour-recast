@@ -3,6 +3,7 @@
 use super::{Entity, Order, Skirmish};
 use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum MainState {
     Active,
     Repulsors,
@@ -27,7 +28,9 @@ pub(in crate::skirmish) const COMMAND_FROM_SCRIPT: i32 = 1;
 pub(in crate::skirmish) const COMMAND_FROM_AI: i32 = 2;
 pub(in crate::skirmish) const COMMAND_FROM_DOZER: i32 = 3;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct MoveDestination {
+    pub(super) sound_active: bool,
     pub(super) position: [f32; 3],
     pub(super) adjusts: bool,
     pub(super) waiting: bool,
@@ -35,6 +38,7 @@ pub(super) struct MoveDestination {
     pub(super) path_timestamp: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Command {
     pub(super) locked: bool,
     pub(super) main_state: MainState,
@@ -74,6 +78,7 @@ impl Command {
             ],
             repulsor: super::ai_dispatch::RepulsorState::new(),
             move_to: MoveDestination {
+                sound_active: false,
                 position: [0.0; 3],
                 adjusts: true,
                 waiting: false,

@@ -13,7 +13,9 @@ use bevy::{
 };
 
 // GadgetComboBoxInput and GadgetListboxCreateScrollbar, physical creation pixels.
-const ROW_SPACING: f32 = 2.0;
+// computeTotalHeight adds one physical pixel per text row. Combo viewport adds two.
+const ROW_SPACING: f32 = 1.0;
+const VIEWPORT_ROW_SPACING: f32 = 2.0;
 const LIST_BORDER: f32 = 2.0;
 const FRAME_WIDTH: f32 = 1.0;
 const SCROLL_WIDTH: f32 = 21.0;
@@ -89,7 +91,7 @@ pub(super) fn spawn(
         let row = super::row(
             commands,
             data,
-            Dropdown::Faction(slot),
+            (Dropdown::Faction(slot), index),
             bounds,
             action,
             label,
@@ -235,6 +237,7 @@ pub struct Lists<'w, 's> {
     cursor: Local<'s, MessageCursor<MouseWheel>>,
     releases: Option<ResMut<'w, release_input::Releases>>,
     data: Option<Res<'w, UiData>>,
+    keyboard: Option<Res<'w, super::super::keyboard::Selection>>,
 }
 
 impl Lists<'_, '_> {
@@ -261,7 +264,7 @@ impl Lists<'_, '_> {
                 continue;
             }
             let row_height = height + ROW_SPACING;
-            let physical = panel_area(&list, scale, row_height);
+            let physical = panel_area(&list, scale, height + VIEWPORT_ROW_SPACING);
             *panel = Node {
                 border: UiRect::all(px(FRAME_WIDTH / window.scale_factor())),
                 ..at(Rect::from_corners(
@@ -271,6 +274,20 @@ impl Lists<'_, '_> {
             };
             let maximum = list.count - list.visible;
             if menu.open == Some(Dropdown::Faction(list.slot)) {
+                if let Some(keyboard) = self
+                    .keyboard
+                    .as_ref()
+                    .filter(|keyboard| keyboard.is_changed())
+                    && let Some((Dropdown::Faction(slot), index, top)) = keyboard.reveal
+                    && slot == list.slot
+                {
+                    if top || index < list.first {
+                        list.first = index.min(maximum);
+                    }
+                    if index >= list.first + list.visible {
+                        list.first = (index + 1 - list.visible).min(maximum);
+                    }
+                }
                 wheel_scroll(&mut list, &wheel, window_entity, cursor, physical);
                 if let Some(point) = cursor.filter(|_| maximum > 0) {
                     let [_, _, track, thumb] = scroll_rects(physical, list.first, maximum);

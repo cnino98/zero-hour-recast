@@ -22,6 +22,7 @@ pub use render::update;
 // W3DScorch.h MAX_SCORCH_MARKS.
 const MAX_SCORCH_MARKS: usize = 500;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Mark {
     pub position: [f32; 3],
     pub radius: f32,
@@ -89,6 +90,24 @@ impl Scorches {
         }
     }
 
+    pub(crate) fn saved(&self) -> VecDeque<Mark> {
+        self.marks.entries.clone()
+    }
+
+    pub(crate) fn validate_saved(marks: &VecDeque<Mark>) -> bool {
+        marks.len() <= MAX_SCORCH_MARKS
+            && marks.iter().all(|mark| {
+                (0..9).contains(&mark.kind)
+                    && mark.radius.is_finite()
+                    && mark.position.iter().all(|axis| axis.is_finite())
+            })
+    }
+
+    pub(crate) fn restore_saved(&mut self, marks: VecDeque<Mark>) {
+        self.marks.entries = marks;
+        self.marks.dirty = true;
+    }
+
     pub(crate) fn load(assets: &VirtualAssets) -> Result<Self, Box<dyn Error>> {
         let file = content::scan(assets.read("data/ini/gamedata.ini")?)?;
         let files = [file];
@@ -134,7 +153,7 @@ impl Scorches {
         let mut placed = Marks::new(false);
         for object in objects {
             // Native MapObject::isScorch tests the typed scorchType property.
-            let Some(MapValue::Int(kind)) = object.properties.get("scorchType") else {
+            let Some(kind) = object.scorch_type() else {
                 continue;
             };
             let radius = match object.properties.get("objectRadius") {
@@ -143,7 +162,7 @@ impl Scorches {
                 _ => return Err("scorch objectRadius must be a finite real".into()),
             };
             // W3DTerrainVisual passes raw map XYZ; ordinary object Z offsets do not apply.
-            placed.add(object.position, radius, *kind);
+            placed.add(object.position, radius, kind);
         }
         self.placed = placed;
         Ok(())

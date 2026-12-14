@@ -9,11 +9,13 @@ pub struct Promotions {
     pub experience_frame: Rect,
     pub close_label: String,
     pub accelerator: Option<char>,
+    pub label_hotkey: Option<usize>,
     pub transition_speed: f32,
 }
 
 pub struct ScienceButton {
     pub science: String,
+    pub label_hotkey: Option<usize>,
     pub window: String,
     pub image: String,
     pub label: String,
@@ -70,11 +72,16 @@ pub(super) fn load(
                 let science = value(&command.lines, 0, "Science")?;
                 let definition = find(&sciences, "Science", science)?;
                 let index = slot.checked_sub(1).ok_or("zero promotion command slot")?;
+                let label_key = value(&definition.lines, 0, "DisplayName")?;
+                let label = labels
+                    .get(&label_key.to_ascii_lowercase())
+                    .ok_or_else(|| format!("missing original UI text {label_key}"))?;
                 entries.push(ScienceButton {
                     science: science.into(),
                     window: format!("GeneralsExpPoints.wnd:ButtonRank{rank}Number{index}"),
                     image: value(&command.lines, 0, "ButtonImage")?.into(),
-                    label: translate(labels, value(&definition.lines, 0, "DisplayName")?)?,
+                    label: label.replace('&', ""),
+                    label_hotkey: label.find('&'),
                     description: translate(labels, value(&definition.lines, 0, "Description")?)?,
                     cost: value(&definition.lines, 0, "SciencePurchasePointCost")?.parse()?,
                 });
@@ -118,6 +125,7 @@ pub(super) fn load(
         experience_frame: experience_frame.ok_or("missing experience frame")?,
         close_label: translate(labels, "GUI:CloseExpScreen")?,
         transition_speed: transition_speed(options)?,
+        label_hotkey: label.find('&'),
         accelerator: label
             .split_once('&')
             .and_then(|(_, suffix)| suffix.chars().next()),

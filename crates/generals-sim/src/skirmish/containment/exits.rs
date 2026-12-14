@@ -2,6 +2,26 @@ use super::{Order, Skirmish};
 use crate::skirmish::startup;
 
 impl Skirmish {
+    /// `Team::evacuateTeam` forces removal immediately, without transport death
+    /// damage, exit eligibility checks or the player-command door queue.
+    pub(in crate::skirmish) fn remove_all_contained(&mut self, carrier: usize) {
+        if self.is_garrison(carrier) {
+            self.remove_garrison_contents(carrier);
+            return;
+        }
+        let passengers = if self.entities[carrier].containment.tunnel.is_some() {
+            // TunnelContain swaps the shared list before its removal callbacks.
+            std::mem::take(&mut self.tunnel_network_mut(carrier).passengers)
+        } else {
+            // Cave and redirected Overlord containers retain their own virtual
+            // removal callbacks, including last-passenger ownership changes.
+            self.passengers(carrier).to_vec()
+        };
+        for id in passengers {
+            self.remove_passenger(id, carrier);
+        }
+    }
+
     /// Virtual `ContainModuleInterface::killAllContained`, preserving callback list ownership.
     pub(in crate::skirmish) fn kill_all_contained(&mut self, carrier: usize) {
         match self.catalog[self.entities[carrier].type_index].contain_family() {

@@ -9,8 +9,8 @@ use bevy::{
     prelude::*,
     render::render_resource::{CompareFunction, PrimitiveTopology},
 };
-use generals_assets::{content, virtual_assets::VirtualAssets};
-use std::{collections::BTreeMap, error::Error, path::Path};
+use generals_assets::virtual_assets::VirtualAssets;
+use std::error::Error;
 
 // Z, tree scale, heading, sway and push are deliberately absent: the native
 // standalone shadow keeps angle zero and projects the authored size onto terrain.
@@ -22,6 +22,7 @@ struct Decal {
 
 #[derive(Resource)]
 pub struct Shadows {
+    pub(super) decals_enabled: bool,
     image: Option<Image>,
     mesh: Option<Handle<Mesh>>,
     mesh_entity: Option<Entity>,
@@ -29,27 +30,11 @@ pub struct Shadows {
     next: Vec<Decal>,
 }
 
-pub fn load(
-    assets: &VirtualAssets,
-    root: &Path,
-    has_trees: bool,
-) -> Result<Shadows, Box<dyn Error>> {
-    let text = match std::fs::read_to_string(root.join("UserData/Options.ini")) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
-    };
-    let options: BTreeMap<_, _> = text
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| (key.trim(), value.trim()))
-        .collect();
-    let globals = content::scan(assets.read("data/ini/gamedata.ini")?)?;
-    let levels = content::scan(assets.read("data/ini/gamelod.ini")?)?;
-    let enabled = enabled(&options, &globals, &levels)?;
+pub fn load(assets: &VirtualAssets, has_trees: bool) -> Result<Shadows, Box<dyn Error>> {
     Ok(Shadows {
-        image: if enabled && has_trees {
-            Some(texture(assets)?)
+        decals_enabled: true,
+        image: if has_trees {
+            Some(texture(assets, "shadow.tga")?)
         } else {
             None
         },
@@ -60,56 +45,8 @@ pub fn load(
     })
 }
 
-fn enabled(
-    options: &BTreeMap<&str, &str>,
-    globals: &generals_assets::content::ContentFile,
-    levels: &generals_assets::content::ContentFile,
-) -> Result<bool, Box<dyn Error>> {
-    let level = options
-        .get("StaticGameLOD")
-        .copied()
-        .ok_or("StaticGameLOD is Unknown: native hardware recommendation is not implemented")?;
-    if level.eq_ignore_ascii_case("Custom") {
-        let global = globals
-            .declarations
-            .iter()
-            .find(|item| item.kind == "GameData")
-            .ok_or("GameData missing")?;
-        let fallback = decal_setting(global)?.ok_or("GameData UseShadowDecals missing")?;
-        return Ok(options
-            .get("UseShadowDecals")
-            .copied()
-            .unwrap_or(fallback)
-            .eq_ignore_ascii_case("Yes"));
-    }
-    let name = ["Low", "Medium", "High", "VeryHigh"]
-        .into_iter()
-        .find(|name| name.eq_ignore_ascii_case(level))
-        .ok_or("Unknown StaticGameLOD")?;
-    // StaticGameLODInfo starts with true, then INI declarations overwrite fields.
-    let mut result = true;
-    for item in levels
-        .declarations
-        .iter()
-        .filter(|item| item.kind == "StaticGameLOD" && item.name.eq_ignore_ascii_case(name))
-    {
-        if let Some(value) = decal_setting(item)? {
-            result = value.eq_ignore_ascii_case("Yes");
-        }
-    }
-    Ok(result)
-}
-
-fn decal_setting(
-    item: &generals_assets::content::Declaration,
-) -> Result<Option<&str>, Box<dyn Error>> {
-    crate::skirmish_data::field(&item.lines, 0, "UseShadowDecals")
-        .map(crate::skirmish_data::scalar)
-        .transpose()
-}
-
-fn texture(assets: &VirtualAssets) -> Result<Image, Box<dyn Error>> {
-    let mut image = crate::source_texture::load(assets, "shadow.tga")?;
+pub fn texture(assets: &VirtualAssets, name: &str) -> Result<Image, Box<dyn Error>> {
+    let mut image = crate::source_texture::load(assets, name)?;
     image.texture_descriptor.format = image.texture_descriptor.format.remove_srgb_suffix();
     if let ImageSampler::Descriptor(sampler) = &mut image.sampler {
         sampler.address_mode_u = ImageAddressMode::ClampToEdge;
@@ -126,6 +63,11 @@ impl Shadows {
     // while only tree sway/push changes. Rebuild only when decal geometry changes.
     fn select(&mut self, buffer: &Buffer) -> bool {
         self.next.clear();
+        if !self.decals_enabled {
+            let changed = !self.current.is_empty();
+            self.current.clear();
+            return changed;
+        }
         for tree in &buffer.trees {
             let Some(kind) = tree.kind else {
                 continue;
@@ -228,37 +170,10 @@ impl Shadows {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, local_validation))]
 mod tests {
     use super::*;
 
-    fn fixture(text: &str) -> generals_assets::content::ContentFile {
-        content::scan(generals_assets::virtual_assets::Asset {
-            path: "tree-shadows.ini".into(),
-            origin: "native GameLOD fixture".into(),
-            bytes: text.as_bytes().to_vec(),
-        })
-        .unwrap()
-    }
-
-    #[test]
-    fn selected_static_lod_overrides_user_shadow_option_but_custom_uses_it() {
-        let globals = fixture("GameData\n UseShadowDecals = No\nEnd\n");
-        let levels = fixture(
-            "StaticGameLOD Low\n UseShadowDecals = No\nEnd\nStaticGameLOD High\n UseShadowDecals = Yes\nEnd\n",
-        );
-        let mut options = BTreeMap::from([("StaticGameLOD", "High"), ("UseShadowDecals", "No")]);
-        assert!(enabled(&options, &globals, &levels).unwrap());
-        options.insert("StaticGameLOD", "Low");
-        options.insert("UseShadowDecals", "Yes");
-        assert!(!enabled(&options, &globals, &levels).unwrap());
-        options.insert("StaticGameLOD", "Custom");
-        assert!(enabled(&options, &globals, &levels).unwrap());
-        options.remove("UseShadowDecals");
-        assert!(!enabled(&options, &globals, &levels).unwrap());
-    }
-
-    #[cfg(local_validation)]
     include!(concat!(
         env!("GENERALS_LOCAL_VALIDATION"),
         "/client/tree_buffer/shadows/tests/installed_items.rs"

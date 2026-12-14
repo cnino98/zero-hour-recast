@@ -46,6 +46,7 @@ pub fn rotate(basis: &mut [[f32; 3]; 3], angles: [f32; 3]) {
 }
 
 /// Retained native matrix components beyond the cached Object heading/position.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Matrix {
     pub basis: [[f32; 3]; 3],
     // Thing::setOrientation on terrain can leave matrix Z distinct from cached Z.

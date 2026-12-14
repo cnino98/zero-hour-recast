@@ -186,3 +186,34 @@ fn science_research_requires_all_authored_sciences_before_charging() {
     game.cancel_upgrade(0, producer, 0).unwrap();
     assert_eq!(game.players[0].cash, cash);
 }
+
+#[test]
+fn object_upgrade_applicability_combines_masks_and_rejects_conflicts_and_executed_mux() {
+    use crate::skirmish::{Faction, Kind};
+    let mut game = tests::game();
+    let mut unit = tests::fixture_type(Faction::Usa, Kind::Factory);
+    // Fixture factories already contain AI/production/exit modules. The native
+    // executed mask is indexed by that actual module ordinal, not upgrade count.
+    let upgrade_module = unit.behavior_modules.len();
+    tests::register_behavior(&mut unit, "WeaponBonusUpgrade", 0x80);
+    let data = &mut unit.behavior_modules.last_mut().unwrap().upgrade;
+    data.triggers = vec!["Candidate".into(), "PlayerTrigger".into()];
+    data.requires_all = true;
+    data.conflicts = vec!["Conflict".into()];
+    let kind = game.catalog.len();
+    game.catalog.push(unit);
+    let id = game.spawn(kind, 0, [350.0; 2], false);
+    assert!(!game.object_affected_by_upgrade(id, "Candidate"));
+    game.players[0].upgrades.push("PlayerTrigger".into());
+    assert!(game.object_affected_by_upgrade(id, "Candidate"));
+    game.entities[id]
+        .maintenance
+        .upgrades
+        .push("Conflict".into());
+    assert!(!game.object_affected_by_upgrade(id, "Candidate"));
+    game.entities[id].maintenance.upgrades.clear();
+    let object = game.entities[id].update_owner;
+    game.update_objects[object].upgrade_executed[upgrade_module] = true;
+    assert!(!game.object_affected_by_upgrade(id, "Candidate"));
+    assert!(!game.object_affected_by_upgrade(usize::MAX, "Candidate"));
+}

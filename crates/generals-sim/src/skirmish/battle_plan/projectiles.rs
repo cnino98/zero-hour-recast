@@ -1,6 +1,7 @@
 //! Projectile detonation ORs its live conditions with the launcher's saved flags.
 use super::super::{Entity, WeaponRules};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Damage {
     launch_flags: u32,
 }

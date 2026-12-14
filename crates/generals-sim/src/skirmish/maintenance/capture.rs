@@ -2,6 +2,7 @@
 use super::super::Skirmish;
 mod defection;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum CaptureEffect {
     Captured,
     DefectedWithoutDrawable,
@@ -10,6 +11,7 @@ pub enum CaptureEffect {
     DefectorTick,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CaptureEvent {
     pub object: usize,
     pub target: usize,

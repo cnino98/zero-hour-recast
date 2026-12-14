@@ -3,7 +3,7 @@ use crate::skirmish::{Kind, Skirmish, tests};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-fn fixture() -> (Skirmish, [usize; 3]) {
+pub(super) fn fixture() -> (Skirmish, [usize; 3]) {
     let mut game = tests::game();
     let layer = game
         .movement_terrain
@@ -73,7 +73,7 @@ fn same_infos(left: &[(LayerCell, CellInfo)], right: &[(LayerCell, CellInfo)]) {
     }
 }
 
-fn same_search(left: &SearchResult, right: &SearchResult) {
+pub(super) fn same_search(left: &SearchResult, right: &SearchResult) {
     assert_eq!(left.cells, right.cells);
     same_infos(&left.info_cleanup, &right.info_cleanup);
     same_infos(&left.retained_infos, &right.retained_infos);
@@ -103,7 +103,10 @@ fn same_search(left: &SearchResult, right: &SearchResult) {
     }
 }
 
-fn same_retained(left: &BTreeMap<LayerCell, CellInfo>, right: &BTreeMap<LayerCell, CellInfo>) {
+pub(super) fn same_retained(
+    left: &BTreeMap<LayerCell, CellInfo>,
+    right: &BTreeMap<LayerCell, CellInfo>,
+) {
     assert_eq!(left.len(), right.len());
     for ((left_node, left), (right_node, right)) in left.iter().zip(right) {
         assert!(left_node == right_node);
@@ -112,8 +115,14 @@ fn same_retained(left: &BTreeMap<LayerCell, CellInfo>, right: &BTreeMap<LayerCel
     }
 }
 
-fn owned_route_context(game: &Skirmish, actor: usize) -> BTreeMap<u8, crate::grid::RouteUnits> {
-    let (mut full, _) = game.layer_route_context(actor);
+fn owned_route_context(
+    game: &Skirmish,
+    actor: usize,
+) -> BTreeMap<u8, crate::grid::RouteUnits<'static>> {
+    let mut full: BTreeMap<_, _> = std::iter::once(1)
+        .chain(game.movement_terrain.path_layers())
+        .map(|layer| (layer, super::eager_tests::eager(game, actor, layer)))
+        .collect();
     // Independent old producer: materialize each layer from authoritative
     // INFO with the original filters, preserving actor-relative flags.
     for (&layer, units) in &mut full {

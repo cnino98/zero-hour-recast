@@ -3,12 +3,19 @@ use crate::control_bar::UiData;
 use bevy::prelude::*;
 use generals_assets::HeightMap;
 use generals_assets::{content, map::MapData, virtual_assets::VirtualAssets};
-use std::error::Error;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+};
 
 mod custom;
+mod geometry;
 mod pointer;
+mod setup_preview;
+pub use setup_preview::update as update_setup_markers;
 pub mod preview;
 pub use pointer::{DoubleClickInterval, input as pointer_input};
+pub use pointer::{drag_position as list_drag_position, thumb as list_thumb, track as list_track};
 mod ui;
 pub use ui::{setup, update};
 #[cfg(any(test, local_validation))]
@@ -70,12 +77,48 @@ pub struct MapSelection {
     pub catalog_state: CatalogState,
     unlisted: Option<usize>,
     highlighted: Option<usize>,
+    // Type-ahead changes the list cursor without emitting GLM_SELECTED.
+    previewed: Option<usize>,
     top: usize,
     display_pos: f32,
+    slider_display: Option<f32>,
     list_focused: bool,
+    geometry: Option<geometry::Geometry>,
 }
 
 impl MapSelection {
+    pub(crate) fn entry_at_row(&self, row: usize) -> Option<&MapEntry> {
+        self.index(row).and_then(|index| self.maps.get(index))
+    }
+
+    pub(crate) fn preview_tooltip(
+        &self,
+        data: &UiData,
+        point: Vec2,
+        window: &Window,
+    ) -> Option<&'static str> {
+        if self.open {
+            return None;
+        }
+        let map = self.maps.get(self.current)?;
+        let area = crate::playtest_ui::window_geometry::render_rect(
+            data.windows["SkirmishGameOptionsMenu.wnd:MapWindow"],
+            window.physical_size().as_vec2(),
+        );
+        for (positions, tag) in [
+            (&map.tech, "TOOLTIP:TechBuilding"),
+            (&map.supplies, "TOOLTIP:SupplyDock"),
+        ] {
+            if positions.iter().any(|position| {
+                let rect = preview::additional(area, map.extent, *position);
+                point.cmpgt(rect.min).all() && point.cmplt(rect.max).all()
+            }) {
+                return Some(tag);
+            }
+        }
+        None
+    }
+
     fn count(&self) -> usize {
         self.maps
             .iter()
@@ -103,18 +146,20 @@ impl MapSelection {
             .row(self.current)
             .and_then(|row| self.index(row))
             .or_else(|| self.index(0));
+        self.previewed = self.highlighted;
         let row = self
             .highlighted
             .and_then(|index| self.row(index))
             .unwrap_or(0);
         // MapUtil968–980 reveals an offscreen selection near the middle.
-        self.top = if row >= ui::ROWS {
-            row.saturating_sub((ui::ROWS / 2).max(1))
-                .min(self.count().saturating_sub(ui::ROWS))
+        self.top = if row >= self.visible_rows() {
+            row.saturating_sub((self.visible_rows() / 2).max(1))
+                .min(self.count().saturating_sub(self.visible_rows()))
         } else {
             0
         };
-        self.display_pos = pointer::row_position(self.top);
+        self.display_pos = self.row_position(self.top);
+        self.slider_display = None;
         self.list_focused = false;
     }
 
@@ -197,25 +242,62 @@ impl MapSelection {
                 }
                 (KeyCode::ArrowUp | KeyCode::ArrowDown, ButtonState::Pressed) => {
                     let previous_top = self.top;
-                    if let Some(index) = self.highlighted.and_then(|index| self.row(index)) {
-                        let next = if key == KeyCode::ArrowUp {
-                            index.saturating_sub(1)
-                        } else {
-                            (index + 1).min(self.count().saturating_sub(1))
-                        };
-                        self.highlighted = self.index(next);
-                        if next < self.top {
-                            self.top = next;
-                        }
-                        if next >= self.top + ui::ROWS {
-                            self.top = next + 1 - ui::ROWS;
-                        }
+                    let next =
+                        self.highlighted
+                            .and_then(|index| self.row(index))
+                            .map_or(0, |index| {
+                                if key == KeyCode::ArrowUp {
+                                    index.saturating_sub(1)
+                                } else {
+                                    (index + 1).min(self.count().saturating_sub(1))
+                                }
+                            });
+                    self.highlighted = self.index(next);
+                    self.previewed = self.highlighted;
+                    if next < self.top {
+                        self.top = next;
+                    }
+                    if next >= self.top + self.visible_rows() {
+                        self.top = next + 1 - self.visible_rows();
                     }
                     if self.top != previous_top {
-                        self.display_pos = pointer::row_position(self.top);
+                        self.display_pos = self.row_position(self.top);
+                        self.slider_display = None;
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    // GadgetListBoxInput697–756 wraps from the following row and scrolls the
+    // match to the top. It deliberately does not notify the map-preview owner.
+    fn type_ahead(&mut self, text: &str) {
+        if !self.open || !self.list_focused {
+            return;
+        }
+        let Some(first) = text.chars().next().filter(char::is_ascii_graphic) else {
+            return;
+        };
+        let count = self.count();
+        let start = self
+            .highlighted
+            .and_then(|index| self.row(index))
+            .map_or(0, |row| row + 1);
+        for offset in 0..count {
+            let row = (start + offset) % count;
+            let index = self.index(row).expect("native list row");
+            if self.maps[index]
+                .title
+                .chars()
+                .next()
+                .is_some_and(|letter| letter.eq_ignore_ascii_case(&first))
+            {
+                self.highlighted = Some(index);
+                self.top = row;
+                self.display_pos = self.row_position(self.top);
+                self.slider_display = None;
+                break;
             }
         }
     }
@@ -238,6 +320,7 @@ impl MapSelection {
             Action::MapRow(row) => {
                 if let Some(index) = self.index(row) {
                     self.highlighted = Some(index);
+                    self.previewed = self.highlighted;
                     self.list_focused = true;
                 }
             }
@@ -252,8 +335,9 @@ impl MapSelection {
                 self.top = self
                     .top
                     .saturating_add_signed(delta)
-                    .min(self.count().saturating_sub(ui::ROWS));
-                self.display_pos = pointer::row_position(self.top);
+                    .min(self.count().saturating_sub(self.visible_rows()));
+                self.display_pos = self.row_position(self.top);
+                self.slider_display = None;
             }
             _ => return false,
         }
@@ -315,15 +399,70 @@ fn selection(catalog: Catalog, current: usize) -> MapSelection {
         catalog_state: CatalogState::Ready,
         unlisted: None,
         highlighted: None,
+        previewed: None,
         top: 0,
         display_pos: 0.0,
+        slider_display: None,
         list_focused: false,
+        geometry: None,
     }
 }
 
 struct Catalog {
     maps: Vec<MapEntry>,
     rejected: Vec<(String, String)>,
+}
+
+// ReplayMenuInit resolves the full map-cache filename independently of chooser
+// category, duplicate display names, selected map and preview availability.
+pub fn replay_titles(
+    assets: &VirtualAssets,
+    data: &UiData,
+    paths: &BTreeSet<String>,
+) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+    let mut titles = BTreeMap::new();
+    let official = content::scan(assets.read("maps/mapcache.ini")?)?;
+    for entry in official
+        .declarations
+        .iter()
+        .filter(|entry| entry.kind == "MapCache")
+    {
+        let filename = decode(&entry.name)?.replace('\\', "/");
+        let key = filename.to_lowercase();
+        if paths.contains(&key) && key.starts_with("maps/") {
+            let tag = decode(cache_value(entry, "nameLookupTag"))?;
+            let players = cache_value(entry, "numPlayers").parse()?;
+            titles.insert(
+                key,
+                display_title(
+                    data,
+                    filename.rsplit('/').next().unwrap_or(&filename),
+                    &tag,
+                    players,
+                ),
+            );
+        }
+    }
+    let mut custom = paths
+        .iter()
+        .filter(|path| path.starts_with("user-maps/"))
+        .peekable();
+    if custom.peek().is_some() {
+        let mut rejected = Vec::new();
+        let cache = custom::read_cache(assets, &mut rejected);
+        for (path, reason) in rejected {
+            eprintln!("Map cache {path}: {reason}");
+        }
+        for path in custom.filter(|path| custom::valid_filename(path)) {
+            match custom::replay_title(assets, path, data, cache.as_ref()) {
+                Ok(title) => {
+                    titles.insert(path.clone(), title);
+                }
+                Err(error) => eprintln!("Replay map unavailable {path}: {error}"),
+            }
+        }
+    }
+    Ok(titles)
 }
 
 fn catalog(assets: &VirtualAssets, data: &mut UiData) -> Result<Catalog, Box<dyn Error>> {
@@ -416,19 +555,10 @@ fn metadata(
         .rsplit_once('/')
         .map_or(path.as_str(), |(_, name)| name);
     let tag = decode(cache_value(entry, "nameLookupTag"))?;
-    let title = if tag.is_empty() {
-        filename.to_owned()
-    } else {
-        lookup_title(data, &tag)
-    };
+    let title = display_title(data, filename, &tag, starts.len());
     if title.is_empty() {
         return Ok(None);
     }
-    let title = if starts.len() >= 2 {
-        format!("{title} ({})", starts.len())
-    } else {
-        title
-    };
     let boundary = map
         .heightmap
         .boundaries
@@ -459,6 +589,19 @@ fn metadata(
         tech: preview::positions(entry, "techPosition")?,
         admission: Admission::Unknown,
     }))
+}
+
+fn display_title(data: &UiData, filename: &str, tag: &str, players: usize) -> String {
+    let title = if tag.is_empty() {
+        filename.to_owned()
+    } else {
+        lookup_title(data, tag)
+    };
+    if players >= 2 && !title.is_empty() {
+        format!("{title} ({players})")
+    } else {
+        title
+    }
 }
 
 fn lookup_title(data: &UiData, tag: &str) -> String {
@@ -513,6 +656,13 @@ fn decode(value: &str) -> Result<String, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     mod custom;
+    #[cfg(local_validation)]
+    mod keyboard {
+        include!(concat!(
+            env!("GENERALS_LOCAL_VALIDATION"),
+            "/client/map_selection/tests/keyboard.rs"
+        ));
+    }
     use super::*;
     use crate::playtest_ui::Action;
 
@@ -551,9 +701,12 @@ mod tests {
             catalog_state: CatalogState::Ready,
             unlisted: None,
             highlighted: None,
+            previewed: None,
             top: 0,
             display_pos: 0.0,
+            slider_display: None,
             list_focused: false,
+            geometry: None,
         };
         maps.activate(&Action::SelectMap);
         maps.activate(&Action::MapRow(1));
@@ -602,9 +755,12 @@ mod tests {
             catalog_state: CatalogState::Ready,
             unlisted: None,
             highlighted: None,
+            previewed: None,
             top: 0,
             display_pos: 0.0,
+            slider_display: None,
             list_focused: false,
+            geometry: None,
         };
         maps.activate(&Action::SelectMap);
         maps.key(KeyCode::Enter, ButtonState::Released);

@@ -18,6 +18,7 @@ pub struct PulseInspection<'w, 's> {
     lasers: Res<'w, Lasers>,
     ui: Res<'w, UiData>,
     promotions: Res<'w, PromotionTransition>,
+    controls: Option<Res<'w, crate::playtest_ui::replay_controls::Controls>>,
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<WorldCamera>>,
     meshes: Res<'w, Assets<Mesh>>,
@@ -84,6 +85,9 @@ impl PulseInspection<'_, '_> {
                                 *position,
                                 &self.ui,
                                 &self.promotions,
+                                self.controls.as_deref().is_none_or(
+                                    crate::playtest_ui::replay_controls::Controls::bar_visible,
+                                ),
                             ),
                         )
                     });
@@ -132,6 +136,7 @@ impl PulseInspection<'_, '_> {
             lasers,
             ui,
             promotions,
+            controls,
             window,
             camera,
             meshes,
@@ -155,7 +160,16 @@ impl PulseInspection<'_, '_> {
                     .world_to_viewport(transform, point)
                     .is_ok_and(|position| {
                         viewport.contains(position)
-                            && !captures_pointer(battle, window, position, ui, promotions)
+                            && !captures_pointer(
+                                battle,
+                                window,
+                                position,
+                                ui,
+                                promotions,
+                                controls.as_deref().is_none_or(
+                                    crate::playtest_ui::replay_controls::Controls::bar_visible,
+                                ),
+                            )
                     })
             }) {
                 continue;

@@ -1,4 +1,4 @@
-use generals_sim::skirmish::{LOGIC_FRAMES_PER_SECOND, LOGIC_FRAMES_PER_SECOND_REAL};
+use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 // GameData gravity is authored per second squared; Locomotor uses logic frames.
 const GRAVITY_FRAME_SCALE: f32 =
     (1.0 / LOGIC_FRAMES_PER_SECOND_REAL) * (1.0 / LOGIC_FRAMES_PER_SECOND_REAL);
@@ -100,7 +100,11 @@ mod deployment;
 mod drones;
 mod fake_buildings;
 
-pub use fake_buildings::REAL_TEMPLATES as REAL_FAKE_REPLACEMENTS;
+mod fields;
+pub use fields::{
+    blocks, duration_frames, field, finite_number, number, optional_number, scalar, source_real,
+    text, unsigned,
+};
 mod fire;
 mod garrisons;
 mod general_roster;
@@ -179,15 +183,42 @@ impl SkirmishData {
         terrain: generals_sim::terrain::TerrainMap,
         layout: generals_sim::skirmish::MapLayout,
     ) -> Result<generals_sim::skirmish::Skirmish, Box<dyn Error>> {
-        let mut simulation = generals_sim::skirmish::Skirmish::new(
-            terrain,
-            self.types,
-            Faction::Usa,
-            Faction::China,
-            self.economy,
-            self.ai,
-            layout,
-        )?;
+        self.into_mode(terrain, layout, false)
+    }
+
+    pub fn into_shell(
+        self,
+        terrain: generals_sim::terrain::TerrainMap,
+        layout: generals_sim::skirmish::MapLayout,
+    ) -> Result<generals_sim::skirmish::Skirmish, Box<dyn Error>> {
+        self.into_mode(terrain, layout, true)
+    }
+
+    fn into_mode(
+        self,
+        terrain: generals_sim::terrain::TerrainMap,
+        layout: generals_sim::skirmish::MapLayout,
+        shell: bool,
+    ) -> Result<generals_sim::skirmish::Skirmish, Box<dyn Error>> {
+        let mut simulation = if shell {
+            generals_sim::skirmish::Skirmish::new_shell(
+                terrain,
+                self.types,
+                self.economy,
+                self.ai,
+                layout,
+            )?
+        } else {
+            generals_sim::skirmish::Skirmish::new(
+                terrain,
+                self.types,
+                Faction::Usa,
+                Faction::China,
+                self.economy,
+                self.ai,
+                layout,
+            )?
+        };
         simulation.gravity = self.gravity;
         simulation.configure_delivery_lists(self.deliveries)?;
         simulation.configure_disabled_sounds(self.disabled_sounds);
@@ -258,6 +289,25 @@ pub fn load_for_factions(
     records: &[generals_assets::map::MapObject],
     factions: &[Faction],
 ) -> Result<SkirmishData, Box<dyn Error>> {
+    load_catalog(assets, records, factions, &[])
+}
+
+pub fn load_for_shell(
+    assets: &VirtualAssets,
+    records: &[generals_assets::map::MapObject],
+    metadata: &generals_assets::scripts::MapScripts,
+    templates: &[String],
+) -> Result<SkirmishData, Box<dyn Error>> {
+    let factions = general_roster::shell_factions(metadata)?;
+    load_catalog(assets, records, &factions, templates)
+}
+
+fn load_catalog(
+    assets: &VirtualAssets,
+    records: &[generals_assets::map::MapObject],
+    factions: &[Faction],
+    templates: &[String],
+) -> Result<SkirmishData, Box<dyn Error>> {
     let roster_files = source_files(assets)?;
     let mut types = Vec::new();
     let mut models = Vec::new();
@@ -265,8 +315,13 @@ pub fn load_for_factions(
         .iter()
         .map(|(name, faction, kind)| (String::from(*name), *faction, *kind))
         .collect();
-    roster.extend(
+    let placed = if templates.is_empty() {
         garrisons::templates(&roster_files, records)?
+    } else {
+        garrisons::templates_with_extra(&roster_files, records, templates)?
+    };
+    roster.extend(
+        placed
             .into_iter()
             .map(|(name, kind)| (name.to_owned(), Faction::Civilian, kind)),
     );
@@ -284,6 +339,9 @@ pub fn load_for_factions(
     }
     general_roster::extend(assets, factions, &mut roster)?;
     let (files, metadata) = source_files::with_runtime_dependencies(assets, &mut roster)?;
+    if !templates.is_empty() {
+        general_roster::classify_shell(assets, &files, &mut roster[ROSTER.len()..])?;
+    }
     let selected: Vec<_> = roster.iter().map(|(name, _, _)| name.as_str()).collect();
     let mut deliveries = reinforcement::lists(&files, &selected)?;
     deliveries.extend(power_ocl::deliveries(&files, &selected)?);
@@ -331,16 +389,7 @@ pub fn load_for_factions(
     aircraft_death::validate_targets(&types)?;
     helicopter_death::validate(&types)?;
     let global = &definition(&files, "GameData", "")?.lines;
-    let economy = EconomyRules {
-        allowed_build_height_variation: number(global, 0, "AllowedHeightVariationForBuilding")?,
-        min_build_edge_distance: number(global, 0, "MinDistFromEdgeOfMapForBuild")?,
-        starting_cash: unsigned(global, 0, "DefaultStartingCash")?,
-        supply_value: unsigned(global, 0, "ValuePerSupplyBox")?,
-        supply_build_border: number(global, 0, "SupplyBuildBorder")?,
-        low_energy_penalty_modifier: number(global, 0, "LowEnergyPenaltyModifier")?,
-        min_low_energy_production_speed: number(global, 0, "MinLowEnergyProductionSpeed")?,
-        max_low_energy_production_speed: number(global, 0, "MaxLowEnergyProductionSpeed")?,
-    };
+    let economy = economy_rules(global)?;
     maintenance::validate_hole_references(&types)?;
     let progression = crate::progression_data::load(assets, &files, &mut types)?;
     let disabled_sounds = disabled_sounds(&files)?;
@@ -356,6 +405,19 @@ pub fn load_for_factions(
         models,
         economy,
         ai: ai_rules(assets)?,
+    })
+}
+
+fn economy_rules(global: &[ContentLine]) -> Result<EconomyRules, Box<dyn Error>> {
+    Ok(EconomyRules {
+        allowed_build_height_variation: number(global, 0, "AllowedHeightVariationForBuilding")?,
+        min_build_edge_distance: number(global, 0, "MinDistFromEdgeOfMapForBuild")?,
+        starting_cash: unsigned(global, 0, "DefaultStartingCash")?,
+        supply_value: unsigned(global, 0, "ValuePerSupplyBox")?,
+        supply_build_border: number(global, 0, "SupplyBuildBorder")?,
+        low_energy_penalty_modifier: number(global, 0, "LowEnergyPenaltyModifier")?,
+        min_low_energy_production_speed: number(global, 0, "MinLowEnergyProductionSpeed")?,
+        max_low_energy_production_speed: number(global, 0, "MaxLowEnergyProductionSpeed")?,
     })
 }
 
@@ -982,13 +1044,12 @@ fn load_locomotor(
     stats.preferred_height = locomotor::signed_real(lines, 0, "PreferredHeight", 0.0)?;
     stats.chinook = chinook::load(files, object, lines)?;
     stats.aircraft = aircraft::load(files, object)?;
-    stats.movement_surface = locomotor_surface(lines, stats.speed, &stats.locomotor)?;
+    stats.movement_surface = locomotor_surface(lines, &stats.locomotor)?;
     Ok(())
 }
 
 fn locomotor_surface(
     lines: &[ContentLine],
-    speed: f32,
     locomotor: &Locomotor,
 ) -> Result<MovementSurface, Box<dyn Error>> {
     use generals_sim::skirmish::flight::{Appearance, Height};
@@ -996,12 +1057,10 @@ fn locomotor_surface(
     match locomotor_surface_mask(lines)? {
         1 | 17 => Ok(MovementSurface::Ground),
         8 => Ok(MovementSurface::Air),
-        3 if speed == 0.0
-            && locomotor.speed_damaged == 0.0
-            && locomotor.flight.as_ref().is_some_and(|flight| {
-                matches!(flight.appearance, Appearance::Hover)
-                    && matches!(flight.height, Height::Surface)
-            }) =>
+        3 if locomotor.flight.as_ref().is_some_and(|flight| {
+            matches!(flight.appearance, Appearance::Hover)
+                && matches!(flight.height, Height::Surface)
+        }) =>
         {
             Ok(MovementSurface::Ground)
         }
@@ -1321,14 +1380,6 @@ fn unit_ai(object: &Declaration) -> Result<UnitAi, Box<dyn Error>> {
     Ok(ai)
 }
 
-pub fn duration_frames(line: &ContentLine) -> Result<u32, Box<dyn Error>> {
-    // All active AI millisecond fields are integer-valued in the installed INIs.
-    let milliseconds: u32 = scalar(line)?.parse()?;
-    Ok(u32::try_from(
-        (u64::from(milliseconds) * u64::from(LOGIC_FRAMES_PER_SECOND)).div_ceil(1000),
-    )?)
-}
-
 fn ai_rules(assets: &VirtualAssets) -> Result<AiRules, Box<dyn Error>> {
     let mut rules = AiRules::default();
     // AI::init loads the defaults first, then the installation's override file.
@@ -1467,28 +1518,33 @@ pub fn normal_model(assets: &VirtualAssets, object: &Declaration) -> Result<Mode
         {
             return Err("fire object must retain original invisible draw".into());
         }
-        return Ok(Model {
-            hlod: false,
-            emitter: None,
-            scene_sphere: None,
-            scene_bounds: generals_assets::w3d::Bounds {
-                min: [0.0; 3],
-                max: [0.0; 3],
-            },
-            meshes: Vec::new(),
-            bone_names: Vec::new(),
-            hierarchy: None,
-            bounds: generals_assets::w3d::Bounds {
-                min: [0.0; 3],
-                max: [0.0; 3],
-            },
-        });
+        return Ok(absent_drawable_model());
     }
     let model = normal_draw_model(assets, draw)?;
     if model.emitter.is_some() {
         crate::w3d_emitter::validate_object(object)?;
     }
     Ok(model)
+}
+
+const fn absent_drawable_model() -> Model {
+    Model {
+        hlod: false,
+        emitter: None,
+        shadow_lod: None,
+        scene_sphere: None,
+        scene_bounds: generals_assets::w3d::Bounds {
+            min: [0.0; 3],
+            max: [0.0; 3],
+        },
+        meshes: Vec::new(),
+        bone_names: Vec::new(),
+        hierarchy: None,
+        bounds: generals_assets::w3d::Bounds {
+            min: [0.0; 3],
+            max: [0.0; 3],
+        },
+    }
 }
 
 pub fn normal_draw_model(
@@ -1510,7 +1566,14 @@ pub fn normal_draw_model(
     } else {
         text(state, 2, "Model")?
     };
-    let mut model = state_model(assets, name, state)?;
+    let mut model = if direct {
+        state_model(assets, name, state)?
+    } else {
+        let Some(model) = optional_state_model(assets, name, state)? else {
+            return Ok(absent_drawable_model());
+        };
+        model
+    };
     if let Some(definition) = &model.emitter {
         crate::w3d_emitter::validate_draw(draw, definition)?;
     }
@@ -1541,21 +1604,34 @@ pub fn conditional_draw_model(
     if name.is_empty() || name.eq_ignore_ascii_case("NONE") {
         return Ok(Model::null());
     }
-    let mut model = match state_model(assets, name, &state) {
-        Ok(model) => model,
-        Err(error)
-            if matches!(error.downcast_ref::<generals_assets::AssetError>(),
-            Some(generals_assets::AssetError::Missing(path)) if path == &format!("art/w3d/{}.w3d", name.to_ascii_lowercase())) =>
-        {
-            Model::null()
-        }
-        Err(error) => return Err(error),
+    let Some(mut model) = optional_state_model(assets, name, &state)? else {
+        return Ok(absent_drawable_model());
     };
     if let Some(definition) = &model.emitter {
         crate::w3d_emitter::validate_draw(draw, definition)?;
     }
     hide_idle_effects(&mut model, &state);
     Ok(model)
+}
+
+pub fn optional_state_model(
+    assets: &VirtualAssets,
+    name: &str,
+    state: &[ContentLine],
+) -> Result<Option<Model>, Box<dyn Error>> {
+    match state_model(assets, name, state) {
+        Ok(model) => Ok(Some(model)),
+        Err(error)
+            if matches!(error.downcast_ref::<generals_assets::AssetError>(),
+            Some(generals_assets::AssetError::Missing(path)) if path == &format!("art/w3d/{}.w3d", name.to_ascii_lowercase())) =>
+        {
+            // W3DModelDraw::setModelState keeps a null render object if the
+            // authored prototype is absent. Its owning object keeps updating.
+            eprintln!("Original draw model unavailable: {name}");
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub fn state_model(
@@ -1699,30 +1775,6 @@ fn normal_state(draw: &[ContentLine]) -> Result<&[ContentLine], Box<dyn Error>> 
         .ok_or_else(|| "primary Draw has no normal condition state".into())
 }
 
-pub fn blocks<'a>(
-    lines: &'a [ContentLine],
-    depth: u32,
-    key: &str,
-) -> Result<Vec<&'a [ContentLine]>, Box<dyn Error>> {
-    let mut found = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        if line.depth == Some(depth) && line.tokens.first().is_some_and(|token| token == key) {
-            let end = lines[index + 1..]
-                .iter()
-                .position(|line| {
-                    line.depth == Some(depth)
-                        && line
-                            .tokens
-                            .first()
-                            .is_some_and(|token| token.eq_ignore_ascii_case("End"))
-                })
-                .ok_or_else(|| format!("unclosed {key} block at line {}", line.line))?;
-            found.push(&lines[index..=index + 1 + end]);
-        }
-    }
-    Ok(found)
-}
-
 fn normal_set<'a>(
     lines: &'a [ContentLine],
     key: &str,
@@ -1765,84 +1817,6 @@ fn selected_pair<'a>(
     Ok(found)
 }
 
-pub fn field<'a>(lines: &'a [ContentLine], depth: u32, key: &str) -> Option<&'a ContentLine> {
-    // INI::initFromINI dispatches fields sequentially; scalar parsers overwrite prior values.
-    lines.iter().rev().find(|line| {
-        line.depth == Some(depth) && line.tokens.first().is_some_and(|token| token == key)
-    })
-}
-
-pub fn scalar(line: &ContentLine) -> Result<&str, Box<dyn Error>> {
-    let [_, value] = line.tokens.as_slice() else {
-        return Err(format!("expected scalar at line {}: {:?}", line.line, line.tokens).into());
-    };
-    Ok(value)
-}
-
-pub fn text<'a>(
-    lines: &'a [ContentLine],
-    depth: u32,
-    key: &str,
-) -> Result<&'a str, Box<dyn Error>> {
-    scalar(field(lines, depth, key).ok_or_else(|| format!("missing {key}"))?)
-}
-
-pub fn unsigned(lines: &[ContentLine], depth: u32, key: &str) -> Result<u32, Box<dyn Error>> {
-    Ok(text(lines, depth, key)?.parse()?)
-}
-
-pub fn finite_number(text: &str) -> Result<f32, Box<dyn Error>> {
-    let value = source_real(text)?;
-    if value < 0.0 {
-        return Err(format!("invalid nonnegative source number {text}").into());
-    }
-    Ok(value)
-}
-
-pub fn source_real(text: &str) -> Result<f32, Box<dyn Error>> {
-    // Pinned C++20 INI::scanReal/scanType ignores from_chars' trailing-text pointer.
-    let token = text.strip_prefix('+').unwrap_or(text);
-    let bytes = token.as_bytes();
-    let mut end = usize::from(bytes.first() == Some(&b'-'));
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    if bytes.get(end) == Some(&b'.') {
-        end += 1;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-    }
-    let mantissa_end = end;
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let mut exponent_end = end + 1;
-        if matches!(bytes.get(exponent_end), Some(b'+' | b'-')) {
-            exponent_end += 1;
-        }
-        let digits_start = exponent_end;
-        while bytes.get(exponent_end).is_some_and(u8::is_ascii_digit) {
-            exponent_end += 1;
-        }
-        // from_chars leaves an incomplete exponent outside the consumed prefix.
-        if exponent_end > digits_start {
-            end = exponent_end;
-        }
-    }
-    let value: f32 = token[..end].parse()?;
-    let underflow = value == 0.0
-        && bytes[..mantissa_end]
-            .iter()
-            .any(|byte| matches!(byte, b'1'..=b'9'));
-    if !value.is_finite() || underflow {
-        return Err(format!("invalid finite source number {text}").into());
-    }
-    Ok(value)
-}
-
-pub fn number(lines: &[ContentLine], depth: u32, key: &str) -> Result<f32, Box<dyn Error>> {
-    finite_number(text(lines, depth, key)?)
-}
-
 fn duration(lines: &[ContentLine], depth: u32, key: &str) -> Result<f32, Box<dyn Error>> {
     // INI::parseDurationUnsignedInt and WeaponTemplate::parseShotDelay round up to logic frames.
     Ok(
@@ -1853,14 +1827,6 @@ fn duration(lines: &[ContentLine], depth: u32, key: &str) -> Result<f32, Box<dyn
 
 fn optional_text<'a>(lines: &'a [ContentLine], key: &str) -> Result<&'a str, Box<dyn Error>> {
     field(lines, 0, key).map_or(Ok(""), scalar)
-}
-
-pub fn optional_number(
-    lines: &[ContentLine],
-    key: &str,
-    default: f32,
-) -> Result<f32, Box<dyn Error>> {
-    field(lines, 0, key).map_or(Ok(default), |line| finite_number(scalar(line)?))
 }
 
 fn placement_angle(lines: &[ContentLine]) -> Result<f32, Box<dyn Error>> {
@@ -2074,11 +2040,7 @@ mod tests {
                 bytes: format!("Locomotor Test\n{fields}\nEnd\n").into_bytes(),
             })
             .unwrap();
-            super::locomotor_surface(
-                &file.declarations[0].lines,
-                0.0,
-                &super::locomotor::stationary(),
-            )
+            super::locomotor_surface(&file.declarations[0].lines, &super::locomotor::stationary())
         };
         for source in [
             "Surfaces = GROUND",
@@ -2151,6 +2113,7 @@ mod tests {
         let mut model = Model {
             hlod: false,
             emitter: None,
+            shadow_lod: None,
             scene_sphere: None,
             scene_bounds: generals_assets::w3d::Bounds {
                 min: [0.0; 3],

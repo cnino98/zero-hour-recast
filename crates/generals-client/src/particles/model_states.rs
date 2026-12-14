@@ -65,6 +65,7 @@ struct Draw {
     animated: bool,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) enum Attachment {
     Local(Pose),
     World(Pose),
@@ -543,7 +544,7 @@ impl Particles {
     fn sync_model_states(
         &mut self,
         states: &BTreeMap<(usize, usize), DrawState>,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         self.sync_drawables(states, None, random);
     }
@@ -553,7 +554,7 @@ impl Particles {
         &mut self,
         states: &BTreeMap<(usize, usize), DrawState>,
         view: Option<(&Skirmish, [[f32; 2]; 2])>,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         if let Some((game, _)) = view {
             let incarnations = states
@@ -710,7 +711,7 @@ impl Particles {
         &mut self,
         key: (usize, usize),
         draw: &DrawState,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         let source = (draw.unit, draw.state);
         if self
@@ -756,7 +757,7 @@ impl Particles {
                 },
                 |offset| compose(&draw.pose, offset),
             );
-            let system = self.create(template, pose, None, random);
+            let system = self.create_draw_system(template, pose, random);
             let emitter = self
                 .emitters
                 .last_mut()

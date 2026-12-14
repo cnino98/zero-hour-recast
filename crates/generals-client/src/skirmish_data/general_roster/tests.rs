@@ -81,3 +81,10 @@ include!(concat!(
     env!("GENERALS_LOCAL_VALIDATION"),
     "/client/skirmish_data/general_roster/tests/installed_tests.rs"
 ));
+
+#[test]
+fn stationary_vehicle_none_locomotor_is_not_a_template_name() {
+    let files = fixture("Object ShellVehicle\nKindOf=VEHICLE\nLocomotor=SET_NORMAL None\nEnd\n");
+    let kind = object_kind(&files, &files[0].declarations[0]).unwrap();
+    assert!(matches!(kind, Kind::Vehicle));
+}

@@ -86,6 +86,7 @@ impl WaterView {
             "TWAlphaEdge.tga",
         ] {
             let mut image = crate::source_texture::load(assets, name)?;
+            image.sampler = crate::source_texture::filtering::water_sampler();
             image.texture_descriptor.format = image.texture_descriptor.format.remove_srgb_suffix();
             images.push(image);
         }
@@ -124,11 +125,28 @@ pub struct WaterVisual {
 
 #[derive(SystemParam)]
 struct Resources<'w> {
+    detail: Option<Res<'w, crate::graphics_settings::GameLod>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<WaterMaterial>>,
     images: ResMut<'w, Assets<Image>>,
     fog: Res<'w, Fog>,
     terrain: Res<'w, Terrain>,
+}
+
+impl WaterView {
+    fn update_soft_edges(&mut self, resources: &mut Resources) {
+        if let Some(detail) = &resources.detail
+            && self.settings.soft != detail.switches[4]
+        {
+            self.settings.soft = detail.switches[4];
+            self.water_revision = None;
+            for handle in &self.materials {
+                if let Some(mut material) = resources.materials.get_mut(handle) {
+                    material.soft = self.settings.soft;
+                }
+            }
+        }
+    }
 }
 
 fn update(
@@ -152,6 +170,7 @@ fn update(
     if water.polygons.is_empty() {
         return;
     }
+    water.update_soft_edges(&mut resources);
     let Some(shroud) = resources.fog.texture().cloned() else {
         return;
     };

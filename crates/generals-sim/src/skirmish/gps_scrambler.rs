@@ -1,6 +1,7 @@
 //! SH 2bfaea60 `GrantStealthBehavior`.
 use super::{Skirmish, stealth::Event};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub start_radius: f32,
     pub final_radius: f32,
@@ -9,6 +10,7 @@ pub struct Rules {
     pub radius_particle: Option<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     radius: f32,
     emitter_started: bool,

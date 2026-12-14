@@ -1,6 +1,7 @@
 //! `PowerPlantUpdate`: authored rod state and its exact scheduler wake.
 use crate::skirmish::{Entity, Skirmish, module_updates::FOREVER};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     extended: bool,
 }

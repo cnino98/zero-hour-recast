@@ -7,6 +7,7 @@ use crate::{collision_geometry::Shape, skirmish::Footprint};
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Layer {
     pieces: Vec<Option<usize>>,
     pub(super) height: f32,
@@ -77,6 +78,7 @@ impl TerrainMap {
     }
 
     pub(crate) fn allocate_wall_layer(&mut self, height: f32, pieces: &[Footprint]) {
+        self.navigation_revision += 1;
         self.walls.height = height;
         self.walls.bounds = None;
         self.walls.cells.clear();
@@ -109,6 +111,7 @@ impl TerrainMap {
         let Some([origin, maximum]) = self.walls.bounds else {
             return;
         };
+        self.navigation_revision += 1;
         for x in origin.x..maximum.x {
             for y in origin.y..maximum.y {
                 let left = f32::from(x) * CELL_SIZE;

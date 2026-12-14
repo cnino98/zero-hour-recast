@@ -4,6 +4,7 @@ use crate::particles::Volume;
 use generals_sim::skirmish::fire::firestorm::Event;
 use std::collections::BTreeMap;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Instances {
     systems: BTreeMap<(usize, usize), [Option<u64>; 16]>,
 }
@@ -25,7 +26,7 @@ impl Particles {
         game: &generals_sim::skirmish::Skirmish,
         generation: u32,
         index: usize,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         self.begin(generation, game.tick);
         let event = &game.presentation.firestorm_events[index];

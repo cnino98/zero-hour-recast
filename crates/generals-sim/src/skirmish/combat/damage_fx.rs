@@ -1,6 +1,7 @@
 //! SH 2bfaea60 `ActiveBody::doDamageFX`, `DamageFX` and `ArmorSet` `SparseMatchFinder`.
 use crate::skirmish::{DAMAGE_TYPE_COUNT, DamageType, Entity, Skirmish};
 
+#[derive(serde::Serialize)]
 pub struct Entry {
     pub major_threshold: f32,
     pub major: String,
@@ -8,7 +9,9 @@ pub struct Entry {
     pub throttle: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
+    #[serde(with = "crate::skirmish::persistence::array")]
     pub entries: [[Entry; 4]; DAMAGE_TYPE_COUNT],
 }
 
@@ -28,12 +31,14 @@ impl Rules {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct ArmorSet {
     /// `ArmorSetType` ordinal bits; rank and crate flags are mutually exclusive.
     pub conditions: u8,
     pub effects: Option<Rules>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     last: Option<DamageType>,
     next: u32,

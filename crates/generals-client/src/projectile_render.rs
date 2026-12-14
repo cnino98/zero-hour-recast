@@ -1,3 +1,4 @@
+use crate::model_animation::{Animations, Clock, draw_visibility, thrust};
 use crate::world_data::SOURCE_TO_RENDER;
 use crate::{model_animation::Frame, playtest::Match, playtest_view::Geometry};
 use bevy::prelude::*;
@@ -17,6 +18,9 @@ pub struct ProjectileVisual {
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct RenderResources<'w> {
     geometry: Res<'w, Geometry>,
+    animations: Res<'w, Animations>,
+    clock: Res<'w, Clock>,
+    visibility: Option<Res<'w, draw_visibility::DrawVisibility>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     timings: Option<Res<'w, crate::render_performance::Timings>>,
 }
@@ -26,10 +30,18 @@ pub fn update(
     battle: Res<Match>,
     data: Res<Projectiles>,
     resources: RenderResources,
-    mut visuals: Query<(Entity, &ProjectileVisual, &mut Transform)>,
+    mut visuals: Query<(
+        Entity,
+        &ProjectileVisual,
+        &mut Transform,
+        Option<&mut thrust::State>,
+    )>,
 ) {
     let RenderResources {
         geometry,
+        animations,
+        clock,
+        visibility,
         mut meshes,
         timings,
     } = resources;
@@ -46,7 +58,7 @@ pub fn update(
         .map(|projectile| (projectile.id, projectile))
         .collect();
     let mut present = std::collections::BTreeSet::new();
-    for (entity, visual, mut transform) in &mut visuals {
+    for (entity, visual, mut transform, thrust_state) in &mut visuals {
         let projectile = projectiles.get(&visual.id).copied();
         if visual.generation != battle.generation || projectile.is_none() {
             commands.entity(entity).despawn();
@@ -62,7 +74,16 @@ pub fn update(
         let instance = projectile
             .object
             .and_then(|id| battle.simulation.entities[id].drawable_instance_matrix());
-        transform.set_if_neq(projectile_transform(position, axes, instance));
+        let mut current = projectile_transform(position, axes, instance);
+        if let (Some(mut state), Some(id)) = (thrust_state, projectile.object)
+            && !draw_visibility::hidden(visibility.as_deref(), battle, id)
+            && let Some(rules) = animations
+                .thrust
+                .get(&battle.simulation.entities[id].type_index)
+        {
+            state.apply(rules, &clock, battle.paused, &mut current);
+        }
+        transform.set_if_neq(current);
         present.insert(visual.id);
     }
     for projectile in &battle.simulation.projectiles {
@@ -87,34 +108,71 @@ pub fn update(
         let instance = projectile
             .object
             .and_then(|id| battle.simulation.entities[id].drawable_instance_matrix());
-        let entity = commands
-            .spawn((
-                ProjectileVisual {
-                    id: projectile.id,
-                    generation: battle.generation,
-                },
-                projectile_transform(position, axes, instance),
-                Visibility::Inherited,
-            ))
-            .id();
-        geometry.spawn_unit_parts(
+        let mut transform = projectile_transform(position, axes, instance);
+        let thrust_state = if let Some(id) = projectile.object
+            && let Some(rules) = animations
+                .thrust
+                .get(&battle.simulation.entities[id].type_index)
+        {
+            let mut state = thrust::State::new();
+            if !draw_visibility::hidden(visibility.as_deref(), battle, id) {
+                state.apply(rules, &clock, battle.paused, &mut transform);
+            }
+            Some(state)
+        } else {
+            None
+        };
+        spawn(
             &mut commands,
-            entity,
-            model,
-            battle
-                .simulation
-                .player_colors
-                .get(projectile.owner)
-                .copied()
-                .flatten(),
+            battle,
+            projectile,
+            geometry,
             &mut meshes,
-            &Frame {
-                supply: None,
-                meshes: None,
-                height_offset: 0.0,
-            },
+            model,
+            (transform, thrust_state),
         );
     }
+}
+
+fn spawn(
+    commands: &mut Commands,
+    battle: &Match,
+    projectile: &generals_sim::skirmish::Projectile,
+    geometry: &Geometry,
+    meshes: &mut Assets<Mesh>,
+    model: usize,
+    (transform, thrust_state): (Transform, Option<thrust::State>),
+) {
+    let entity = commands
+        .spawn((
+            ProjectileVisual {
+                id: projectile.id,
+                generation: battle.generation,
+            },
+            transform,
+            Visibility::Inherited,
+        ))
+        .id();
+    if let Some(state) = thrust_state {
+        commands.entity(entity).insert(state);
+    }
+    if let Some(id) = projectile.object {
+        commands
+            .entity(entity)
+            .insert(crate::model_shadows::ProjectileCaster { object: id, model });
+    }
+    geometry.spawn_unit_parts(
+        commands,
+        entity,
+        model,
+        geometry.player_color(&battle.simulation, projectile.owner),
+        meshes,
+        &Frame {
+            supply: None,
+            meshes: None,
+            height_offset: 0.0,
+        },
+    );
 }
 
 fn projectile_transform(

@@ -2,12 +2,14 @@
 
 const FOREVER: u32 = 0x3fff_ffff;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Update {
     priority: u32,
     phase: u32,
     index: Option<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SleepyHeap {
     updates: Vec<Update>,
     heap: Vec<usize>,
@@ -157,6 +159,7 @@ impl SleepyHeap {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Module {
     owner: usize,
     disabled_types: u32,
@@ -164,6 +167,7 @@ struct Module {
 
 /// One scheduler for every update-capable module, including object helpers.
 /// Runtime descriptors retain the callback kind and instance ordinal by this ID.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Scheduler {
     heap: SleepyHeap,
     modules: Vec<Module>,
@@ -288,5 +292,66 @@ impl Scheduler {
         assert!(self.heap.current.is_none());
         self.heap.reset();
         *self = Self::new();
+    }
+}
+
+impl Scheduler {
+    pub(in crate::skirmish) fn validate_persistence(
+        &self,
+        objects: &[super::Object],
+    ) -> Result<(), &'static str> {
+        if self.heap.current.is_some()
+            || self.heap.updates.len() != self.modules.len()
+            || self.destruction_cursor > self.destruction.len()
+            || self.destruction.iter().any(|&id| id >= objects.len())
+        {
+            return Err("Invalid saved update scheduler");
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, &id) in self.heap.heap.iter().enumerate() {
+            let Some(update) = self.heap.updates.get(id) else {
+                return Err("Invalid saved update heap identity");
+            };
+            if !seen.insert(id)
+                || update.index != Some(index)
+                || update.phase >= 4
+                || update.priority & 3 != update.phase
+            {
+                return Err("Invalid saved update heap linkage");
+            }
+            if index > 0
+                && self.heap.updates[self.heap.heap[(index - 1) / 2]].priority > update.priority
+            {
+                return Err("Invalid saved update heap ordering");
+            }
+        }
+        for (id, update) in self.heap.updates.iter().enumerate() {
+            if update.index.is_some() != seen.contains(&id) {
+                return Err("Invalid saved update registration");
+            }
+        }
+        for (id, module) in self.modules.iter().enumerate() {
+            let Some(object) = objects.get(module.owner) else {
+                return Err("Invalid saved module owner");
+            };
+            // Destruction clears the object's live handles after unregistering
+            // its modules. Stable scheduler identities remain as tombstones.
+            let retired = object.destroy_requested
+                && object.handles.is_empty()
+                && self.heap.updates[id].index.is_none();
+            if !object.handles.contains(&id) && !retired {
+                return Err("Invalid saved module ownership linkage");
+            }
+        }
+        for (owner, object) in objects.iter().enumerate() {
+            if object.handles.iter().any(|&id| {
+                self.modules
+                    .get(id)
+                    .is_none_or(|module| module.owner != owner)
+            }) {
+                return Err("Invalid saved object update handle");
+            }
+        }
+        Ok(())
     }
 }

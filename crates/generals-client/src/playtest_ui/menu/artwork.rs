@@ -33,12 +33,20 @@ pub fn entry_clip(commands: &mut Commands, parent: Entity) -> Entity {
 }
 
 pub fn entry_content(node: &ComputedNode, transform: &UiGlobalTransform) -> Rect {
+    entry_content_with_arrow(node, transform, ENTRY_ARROW_WIDTH)
+}
+
+pub fn entry_content_with_arrow(
+    node: &ComputedNode,
+    transform: &UiGlobalTransform,
+    arrow: f32,
+) -> Rect {
     let bounds = Rect::from_center_size(transform.translation, node.size());
     let min = bounds.min + Vec2::splat(ENTRY_INSET);
     Rect {
         min,
         max: Vec2::new(
-            (bounds.max.x - ENTRY_ARROW_WIDTH - ENTRY_INSET).max(min.x),
+            (bounds.max.x - arrow - ENTRY_INSET).max(min.x),
             bounds.max.y - ENTRY_INSET,
         ),
     }

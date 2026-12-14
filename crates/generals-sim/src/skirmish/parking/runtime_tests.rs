@@ -200,3 +200,37 @@ fn absent_current_bone_uses_object_cached_position_and_raw_matrix_orientation() 
         basis.map(|row| row[0].to_bits())
     );
 }
+
+#[test]
+fn popup_parking_precedes_queue_and_cash_without_consuming_reservations() {
+    use crate::skirmish::ProductionTooltipStatus;
+    let (mut game, kind) = fixture();
+    let product = game.type_for(0, Kind::Tank).unwrap();
+    game.catalog[kind].buildable_objects = vec![game.catalog[product].name.clone()];
+    game.catalog[kind].production_queue_limit = 0;
+    let producer = game.spawn(kind, 0, [350.0, 250.0], true);
+    game.build_parking_info(producer);
+    for _ in 0..4 {
+        game.queue_parking_door(producer, product).unwrap();
+    }
+    game.players[0].cash = 0;
+    for _ in 0..2 {
+        assert_eq!(
+            game.production_tooltip_status(producer, product),
+            Some(ProductionTooltipStatus::Parking)
+        );
+    }
+    assert!(game.queue_parking_door(producer, product).is_err());
+    game.catalog[product]
+        .kind_of
+        .push("PRODUCED_AT_HELIPAD".into());
+    assert_eq!(
+        game.production_tooltip_status(producer, product),
+        Some(ProductionTooltipStatus::Queue)
+    );
+    game.catalog[kind].production_queue_limit = 9;
+    assert_eq!(
+        game.production_tooltip_status(producer, product),
+        Some(ProductionTooltipStatus::Money)
+    );
+}

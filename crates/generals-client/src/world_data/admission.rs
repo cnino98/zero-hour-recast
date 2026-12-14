@@ -21,7 +21,7 @@ pub(super) fn creates_object(kind: &[String], fence_width: f32, settings: &Setti
 }
 
 pub(super) fn installed(assets: &VirtualAssets, root: &Path) -> Result<Settings, Box<dyn Error>> {
-    let text = match std::fs::read_to_string(root.join("UserData/Options.ini")) {
+    let text = match crate::options_preferences::active_options(root) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error.into()),
@@ -77,15 +77,23 @@ fn from_options(
             .get("ShowTrees")
             .map_or(default_trees, |value| value.eq_ignore_ascii_case("Yes"))
     } else {
-        let bytes = num_traits::ToPrimitive::to_f32(&memory_bytes)
-            .ok_or("Physical memory is not representable")?;
-        bytes / TREE_MEMORY_REFERENCE_BYTES >= TREE_MEMORY_THRESHOLD_FACTOR
+        trees_for_memory(memory_bytes)?
     };
     let force_fluff_to_prop = !(custom && shadow_volumes) && ordinal < 2;
     Ok(Settings {
         use_trees,
         force_fluff_to_prop,
     })
+}
+
+pub fn preset_trees() -> Result<bool, Box<dyn Error>> {
+    trees_for_memory(physical_memory()?)
+}
+
+fn trees_for_memory(memory_bytes: u64) -> Result<bool, Box<dyn Error>> {
+    let bytes = num_traits::ToPrimitive::to_f32(&memory_bytes)
+        .ok_or("Physical memory is not representable")?;
+    Ok(bytes / TREE_MEMORY_REFERENCE_BYTES >= TREE_MEMORY_THRESHOLD_FACTOR)
 }
 
 fn physical_memory() -> Result<u64, Box<dyn Error>> {

@@ -19,6 +19,58 @@ pub const BRIDGE_SHROUD: usize = 64;
 pub const STATIC_SCORCH: usize = 65;
 pub const PASSES: [usize; 6] = [STATIC_SCORCH, SCORCH, BRIDGE, BRIDGE_SHROUD, TRACK, SHROUD];
 
+/// `BaseHeightMap` allocates these textures for local matches. The macro texture
+/// override belongs to the `WorldBuilder` editor.
+pub const NOISE_TEXTURES: [&str; 2] = ["tscloudmed.tga", "tsnoiseurb.tga"];
+
+#[derive(Resource)]
+pub struct Noise {
+    passes: Vec<AssetId<SourceMaterial>>,
+    pub(crate) offset: Vec2,
+}
+impl Noise {
+    pub(crate) const fn new(passes: Vec<AssetId<SourceMaterial>>) -> Self {
+        Self {
+            passes,
+            offset: Vec2::ZERO,
+        }
+    }
+}
+
+pub fn update_noise(
+    mut noise: ResMut<Noise>,
+    lod: Res<crate::graphics_settings::GameLod>,
+    rig: Res<crate::playtest::CameraRig>,
+    clock: Res<crate::model_animation::Clock>,
+    mut materials: ResMut<Assets<SourceMaterial>>,
+) {
+    let (lod, rig, clock) = (lod.into_inner(), rig.into_inner(), clock.into_inner());
+    let cloud = lod.switches[2] && !rig.settings.time_of_day.eq_ignore_ascii_case("NIGHT");
+    if cloud {
+        use num_traits::ToPrimitive;
+        let seconds = clock
+            .frame_milliseconds()
+            .to_f32()
+            .expect("native frame duration")
+            * 0.001;
+        let offset = noise.offset + Vec2::new(-0.02, 1.5 * -0.02) * seconds;
+        noise.offset = offset - offset.trunc();
+    }
+    for id in &noise.passes {
+        if let Some(mut mat) = materials.get_mut(*id) {
+            let mask = Vec4::new(
+                noise.offset.x,
+                noise.offset.y,
+                f32::from(cloud),
+                f32::from(lod.switches[3] && mat.noise[1].is_some()),
+            );
+            if mat.parameters.terrain_noise != mask {
+                mat.parameters.terrain_noise = mask;
+            }
+        }
+    }
+}
+
 pub fn shroud_material() -> SourceMaterial {
     let mut material = SourceMaterial::new(
         [0.0; 3],

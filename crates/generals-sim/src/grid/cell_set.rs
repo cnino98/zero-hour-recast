@@ -3,7 +3,7 @@
 
 use super::Cell;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct CellSet {
     width: u16,
     height: u16,
@@ -76,6 +76,15 @@ impl CellSet {
                     })
                 })
             })
+    }
+}
+
+impl CellSet {
+    pub(super) fn validate_persistence(&self, width: u16, height: u16) -> bool {
+        self.width == width
+            && self.height == height
+            && self.words.len()
+                == (usize::from(width) * usize::from(height)).div_ceil(u64::BITS as usize)
     }
 }
 

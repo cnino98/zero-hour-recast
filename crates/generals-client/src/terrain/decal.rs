@@ -6,6 +6,16 @@ use bevy::{
 };
 use generals_assets::HeightMap;
 
+/// Projection parameters prepared by `W3DProjectedShadowManager` before `queueDecal`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Projection {
+    pub u: Vec2,
+    pub size: Vec2,
+    pub reciprocal: Vec2,
+    pub shift: Vec2,
+    pub layer_height: f32,
+}
+
 impl Terrain {
     /// Native XY inputs; output uses the existing [X, Z, -Y] / 10 render basis.
     pub fn radius_decal(&self, center: Vec2, radius: f32, color: [f32; 4]) -> Mesh {
@@ -23,8 +33,28 @@ impl Terrain {
     ) -> Mesh {
         let (sin, cos) = angle.sin_cos();
         let u = Vec2::new(cos, sin).normalize();
+        self.project_decal(
+            center,
+            Projection {
+                u,
+                size,
+                reciprocal: Vec2::ONE / size,
+                shift: offset / size,
+                layer_height: 0.0,
+            },
+            color,
+        )
+    }
+
+    pub fn project_decal(&self, center: Vec2, projection: Projection, color: [f32; 4]) -> Mesh {
+        let Projection {
+            u,
+            size,
+            reciprocal,
+            shift,
+            layer_height,
+        } = projection;
         let v = Vec2::new(u.y, -u.x);
-        let shift = offset / size;
         let left = -size.x * (u * (0.5 + shift.x));
         let right = size.x * (u * (0.5 - shift.x));
         let top = -size.y * (v * (0.5 + shift.y));
@@ -44,8 +74,8 @@ impl Terrain {
         let mut positions = Vec::new();
         let mut uv = Vec::new();
         let mut indices = Vec::new();
-        let u = u / size.x;
-        let v = v / size.y;
+        let u = u * reciprocal.x;
+        let v = v * reciprocal.y;
         for y in start_y..=end_y {
             for x in start_x..=end_x {
                 let point = Vec2::new(
@@ -55,7 +85,12 @@ impl Terrain {
                 // Original raw terrain height plus 0.01 * MAP_XY_FACTOR.
                 // Every u8 height times HeightMap::HEIGHT_SCALE is exact, so the fused form retains
                 // the native sum's bits here; UV products below must round first.
-                let height = self.raw_height(x, y).mul_add(HeightMap::HEIGHT_SCALE, 0.1);
+                let ground = self.raw_height(x, y) * HeightMap::HEIGHT_SCALE;
+                let height = if layer_height == 0.0 {
+                    ground + 0.1
+                } else {
+                    ground.max(layer_height)
+                };
                 positions.push([
                     point.x * SOURCE_TO_RENDER,
                     height * SOURCE_TO_RENDER,
@@ -198,5 +233,34 @@ mod tests {
             .unwrap();
         assert!((uv[east][0] - 0.75).abs() < 0.000_001);
         assert!((uv[east][1] - 0.75).abs() < 0.000_001);
+    }
+
+    #[test]
+    fn attached_model_on_bridge_uses_layer_floor_only_where_terrain_is_lower() {
+        let mut terrain = super::super::tests::terrain().unwrap();
+        terrain.heights[27] = 16;
+        let mesh = terrain.project_decal(
+            Vec2::splat(5.0),
+            Projection {
+                u: Vec2::X,
+                size: Vec2::new(10.0, -10.0),
+                reciprocal: Vec2::new(0.1, -0.1),
+                shift: Vec2::ZERO,
+                layer_height: 5.0,
+            },
+            [1.0; 4],
+        );
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing original shadow geometry")
+        };
+        assert!(
+            points
+                .iter()
+                .any(|point| point[1].to_bits() == (5.0 * SOURCE_TO_RENDER).to_bits())
+        );
+        assert!(points.iter().any(|point| point[1].to_bits()
+            == (16.0 * HeightMap::HEIGHT_SCALE * SOURCE_TO_RENDER).to_bits()));
     }
 }

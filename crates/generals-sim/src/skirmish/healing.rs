@@ -4,6 +4,7 @@ use super::{Skirmish, module_updates::FOREVER, movement::distance_squared};
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct AutoHeal {
     pub amount: f32,
     pub delay: u32,
@@ -16,6 +17,7 @@ pub struct AutoHeal {
     pub single_burst: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct AutoHealTargets {
     pub radius: f32,
     pub affects_whole_player: bool,
@@ -24,6 +26,7 @@ pub struct AutoHealTargets {
     pub skip_self: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) active: bool,
     pub(super) soonest: u32,

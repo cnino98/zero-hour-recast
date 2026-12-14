@@ -8,7 +8,7 @@ fn tech_providers_without_collapse_keep_authored_damage_transitions() {
         bytes: b"Object Provider\nBehavior=TechBuildingBehavior Ownership\nEnd\nBehavior=TransitionDamageFX Damage\nDamagedParticleSystem1=Bone:None RandomBone:No PSys:Smoke\nReallyDamagedParticleSystem1=Bone:None RandomBone:No PSys:Smoke\nReallyDamagedParticleSystem2=Bone:None RandomBone:No PSys:Explosion\nEnd\nEnd".to_vec(),
     }).unwrap();
     let object = &file.declarations[0];
-    let rules = damage_transitions(std::slice::from_ref(&file), object).unwrap();
+    let rules = transitions::load(&object.lines).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].particles[1][0].template, "Smoke");
     assert_eq!(rules[0].particles[2][1].template, "Explosion");
@@ -21,7 +21,7 @@ fn tech_providers_without_collapse_keep_authored_damage_transitions() {
 
 #[test]
 fn transition_slot_order_and_numbered_bones_follow_native_fields() {
-    let text = "Object Tower\nBehavior=TransitionDamageFX FX\nRubbleParticleSystem4=Bone:None RandomBone:No PSys:Flare\nRubbleParticleSystem1=Bone:None RandomBone:No PSys:Smoke\nEnd\nEnd";
+    let text = "Object Tower\nBehavior=TransitionDamageFX FX\nRubbleParticleSystem4=Bone:None RandomBone:No Psys:Flare\nRubbleParticleSystem1=Bone:None RandomBone:No PSys:Smoke\nEnd\nEnd";
     let scan = |text: &str| {
         generals_assets::content::scan(generals_assets::virtual_assets::Asset {
             path: "structure.ini".into(),
@@ -47,8 +47,8 @@ fn transition_slot_order_and_numbered_bones_follow_native_fields() {
             .all(|particle| particle.random_bone && particle.bone == "Smoke")
     );
     let mixed = scan(&text.replace(
-        "RubbleParticleSystem4=Bone:None RandomBone:No PSys:Flare",
-        "RubbleFXList4=Loc: X:1 Y:-2 Z:3 FXList:Flare",
+        "RubbleParticleSystem4=Bone:None RandomBone:No Psys:Flare",
+        "RubbleFXList4=Loc:X:1 Y:-2 Z:3 FXList:Flare",
     ));
     let rules = transitions::load(&mixed.declarations[0].lines).unwrap();
     let effect = &rules[0].effects[3][0];

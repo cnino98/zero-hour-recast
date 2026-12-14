@@ -5,6 +5,7 @@ const MAX_CACHED_DAMAGE_BONES: usize = 16;
 use super::{Skirmish, object_fx};
 use std::collections::BTreeMap;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub pose: object_fx::Event,
     pub aflame: bool,

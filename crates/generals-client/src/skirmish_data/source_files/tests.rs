@@ -285,3 +285,38 @@ include!(concat!(
     env!("GENERALS_LOCAL_VALIDATION"),
     "/client/skirmish_data/source_files/tests/installed_tests.rs"
 ));
+
+#[test]
+fn later_upgrade_field_cannot_shadow_a_body_on_the_same_source_line() {
+    let scan = |path: &str, source: &str| {
+        content::scan(generals_assets::virtual_assets::Asset {
+            path: path.into(),
+            origin: "fixture".into(),
+            bytes: source.as_bytes().to_vec(),
+        })
+        .unwrap()
+    };
+    let original = concat!(
+        "Upgrade Upgrade_Example\nBuildCost = 100\nEnd\n",
+        "Object DefaultThingTemplate\nEnd\n",
+        "Object Unit\nBody = InactiveBody BodyTag\nEnd\nEnd\n",
+    );
+    // A field merged into the first Upgrade retains the line number of its
+    // own file. Both the BuildTime assignment and the Unit body are on line 7.
+    let mut baseline = [
+        scan("base.ini", original),
+        scan(
+            "later.ini",
+            "\n\n\n\n\nUpgrade Upgrade_Example\nBuildTime = 7\nEnd\n",
+        ),
+    ];
+    reconcile_upgrades(&mut baseline).unwrap();
+    let mut files = [scan("base.ini", original)];
+    let metadata = module_metadata::load(&baseline, &[], &["Unit"]).unwrap();
+    module_metadata::reconcile(&mut files, &baseline, &[], &metadata).unwrap();
+    let unit = super::super::definition(&files, "Object", "Unit").unwrap();
+    let bodies = super::super::blocks(&unit.lines, 0, "Body").unwrap();
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0][0].tokens, ["Body", "InactiveBody", "BodyTag"]);
+    assert!(super::super::field(&unit.lines, 0, "BuildTime").is_none());
+}

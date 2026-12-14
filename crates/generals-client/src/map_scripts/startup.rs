@@ -43,13 +43,17 @@ pub(super) fn load(
 ) -> Result<Startup, BoxError> {
     Ok(Startup {
         template_order: order::load(assets)?,
-        sides: sides(metadata, assets)?,
-        teams: teams(metadata)?,
+        sides: sides(metadata, assets, false)?,
+        teams: teams(metadata, false)?,
         build_lists: build_lists(metadata, catalog)?,
     })
 }
 
-fn sides(metadata: &MapScripts, assets: &VirtualAssets) -> Result<Vec<SideDefinition>, BoxError> {
+fn sides(
+    metadata: &MapScripts,
+    assets: &VirtualAssets,
+    shell: bool,
+) -> Result<Vec<SideDefinition>, BoxError> {
     let templates = content::scan(assets.read("data/ini/playertemplate.ini")?)?;
     let civilian = templates
         .declarations
@@ -72,11 +76,35 @@ fn sides(metadata: &MapScripts, assets: &VirtualAssets) -> Result<Vec<SideDefini
             return Err("Duplicate map side name".into());
         }
         definitions.push(SideDefinition {
+            color: match side.properties.get("playerColor") {
+                None => None,
+                Some(MapValue::Int(value)) => Some(u32::from_ne_bytes(value.to_ne_bytes())),
+                _ => return Err("Map playerColor requires an integer".into()),
+            },
             gatherers,
             name: name.into(),
             faction: text(&side.properties, "playerFaction", "")?.into(),
             human: boolean(&side.properties, "playerIsHuman", false)?,
-            template_money,
+            template_money: if shell && !name.is_empty() {
+                let faction = text(&side.properties, "playerFaction", "")?;
+                let template = templates
+                    .declarations
+                    .iter()
+                    .find(|item| item.kind == "PlayerTemplate" && item.name == faction)
+                    .ok_or("Shell side PlayerTemplate is absent")?;
+                crate::skirmish_data::field(&template.lines, 0, "StartMoney").map_or(
+                    Ok(0),
+                    |line| -> Result<u32, BoxError> {
+                        Ok(u32::from_ne_bytes(
+                            crate::skirmish_data::scalar(line)?
+                                .parse::<i32>()?
+                                .to_ne_bytes(),
+                        ))
+                    },
+                )?
+            } else {
+                template_money
+            },
             start_money: u32::from_ne_bytes(
                 integer(&side.properties, "playerStartMoney", 0)?.to_ne_bytes(),
             ),
@@ -93,7 +121,7 @@ fn sides(metadata: &MapScripts, assets: &VirtualAssets) -> Result<Vec<SideDefini
     Ok(definitions)
 }
 
-fn teams(metadata: &MapScripts) -> Result<Vec<TeamDefinition>, BoxError> {
+fn teams(metadata: &MapScripts, shell: bool) -> Result<Vec<TeamDefinition>, BoxError> {
     let mut names = BTreeSet::new();
     let mut teams = Vec::new();
     for source in &metadata.teams {
@@ -109,7 +137,7 @@ fn teams(metadata: &MapScripts) -> Result<Vec<TeamDefinition>, BoxError> {
         // are instantiated from their placed objects by GameLogic::loadMap.
         for index in 1..=7 {
             for prefix in ["teamUnitMinCount", "teamUnitMaxCount"] {
-                if integer(source, &format!("{prefix}{index}"), 0)? != 0 {
+                if !shell && integer(source, &format!("{prefix}{index}"), 0)? != 0 {
                     return Err(format!(
                         "{name}: authored team production requires its AI template consumer"
                     )
@@ -271,6 +299,20 @@ fn build_lists(metadata: &MapScripts, catalog: &[UnitType]) -> Result<Vec<BuildL
         });
     }
     Ok(lists)
+}
+
+/// Retains authored team recipes for the shell action translator.
+pub fn load_shell(
+    metadata: &MapScripts,
+    catalog: &[UnitType],
+    assets: &VirtualAssets,
+) -> Result<Startup, BoxError> {
+    Ok(Startup {
+        template_order: order::load(assets)?,
+        sides: sides(metadata, assets, true)?,
+        teams: teams(metadata, true)?,
+        build_lists: build_lists(metadata, catalog)?,
+    })
 }
 
 #[cfg(test)]

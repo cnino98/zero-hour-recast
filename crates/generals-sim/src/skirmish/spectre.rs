@@ -13,6 +13,7 @@ enum ActiveDestination {
     ParticleUplink(usize),
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub power: String,
     pub gunner: String,
@@ -33,6 +34,7 @@ pub struct Rules {
     pub attack_voice: String,
 }
 
+#[derive(serde::Serialize)]
 pub enum CreationEdge {
     NearSource,
     FarSource,
@@ -40,6 +42,7 @@ pub enum CreationEdge {
     FarTarget,
 }
 
+#[derive(serde::Serialize)]
 pub struct DeploymentRules {
     pub power: String,
     pub required_science: String,
@@ -48,7 +51,7 @@ pub struct DeploymentRules {
     pub edge: CreationEdge,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Status {
     Inserting,
     Orbiting,
@@ -56,6 +59,7 @@ enum Status {
     Idle,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     initial_target: [f32; 3],
     override_target: [f32; 3],
@@ -71,6 +75,7 @@ pub(in crate::skirmish) struct State {
     decals: Decals,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Decals {
     allocated: bool,
     positions: [[f32; 3]; 2],
@@ -78,11 +83,13 @@ struct Decals {
     draw_ui: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct DeploymentState {
     target: [f32; 3],
     gunship: Option<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Strafe {
     pub ship: usize,
     pub position: [f32; 3],

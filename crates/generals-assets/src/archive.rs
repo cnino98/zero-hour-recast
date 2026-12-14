@@ -85,10 +85,16 @@ impl Archive {
     /// or cannot be read. Decompression is a separate operation.
     pub fn read(&self, name: &str) -> Result<Vec<u8>, AssetError> {
         let normalized = normalize_name(name);
-        let &(offset, size) = self
-            .locations
-            .get(&normalized)
-            .ok_or(AssetError::Missing(normalized))?;
+        self.read_normalized(&normalized)?
+            .ok_or(AssetError::Missing(normalized))
+    }
+
+    // VirtualAssets already normalizes paths and must distinguish an absent
+    // layer from a winning entry whose payload cannot be read.
+    pub(crate) fn read_normalized(&self, name: &str) -> Result<Option<Vec<u8>>, AssetError> {
+        let Some(&(offset, size)) = self.locations.get(name) else {
+            return Ok(None);
+        };
         if size > MAX_ASSET_BYTES {
             return Err(AssetError::Invalid("asset exceeds 128 MiB reader limit"));
         }
@@ -96,7 +102,7 @@ impl Archive {
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = vec![0; usize_from_u32(size)?];
         file.read_exact(&mut bytes)?;
-        Ok(bytes)
+        Ok(Some(bytes))
     }
 }
 

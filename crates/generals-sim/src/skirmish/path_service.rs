@@ -16,6 +16,7 @@ mod tests;
 mod air;
 mod safe;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum Kind {
     Move,
     Attack(usize),
@@ -24,12 +25,14 @@ pub(super) enum Kind {
     Safe,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Request {
     pub goal: [f32; 3],
     pub range: f32,
     pub kind: Kind,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub pending: Option<Request>,
     pub failed: bool,
@@ -63,7 +66,9 @@ impl State {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Service {
+    #[serde(with = "crate::skirmish::persistence::array")]
     entries: [Option<usize>; 512],
     head: usize,
     tail: usize,
@@ -540,5 +545,17 @@ impl Skirmish {
         } else {
             self.remove_goal(id);
         }
+    }
+}
+
+impl Service {
+    pub(super) fn validate_persistence(&self, actors: usize) -> Result<(), &'static str> {
+        if self.head >= self.entries.len()
+            || self.tail >= self.entries.len()
+            || self.entries.iter().flatten().any(|&id| id >= actors)
+        {
+            return Err("Invalid saved path-service queue");
+        }
+        Ok(())
     }
 }

@@ -8,7 +8,7 @@ use crate::{
 use bevy::prelude::*;
 
 pub(super) struct ForceAttack {
-    held: u8,
+    pub(super) held: u8,
     pub(super) active: bool,
 }
 
@@ -56,12 +56,12 @@ impl ForceAttack {
 
 pub struct Placement {
     pub type_index: usize,
-    builder: usize,
-    angle: f32,
-    anchor: Option<[IVec2; 2]>,
-    position: Option<Vec2>,
-    legal: bool,
-    power: Option<&'static str>,
+    pub(super) builder: usize,
+    pub(super) angle: f32,
+    pub(super) anchor: Option<[IVec2; 2]>,
+    pub(super) position: Option<Vec2>,
+    pub(super) legal: bool,
+    pub(super) power: Option<&'static str>,
 }
 
 impl Placement {
@@ -256,6 +256,7 @@ fn commit(battle: &mut Match, mouse: &mut Mouse, placement: &mut Placement, poin
         .simulation
         .construction_admission(placement.builder, placement.type_index)
     {
+        mouse.insufficient_funds |= error == "Not enough money";
         eprintln!("Building placement rejected before logic message: {error}");
         let retry = matches!(
             error,
@@ -313,6 +314,7 @@ fn commit(battle: &mut Match, mouse: &mut Mouse, placement: &mut Placement, poin
             true
         }
         Err(error) => {
+            mouse.insufficient_funds |= error == "Not enough money";
             eprintln!("Building placement rejected: {error}");
             match error {
                 // canMakeUnit leaves the anchor intact if funds were spent

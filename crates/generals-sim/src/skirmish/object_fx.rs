@@ -1,6 +1,7 @@
 //! Snapshot at `FXList::doFXObj`, before later ownership or pose mutations.
 use super::{Skirmish, visibility::Status};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub object: usize,

@@ -8,12 +8,16 @@ use super::{
     physical_ocl,
 };
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub second_health: f32,
+    #[serde(serialize_with = "crate::skirmish::persistence::array::rows::serialize")]
     pub first_armor: [[f32; DAMAGE_TYPE_COUNT]; 2],
+    #[serde(serialize_with = "crate::skirmish::persistence::array::rows::serialize")]
     pub second_armor: [[f32; DAMAGE_TYPE_COUNT]; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct DeathRules {
     pub throw_force: f32,
     pub passenger_damage: f32,
@@ -24,6 +28,7 @@ pub struct DeathRules {
     pub ground_ocl: Option<physical_ocl::List>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) second_life: bool,
 }
@@ -33,6 +38,7 @@ impl State {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct NativeState {
     real_death: bool,
     first_death: bool,

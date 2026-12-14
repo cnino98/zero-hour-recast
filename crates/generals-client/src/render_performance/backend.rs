@@ -1,7 +1,8 @@
 //! Opt-in CPU wall spans around Bevy's existing renderer stages.
 use super::{Samples, Timings, record};
 use bevy::{
-    app::SubApp,
+    app::{MainScheduleOrder, SubApp},
+    ecs::schedule::ScheduleLabel,
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
@@ -25,6 +26,7 @@ impl bevy::app::Plugin for Plugin {
         // finish runs after their creation and before pipelined rendering moves
         // RenderApp to its thread during plugin cleanup.
         let samples = Arc::clone(&app.world().resource::<Timings>().samples);
+        install_main_stages(app, Arc::clone(&samples));
         let allocations = app
             .world()
             .resource::<crate::model_upload::diagnostics::Counters>()
@@ -41,6 +43,77 @@ impl bevy::app::Plugin for Plugin {
             "live-backend spans=cpu_wall wait_and_extract=inclusive main_render_threads=overlap gpu_timestamps=unmeasured"
         );
     }
+}
+
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+enum MainFrameSchedule {
+    Begin,
+    BeforePostUpdate,
+    AfterPostUpdate,
+    BeforeLast,
+}
+
+#[derive(Resource)]
+struct MainFrame {
+    samples: Arc<Mutex<Samples>>,
+    main_started: Option<Instant>,
+    post_started: Option<Instant>,
+}
+
+fn install_main_stages(app: &mut App, samples: Arc<Mutex<Samples>>) {
+    app.insert_resource(MainFrame {
+        samples,
+        main_started: None,
+        post_started: None,
+    })
+    .add_systems(MainFrameSchedule::Begin, |mut frame: ResMut<MainFrame>| {
+        frame.main_started = Some(Instant::now());
+    })
+    .add_systems(
+        MainFrameSchedule::BeforePostUpdate,
+        |mut frame: ResMut<MainFrame>| {
+            frame.post_started = Some(Instant::now());
+        },
+    )
+    .add_systems(
+        MainFrameSchedule::AfterPostUpdate,
+        |mut frame: ResMut<MainFrame>| {
+            if let Some(started) = frame.post_started.take() {
+                record(&frame.samples, "main-post-update", started.elapsed());
+            }
+        },
+    )
+    .add_systems(
+        MainFrameSchedule::BeforeLast,
+        |mut frame: ResMut<MainFrame>| {
+            if let Some(started) = frame.main_started.take() {
+                record(&frame.samples, "main-before-last", started.elapsed());
+            }
+        },
+    );
+    // Main already runs these schedules serially. Markers surround the original
+    // labels without adding dependencies between systems inside any schedule.
+    let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+    order.labels.insert(0, MainFrameSchedule::Begin.intern());
+    let post = order
+        .labels
+        .iter()
+        .position(|label| *label == PostUpdate.intern())
+        .expect("Main includes PostUpdate");
+    order
+        .labels
+        .insert(post, MainFrameSchedule::BeforePostUpdate.intern());
+    order
+        .labels
+        .insert(post + 2, MainFrameSchedule::AfterPostUpdate.intern());
+    let last = order
+        .labels
+        .iter()
+        .position(|label| *label == Last.intern())
+        .expect("Main includes Last");
+    order
+        .labels
+        .insert(last, MainFrameSchedule::BeforeLast.intern());
 }
 
 fn wrap_extract(app: &mut SubApp, samples: Arc<Mutex<Samples>>, name: &'static str) {
@@ -223,6 +296,77 @@ fn cleanup(mut stages: ResMut<Stages>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_markers_preserve_schedule_order_and_measure_each_completed_update() {
+        #[derive(Resource, Default)]
+        struct Trace(Vec<&'static str>);
+        let mut app = App::new();
+        app.init_resource::<Trace>()
+            .add_systems(First, |mut trace: ResMut<Trace>| trace.0.push("first"))
+            .add_systems(Update, |mut trace: ResMut<Trace>| trace.0.push("update"))
+            .add_systems(PostUpdate, |mut trace: ResMut<Trace>| trace.0.push("post"))
+            .add_systems(Last, |mut trace: ResMut<Trace>| trace.0.push("last"));
+        let original = app.world().resource::<MainScheduleOrder>().labels.clone();
+        let samples = Arc::new(Mutex::new(Samples::new()));
+        install_main_stages(&mut app, Arc::clone(&samples));
+        let retained: Vec<_> = app
+            .world()
+            .resource::<MainScheduleOrder>()
+            .labels
+            .iter()
+            .filter(|label| original.contains(label))
+            .copied()
+            .collect();
+        assert_eq!(retained, original);
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<Trace>().0,
+            [
+                "first", "update", "post", "last", "first", "update", "post", "last"
+            ]
+        );
+        let samples = samples.lock().unwrap();
+        assert_eq!(samples["main-before-last"].0, 2);
+        assert_eq!(samples["main-post-update"].0, 2);
+        drop(samples);
+    }
+
+    #[test]
+    fn main_and_system_spans_share_warmup_reset_and_last_report_window() {
+        #[derive(Resource, Default)]
+        struct Window {
+            frame: u32,
+            reported: Option<[u32; 3]>,
+        }
+        let mut app = App::new();
+        app.init_resource::<Window>();
+        let samples = Arc::new(Mutex::new(Samples::new()));
+        install_main_stages(&mut app, Arc::clone(&samples));
+        let system_samples = Arc::clone(&samples);
+        app.add_systems(Update, move || {
+            record(&system_samples, "gameplay", std::time::Duration::ZERO);
+        });
+        app.add_systems(Last, move |mut window: ResMut<Window>| {
+            window.frame += 1;
+            if window.frame == 2 {
+                samples.lock().unwrap().clear();
+            } else if window.frame == 5 {
+                let samples = samples.lock().unwrap();
+                window.reported = Some([
+                    samples["main-before-last"].0,
+                    samples["main-post-update"].0,
+                    samples["gameplay"].0,
+                ]);
+                drop(samples);
+            }
+        });
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Window>().reported, Some([3, 3, 3]));
+    }
 
     #[derive(Resource)]
     struct Probe(Vec<&'static str>);

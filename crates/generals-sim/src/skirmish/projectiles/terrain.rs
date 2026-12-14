@@ -6,6 +6,7 @@ use crate::terrain::{INVERSE_MAP_XY_FACTOR, MAP_XY_FACTOR};
 const MAX_PARTITION_CACHE_CELLS: usize = 1_048_576;
 
 /// Original heightmap vertices, including the map border, in native units.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TerrainHeights {
     pub width: u16,
     pub height: u16,
@@ -13,6 +14,7 @@ pub struct TerrainHeights {
     pub samples: Vec<f32>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Terrain {
     width: u16,
     height: u16,

@@ -1,13 +1,14 @@
 //! Native `SubObjectsUpgrade` and persistent W3D drawable overrides.
 use crate::skirmish::{Entity, Skirmish};
 
+#[derive(serde::Serialize)]
 pub struct SubObjectUpgrade {
     pub show: Vec<String>,
     pub hide: Vec<String>,
 }
 
 /// Native case-insensitive, insertion-ordered `W3DModelDraw` override list.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SubObjectOverride {
     pub name: String,
     pub visible: bool,

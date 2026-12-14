@@ -3,6 +3,8 @@ use super::{ResultAction, ResultsScreen};
 fn screen() -> ResultsScreen {
     ResultsScreen {
         generation: 1,
+        recorded: None,
+        advice: None,
         elapsed: None,
         message: None,
         local_defeat_shown: false,
@@ -70,6 +72,53 @@ fn direct_terminal_outcome_uses_original_side_banner() {
         screen.elapsed = Some(120);
         assert!(!screen.banner(victory));
     }
+}
+
+#[test]
+fn native_mixed_score_collisions_replace_the_shared_adjusted_key() {
+    // Six built units and income 1000/1001 yield these ordinary score totals.
+    // Owner 1 takes 1601; owner 2 adds 2 to reach 1603; owner 3 adds 3,
+    // replacing owner 2 at 1603 just as native std::map::operator[] does.
+    let income = [1000, 1000, 1001, 1000];
+    let rows = income
+        .into_iter()
+        .enumerate()
+        .map(|(owner, earned)| (owner, player_score(6, earned)));
+    assert_eq!(super::score_order(rows), [3, 1, 0]);
+    assert_eq!(
+        super::score_order([(0, 0), (1, 0), (2, 0), (3, 0)]),
+        [3, 2, 1, 0]
+    );
+}
+
+fn player_score(units_built: u32, money_earned: u32) -> u32 {
+    generals_sim::skirmish::ScoreKeeper {
+        objects_built: std::collections::BTreeMap::new(),
+        units_built,
+        units_lost: 0,
+        units_destroyed: 0,
+        buildings_built: 0,
+        buildings_lost: 0,
+        buildings_destroyed: 0,
+        money_earned,
+        money_spent: 0,
+    }
+    .calculate_score()
+}
+
+#[test]
+fn native_score_keys_sort_as_signed_int_and_collision_addition_wraps() {
+    assert_eq!(player_score(1, u32::MAX), 99);
+    assert_eq!(player_score(u32::MAX, 100), 0);
+    assert_eq!(
+        super::score_order([
+            (0, i32::MAX.cast_unsigned()),
+            (1, i32::MAX.cast_unsigned()),
+            (2, 0)
+        ]),
+        [0, 2, 1]
+    );
+    assert_eq!(super::score_order([(0, u32::MAX), (1, 0)]), [1, 0]);
 }
 
 #[cfg(local_validation)]

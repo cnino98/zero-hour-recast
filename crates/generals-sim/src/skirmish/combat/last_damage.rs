@@ -49,8 +49,7 @@ impl Skirmish {
         if self.entities[target].health > old_health {
             self.notify_body_healing(target, source);
         }
-        self.notify_containment_body_state(target, old_state);
-        self.structure_damage_transition(target, old_health);
+        self.notify_body_damage_state_change(target, old_state);
         self.do_body_damage_fx(target, fx_set, amount, DamageType::Healing, source);
     }
 

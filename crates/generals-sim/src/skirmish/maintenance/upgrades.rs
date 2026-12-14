@@ -1,21 +1,25 @@
 //! Concrete `UpgradeMux` modules used by represented research, without new gameplay rules.
 use super::super::{DamageType, Entity, Locomotor, Skirmish, TerrainDecal, UnitType};
 
+#[derive(serde::Serialize)]
 pub struct SupplyBoost {
     pub trigger: String,
     pub amount: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct PowerUpgrade {
     pub trigger: String,
     pub bonus: i32,
 }
 
+#[derive(serde::Serialize)]
 pub struct ExperienceUpgrade {
     pub trigger: String,
     pub scalar: f32,
 }
 
+#[derive(serde::Serialize)]
 pub enum MaxHealthChange {
     PreserveRatio,
     AddCurrentHealthToo,
@@ -23,27 +27,33 @@ pub enum MaxHealthChange {
     FullyHeal,
 }
 
+#[derive(serde::Serialize)]
 pub struct HealthUpgrade {
     pub trigger: String,
     pub amount: f32,
     pub change_type: MaxHealthChange,
 }
 
+#[derive(serde::Serialize)]
 pub struct ArmorUpgrade {
     pub trigger: String,
+    #[serde(with = "crate::skirmish::persistence::array")]
     pub coefficients: [f32; crate::skirmish::DAMAGE_TYPE_COUNT],
 }
 
+#[derive(serde::Serialize)]
 pub struct WeaponUpgrade {
     pub trigger: String,
 }
 
+#[derive(serde::Serialize)]
 pub struct MovementUpgrade {
     pub trigger: String,
     pub speed: f32,
     pub locomotor: Locomotor,
 }
 
+#[derive(serde::Serialize)]
 pub struct ConditionUpgrade {
     pub trigger: String,
     pub condition: String,
@@ -53,6 +63,7 @@ const ARMOR: u8 = 1;
 const WEAPON: u8 = 2;
 const MOVEMENT: u8 = 4;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct UpgradeState {
     active: u8,
     chemical_suit: bool,

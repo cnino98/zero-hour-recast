@@ -38,7 +38,11 @@ impl Particles {
         );
     }
 
-    pub(super) fn drone_welds(&mut self, welds: &[Weld], random: &mut impl FnMut(f32, f32) -> f32) {
+    pub(super) fn drone_welds(
+        &mut self,
+        welds: &[Weld],
+        random: &mut impl crate::particles::Random,
+    ) {
         for weld in welds {
             let Some(index) = self
                 .templates

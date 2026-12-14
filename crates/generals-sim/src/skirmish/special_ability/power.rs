@@ -2,6 +2,7 @@
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum PowerType {
     SpecialInvalid,
     SpecialDaisyCutter,

@@ -45,6 +45,7 @@ pub(super) fn game(actions: Vec<Action>) -> Skirmish {
         })
         .collect();
     game.layout.map_sides = vec![SideDefinition {
+        color: None,
         gatherers: [0; 3],
         name: "NPC".into(),
         faction: "FactionCivilian".into(),

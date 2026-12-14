@@ -4,18 +4,21 @@ use super::{Entity, Order, Skirmish};
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub effect: String,
     pub required: Vec<String>,
     pub forbidden: Vec<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub source: usize,
     pub target: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub vision: f32,
     pub shroud: f32,

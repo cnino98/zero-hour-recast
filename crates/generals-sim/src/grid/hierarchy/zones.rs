@@ -8,7 +8,7 @@ use crate::grid::{Cell, Grid};
 pub(in crate::grid) const BLOCK_SIZE: u16 = 10;
 
 // Grid snapshots copy the source cache together with their terrain/obstacle cells.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::grid) struct Zones {
     raw: Vec<u32>,
     blocks: Vec<Block>,
@@ -19,7 +19,7 @@ pub(in crate::grid) struct Zones {
     block_height: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Block {
     first: u32,
     count: u32,
@@ -27,7 +27,7 @@ struct Block {
     bridge: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Combiners {
     cliff: Vec<u32>,
     water: Vec<u32>,
@@ -522,5 +522,53 @@ fn flatten(table: &mut [u32], hierarchical: &[u32]) {
         if table[index] != hierarchical[index] {
             merge(table, table[index], hierarchical[index]);
         }
+    }
+}
+
+impl Zones {
+    pub(in crate::grid) fn validate_persistence(&self, width: u16, height: u16) -> bool {
+        let count = self.hierarchical.len();
+        let height_blocks = usize::from(height.div_ceil(BLOCK_SIZE));
+        let width_blocks = usize::from(width.div_ceil(BLOCK_SIZE));
+        let in_range = |table: &[u32], first: u32, length: usize| {
+            table.len() == length
+                && table.iter().all(|&value| {
+                    value
+                        .checked_sub(first)
+                        .and_then(|offset| usize::try_from(offset).ok())
+                        .is_some_and(|offset| offset < length)
+                })
+        };
+        let combines = |tables: &Combiners, first: u32, length: usize| {
+            [
+                &tables.cliff,
+                &tables.water,
+                &tables.rubble,
+                &tables.crusher,
+            ]
+            .into_iter()
+            .all(|table| in_range(table, first, length))
+        };
+        self.raw.len() == usize::from(width) * usize::from(height)
+            && self.block_height == height_blocks
+            && self.blocks.len() == height_blocks * width_blocks
+            && in_range(&self.hierarchical, 0, count)
+            && in_range(&self.terrain, 0, count)
+            && combines(&self.global, 0, count)
+            && self
+                .raw
+                .iter()
+                .chain(self.upper.values())
+                .all(|&value| usize::try_from(value).is_ok_and(|value| value < count))
+            && (0..=LAST_PATH_LAYER).all(|layer| self.upper.contains_key(&layer))
+            && self.blocks.iter().all(|block| {
+                usize::try_from(block.count)
+                    .is_ok_and(|length| combines(&block.combines, block.first, length))
+                    && block
+                        .first
+                        .checked_add(block.count)
+                        .and_then(|end| usize::try_from(end).ok())
+                        .is_some_and(|end| end <= count)
+            })
     }
 }

@@ -3,6 +3,7 @@ use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use crate::skirmish::{DeathType, ModelConditions, Order, Skirmish, ai_goals::MainState};
 use std::f32::consts::PI;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     rate: f32,
     destination: f32,

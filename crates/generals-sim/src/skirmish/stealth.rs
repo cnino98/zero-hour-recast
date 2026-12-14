@@ -18,6 +18,7 @@ pub const NO_BLACK_MARKET: u32 = 64;
 pub const TAKING_DAMAGE: u32 = 128;
 pub const RIDERS_ATTACKING: u32 = 256;
 
+#[derive(serde::Serialize)]
 pub enum Wake {
     Automatic,
     SpecialPower,
@@ -31,6 +32,7 @@ const STEALTHED: u8 = 2;
 const DETECTED: u8 = 4;
 const UPGRADED: u8 = 8;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub module_order: usize,
     pub delay: u32,
@@ -51,6 +53,7 @@ pub struct Rules {
     pub disguise: Option<DisguiseRules>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Detector {
     pub module_order: usize,
     pub rate: u32,
@@ -63,6 +66,7 @@ pub struct Detector {
     pub feedback: Option<DetectorFeedback>,
 }
 
+#[derive(serde::Serialize)]
 pub struct DetectorFeedback {
     pub bone: String,
     /// Normal ping, detected ping, and the beacon, in native creation order.
@@ -70,6 +74,7 @@ pub struct DetectorFeedback {
     pub sounds: [String; 2],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ScanFeedback {
     pub type_index: usize,
     pub position: [f32; 3],
@@ -78,6 +83,7 @@ pub struct ScanFeedback {
     pub visible_players: u16,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Event {
     Pulse {
         object: usize,
@@ -128,6 +134,7 @@ pub enum Event {
     },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     allowed_frame: u64,
     detected_until: u64,

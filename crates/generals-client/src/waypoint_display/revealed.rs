@@ -4,7 +4,7 @@ use crate::world_data::SOURCE_TO_RENDER;
 
 pub(super) fn selected_outpost(battle: &Match, id: usize) -> bool {
     let actor = &battle.simulation.entities[id];
-    actor.owner == battle.resource_owner().unwrap_or(0)
+    Some(actor.owner) == battle.observed_army()
         && battle.simulation.catalog[actor.type_index]
             .kind_of
             .iter()

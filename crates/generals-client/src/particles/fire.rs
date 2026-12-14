@@ -16,6 +16,7 @@ include!(concat!(
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) enum Attachment {
     Object(usize),
     Projectile(u64),
@@ -31,6 +32,7 @@ pub(super) struct Bindings {
     pub(super) draw: Vec<usize>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Active {
     draw: Option<Vec<u64>>,
 }
@@ -42,6 +44,28 @@ pub(super) struct Fires {
     projectiles: BTreeMap<u64, bool>,
     instances: instances::Instances,
     module_templates: BTreeMap<String, usize>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Saved {
+    active: BTreeMap<usize, Active>,
+    projectiles: BTreeMap<u64, bool>,
+    instances: instances::Instances,
+}
+
+impl Fires {
+    pub(super) fn capture(&self) -> Saved {
+        Saved {
+            active: self.active.clone(),
+            projectiles: self.projectiles.clone(),
+            instances: self.instances.clone(),
+        }
+    }
+    pub(super) fn restore(&mut self, state: Saved) {
+        self.active = state.active;
+        self.projectiles = state.projectiles;
+        self.instances = state.instances;
+    }
 }
 
 impl Fires {
@@ -180,7 +204,7 @@ impl Particles {
         id: usize,
         region: [[f32; 2]; 2],
         hidden: bool,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         let Some(actor) = game.entities.get(id) else {
             return;

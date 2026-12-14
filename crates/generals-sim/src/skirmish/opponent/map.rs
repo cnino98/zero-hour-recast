@@ -56,6 +56,7 @@ pub(in crate::skirmish) fn bounds(area: &AiArea) -> ([f32; 2], f32) {
     (center, (height_squared + half_width * half_width).sqrt())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TriggerObservation {
     position: [f32; 2],
     exists: bool,
@@ -63,12 +64,14 @@ struct TriggerObservation {
     areas: Vec<TriggerInfo>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TriggerInfo {
     area: usize,
     inside: bool,
     entered: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct TriggerState {
     objects: Vec<Option<TriggerObservation>>,
     pub(in crate::skirmish) changed_at: u64,
@@ -260,13 +263,7 @@ pub(super) fn begin(
         };
         for id in members {
             if game.entities[id].ai.registration.is_some() {
-                game.native_follow_waypoint_from(
-                    id,
-                    rules.clone(),
-                    current,
-                    as_team,
-                    COMMAND_FROM_SCRIPT,
-                );
+                game.native_follow_waypoint_from(id, &rules, current, as_team, COMMAND_FROM_SCRIPT);
             }
         }
     } else {

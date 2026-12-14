@@ -44,13 +44,9 @@ pub(super) fn validate_event(event: &data::Event) -> Result<(), Box<dyn Error>> 
     if event.control & data::LOOP == 0 {
         return Ok(());
     }
-    if event.control & !(data::LOOP | data::RANDOM | data::ALL) != 0
-        || event.loop_count != 0
-        || event.attack.len() > 1
-        || event.decay.len() > 1
+    if event.control & !(data::LOOP | data::RANDOM | data::ALL | data::INTERRUPT) != 0
         || event.sounds.is_empty()
         || event.speech
-        || event.voice
     {
         return Err(format!(
             "{}: unrepresented native audio loop controls or portions",
@@ -86,20 +82,27 @@ pub(super) fn validate_samples(
 pub(super) fn loop_template(
     event: &data::Event,
     samples: &BTreeMap<String, Option<SamplesBuffer>>,
-    previous: usize,
+    indices: [usize; 3],
     random: Arc<Mutex<Random>>,
 ) -> Option<looping::Template> {
     (event.control & data::LOOP != 0).then(|| looping::Template {
-        attack: event.attack.first().and_then(|name| samples[name].clone()),
-        decay: event.decay.first().and_then(|name| samples[name].clone()),
+        attack: event
+            .attack
+            .get(indices[0])
+            .and_then(|name| samples[name].clone()),
+        decay: event
+            .decay
+            .get(indices[2])
+            .and_then(|name| samples[name].clone()),
         bodies: event
             .sounds
             .iter()
             .map(|name| samples[name].clone())
             .collect(),
-        previous,
+        previous: indices[1],
         randomized: event.control & data::RANDOM != 0,
         delay: event.delay,
+        remaining: event.loop_count,
         pending: Arc::new(Mutex::new(None)),
         random,
         stop: Arc::new(AtomicBool::new(false)),
@@ -149,6 +152,7 @@ mod tests {
         let mut audio = super::super::speech_tests::audio();
         let mut event = data::default_event();
         event.name = "original-loop".into();
+        event.volume = 1.0;
         event.control = data::LOOP | data::RANDOM | data::ALL;
         event.attack = vec!["click".into()];
         event.sounds = vec!["missing-body".into()];

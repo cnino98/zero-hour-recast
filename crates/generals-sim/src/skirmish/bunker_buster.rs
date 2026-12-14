@@ -1,6 +1,7 @@
 //! SH `BunkerBusterBehavior`, CRC=0 and `DO_SEISMIC_SIMULATIONS` unset.
 use super::{DamageType, DeathType, Skirmish, WeaponBinding, WeaponRules};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub upgrade: Option<String>,
     pub detonation_fx: String,
@@ -10,6 +11,7 @@ pub struct Rules {
     pub shockwave: Option<WeaponRules>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     victim: Option<usize>,
     upgrade: Option<String>,

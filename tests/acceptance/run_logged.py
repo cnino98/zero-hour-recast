@@ -5,6 +5,7 @@ try:
 except ModuleNotFoundError:
     fcntl = None
 import hashlib
+import math
 import os
 from pathlib import Path
 import shlex
@@ -23,6 +24,13 @@ RETAINED_COMPLETED_LOGS = 40
 HASH_READ_BYTES = 1024 * 1024
 LAUNCH_FAILURE_STATUS = 127
 SIGNAL_STATUS_BASE = 128
+
+
+def validate_timeout(timeout):
+    if timeout is not None and (not math.isfinite(timeout)
+                                or not 0 < timeout <= threading.TIMEOUT_MAX):
+        raise ValueError("Case timeout must be positive, finite and within the platform timer range")
+    return timeout
 
 
 def utc_now():
@@ -64,6 +72,7 @@ def retain_logs(directory):
 
 
 def run_logged(project, executable, command, session_path=None, timeout=None):
+    validate_timeout(timeout)
     directory = project / "output" / "logs"
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")

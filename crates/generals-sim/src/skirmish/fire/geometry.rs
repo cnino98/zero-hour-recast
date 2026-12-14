@@ -1,6 +1,7 @@
 //! Original `DynamicGeometryInfoUpdate` delay, inclusive endpoints and reversal.
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub delay: u32,
     /// Height, major radius, minor radius, in source order.
@@ -10,6 +11,7 @@ pub struct Rules {
     pub reverse: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     delay: u32,
     elapsed: u32,

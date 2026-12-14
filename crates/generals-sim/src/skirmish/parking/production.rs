@@ -64,8 +64,10 @@ impl Skirmish {
             }
         }
         if !free {
+            self.sound_callback(spawned, super::super::sound_callbacks::Kind::ProducedLegacy);
             self.opponent_unit_produced(producer, spawned);
             self.native_build_complete(spawned);
+            self.academy_produced(spawned);
         }
         self.record_built(spawned);
         Some(spawned)

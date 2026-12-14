@@ -3,6 +3,7 @@
 use super::super::{Kind, Order, Skirmish, UnitType, movement::distance_squared};
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct IdleRepair {
     pub frames: f32,
     pub range: f32,

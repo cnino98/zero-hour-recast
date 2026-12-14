@@ -14,12 +14,14 @@ mod target;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     next_scan: u32,
     goal: Option<usize>,
     inner: Inner,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Inner {
     Attack,
     Idle { initialized: bool, sleep_until: u32 },

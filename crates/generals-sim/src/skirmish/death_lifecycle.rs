@@ -9,6 +9,7 @@ mod physics;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub on_die: Vec<DieAction>,
     pub slow: Vec<SlowDeath>,
@@ -16,10 +17,12 @@ pub struct Rules {
     pub weapons: Vec<WeaponRules>,
 }
 
+#[derive(serde::Serialize)]
 pub enum DieAction {
     Slow,
 }
 
+#[derive(serde::Serialize)]
 pub struct Physics {
     pub gravity: f32,
     pub mass: f32,
@@ -31,6 +34,7 @@ pub struct Physics {
     pub airborne_friction: bool,
 }
 
+#[derive(serde::Serialize)]
 pub enum Derived {
     None,
     BattleBus(Box<super::battle_bus::DeathRules>),
@@ -39,6 +43,7 @@ pub enum Derived {
     Neutron(Box<super::neutron_missile::DeathRules>),
 }
 
+#[derive(serde::Serialize)]
 pub struct SlowDeath {
     pub derived: Derived,
     pub tag: String,
@@ -54,17 +59,20 @@ pub struct SlowDeath {
     pub weapons: [Vec<usize>; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct Fling {
     pub force: [f32; 2],
     pub pitch: [f32; 2],
 }
 
+#[derive(serde::Serialize)]
 pub enum Spawn {
     None,
     Object { name: String, skip_airborne: bool },
     Physical(super::physical_ocl::List),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     overkill: i32,
     body: Option<physics::Body>,
@@ -74,6 +82,7 @@ pub(super) struct State {
     pub(in crate::skirmish) native: Vec<native::State>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Timing {
     index: usize,
     sink: u64,
@@ -203,7 +212,6 @@ impl Skirmish {
         {
             return;
         }
-        let bit = 1 << actor.damage_state.death_type as u32;
         let overkill = actor
             .death_lifecycle
             .as_ref()
@@ -213,11 +221,7 @@ impl Skirmish {
         let total: u32 = rules
             .slow
             .iter()
-            .filter(|rule| {
-                rule.conditions.death_mask & bit != 0
-                    && !((rule.conditions.exempt_status & (1 << 3) != 0)
-                        && actor.under_construction())
-            })
+            .filter(|rule| self.die_conditions_match(id, &rule.conditions))
             .map(|rule| probability(rule, overkill, maximum_health))
             .sum();
         if total > 0 {
@@ -230,10 +234,7 @@ impl Skirmish {
                 .slow
                 .iter()
                 .position(|rule| {
-                    if rule.conditions.death_mask & bit == 0
-                        || ((rule.conditions.exempt_status & (1 << 3) != 0)
-                            && self.entities[id].under_construction())
-                    {
+                    if !self.die_conditions_match(id, &rule.conditions) {
                         return false;
                     }
                     let weight = probability(rule, overkill, maximum_health);
@@ -409,9 +410,6 @@ impl Skirmish {
     }
 
     fn update_death_lifecycle(&mut self, id: usize) {
-        if self.registered_slow_death(id) {
-            return;
-        }
         let Some(timing) = self.entities[id]
             .death_lifecycle
             .as_ref()
@@ -427,6 +425,7 @@ impl Skirmish {
                 .expect("lifecycle")
                 .update_frame
                 == Some(self.tick)
+            || self.registered_slow_death(id)
         {
             return;
         }

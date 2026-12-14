@@ -1,12 +1,14 @@
 //! Native `LaserUpdate` is a client module; logic supplies ordered initialization.
 use super::{Skirmish, WeaponFxEvent};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub particles: [String; 2],
     pub punch_through: f32,
 }
 
 /// Original initLaser arguments; an explicit end takes precedence during initialization.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Initialization {
     pub parent: Option<usize>,
     pub target: Option<usize>,
@@ -17,12 +19,14 @@ pub struct Initialization {
 }
 
 /// Drawable state read synchronously by `LaserUpdate::initLaser`.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DrawableSnapshot {
     pub position: [f32; 3],
     pub basis: [[f32; 3]; 3],
     pub revision: u64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub object: usize,
     pub frame: u32,

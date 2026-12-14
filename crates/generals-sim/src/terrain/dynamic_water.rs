@@ -8,6 +8,7 @@ use crate::Cell;
 use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     index: usize,
     change: f32,
@@ -193,6 +194,7 @@ impl TerrainMap {
     }
 
     pub(crate) fn reclassify_water(&mut self, obstacles: &[Cell]) {
+        self.navigation_revision += 1;
         let stride = usize::from(self.width) + 1;
         let underwater: Vec<_> = self
             .water_corners
@@ -267,6 +269,22 @@ impl TerrainMap {
                 }
             }
         }
+    }
+}
+
+impl TerrainMap {
+    pub(super) fn validate_saved_water(&self) -> Result<(), &'static str> {
+        if self.dynamic_water.len() > MAX_DYNAMIC_WATER_RECORDS
+            || self.dynamic_water.iter().any(|entry| {
+                entry.index >= self.water_polygons.len()
+                    || [entry.change, entry.target, entry.damage, entry.current]
+                        .into_iter()
+                        .any(|value| !value.is_finite())
+            })
+        {
+            return Err("Invalid saved dynamic-water transition");
+        }
+        Ok(())
     }
 }
 

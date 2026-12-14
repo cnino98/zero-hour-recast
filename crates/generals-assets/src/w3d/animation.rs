@@ -1,16 +1,14 @@
-//! Raw and timecoded W3D animation: EA `HRawAnimClass`, `MotionChannelClass`, `BitChannelClass`
+//! Raw, timecoded, adaptive and morph W3D animation: EA `HRawAnimClass`, `MotionChannelClass`, `BitChannelClass`
 //! and `Fast_Slerp`, GPL-3.0-or-later, `SuperHackers` revision 2bfaea60.
 use super::{
     Chunks, Error, MAX_PIVOTS, chunk_ids, hierarchy_header, parse_hierarchy, read_float, read_name,
-    read_u32, set_once, top_level_chunk,
+    read_u16, read_u32, set_once, top_level_chunk,
 };
 use num_traits::ToPrimitive;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 // HRawAnimClass frame conversion; preserve the native Win32 rounding bias.
 const NATIVE_FRAME_ROUNDING_BIAS: f32 = 0.499_999;
-// Existing port admission guard for malformed zero-length quaternion channels.
-pub(super) const MIN_QUATERNION_LENGTH_SQUARED: f32 = 0.000_001;
 const QUATERNION_CHANNEL: u16 = 6;
 const ANIMATION_HEADER_BYTES: usize = 44;
 const MIN_ANIMATION_VERSION: u32 = 0x0003_0000;
@@ -22,20 +20,23 @@ const ACOS_TABLE_LAST_INDEX: u16 = 511;
 const ACOS_DIRECT_THRESHOLD: f32 = 0.975;
 const ACOS_TABLE_SCALE: f32 = 512.0;
 const CACHED_SLERP_LINEAR_THRESHOLD: f64 = 0.001;
-// Retained port fast-slerp cutoff; native quat.cpp uses WWMATH_EPSILON squared.
-const FAST_SLERP_LINEAR_THRESHOLD: f32 = 0.000_001;
+// quat.cpp::Fast_Slerp compares against the binary32 WWMATH_EPSILON product.
+const FAST_SLERP_LINEAR_THRESHOLD: f32 = 0.000_1 * 0.000_1;
 
+#[derive(Clone)]
 pub struct Clip {
     pub name: String,
     pub hierarchy: String,
     pub frame_count: u16,
-    pub frame_rate: u16,
+    pub frame_rate: f32,
     channels: BTreeMap<(usize, u16), Channel>,
     visibility: BTreeMap<usize, Visibility>,
-    compressed: Option<super::compressed::Compressed>,
+    compressed: Option<Arc<super::compressed::Compressed>>,
+    morph: Option<Arc<super::morph::Morph>>,
     pivot_count: Option<usize>,
 }
 
+#[derive(Clone)]
 struct Channel {
     first: u16,
     last: u16,
@@ -43,6 +44,7 @@ struct Channel {
     values: Vec<f32>,
 }
 
+#[derive(Clone)]
 struct Visibility {
     first: u16,
     last: u16,
@@ -51,9 +53,10 @@ struct Visibility {
 }
 
 impl Clip {
-    /// Reads one raw/timecoded animation, including chunks embedded in a model.
+    /// Reads one hierarchy animation, including chunks embedded in a model.
+    /// Morph pose dependencies are resolved by `load_asset` or `bind_morph_poses`.
     /// # Errors
-    /// Rejects adaptive-delta/old formats, invalid frame ranges, nonfinite channels,
+    /// Rejects old raw formats, invalid frame ranges, nonfinite channels,
     /// invalid quaternion dimensions and truncated channel payloads.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         Self::load(bytes)?.ok_or(Error::Unsupported("animation chunk missing"))
@@ -67,8 +70,19 @@ impl Clip {
         if bytes.is_empty() {
             return Err(Error::InvalidChunk("empty animation input"));
         }
-        if top_level_chunk(bytes, chunk_ids::MORPH_ANIMATION)?.is_some() {
-            return Err(Error::Unsupported("morph animation"));
+        if let Some(bytes) = top_level_chunk(bytes, chunk_ids::MORPH_ANIMATION)? {
+            let morph = super::morph::Morph::parse(bytes)?;
+            return Ok(Some(Self {
+                name: morph.name.clone(),
+                hierarchy: morph.hierarchy.clone(),
+                frame_count: morph.frames,
+                frame_rate: morph.rate,
+                channels: BTreeMap::new(),
+                visibility: BTreeMap::new(),
+                compressed: None,
+                morph: Some(Arc::new(morph)),
+                pivot_count: None,
+            }));
         }
         let Some(bytes) = top_level_chunk(bytes, chunk_ids::ANIMATION)? else {
             let Some(body) = top_level_chunk(bytes, chunk_ids::COMPRESSED_ANIMATION)? else {
@@ -79,10 +93,11 @@ impl Clip {
                 name: compressed.name.clone(),
                 hierarchy: compressed.hierarchy.clone(),
                 frame_count: compressed.frame_count,
-                frame_rate: compressed.frame_rate,
+                frame_rate: f32::from(compressed.frame_rate),
                 channels: BTreeMap::new(),
                 visibility: BTreeMap::new(),
-                compressed: Some(compressed),
+                compressed: Some(Arc::new(compressed)),
+                morph: None,
                 pivot_count: None,
             }));
         };
@@ -110,10 +125,11 @@ impl Clip {
             name,
             hierarchy,
             frame_count,
-            frame_rate,
+            frame_rate: f32::from(frame_rate),
             channels: BTreeMap::new(),
             visibility: BTreeMap::new(),
             compressed: None,
+            morph: None,
             pivot_count: None,
         };
         for chunk in Chunks::new(bytes) {
@@ -150,7 +166,34 @@ impl Clip {
         Ok(())
     }
 
+    /// Names resolved by `Get_HAnim` for morph pose channels, in serialized order.
+    pub fn morph_pose_names(&self) -> Vec<String> {
+        self.morph.as_ref().map_or_else(Vec::new, |morph| {
+            morph
+                .channels
+                .iter()
+                .map(|channel| channel.name.clone())
+                .collect()
+        })
+    }
+
+    /// Bind original pose clips after resolving this morph's declared hierarchy.
+    /// # Errors
+    /// Rejects unresolved hierarchies, wrong pose names and invalid pivot routing.
+    pub fn bind_morph_poses(&mut self, poses: Vec<Self>) -> Result<(), Error> {
+        let Some(morph) = &mut self.morph else {
+            return Ok(());
+        };
+        let count = self
+            .pivot_count
+            .ok_or(Error::InvalidChunk("morph hierarchy unresolved"))?;
+        Arc::make_mut(morph).bind(poses, count)
+    }
+
     pub(super) fn pivot_limit(&self, model_name: &str, model_count: usize) -> Result<usize, Error> {
+        if self.morph.as_ref().is_some_and(|morph| !morph.resolved()) {
+            return Err(Error::InvalidChunk("morph pose dependencies unresolved"));
+        }
         self.pivot_count.map_or_else(
             || {
                 if self.hierarchy.eq_ignore_ascii_case(model_name) {
@@ -167,6 +210,9 @@ impl Clip {
     }
 
     pub(super) fn sample(&self, pivot: usize, frame: f32) -> ([f32; 3], [f32; 4], bool) {
+        if let Some(morph) = &self.morph {
+            return morph.sample(pivot, frame);
+        }
         if let Some(compressed) = &self.compressed {
             return compressed.sample(pivot, frame);
         }
@@ -228,19 +274,9 @@ impl Clip {
     }
 }
 
-fn u16_at(bytes: &[u8], offset: usize) -> Result<u16, Error> {
-    Ok(u16::from_le_bytes(
-        bytes
-            .get(offset..offset + 2)
-            .ok_or(Error::Truncated)?
-            .try_into()
-            .map_err(|_| Error::Truncated)?,
-    ))
-}
-
 fn range(bytes: &[u8], frames: u16) -> Result<(u16, u16), Error> {
-    let first = u16_at(bytes, 0)?;
-    let last = u16_at(bytes, 2)?;
+    let first = read_u16(bytes, 0)?;
+    let last = read_u16(bytes, 2)?;
     if first > last || last >= frames {
         return Err(Error::InvalidChunk("animation channel frame range"));
     }
@@ -249,9 +285,9 @@ fn range(bytes: &[u8], frames: u16) -> Result<(u16, u16), Error> {
 
 fn channel(bytes: &[u8], frames: u16) -> Result<(usize, u16, Channel), Error> {
     let (first, last) = range(bytes, frames)?;
-    let width = usize::from(u16_at(bytes, 4)?);
-    let kind = u16_at(bytes, 6)?;
-    let pivot = usize::from(u16_at(bytes, 8)?);
+    let width = usize::from(read_u16(bytes, 4)?);
+    let kind = read_u16(bytes, 6)?;
+    let pivot = usize::from(read_u16(bytes, 8)?);
     if pivot >= MAX_PIVOTS {
         return Err(Error::LimitExceeded("animation pivot"));
     }
@@ -266,13 +302,6 @@ fn channel(bytes: &[u8], frames: u16) -> Result<(usize, u16, Channel), Error> {
     let values = (0..count)
         .map(|index| read_float(bytes, 12 + index * 4))
         .collect::<Result<Vec<_>, _>>()?;
-    if kind == QUATERNION_CHANNEL
-        && values
-            .chunks_exact(4)
-            .any(|q| q.iter().map(|v| v * v).sum::<f32>() < MIN_QUATERNION_LENGTH_SQUARED)
-    {
-        return Err(Error::InvalidChunk("zero animation quaternion"));
-    }
     Ok((
         pivot,
         kind,
@@ -287,10 +316,10 @@ fn channel(bytes: &[u8], frames: u16) -> Result<(usize, u16, Channel), Error> {
 
 fn visibility(bytes: &[u8], frames: u16) -> Result<(usize, Visibility), Error> {
     let (first, last) = range(bytes, frames)?;
-    if u16_at(bytes, 4)? != 0 {
+    if read_u16(bytes, 4)? != 0 {
         return Err(Error::Unsupported("animation visibility kind"));
     }
-    let pivot = usize::from(u16_at(bytes, 6)?);
+    let pivot = usize::from(read_u16(bytes, 6)?);
     if pivot >= MAX_PIVOTS {
         return Err(Error::LimitExceeded("animation pivot"));
     }
@@ -492,6 +521,29 @@ mod tests {
     }
 
     #[test]
+    fn raw_quaternion_channels_admit_native_zero_and_small_stored_values() {
+        // MotionChannelClass::Load_W3D copies finite quaternion components
+        // without a length test or normalization.
+        for rotation in [[0.0_f32; 4], [0.0, 0.0, 0.0, 0.000_1]] {
+            let mut channel = Vec::new();
+            for value in [0_u16, 2, 4, 6, 1, 0] {
+                channel.extend(value.to_le_bytes());
+            }
+            for _ in 0..3 {
+                for component in rotation {
+                    channel.extend(component.to_le_bytes());
+                }
+            }
+            let clip = Clip::parse(&animation(&channel, &[])).unwrap();
+            assert_eq!(
+                clip.sample(1, 0.0).1.map(f32::to_bits),
+                rotation.map(f32::to_bits)
+            );
+            assert!(clip.sample(1, 0.5).1.into_iter().all(f32::is_finite));
+        }
+    }
+
+    #[test]
     fn quaternion_shortest_arc_handles_opposite_encodings() {
         let q = [0.0, 0.0, 0.707_106_77, 0.707_106_77];
         let interpolated = super::slerp(q, q.map(|value| -value), 0.5);
@@ -512,7 +564,7 @@ mod tests {
         let morph = [0xc0, 2, 0, 0, 0, 0, 0, 0x80];
         assert!(matches!(
             Clip::load(&morph),
-            Err(Error::Unsupported("morph animation"))
+            Err(Error::InvalidChunk("morph header missing"))
         ));
         let unsupported = [0x80, 2, 0, 0, 0, 0, 0, 0x80];
         assert!(Clip::load(&unsupported).is_err());

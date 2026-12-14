@@ -12,6 +12,7 @@ impl Skirmish {
         action: &Action,
     ) {
         match action {
+            Action::Shell(action) => self.execute_shell_action(state, definitions, action),
             Action::WaterHeight(name, height) => self.change_map_water(name, *height),
             Action::WaterTransition(name, height, seconds, damage) => {
                 self.movement_terrain

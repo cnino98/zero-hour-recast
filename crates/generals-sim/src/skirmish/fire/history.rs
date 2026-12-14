@@ -1,4 +1,5 @@
 //! Fixed `WeaponTemplate::processHistoricDamage` shared by every copy of a weapon.
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub frames: u32,
     pub count: usize,
@@ -6,12 +7,14 @@ pub struct Rules {
     pub weapon: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Hit {
     frame: u32,
     position: [f32; 2],
     trigger: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct History {
     hits: std::collections::VecDeque<Hit>,
     trigger: u32,

@@ -1,4 +1,5 @@
 //! `findAttackPath` layer connectors, quick probes, range goals and INFO limits.
+use crate::grid::occupancy as claims;
 // AIPathfind.cpp ATTACK_CELL_LIMIT.
 const ATTACK_CELL_LIMIT: u32 = 2500;
 use super::{
@@ -14,7 +15,7 @@ impl Grid {
         &self,
         attack: &Attack<'_>,
         query: &LayerQuery,
-        units: &BTreeMap<u8, RouteUnits>,
+        units: &BTreeMap<u8, RouteUnits<'_>>,
         unavailable: &BTreeMap<u8, BTreeSet<super::Cell>>,
         mut view: impl FnMut(AttackPoint) -> bool,
     ) -> SearchResult {
@@ -178,7 +179,7 @@ impl Search<'_> {
             let idle = self
                 .units
                 .get(&node.layer)
-                .is_some_and(|units| units.idle_positions.contains(&node.cell));
+                .is_some_and(|units| units.cell_flags(node.cell) & claims::IDLE_POSITION != 0);
             let ally = (occupied.0 || self.goal_occupied(node, radius, centered)) && !idle;
             let above = radius + i32::from(centered);
             let inside = i32::from(node.cell.x) >= radius

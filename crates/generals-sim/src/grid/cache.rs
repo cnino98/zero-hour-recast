@@ -46,26 +46,59 @@ impl Grid {
         modifications: &[ZoneModification],
     ) -> bool {
         let mut replay = previous.clone();
-        let mut zones = replay.source_zones.take().expect("classified zone cache");
-        let mut dirty = self.bridge_ends != previous.bridge_ends;
+        let dirty = replay.apply_zone_modifications(modifications);
+        self.source_zones = replay.source_zones;
+        dirty || self.bridge_ends != previous.bridge_ends
+    }
+
+    pub(crate) const fn invalidate_navigation_terrain(&mut self) {
+        self.terrain_revision = None;
+    }
+
+    /// `AIPathfind::internal_classifyObjectFootprint` changes cells in place;
+    /// it does not reconstruct unchanged terrain heights or path layers.
+    pub(crate) fn update_ground_footprints(
+        &mut self,
+        obstacles: impl IntoIterator<Item = Cell>,
+        modifications: &[ZoneModification],
+    ) -> bool {
+        let dirty = self.apply_zone_modifications(modifications);
+        self.obstacles = Arc::new(super::CellSet::from_cells(
+            self.width,
+            self.height,
+            obstacles,
+        ));
+        self.clear_ground_barriers(modifications.iter().flat_map(|event| {
+            event
+                .cells
+                .iter()
+                .chain(&event.post_cells)
+                .filter_map(|change| matches!(change.kind, CellType::Clear).then_some(change.cell))
+        }));
+        dirty
+    }
+
+    fn apply_zone_modifications(&mut self, modifications: &[ZoneModification]) -> bool {
+        let mut zones = self.source_zones.take().expect("classified zone cache");
+        let mut dirty = false;
         for event in modifications {
             for change in &event.cells {
-                replay.apply_source_change(change);
+                self.apply_source_change(change);
                 if change.reset_zone {
-                    Arc::make_mut(&mut zones).invalidate_cells(&replay, [change.cell]);
+                    Arc::make_mut(&mut zones).invalidate_cells(self, [change.cell]);
                 }
             }
             if let Some(bounds) = event.update_bounds {
-                Arc::make_mut(&mut zones).update_for_modify(&replay, bounds);
+                Arc::make_mut(&mut zones).update_for_modify(self, bounds);
             }
             for change in &event.post_cells {
-                replay.apply_source_change(change);
+                self.apply_source_change(change);
             }
             for &(cell, pinched) in &event.pinched {
                 if pinched {
-                    Arc::make_mut(&mut replay.pinched).insert(cell);
+                    Arc::make_mut(&mut self.pinched).insert(cell);
                 } else {
-                    Arc::make_mut(&mut replay.pinched).remove(cell);
+                    Arc::make_mut(&mut self.pinched).remove(cell);
                 }
             }
             dirty |= event.force_dirty;

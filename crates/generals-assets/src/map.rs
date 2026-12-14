@@ -38,6 +38,7 @@ pub(crate) const DICT_ASCII: u32 = 3;
 const DICT_UNICODE: u32 = 4;
 
 /// The five serialized `Dict` value types, without interpreting map scripts.
+#[derive(Clone)]
 pub enum MapValue {
     Bool(bool),
     Int(i32),
@@ -56,6 +57,15 @@ pub struct MapObject {
 }
 
 impl MapObject {
+    /// `WorldHeightMap` marks static scorches by the type of this property.
+    #[must_use]
+    pub fn scorch_type(&self) -> Option<i32> {
+        match self.properties.get("scorchType") {
+            Some(MapValue::Int(kind)) => Some(*kind),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn waypoint_id(&self) -> Option<i32> {
         match self.properties.get("waypointID") {
@@ -86,6 +96,23 @@ pub struct MapData {
     pub unparsed_chunks: Vec<String>,
 }
 
+/// Borrow a raw map or decompress its EAR/`RefPack` envelope once for readers
+/// that need both geometry and script metadata.
+///
+/// # Errors
+/// Preserves compression failures and rejects a missing or truncated map signature.
+pub fn decode(bytes: &[u8]) -> Result<Cow<'_, [u8]>, AssetError> {
+    let decoded = if bytes.starts_with(b"CkMp") {
+        Cow::Borrowed(bytes)
+    } else {
+        Cow::Owned(decompress(bytes)?)
+    };
+    if Reader::new(&decoded).take(4)? != b"CkMp" {
+        return Err(AssetError::Invalid("map does not have a CkMp signature"));
+    }
+    Ok(decoded)
+}
+
 impl MapData {
     /// Read an uncompressed or EAR/`RefPack` wrapped map.
     ///
@@ -93,15 +120,8 @@ impl MapData {
     /// Rejects malformed chunk boundaries, dictionaries, unsupported versions,
     /// nonfinite coordinates and inconsistent terrain array dimensions.
     pub fn parse(bytes: &[u8]) -> Result<Self, AssetError> {
-        let decoded = if bytes.starts_with(b"CkMp") {
-            Cow::Borrowed(bytes)
-        } else {
-            Cow::Owned(decompress(bytes)?)
-        };
-        let mut reader = Reader::new(&decoded);
-        if reader.take(4)? != b"CkMp" {
-            return Err(AssetError::Invalid("map does not have a CkMp signature"));
-        }
+        let decoded = decode(bytes)?;
+        let mut reader = Reader::new(&decoded[4..]);
         let symbols = read_symbols(&mut reader)?;
         let mut chunks = BTreeMap::new();
         while !reader.is_empty() {

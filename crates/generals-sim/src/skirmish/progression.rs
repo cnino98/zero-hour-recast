@@ -8,18 +8,21 @@ const MAX_EXACT_XP_INTEGER: u32 = 16_777_216;
 use super::movement::distance_squared;
 use super::{Faction, Player, Skirmish};
 
+#[derive(serde::Serialize)]
 pub struct Rank {
     pub skill_points: u32,
     pub science_points: u32,
     pub sciences: Vec<String>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Science {
     pub name: String,
     pub prerequisites: Vec<String>,
     pub cost: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct FactionProgression {
     pub faction: Faction,
     pub side: String,
@@ -29,6 +32,7 @@ pub struct FactionProgression {
     pub intrinsic_sciences: Vec<String>,
 }
 
+#[derive(serde::Serialize)]
 pub struct ProgressionRules {
     pub multiplayer_colors: Vec<u32>,
     pub ranks: Vec<Rank>,
@@ -37,7 +41,7 @@ pub struct ProgressionRules {
     pub powers: Vec<PowerDefinition>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct UnitProgression {
     pub skill_point_value: [u32; 4],
     pub ignored_in_gui: bool,
@@ -47,6 +51,7 @@ pub struct UnitProgression {
     pub cash_bounties: Vec<(String, f32)>,
 }
 
+#[derive(serde::Serialize)]
 pub struct PowerDefinition {
     pub name: String,
     pub required_science: String,
@@ -54,6 +59,7 @@ pub struct PowerDefinition {
     pub effect: PowerEffect,
 }
 
+#[derive(serde::Serialize)]
 pub enum PowerEffect {
     CashHack {
         amount: u32,
@@ -65,13 +71,14 @@ pub enum PowerEffect {
     },
 }
 
+#[derive(serde::Serialize)]
 pub struct RepairBurst {
     pub amount: f32,
     pub radius: f32,
     pub delay_frames: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum PowerTarget {
     None,
     Construction { position: [f32; 3], angle: f32 },
@@ -80,6 +87,7 @@ pub enum PowerTarget {
     Position3D([f32; 3]),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct RepairMarker {
     owner: usize,
     position: [f32; 2],
@@ -340,6 +348,11 @@ impl Skirmish {
             .ok_or("Science is not defined")?;
         let player = &mut self.players[owner];
         player.science_points -= science.cost;
+        player.academy.actions.generals_points = player
+            .academy
+            .actions
+            .generals_points
+            .wrapping_add(science.cost);
         add_science(player, name);
         self.notify_acquired_science(owner, name);
         Ok(())
@@ -403,7 +416,14 @@ impl Skirmish {
         };
         let player = &mut self.players[owner];
         let old_sciences = player.sciences.len();
-        let cap = rules.ranks.last().expect("Validated ranks").skill_points;
+        let old_rank = player.rank;
+        let cap_index = self
+            .map_scripts
+            .rank_limit
+            .unwrap_or(rules.ranks.len())
+            .min(rules.ranks.len())
+            - 1;
+        let cap = rules.ranks[cap_index].skill_points;
         player.skill_points = player.skill_points.saturating_add(amount).min(cap);
         while let Some(rank) = rules
             .ranks
@@ -419,6 +439,9 @@ impl Skirmish {
             }
         }
         let acquired = player.sciences[old_sciences..].to_vec();
+        if player.rank != old_rank {
+            self.advisor_event(owner, super::advisor::Kind::GeneralLevelUp);
+        }
         for science in acquired {
             self.special_power_science_acquired(owner, &science);
             self.players[owner].acquired_sciences.push(science);

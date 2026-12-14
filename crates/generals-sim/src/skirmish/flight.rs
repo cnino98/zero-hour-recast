@@ -17,12 +17,15 @@ const BRAKING: u8 = 1;
 const OBJECT_BRAKING: u8 = 2;
 const PRECISE_Z: u8 = 4;
 const ULTRA_ACCURATE: u8 = 8;
+const OVER_WATER: u8 = 16;
 
+#[derive(serde::Serialize)]
 pub enum Appearance {
     Hover,
     Wings,
 }
 
+#[derive(serde::Serialize)]
 pub enum Height {
     None,
     Surface,
@@ -32,6 +35,7 @@ pub enum Height {
     FixedAbsolute,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub draw: draw::Rules,
     pub appearance: Appearance,
@@ -69,6 +73,7 @@ pub(in crate::skirmish) struct PhysicsInput {
     pub(in crate::skirmish) extra_friction: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Goal {
     position: [f32; 3],
     distance: f32,
@@ -76,6 +81,7 @@ struct Goal {
     no_slow_down: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Motion {
     pub(super) height: f32,
     velocity: [f32; 3],

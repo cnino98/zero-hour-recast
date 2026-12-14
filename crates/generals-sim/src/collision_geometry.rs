@@ -6,13 +6,14 @@
 mod coverage;
 pub(crate) use coverage::coverage;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum Shape {
     Sphere,
     Cylinder,
     Box,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Geometry {
     pub is_small: bool,
     pub shape: Shape,

@@ -7,7 +7,16 @@ pub(super) fn templates<'a>(
     files: &'a [ContentFile],
     records: &'a [MapObject],
 ) -> Result<Vec<(&'a str, generals_sim::skirmish::Kind)>, Box<dyn Error>> {
-    let names = placed_names(files, records)?;
+    templates_with_extra(files, records, &[])
+}
+
+pub(super) fn templates_with_extra<'a>(
+    files: &'a [ContentFile],
+    records: &'a [MapObject],
+    extra: &'a [String],
+) -> Result<Vec<(&'a str, generals_sim::skirmish::Kind)>, Box<dyn Error>> {
+    let mut names = placed_names(files, records)?;
+    names.extend(extra.iter().map(String::as_str));
     let mut result = Vec::new();
     for name in names {
         if super::ROSTER
@@ -64,6 +73,7 @@ pub(super) fn templates<'a>(
             || super::has_flag(&object.lines, "KindOf", "WALK_ON_TOP_OF_WALL")
             || container
             || has_body
+            || extra.iter().any(|template| template == name)
             || modules.iter().any(|module| {
                 module[0]
                     .tokens

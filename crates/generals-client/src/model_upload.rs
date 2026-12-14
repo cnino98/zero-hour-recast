@@ -23,6 +23,7 @@ use bevy::{
 use std::{collections::BTreeSet, time::Instant};
 
 pub mod diagnostics;
+mod visibility;
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,7 @@ impl bevy::prelude::Plugin for Plugin {
         let Some(render) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
+        visibility::register(render);
         render
             .insert_resource(ModelMeshes(BTreeSet::new()))
             .insert_resource(Uploads(Vec::new()))

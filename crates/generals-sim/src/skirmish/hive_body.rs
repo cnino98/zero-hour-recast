@@ -1,6 +1,7 @@
 //! `HiveStructureBody::attemptDamage` containment branch, SH 2bfaea60.
 use super::{DamageType, Skirmish, movement::distance_squared};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub propagate: u64,
     pub swallow: u64,

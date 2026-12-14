@@ -132,7 +132,7 @@ pub fn update(
     for &(entity, _) in &display.lines {
         commands.entity(entity).insert(Visibility::Hidden);
     }
-    if !battle.started {
+    if !battle.in_game() {
         return;
     }
     let mut counts = [0, 0];
@@ -256,7 +256,7 @@ fn display_points(
             .collect();
         Some((points, nodes))
     } else {
-        if unit.owner != battle.resource_owner().unwrap_or(0) || unit.rally_point.is_none() {
+        if Some(unit.owner) != battle.observed_army() || unit.rally_point.is_none() {
             return None;
         }
         let path = battle.simulation.producer_rally_path(index)?;

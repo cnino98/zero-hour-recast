@@ -11,7 +11,7 @@ pub struct Patch<'a> {
     pub blocked: bool,
 }
 
-pub fn find_counted(grid: &Grid, units: &RouteUnits, query: &Patch<'_>) -> super::SearchResult {
+pub fn find_counted(grid: &Grid, units: &RouteUnits<'_>, query: &Patch<'_>) -> super::SearchResult {
     search::patch_counted(grid, units, query)
 }
 

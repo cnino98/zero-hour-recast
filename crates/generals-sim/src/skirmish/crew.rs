@@ -8,12 +8,14 @@ mod pilot;
 mod tests;
 
 /// Original `MiscAudio` pilot-splatter callback, emitted at the victim before defection.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PilotEvent {
     pub frame: u64,
     pub object: usize,
     pub position: [f32; 3],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) unmanned: bool,
     pub(super) hijacked: bool,

@@ -4,6 +4,7 @@ mod placement;
 mod tests;
 use super::{Entity, Kind, Skirmish, UnitType, WeaponRules, startup};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub drops: Vec<Drop>,
     pub pickup: Option<Pickup>,
@@ -21,12 +22,14 @@ impl Rules {
         }
     }
 }
+#[derive(serde::Serialize)]
 pub struct Drop {
     pub chance: f32,
     pub killer_kinds: Vec<String>,
     pub science: Option<String>,
     pub template: String,
 }
+#[derive(serde::Serialize)]
 pub struct Pickup {
     pub science: String,
     pub visible_science: String,
@@ -36,18 +39,21 @@ pub struct Pickup {
     pub money: [u32; 2],
     pub lifetime: [u32; 2],
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub frame: u64,
     pub collector: usize,
     pub position: [f32; 3],
     pub reward: Reward,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Reward {
     Armor,
     Weapon,
     Level,
     Money(u32),
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub ordinary_active: bool,
     pub level: u8,
@@ -287,11 +293,15 @@ impl Skirmish {
             Reward::Level
         } else {
             let money = integer(&mut self.random, rules.money[0], rules.money[1]);
-            let player = &mut self.players[self.entities[collector].owner];
-            player.cash = player.cash.wrapping_add(money);
-            player.statistics.money_earned = player.statistics.money_earned.wrapping_add(money);
+            let owner = self.entities[collector].owner;
+            self.deposit_native_money(owner, money);
+            let statistics = &mut self.players[owner].statistics;
+            statistics.money_earned = statistics.money_earned.wrapping_add(money);
             Reward::Money(money)
         };
+        let owner = self.entities[collector].owner;
+        self.players[owner].academy.actions.salvage =
+            self.players[owner].academy.actions.salvage.wrapping_add(1);
         self.presentation.salvage_events.push(Event {
             frame: self.tick,
             collector,

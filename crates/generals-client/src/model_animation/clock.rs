@@ -6,23 +6,37 @@ use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND;
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use num_traits::ToPrimitive;
 
-#[derive(Resource)]
+#[derive(Resource, serde::Serialize, serde::Deserialize)]
 pub struct Clock {
     sync_ms: u32,
     fractional_ms: f32,
     previous_sync_ms: u32,
     logic_frame_phase: f32,
+    logic_step: f32,
     tick: u64,
     generation: Option<u32>,
 }
 
 impl Clock {
+    pub(super) const fn rebind(&mut self, generation: u32) {
+        self.generation = Some(generation);
+    }
+    pub(super) fn valid_saved(&self) -> bool {
+        self.fractional_ms.is_finite()
+            && self.fractional_ms >= 0.0
+            && self.logic_frame_phase.is_finite()
+            && (0.0..=1.0).contains(&self.logic_frame_phase)
+            && self.logic_step.is_finite()
+            && (0.0..=1.0).contains(&self.logic_step)
+    }
+
     pub const fn new() -> Self {
         Self {
             sync_ms: 0,
             fractional_ms: 0.0,
             previous_sync_ms: 0,
             logic_frame_phase: 1.0,
+            logic_step: 0.0,
             tick: 0,
             generation: None,
         }
@@ -32,6 +46,7 @@ impl Clock {
         // WW3D's static clock survives map loads; only the logic tick identity changes.
         let updated = self.generation != Some(generation) || self.tick != tick;
         let phase_step = if paused { 0.0 } else { ratio.min(1.0) };
+        self.logic_step = phase_step;
         self.logic_frame_phase = if self.generation != Some(generation) {
             1.0
         } else if updated {
@@ -58,7 +73,7 @@ impl Clock {
 
     #[cfg(test)]
     #[cfg(local_validation)]
-    pub(super) const fn add_ms_for_test(&mut self, milliseconds: u32) {
+    pub(crate) const fn add_ms_for_test(&mut self, milliseconds: u32) {
         self.sync_ms = self.sync_ms.wrapping_add(milliseconds);
     }
 
@@ -79,6 +94,10 @@ impl Clock {
 
     pub(super) const fn previous_sync_milliseconds(&self) -> u32 {
         self.previous_sync_ms
+    }
+
+    pub(super) const fn logic_step(&self) -> f32 {
+        self.logic_step
     }
 
     pub(super) const fn logic_frame_phase(&self) -> f32 {
@@ -198,5 +217,39 @@ mod tests {
         assert_eq!(clock.frame_milliseconds(), 0);
         assert_eq!(clock.committed_milliseconds(), 95);
         assert_eq!(clock.milliseconds(), 112);
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::Clock;
+    use crate::persistence::{decode_value, encode_value};
+    #[test]
+    fn restored_draw_clock_preserves_remainder_and_next_sync_across_generation() {
+        let mut original = Clock::new();
+        original.advance(10, 4, false, 0.125);
+        original.advance(10, 4, false, 0.125);
+        original.advance(10, 4, false, 0.125);
+        let mut restored: Clock = decode_value(&encode_value(&original).unwrap()).unwrap();
+        restored.rebind(8);
+        for (tick, ratio, paused) in [
+            (11, 0.25, false),
+            (11, 0.5, true),
+            (11, 0.125, false),
+            (12, 1.0, false),
+        ] {
+            original.advance(tick, 4, paused, ratio);
+            restored.advance(tick, 8, paused, ratio);
+            assert_eq!(restored.sync_ms, original.sync_ms);
+            assert_eq!(
+                restored.fractional_ms.to_bits(),
+                original.fractional_ms.to_bits()
+            );
+            assert_eq!(restored.frame_milliseconds(), original.frame_milliseconds());
+            assert_eq!(
+                restored.logic_frame_phase.to_bits(),
+                original.logic_frame_phase.to_bits()
+            );
+        }
     }
 }

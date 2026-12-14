@@ -21,7 +21,10 @@ mod general_tests {
         "/client/control_bar/general_tests.rs"
     ));
 }
+pub mod credits;
+pub mod honors;
 mod image_sampling;
+pub mod library;
 pub mod loading;
 mod name_entry;
 pub mod observer;
@@ -30,6 +33,7 @@ pub mod options;
 pub mod power_shortcuts;
 mod promotions;
 pub mod results;
+pub mod tooltips;
 use bevy::prelude::*;
 use generals_assets::{
     content::{self, ContentFile, ContentLine, Declaration},
@@ -49,6 +53,10 @@ const MAX_CSF_VARIANTS: usize = 64;
 
 #[derive(Resource)]
 pub struct UiData {
+    pub hud: crate::frame_stats::Style,
+    pub honors: honors::Data,
+    pub tooltips: tooltips::Data,
+    pub hotkey_color: Color,
     pub window_fonts: font_data::Data,
     pub starting_cash: Vec<u32>,
     pub default_starting_cash: u32,
@@ -66,6 +74,9 @@ pub struct UiData {
     pub schemes: Vec<Scheme>,
     pub promotions: Promotions,
     pub results: results::Results,
+    pub library: library::Data,
+    pub replay_controls: crate::playtest_ui::replay_controls::Data,
+    pub credits: credits::Data,
     pub units: Vec<UnitUi>,
     pub cancel_construction: Command,
     pub ocl_timer: Option<ocl_timer::Data>,
@@ -122,10 +133,13 @@ pub struct Command {
     pub slot: usize,
     pub action: CommandAction,
     pub accelerator: Option<char>,
+    pub label_hotkey: Option<usize>,
     pub multi_select: bool,
     pub image: String,
     pub label: String,
     pub description: String,
+    pub purchased_description: String,
+    pub conflicting_description: String,
     pub sciences: Vec<String>,
     pub required_upgrade: Option<RequiredUpgrade>,
 }
@@ -135,7 +149,7 @@ pub enum RequiredUpgrade {
     Object(String),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum CommandAction {
     Produce(usize),
     Stop,
@@ -180,13 +194,14 @@ pub enum CommandAction {
     BattlePlan(generals_sim::skirmish::battle_plan::Plan),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct PowerCommand {
-    pub name: &'static str,
+    #[serde(deserialize_with = "crate::input::commands::snapshot::power")]
+    pub name: crate::input::commands::snapshot::PowerName,
     pub aim: PowerAim,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum PowerAim {
     Immediate,
     Location,
@@ -194,7 +209,7 @@ pub enum PowerAim {
     Construct(usize),
 }
 
-fn supported_power(name: &str) -> Option<&'static str> {
+pub fn supported_power(name: &str) -> Option<&'static str> {
     [
         "SpecialPowerSpySatellite",
         "SpecialPowerSpyDrone",
@@ -283,7 +298,20 @@ impl CommandAction {
 struct Picture {
     texture: String,
     rect: Rect,
+    uv: Rect,
     status: String,
+}
+
+impl Picture {
+    fn atlas_rect(&self, size: Vec2) -> Rect {
+        Rect::from_corners(self.uv.min * size, self.uv.max * size)
+    }
+
+    fn sampling_rect(&self, size: Vec2) -> Rect {
+        let region = self.atlas_rect(size);
+        let origin = region.min.floor();
+        Rect::from_corners(region.min - origin, region.max - origin)
+    }
 }
 
 impl UiData {
@@ -334,6 +362,7 @@ impl UiData {
         );
         ImageNode {
             image: self.handles[&image_sampling::key(&name)].clone(),
+            rect: Some(picture.sampling_rect(self.texture_sizes[&picture.texture])),
             image_mode: NodeImageMode::Stretch,
             ..default()
         }
@@ -345,17 +374,30 @@ impl UiData {
         Some(self.image(name))
     }
 
+    /// Helpbox drawing retains the original atlas UVs, including filtered edges.
+    pub(crate) fn command_popup_image(&self, name: &str) -> ImageNode {
+        let picture = &self.pictures[&name.to_ascii_lowercase()];
+        assert!(
+            picture.status == "NONE",
+            "command popup image must not be rotated"
+        );
+        ImageNode {
+            image: self.handles[&picture.texture].clone(),
+            rect: Some(picture.atlas_rect(self.texture_sizes[&picture.texture])),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        }
+    }
+
     pub fn icon(&self, name: &str) -> crate::playtest_ui::PromotionIcon {
         let picture = &self.pictures[&name.to_ascii_lowercase()];
         let texture = &self.handles[&picture.texture];
-        // Mapped images use source atlas pixels; texture dimensions are captured at load.
-        let size = self.texture_sizes[&picture.texture];
         crate::playtest_ui::PromotionIcon {
             uv_rect: Vec4::new(
-                picture.rect.min.x / size.x,
-                picture.rect.min.y / size.y,
-                picture.rect.max.x / size.x,
-                picture.rect.max.y / size.y,
+                picture.uv.min.x,
+                picture.uv.min.y,
+                picture.uv.max.x,
+                picture.uv.max.y,
             ),
             state: Vec4::new(
                 0.0,
@@ -421,15 +463,7 @@ fn load_ui(
     let (factions, random_factions) = factions::load(assets, &labels)?;
     let schemes = load_schemes(assets)?;
     let windows = menu_windows(assets)?;
-    let (units, ocl_timer, bomb_icons) = if let Some(catalog) = catalog {
-        (
-            object_ui(assets, catalog, &labels)?,
-            Some(ocl_timer::load(assets, catalog, &labels)?),
-            Some(crate::sticky_bomb_icons::load(assets)?),
-        )
-    } else {
-        (Vec::new(), None, None)
-    };
+    let (units, ocl_timer, bomb_icons) = catalog_ui(assets, catalog, &labels)?;
     let cancel_construction = cancellation::load(assets, &labels)?;
     let power_shortcuts = catalog
         .map(|catalog| power_shortcuts::load(assets, catalog, &labels, &factions))
@@ -437,19 +471,26 @@ fn load_ui(
     let promotions = load_promotions(assets, &labels, options, &windows, &factions)?;
     let pictures = mapped_images(assets)?;
     let results = results::load(assets, &labels)?;
+    let mut window_fonts = font_data::Data::load(assets, options)?;
+    let credits = credits::Data::load(assets, &labels, &mut window_fonts)?;
+    let library = library::Data::load(assets, &labels)?;
+    let replay_controls = crate::playtest_ui::replay_controls::Data::load(assets, &labels)?;
+    let honors = honors::load(assets, &labels)?;
     let observer = observer::load(assets, &labels)?;
     let options_menu = options::Data::load(assets, &labels)?;
-    let name_entry = name_entry::load(assets, &labels)?;
     let loading = loading::Data::load(assets, &labels)?;
     let veterancy = crate::veterancy_feedback::load(assets)?;
     let money_crates = crate::income::map_crates::load(assets)?;
     let images = results
         .images()
+        .chain(library.images())
+        .chain(mapped_replay_images(&replay_controls, &pictures))
         .chain(observer.images())
         .chain(options_menu.images())
         .chain(veterancy.images())
         .chain(money_crates.images())
-        .chain(loading.images());
+        .chain(loading.images())
+        .chain(honors::IMAGES.iter().copied());
     let match_images = match_ui_images(
         power_shortcuts.as_ref(),
         bomb_icons.as_ref(),
@@ -464,14 +505,14 @@ fn load_ui(
         &pictures,
         &cancel_construction,
     )?;
-    let font = crate::fonts::load("Arial", false)?;
-    let (power_base, power_intervals, power_yellow) = power_rules(assets)?;
-    let faction_max_display = factions::display_limits(assets)?;
-    let (starting_cash, default_starting_cash) =
-        starting_money(&content::scan(assets.read("data/ini/multiplayer.ini")?)?)?;
-    let default_game_speed = game_speed(assets)?;
+    let global = content::scan(assets.read("data/ini/gamedata.ini")?)?;
+    let game_data = &find(&global, "GameData", "")?.lines;
+    let (power_base, power_intervals, power_yellow) = power_rules(game_data)?;
+    let (starting_cash, default_starting_cash, default_game_speed) = starting_options(assets)?;
     Ok(UiData {
-        window_fonts: font_data::Data::load(assets, options)?,
+        hud: crate::frame_stats::Style::load(assets)?,
+        window_fonts,
+        credits,
         starting_cash,
         default_starting_cash,
         default_game_speed,
@@ -479,7 +520,10 @@ fn load_ui(
         options: options_menu,
         loading,
         preferences: crate::skirmish_preferences::Preferences::load(options, default_game_speed)?,
-        name_entry,
+        honors,
+        tooltips: tooltips::load(assets, &labels)?,
+        hotkey_color: tooltips::hotkey_color(game_data)?,
+        name_entry: name_entry::load(assets, &labels)?,
         map_title: String::new(),
         map_preview: String::new(),
         map_extent: Vec2::ZERO,
@@ -488,6 +532,8 @@ fn load_ui(
         schemes,
         promotions,
         results,
+        library,
+        replay_controls,
         units,
         cancel_construction,
         ocl_timer,
@@ -499,22 +545,66 @@ fn load_ui(
             .collect(),
         factions,
         random_factions,
-        faction_max_display,
-        font: Some(font),
+        faction_max_display: factions::display_limits(assets)?,
+        font: Some(crate::fonts::load("Arial", false)?),
         font_handle: Handle::default(),
         serif_font: Some(crate::fonts::load("Times New Roman", false)?),
         serif_handle: Handle::default(),
         power_base,
         power_intervals,
         power_yellow,
-        texture_sizes: textures
-            .iter()
-            .map(|(name, image)| (name.clone(), image.size_f32()))
-            .collect(),
+        texture_sizes: texture_dimensions(&textures),
         textures,
         handles: BTreeMap::new(),
         pictures,
     })
+}
+
+fn mapped_replay_images<'a>(
+    controls: &'a crate::playtest_ui::replay_controls::Data,
+    pictures: &'a BTreeMap<String, Picture>,
+) -> impl Iterator<Item = &'a str> {
+    // Native draw data accepts a null mapped-image lookup. ReplayControl's
+    // shipped PushButton* placeholders are absent from the installed catalog.
+    controls
+        .images()
+        .filter(|name| pictures.contains_key(&name.to_ascii_lowercase()))
+}
+
+fn starting_options(assets: &VirtualAssets) -> Result<(Vec<u32>, u32, u8), Box<dyn Error>> {
+    let (cash, default_cash) =
+        starting_money(&content::scan(assets.read("data/ini/multiplayer.ini")?)?)?;
+    let speed = game_speed(assets)?;
+    Ok((cash, default_cash, speed))
+}
+
+type CatalogUi = (
+    Vec<UnitUi>,
+    Option<ocl_timer::Data>,
+    Option<crate::sticky_bomb_icons::Art>,
+);
+
+fn catalog_ui(
+    assets: &VirtualAssets,
+    catalog: Option<&[UnitType]>,
+    labels: &BTreeMap<String, String>,
+) -> Result<CatalogUi, Box<dyn Error>> {
+    Ok(if let Some(catalog) = catalog {
+        (
+            object_ui(assets, catalog, labels)?,
+            Some(ocl_timer::load(assets, catalog, labels)?),
+            Some(crate::sticky_bomb_icons::load(assets)?),
+        )
+    } else {
+        (Vec::new(), None, None)
+    })
+}
+
+fn texture_dimensions(textures: &BTreeMap<String, Image>) -> BTreeMap<String, Vec2> {
+    textures
+        .iter()
+        .map(|(name, image)| (name.clone(), image.size_f32()))
+        .collect()
 }
 
 fn match_ui_images<'a>(
@@ -1150,6 +1240,7 @@ fn command_details(
         name: button.name.clone(),
         slot,
         action,
+        label_hotkey: raw_label.find('&'),
         accelerator: raw_label
             .split_once('&')
             .and_then(|(_, suffix)| suffix.chars().next()),
@@ -1159,6 +1250,14 @@ fn command_details(
             .to_owned(),
         label: translate(labels, label_key)?,
         description: translate(labels, value(&button.lines, 0, "DescriptLabel")?)?,
+        purchased_description: optional_value(&button.lines, "PurchasedLabel")?
+            .map(|label| translate(labels, label))
+            .transpose()?
+            .unwrap_or_default(),
+        conflicting_description: optional_value(&button.lines, "ConflictingLabel")?
+            .map(|label| translate(labels, label))
+            .transpose()?
+            .unwrap_or_default(),
     })
 }
 
@@ -1272,9 +1371,7 @@ fn textures<'a>(
         .collect())
 }
 
-fn power_rules(assets: &VirtualAssets) -> Result<(f32, f32, i16), Box<dyn Error>> {
-    let global = content::scan(assets.read("data/ini/gamedata.ini")?)?;
-    let lines = &find(&global, "GameData", "")?.lines;
+fn power_rules(lines: &[ContentLine]) -> Result<(f32, f32, i16), Box<dyn Error>> {
     // GlobalData constructor defaults, overridden only when installed GameData specifies them.
     let base = optional_value(lines, "PowerBarBase")?.map_or(Ok(7.0), str::parse::<f32>)?;
     let intervals =
@@ -1489,9 +1586,28 @@ fn picture(declaration: &Declaration) -> Result<Picture, Box<dyn Error>> {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return Err("empty mapped image".into());
     }
+    let declared_size = Vec2::new(
+        value(lines, 0, "TextureWidth")?.parse()?,
+        value(lines, 0, "TextureHeight")?.parse()?,
+    );
+    // Image::parseImageCoords leaves an axis unnormalized when its declared size is zero.
+    let divisor = Vec2::new(
+        if declared_size.x == 0.0 {
+            1.0
+        } else {
+            declared_size.x
+        },
+        if declared_size.y == 0.0 {
+            1.0
+        } else {
+            declared_size.y
+        },
+    );
     Ok(Picture {
         texture: value(lines, 0, "Texture")?.to_ascii_lowercase(),
         rect,
+        // Image::parseImageCoords normalizes against the INI dimensions, not the loaded DDS.
+        uv: Rect::from_corners(rect.min / divisor, rect.max / divisor),
         status: value(lines, 0, "Status")?.into(),
     })
 }
@@ -1610,6 +1726,9 @@ fn menu_images() -> impl Iterator<Item = &'static str> {
         "hilightedbox",
         "dehilightedbox",
         "linebox",
+        "Helpbox-top",
+        "Helpbox-middle",
+        "Helpbox-bottom",
         "arrow",
         "ExperienceBar",
         "Cameo_hilited",
@@ -1678,9 +1797,15 @@ const MENU_WINDOW_FILES: &[&str] = &[
     "window/generalsexppoints.wnd",
     "window/controlbarpopupdescription.wnd",
     "window/menus/mainmenu.wnd",
+    "window/menus/saveload.wnd",
+    "window/menus/popupsaveload.wnd",
+    "window/menus/popupreplay.wnd",
+    "window/menus/replaymenu.wnd",
+    "window/menus/creditsmenu.wnd",
     "window/menus/skirmishgameoptionsmenu.wnd",
     "window/menus/skirmishmapselectmenu.wnd",
     "window/menus/quitmenu.wnd",
+    "window/menus/quitnosave.wnd",
     "window/menus/messagebox.wnd",
     "window/menus/quitmessagebox.wnd",
 ];

@@ -27,6 +27,7 @@ pub(super) struct WeaponTarget {
 }
 
 /// `WeaponTemplate` primary/secondary rings; affects bits: allies, enemies, neutrals, self.
+#[derive(serde::Serialize)]
 pub struct AreaDamage {
     pub at_source: bool,
     pub primary_radius: f32,
@@ -210,7 +211,7 @@ impl Skirmish {
         if matches!(damage, super::DamageType::KillGarrisoned) {
             let count = amount.floor().to_u32().unwrap_or(0);
             let amount = self.entities[target].armor_damage(unit, damage, amount);
-            self.clear_garrison(source, target, count, &[], &[]);
+            self.clear_garrison_body(source, target, count);
             self.finish_handled_body_damage(
                 target,
                 (source, source_mask),
@@ -294,13 +295,7 @@ impl Skirmish {
             let old_state = self.body_damage_state(target);
             self.record_body_damage(target, Some(source), damage);
             self.body_health_loss_callbacks(target, Some(source), amount, damage, death);
-            self.notify_containment_body_state(target, old_state);
-            if self.body_damage_state(target) != old_state {
-                self.structure_damage_transition(
-                    target,
-                    self.entities[target].damage_state.previous_health,
-                );
-            }
+            self.notify_body_damage_state_change(target, old_state);
             self.body_damage_feedback(target, old_state);
             if self.entities[target].health <= 0.0
                 && self.entities[target].damage_state.previous_health > 0.0

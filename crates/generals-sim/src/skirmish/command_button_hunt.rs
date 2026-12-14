@@ -9,12 +9,13 @@ mod tests;
 #[cfg(test)]
 pub(in crate::skirmish) use tests::add_power as add_test_power;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub scan_frames: u32,
     pub scan_range: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub enum Command {
     SpecialPower,
     ObjectUpgrade,
@@ -26,6 +27,7 @@ pub enum Command {
     Other,
 }
 
+#[derive(serde::Serialize)]
 pub struct Button {
     pub name: String,
     pub command: Command,
@@ -35,6 +37,7 @@ pub struct Button {
     pub needs_object: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Definitions {
     pub buttons: Vec<Button>,
     pub sets: BTreeMap<String, [Option<usize>; 18]>,
@@ -49,6 +52,7 @@ impl Definitions {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     name: String,
     button: Option<usize>,
@@ -74,7 +78,10 @@ impl Skirmish {
         self.wake_family_update(id, "CommandButtonHuntUpdate", ordinal, FOREVER);
     }
 
-    fn current_command_buttons(&self, id: usize) -> Option<&[Option<usize>; 18]> {
+    pub(in crate::skirmish) fn current_command_buttons(
+        &self,
+        id: usize,
+    ) -> Option<&[Option<usize>; 18]> {
         let actor = &self.entities[id];
         let set = actor
             .command_set_override()

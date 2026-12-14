@@ -57,6 +57,14 @@ impl SourceAudio {
             WeaponFxEvent::AbilityFeedback(index) => {
                 self.ability_feedback(&game.presentation.ability_feedback[*index], viewer);
             }
+            WeaponFxEvent::SoundCallback(index) => {
+                let callback = &game.presentation.sound_callbacks[*index];
+                self.sound_callback(
+                    callback,
+                    viewer,
+                    game.presentation_visible(callback.clear_cells, viewer),
+                );
+            }
             WeaponFxEvent::ObjectSound(index) => {
                 let event = &game.presentation.object_sounds[*index];
                 self.object_sound(
@@ -183,8 +191,8 @@ mod tests {
         };
         audio.object_fx_sound(&event, "click", 0, event.clear_cells & 1 != 0);
         assert!(audio.requests.is_empty());
-        audio.fx("click", [40.0, 50.0, 60.0]);
-        audio.fx("click", [70.0, 80.0, 90.0]);
+        audio.fx("click", [40.0, 50.0, 60.0], true);
+        audio.fx("click", [70.0, 80.0, 90.0], true);
         audio.object_fx_sound(&event, "click", 2, event.clear_cells & 4 != 0);
         assert_eq!(audio.requests.len(), 3);
         assert!(

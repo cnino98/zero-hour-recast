@@ -18,7 +18,7 @@ impl Grid {
     pub(crate) fn patch_layers_counted(
         &self,
         query: &LayerPatch<'_>,
-        units: &BTreeMap<u8, RouteUnits>,
+        units: &BTreeMap<u8, RouteUnits<'_>>,
     ) -> SearchResult {
         if query.raw.len() < 2
             || !self.contains(query.start.cell)
@@ -94,7 +94,7 @@ impl Grid {
                 .rev()
                 .find(|&index| query.raw[index] == coordinate)
             {
-                let mut raw = search.route(node).raw;
+                let mut raw = search.raw_path(node);
                 raw.extend_from_slice(&query.raw[index + 1..]);
                 search.listed -= 1;
                 return SearchResult {

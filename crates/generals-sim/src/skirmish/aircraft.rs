@@ -15,6 +15,7 @@ mod taxi;
 mod tests;
 mod update;
 
+#[derive(serde::Serialize)]
 pub struct LocomotorSet {
     /// Native `LocomotorSetType` identity, independent of attack/return use.
     pub role: u8,
@@ -22,6 +23,7 @@ pub struct LocomotorSet {
     pub speed: f32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub taxi: LocomotorSet,
     pub attacking: Option<LocomotorSet>,
@@ -41,6 +43,7 @@ pub struct Rules {
     pub sounds: Sounds,
 }
 
+#[derive(serde::Serialize)]
 pub struct Sounds {
     pub afterburner: String,
     pub low_fuel: String,
@@ -48,7 +51,7 @@ pub struct Sounds {
 }
 
 // State IDs are copied at the source dispatcher before onExit/onEnter can change them.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Idle,
     TaxiFromHangar,
@@ -78,6 +81,7 @@ const EXHAUST: u16 = 256;
 const ENGINE: u16 = 512;
 const LANDING_SOUND_PLAYED: u16 = 1024;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Pause {
     takeoff: u32,
     transfer: u32,
@@ -96,6 +100,7 @@ impl Pause {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     phase: Phase,
     takeoff_lift: f32,
@@ -120,6 +125,12 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(in crate::skirmish) fn validate_saved_waypoints(&self) -> Result<(), &'static str> {
+        for command in self.pending.iter().chain(&self.recent) {
+            command.validate_saved_waypoint()?;
+        }
+        Ok(())
+    }
     pub(super) const fn new() -> Self {
         Self {
             phase: Phase::Idle,

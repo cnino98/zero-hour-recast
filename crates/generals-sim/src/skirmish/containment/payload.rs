@@ -1,6 +1,7 @@
 //! `TransportContain::createPayload`, including the fixed destroyed-host guard.
 use super::Skirmish;
 
+#[derive(serde::Serialize)]
 pub struct Payload {
     pub template: String,
     pub count: i32,

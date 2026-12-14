@@ -72,7 +72,13 @@ impl SourceAudio {
     pub fn task_complete(&mut self, battle: &Match, object: usize, type_index: usize) {
         let name = self.units[type_index].capture[0].clone();
         let point = playtest_view::unit_position(&battle.simulation, object) * 10.0;
-        let _ = self.queue(&name, Some(object), Some(point), None, false);
+        let clear = matches!(
+            battle
+                .simulation
+                .visibility_cell(battle.viewed_player(), [point.x, -point.z]),
+            generals_sim::skirmish::visibility::Status::Clear
+        );
+        self.queue_visible(&name, Some(object), point, clear);
     }
 
     pub(super) fn update_capture(&mut self, battle: &Match) {
@@ -99,6 +105,10 @@ impl SourceAudio {
             }
             let actor = &game.entities[target];
             let point = playtest_view::unit_position(game, target) * 10.0;
+            let clear = matches!(
+                game.visibility_cell(battle.viewed_player(), [point.x, -point.z]),
+                generals_sim::skirmish::visibility::Status::Clear
+            );
             let names = match kind {
                 4 => vec![
                     self.units[actor.type_index].capture[1].clone(),
@@ -109,7 +119,7 @@ impl SourceAudio {
                 _ => vec![self.capture.sounds[1].clone()],
             };
             for name in names {
-                let _ = self.queue(&name, Some(target), Some(point), None, false);
+                self.queue_visible(&name, Some(target), point, clear);
             }
         }
     }

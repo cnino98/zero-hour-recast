@@ -1,6 +1,8 @@
 //! Immutable per-search occupancy bits, as in the existing ground search.
 use super::{BTreeMap, Grid, LayerCell, RouteUnits};
+use crate::grid::occupancy as claims;
 
+pub(super) mod cache;
 #[cfg(test)]
 mod tests;
 
@@ -8,8 +10,8 @@ pub(super) const FIXED: u8 = 1;
 pub(super) const MOVING: u8 = 2;
 pub(super) const ENEMY: u8 = 4;
 
-pub(super) fn build(grid: &Grid, units: &BTreeMap<u8, RouteUnits>) -> Vec<Option<Vec<u8>>> {
-    let occupied = |units: &RouteUnits| {
+pub(super) fn build(grid: &Grid, units: &BTreeMap<u8, RouteUnits<'_>>) -> Vec<Option<Vec<u8>>> {
+    let occupied = |units: &RouteUnits<'_>| {
         !units.fixed_allies.is_empty()
             || !units.moving_allies.is_empty()
             || !units.fixed_enemies.is_empty()
@@ -36,11 +38,28 @@ pub(super) fn build(grid: &Grid, units: &BTreeMap<u8, RouteUnits>) -> Vec<Option
     layers
 }
 
+// Borrowed simulation contexts inspect the claim owner at the requested cell.
+// Owned contexts retain the indexed representation used by standalone searches.
+pub(super) fn actor(units: &RouteUnits<'_>, cell: super::super::Cell) -> u8 {
+    let flags = units.cell_flags(cell);
+    let mut result = 0;
+    for (source, target) in [
+        (claims::FIXED_ALLY, FIXED),
+        (claims::MOVING_ALLY, MOVING),
+        (claims::FIXED_ENEMY, ENEMY),
+    ] {
+        if flags & source != 0 {
+            result |= target;
+        }
+    }
+    result
+}
+
 // Initial movement screening makes one bounded query and never allocates a
 // search snapshot. Keep its existing cell lookup and short-circuit predicates.
 pub(super) fn screen(
     grid: &Grid,
-    units: &BTreeMap<u8, RouteUnits>,
+    units: &BTreeMap<u8, RouteUnits<'_>>,
     node: LayerCell,
     radius: i32,
     centered: bool,
@@ -57,9 +76,10 @@ pub(super) fn screen(
                 let Some(units) = units.get(&node.layer) else {
                     continue;
                 };
-                flags.0 |= units.fixed_allies.contains(&cell);
-                flags.1 |= units.moving_allies.contains(&cell);
-                flags.2 |= units.fixed_enemies.contains(&cell);
+                let current = units.cell_flags(cell);
+                flags.0 |= current & claims::FIXED_ALLY != 0;
+                flags.1 |= current & claims::MOVING_ALLY != 0;
+                flags.2 |= current & claims::FIXED_ENEMY != 0;
             }
         }
     }

@@ -6,6 +6,7 @@ use super::{
 use num_traits::ToPrimitive;
 use std::f32::consts::FRAC_PI_2;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub initial_distance: f32,
     pub turn_rate: f32,
@@ -23,12 +24,14 @@ pub struct Rules {
     pub exhaust: String,
 }
 
+#[derive(serde::Serialize)]
 pub struct DeathRules {
     pub scorch_size: f32,
     pub effect: String,
     pub blasts: Vec<Blast>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Blast {
     pub delay: f32,
     pub scorch_delay: f32,
@@ -39,12 +42,14 @@ pub struct Blast {
     pub topple_speed: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Launch {
     launcher: usize,
     binding: WeaponBinding,
     barrel: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Flight {
     velocity: [f32; 3],
     distance_left: f32,
@@ -53,7 +58,7 @@ struct Flight {
     reached_approach: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     launch: Option<Launch>,
     flight: Option<Flight>,
@@ -413,6 +418,7 @@ impl Skirmish {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Scorch {
     pub position: [f32; 3],
     pub radius: f32,
@@ -482,6 +488,12 @@ fn normalize(value: [f32; 3]) -> [f32; 3] {
         value.map(|component| component / length)
     }
 }
+
+#[cfg(local_validation)]
+include!(concat!(
+    env!("GENERALS_LOCAL_VALIDATION"),
+    "/simulation/nuclear_progress.rs"
+));
 
 #[cfg(test)]
 mod tests {

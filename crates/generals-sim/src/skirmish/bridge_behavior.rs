@@ -1,12 +1,14 @@
 //! SH `BridgeBehavior` for the original no-tower Generic and Monument train bridges.
 use super::{BodyKind, Skirmish, UnitType};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     /// Native INI velocity: world units per logic frame, including unused scaffold data.
     pub lateral_scaffold_speed: f32,
     pub vertical_scaffold_speed: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     death_frame: u32,
     fx_resolved: bool,

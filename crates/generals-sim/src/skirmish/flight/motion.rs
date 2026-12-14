@@ -214,6 +214,19 @@ fn move_towards(
             no_slow_down: goal.no_slow_down,
         };
         other(actor, unit, state, &adjusted, drive);
+        if matches!(rules.appearance, Appearance::Hover) {
+            // Locomotor::moveTowardsPositionHover updates this only during an
+            // admitted move; stopped hovercraft retain their authored water FX.
+            let ground = drive.terrain.ground_height(actor.position);
+            let water = drive.terrain.water_surface(actor.position, ground) > ground;
+            if state.flag(super::OVER_WATER) != water {
+                state.set(super::OVER_WATER, water);
+                actor
+                    .drawable
+                    .model_conditions
+                    .set_flag(crate::skirmish::ModelConditions::OVER_WATER, water);
+            }
+        }
     }
     state.set(OBJECT_BRAKING, state.flag(BRAKING));
     if was_braking && distance > 0.001 {

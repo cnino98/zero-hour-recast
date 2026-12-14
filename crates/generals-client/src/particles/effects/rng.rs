@@ -4,11 +4,13 @@ use crate::model_animation::Animations;
 pub(in crate::particles) enum Request {
     Real(f32, f32),
     Scorch,
+    Integer([u32; 2]),
 }
 
 pub(in crate::particles) enum Value {
     Real(f32),
     Scorch(i32),
+    Integer(u32),
 }
 
 pub(in crate::particles) fn source(
@@ -16,10 +18,9 @@ pub(in crate::particles) fn source(
     generation: u32,
 ) -> impl FnMut(Request) -> Value + '_ {
     move |request| match request {
-        Request::Real(low, high) => {
-            Value::Real(super::super::random(animations, generation)(low, high))
-        }
+        Request::Real(low, high) => Value::Real(animations.effect_real(generation, low, high)),
         Request::Scorch => Value::Scorch(animations.effect_scorch(generation)),
+        Request::Integer(bounds) => Value::Integer(animations.effect_integer(generation, bounds)),
     }
 }
 
@@ -43,6 +44,24 @@ pub(in crate::particles) fn real_only(
             panic!("fixture contains no scorch random request")
         };
         Value::Real(random(low, high))
+    }
+}
+
+/// Preserve both overloads when a particle constructor is nested in an FX list.
+pub(in crate::particles) struct ParticleRandom<'a>(pub &'a mut dyn FnMut(Request) -> Value);
+
+impl crate::particles::Random for ParticleRandom<'_> {
+    fn real(&mut self, low: f32, high: f32) -> f32 {
+        let Value::Real(value) = (self.0)(Request::Real(low, high)) else {
+            unreachable!("real client random response")
+        };
+        value
+    }
+    fn integer(&mut self, bounds: [u32; 2]) -> u32 {
+        let Value::Integer(value) = (self.0)(Request::Integer(bounds)) else {
+            unreachable!("integer client random response")
+        };
+        value
     }
 }
 

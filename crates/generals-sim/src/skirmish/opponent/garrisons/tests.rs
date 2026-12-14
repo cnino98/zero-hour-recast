@@ -467,6 +467,7 @@ fn garrison_filter_uses_player_to_target_relation_and_effective_death() {
     game.layout
         .map_sides
         .push(crate::skirmish::map_scripts::SideDefinition {
+            color: None,
             name: "CivilianHost".into(),
             faction: "FactionCivilian".into(),
             human: false,

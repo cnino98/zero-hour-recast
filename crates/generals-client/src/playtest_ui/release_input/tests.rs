@@ -513,3 +513,31 @@ fn add_other_list(app: &mut App, camera: Entity) {
     app.update();
     app.update();
 }
+
+#[test]
+fn arrow_navigation_owns_highlight_until_the_stationary_pointer_moves_or_clicks() {
+    let (mut app, window, _, _) = scene();
+    let row = Vec2::new(18., 18.);
+    point(&mut app, window, row);
+    let arrow = || {
+        WindowEvent::KeyboardInput(bevy::input::keyboard::KeyboardInput {
+            window,
+            key_code: KeyCode::ArrowDown,
+            logical_key: bevy::input::keyboard::Key::ArrowDown,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+        })
+    };
+    app.world_mut().write_message(arrow());
+    point(&mut app, window, row);
+    app.update();
+    assert!(!app.world().resource::<Releases>().pointer_highlights());
+    point(&mut app, window, row + Vec2::Y);
+    app.update();
+    assert!(app.world().resource::<Releases>().pointer_highlights());
+    app.world_mut().write_message(arrow());
+    mouse(&mut app, window, ButtonState::Pressed);
+    app.update();
+    assert!(app.world().resource::<Releases>().pointer_highlights());
+}

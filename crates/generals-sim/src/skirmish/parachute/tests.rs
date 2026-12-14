@@ -337,8 +337,19 @@ fn invalid_terrain_landing_detaches_before_one_native_death_without_reentry() {
     assert!(!game.entities[rider].parachute_rider());
     assert!(game.entities[chute].containment.passengers.is_empty());
     assert!(!game.entities[rider].alive());
-    assert_eq!(game.players[0].statistics.units_lost, losses + 1);
+    // ParachuteContain.cpp566 calls Object::kill (INVALID_ID). Native
+    // ActiveBody does not call scoreTheKill without a resolved damager.
+    assert!(game.entities[rider].damage_state.last_attacker.is_none());
+    assert!(matches!(
+        game.entities[rider].damage_state.death_type,
+        DeathType::Normal
+    ));
+    assert_eq!(game.players[0].statistics.units_lost, losses);
     assert_eq!(game.players[1].statistics.units_destroyed, kills);
+    let deaths = game.presentation.advisor_events.len();
+    game.remove_passenger(rider, chute);
+    assert_eq!(game.presentation.advisor_events.len(), deaths);
+    assert_eq!(game.players[0].statistics.units_lost, losses);
 }
 
 #[test]

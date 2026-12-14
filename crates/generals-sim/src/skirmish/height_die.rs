@@ -2,6 +2,7 @@
 use super::Skirmish;
 use crate::collision_geometry::Shape;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub target_height: f32,
     pub includes_structures: bool,
@@ -11,6 +12,7 @@ pub struct Rules {
     pub initial_delay: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     has_died: bool,
     particles_destroyed: bool,

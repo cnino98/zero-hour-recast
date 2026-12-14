@@ -50,6 +50,35 @@ impl Skirmish {
         Some(object)
     }
 
+    /// `CommandXlat::viewCommandCenter` uses native player/team traversal order.
+    #[must_use]
+    pub fn home_camera_position(&self, owner: usize) -> Option<[f32; 2]> {
+        if !self.player_active(owner) {
+            return None;
+        }
+        let mut command = None;
+        let mut structure = None;
+        let mut highest_cost = None;
+        for id in self.team_membership.player_objects(owner) {
+            let actor = &self.entities[id];
+            if !actor.exists() {
+                continue;
+            }
+            let unit = &self.catalog[actor.type_index];
+            if unit.kind_of.iter().any(|kind| kind == "COMMANDCENTER") {
+                // The native callback overwrites each command center encountered.
+                command = Some(actor.position);
+            } else if command.is_none() && unit.kind_of.iter().any(|kind| kind == "STRUCTURE") {
+                let cost = self.build_cost(owner, actor.type_index);
+                if highest_cost.is_none_or(|previous| cost > previous) {
+                    highest_cost = Some(cost);
+                    structure = Some(actor.position);
+                }
+            }
+        }
+        command.or(structure)
+    }
+
     /// The specific-source special-power path uses its own temporary `AIGroup`.
     /// # Errors
     /// Rejects a provider without the source group interface or an unavailable power.
@@ -347,11 +376,17 @@ impl Skirmish {
                 }
             }
         }
-        members.retain(|&member| member != id);
+        members.retain(|&member| {
+            if member == id && self.entities[member].ai.command.ai_group == Some(group) {
+                self.entities[member].ai.command.ai_group = None;
+            }
+            member != id
+        });
         self.players[owner].selected_objects = members;
-        for actor in &mut self.entities {
-            if actor.ai.command.ai_group == Some(group) {
-                actor.ai.command.ai_group = None;
+        // AIGroup::removeAll visits only its memberList, after publishing it.
+        for &member in &self.players[owner].selected_objects {
+            if self.entities[member].ai.command.ai_group == Some(group) {
+                self.entities[member].ai.command.ai_group = None;
             }
         }
     }

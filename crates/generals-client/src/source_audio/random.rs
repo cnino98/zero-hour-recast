@@ -1,5 +1,5 @@
 // Core/Common/RandomValue.cpp: separate six-word audio generator.
-pub struct Random([u32; 6]);
+pub struct Random(pub(super) [u32; 6]);
 
 impl Random {
     pub fn new(seed: u32) -> Self {

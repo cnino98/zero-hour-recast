@@ -8,7 +8,7 @@ use generals_assets::{
     map::{MapData, MapValue},
     virtual_assets::VirtualAssets,
 };
-use std::{collections::BTreeMap, error::Error, fmt::Write, path::Path};
+use std::{collections::BTreeMap, error::Error, path::Path};
 
 pub(super) fn load(
     assets: &VirtualAssets,
@@ -30,7 +30,23 @@ pub(super) fn load(
         return Ok(Vec::new());
     }
     let definitions = world_data::object_definitions(assets)?;
-    let cache = match assets.read("user-maps/mapcache.ini") {
+    let cache = read_cache(assets, rejected);
+    let mut maps = Vec::new();
+    for path in paths.into_iter().filter(|path| valid_filename(path)) {
+        match metadata(assets, &path, data, &definitions, cache.as_ref()) {
+            Ok(Some(map)) => maps.push(map),
+            Ok(None) => {}
+            Err(error) => rejected.push((path, error.to_string())),
+        }
+    }
+    Ok(maps)
+}
+
+pub(super) fn read_cache(
+    assets: &VirtualAssets,
+    rejected: &mut Vec<(String, String)>,
+) -> Option<generals_assets::content::ContentFile> {
+    match assets.read("user-maps/mapcache.ini") {
         Ok(asset) => match generals_assets::content::scan(asset) {
             Ok(cache) if cache.diagnostics.is_empty() && cache.unclassified.is_empty() => {
                 Some(cache)
@@ -52,27 +68,48 @@ pub(super) fn load(
             rejected.push(("user-maps/mapcache.ini".to_owned(), error.to_string()));
             None
         }
-    };
-    let mut maps = Vec::new();
-    for path in paths.into_iter().filter(|path| {
-        Path::new(path)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("map"))
-    }) {
-        // Native recursively lists *.map, but requires <name>/<name>.map.
-        let Some((directory, filename)) = path.rsplit_once('/') else {
-            continue;
-        };
-        if directory.rsplit('/').next() != filename.strip_suffix(".map") {
-            continue;
-        }
-        match metadata(assets, &path, data, &definitions, cache.as_ref()) {
-            Ok(Some(map)) => maps.push(map),
-            Ok(None) => {}
-            Err(error) => rejected.push((path, error.to_string())),
-        }
     }
-    Ok(maps)
+}
+
+// MapUtil::loadMapsFromDisk recursively accepts <name>/<name>.map.
+pub(super) fn valid_filename(path: &str) -> bool {
+    path.rsplit_once('/').is_some_and(|(directory, filename)| {
+        filename
+            .strip_suffix(".map")
+            .is_some_and(|stem| directory.rsplit('/').next() == Some(stem))
+    })
+}
+
+fn map_tag(map: &MapData) -> Result<&str, Box<dyn Error>> {
+    match map.world_properties.get("mapName") {
+        Some(MapValue::Ascii(tag)) => Ok(tag),
+        None => Ok(""),
+        _ => Err("mapName must be an original ASCII dictionary value".into()),
+    }
+}
+
+fn filename(origin: &str) -> Result<&str, Box<dyn Error>> {
+    Path::new(origin)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "user map has no UTF-8 filename".into())
+}
+
+pub(super) fn replay_title(
+    assets: &VirtualAssets,
+    path: &str,
+    data: &UiData,
+    cache: Option<&generals_assets::content::ContentFile>,
+) -> Result<String, Box<dyn Error>> {
+    let asset = assets.read(path)?;
+    let map = MapData::parse(&asset.bytes)?;
+    let players = start_positions(&map).len();
+    let name = filename(&asset.origin)?;
+    if let Some(entry) = cached(cache, &asset, players)? {
+        let tag = super::decode(super::cache_value(entry, "nameLookupTag"))?;
+        return Ok(super::display_title(data, name, &tag, players));
+    }
+    Ok(super::display_title(data, name, map_tag(&map)?, players))
 }
 
 fn metadata(
@@ -88,40 +125,20 @@ fn metadata(
     if starts.is_empty() {
         return Ok(None);
     }
-    let filename = std::path::Path::new(&asset.origin)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or("user map has no UTF-8 filename")?;
+    let filename = filename(&asset.origin)?;
     if let Some(entry) = cached(cache, &asset, starts.len())? {
         let mut result = super::metadata(assets, path.to_owned(), entry, &map, starts, data)?;
         if super::cache_value(entry, "nameLookupTag").is_empty()
             && let Some(map) = &mut result
         {
-            map.title = if map.capacity >= 2 {
-                format!("{filename} ({})", map.capacity)
-            } else {
-                filename.to_owned()
-            };
+            map.title = super::display_title(data, filename, "", map.capacity);
         }
         return Ok(result);
     }
-    let tag = match map.world_properties.get("mapName") {
-        Some(MapValue::Ascii(tag)) => tag.as_str(),
-        None => "",
-        _ => return Err("mapName must be an original ASCII dictionary value".into()),
-    };
-    // MapUtil669–672 duplicates mapDir in its map.str probe and appends
-    // map.str under the map stem. Do not substitute the adjacent runtime file.
-    let mut title = if tag.is_empty() {
-        filename.to_owned()
-    } else {
-        super::lookup_title(data, tag)
-    };
+    // MapUtil probes under the map stem for map.str, not the adjacent runtime table.
+    let title = super::display_title(data, filename, map_tag(&map)?, starts.len());
     if title.is_empty() {
         return Ok(None);
-    }
-    if starts.len() >= 2 {
-        write!(title, " ({})", starts.len())?;
     }
     let boundary = map
         .heightmap

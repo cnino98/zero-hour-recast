@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 #[derive(Component)]
 pub struct HeatPart {
-    pub(super) source: Entity,
+    pub(crate) source: Entity,
 }
 
 type SourcePart = (
@@ -21,6 +21,8 @@ type SourcePart = (
     &'static Transform,
     &'static Visibility,
     &'static AnimatedPart,
+    Option<&'static crate::model_render::RigidMesh>,
+    Option<&'static bevy::camera::primitives::Aabb>,
 );
 type Overlay = (
     Entity,
@@ -29,6 +31,7 @@ type Overlay = (
     &'static MeshMaterial3d<SourceMaterial>,
     &'static mut Transform,
     &'static mut Visibility,
+    Option<&'static mut crate::model_render::RigidMesh>,
 );
 
 #[derive(SystemParam)]
@@ -43,7 +46,9 @@ pub fn render(
     cloaks: Res<Cloaks>,
     mut materials: ResMut<Assets<SourceMaterial>>,
     parts: Parts,
+    timings: Option<Res<crate::render_performance::Timings>>,
 ) {
+    let _span = timings.map(|timings| timings.into_inner().span("stealth_materials"));
     let cloaks = cloaks.into_inner();
     let Parts {
         parents,
@@ -51,9 +56,19 @@ pub fn render(
         mut overlays,
     } = parts;
     let mut existing = BTreeSet::new();
-    for (entity, overlay, mut mesh, material, mut transform, mut visibility) in &mut overlays {
-        let Ok((_, parent, source_mesh, source_material, source_transform, source_visibility, _)) =
-            source.get(overlay.source)
+    for (entity, overlay, mut mesh, material, mut transform, mut visibility, rigid) in &mut overlays
+    {
+        let Ok((
+            _,
+            parent,
+            source_mesh,
+            source_material,
+            source_transform,
+            source_visibility,
+            _,
+            source_rigid,
+            _,
+        )) = source.get(overlay.source)
         else {
             commands.entity(entity).despawn();
             continue;
@@ -76,6 +91,7 @@ pub fn render(
         if *visibility != *source_visibility {
             *visibility = *source_visibility;
         }
+        sync_rigid_overlay(&mut commands, entity, source_rigid, rigid);
         if let Some(source) = materials.get(&source_material.0).cloned() {
             let updated = heat_material(&source, state.heat, matches!(state.look, Look::Detected));
             if materials
@@ -87,7 +103,7 @@ pub fn render(
             }
         }
     }
-    for (entity, parent, mesh, material, transform, visibility, part) in &source {
+    for (entity, parent, mesh, material, transform, visibility, part, rigid, bounds) in &source {
         // A material overlay draws each original triangle once. Later authored
         // material passes may cover those same triangles and must not duplicate it.
         if part.binding.pass != 0 || existing.contains(&entity) {
@@ -108,7 +124,7 @@ pub fn render(
         };
         let material = heat_material(source, state.heat, matches!(state.look, Look::Detected));
         let material = materials.add(material);
-        commands.spawn((
+        let mut overlay = commands.spawn((
             HeatPart { source: entity },
             Mesh3d(mesh.0.clone()),
             MeshMaterial3d(material),
@@ -117,6 +133,36 @@ pub fn render(
             ChildOf(parent.parent()),
             RenderLayers::layer(2),
         ));
+        if let Some(rigid) = rigid {
+            overlay.insert(*rigid);
+            if let Some(bounds) = bounds {
+                overlay.insert(*bounds);
+            }
+        }
+    }
+}
+
+fn sync_rigid_overlay(
+    commands: &mut Commands,
+    entity: Entity,
+    source: Option<&crate::model_render::RigidMesh>,
+    rigid: Option<Mut<crate::model_render::RigidMesh>>,
+) {
+    match (source, rigid) {
+        (Some(source), Some(mut rigid)) => {
+            rigid.set_if_neq(*source);
+        }
+        (Some(source), None) => {
+            commands.entity(entity).insert(*source);
+        }
+        (None, Some(_)) => {
+            commands.entity(entity).remove::<(
+                crate::model_render::RigidMesh,
+                bevy::camera::visibility::NoAutoAabb,
+                bevy::camera::visibility::NoFrustumCulling,
+            )>();
+        }
+        (None, None) => {}
     }
 }
 
@@ -149,7 +195,7 @@ mod tests {
     use bevy::asset::AssetPlugin;
     use std::sync::Arc;
 
-    fn scene() -> (App, Entity) {
+    fn scene_entities() -> (App, Entity) {
         let mut app = App::new();
         let mut cloaks = Cloaks::new();
         let mut state = crate::stealth_view::State::new(0.0);
@@ -158,8 +204,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<SourceMaterial>()
-            .insert_resource(cloaks)
-            .add_systems(Update, render);
+            .insert_resource(cloaks);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(
             Mesh::new(
                 bevy::render::render_resource::PrimitiveTopology::TriangleList,
@@ -194,6 +239,7 @@ mod tests {
                 Visibility::Inherited,
                 ChildOf(parent),
                 AnimatedPart {
+                    module: 0,
                     model: 0,
                     binding: Arc::new(crate::model_render::PartBinding {
                         vertex_material: 0,
@@ -206,6 +252,88 @@ mod tests {
             ))
             .id();
         (app, source)
+    }
+
+    fn scene() -> (App, Entity) {
+        let (mut app, source) = scene_entities();
+        app.add_systems(Update, render);
+        (app, source)
+    }
+
+    #[test]
+    fn rigid_heat_overlay_spawn_and_motion_reach_the_same_world_triangle_this_frame() {
+        use crate::model_render::RigidMesh;
+        let (mut app, source) = scene_entities();
+        app.add_plugins((TransformPlugin, crate::sorted_view::SortedPlugin))
+            .add_systems(
+                PostUpdate,
+                render.after(bevy::transform::TransformSystems::Propagate),
+            );
+        let root = app.world().get::<ChildOf>(source).unwrap().parent();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(Transform::from_xyz(10.0, 20.0, 30.0));
+        app.world_mut().entity_mut(source).insert((
+            Transform::from_xyz(0.0, -1.0, 0.0),
+            RigidMesh::new(
+                [
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [20.0, 0.0, 0.0],
+                ],
+                [0.0; 3],
+            ),
+        ));
+        let mesh = app.world().get::<Mesh3d>(source).unwrap().0.clone();
+        app.world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .get_mut(&mesh)
+            .unwrap()
+            .insert_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
+            );
+        app.update();
+        let overlay = app
+            .world_mut()
+            .query::<(Entity, &HeatPart)>()
+            .iter(app.world())
+            .find(|(_, heat)| heat.source == source)
+            .unwrap()
+            .0;
+        let points = |app: &App, entity| {
+            let handle = &app.world().get::<Mesh3d>(entity).unwrap().0;
+            let mesh = app.world().resource::<Assets<Mesh>>().get(handle).unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("heat vertices");
+            };
+            let world = app.world().get::<GlobalTransform>(entity).unwrap();
+            points
+                .iter()
+                .map(|point| world.transform_point(Vec3::from_array(*point)).to_array())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            points(&app, source),
+            [[13.0, 19.0, 30.0], [12.0, 20.0, 30.0], [12.0, 19.0, 30.0]]
+        );
+        assert_eq!(points(&app, overlay), points(&app, source));
+        app.world_mut()
+            .get_mut::<RigidMesh>(source)
+            .unwrap()
+            .local
+            .translation
+            .x = 7.0;
+        app.update();
+        assert_eq!(
+            points(&app, overlay),
+            [[18.0, 19.0, 30.0], [17.0, 20.0, 30.0], [17.0, 19.0, 30.0]]
+        );
+        assert_eq!(points(&app, overlay), points(&app, source));
+        assert_eq!(app.world().get::<Mesh3d>(overlay).unwrap().0, mesh);
     }
 
     #[cfg(local_validation)]

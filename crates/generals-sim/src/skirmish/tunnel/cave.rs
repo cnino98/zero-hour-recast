@@ -1,6 +1,7 @@
 //! `CaveContain` callbacks and shared cave-index ownership, SH 2bfaea60.
 use crate::skirmish::{Entity, Skirmish};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     needs_build_complete: bool,
     pub(super) index: usize,

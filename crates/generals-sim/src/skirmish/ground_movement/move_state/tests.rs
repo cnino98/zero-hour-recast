@@ -129,3 +129,41 @@ fn moving_object_goal_repaths_after_strict_ten_frame_interval() {
     );
     assert!(game.entities[id].ai.ground_path.is_some());
 }
+
+#[test]
+fn actual_move_entry_and_stop_emit_once_and_choose_damaged_only_beyond_body_damaged() {
+    use crate::skirmish::sound_callbacks::Kind;
+    for (state, expected) in [(1, false), (2, true)] {
+        let (mut game, id) = moving_tank();
+        game.set_body_damage_state(id, state);
+        game.presentation.sound_callbacks.clear();
+        game.move_to(id, [450.0, 150.0]).unwrap();
+        assert_eq!(
+            game.presentation
+                .sound_callbacks
+                .iter()
+                .filter(|event| matches!(event.kind, Kind::MoveStart { .. }))
+                .count(),
+            1
+        );
+        assert!(game.presentation.sound_callbacks.iter().any(|event| matches!(event.kind,Kind::MoveStart{really_damaged} if really_damaged == expected)));
+        game.stop(id).unwrap();
+        assert_eq!(
+            game.presentation
+                .sound_callbacks
+                .iter()
+                .filter(|event| matches!(event.kind, Kind::MoveStop))
+                .count(),
+            1
+        );
+        game.stop(id).unwrap();
+        assert_eq!(
+            game.presentation
+                .sound_callbacks
+                .iter()
+                .filter(|event| matches!(event.kind, Kind::MoveStop))
+                .count(),
+            1
+        );
+    }
+}

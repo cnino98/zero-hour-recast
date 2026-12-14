@@ -257,7 +257,7 @@ def main():
         rust.write_text(rust_source(fixtures, fills))
         # The standalone test exercises contact predicates and coverage. The
         # separate potential-contact wrapper has no caller in this harness.
-        geometry = RUST.read_text()
+        geometry = reference_support.without_persistence_annotations(RUST.read_text())
         geometry = geometry.replace(native_real_reference.function(
             geometry, "pub(crate) fn would_collide("), "", 1)
         (work / "collision_geometry.rs").write_text(geometry)

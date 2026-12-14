@@ -117,12 +117,7 @@ impl Skirmish {
             let to = self.cell_at(group)?;
             // Fixed-CRC tightenPathCallback uses orgDestPos and continues even
             // past rejected cells; retain the final accepted line candidate.
-            for cell in self
-                .navigation_for(id)
-                .line_cells(from, to)
-                .into_iter()
-                .skip(1)
-            {
+            for cell in self.navigation_for(id).line_cells(from, to).skip(1) {
                 if let Some(adjusted) = self.check_adjust(id, cell, group, layer) {
                     point = adjusted;
                 }
@@ -688,12 +683,23 @@ impl Skirmish {
         }
         let mut result = navigation.group_path_counted(start_node, goal, &units);
         result.cells += hierarchy.search.cells;
-        // Path construction reads width blockers, not retained INFO. Release the
-        // snapshot before source cleanup while preserving its original ordering.
-        for context in units.values_mut() {
-            context.shared_info = None;
-        }
+        // Construction reads only width blockers. Cleanup changes retained INFO,
+        // so release the search borrow, then inspect the same live claims again.
+        let layers: Vec<_> = units.keys().copied().collect();
+        drop(units);
         let search_route = self.finish_path_search(result).route?;
+        let mut units = std::collections::BTreeMap::new();
+        for layer in layers {
+            units.insert(
+                layer,
+                crate::grid::RouteUnits {
+                    actor: Some(crate::grid::occupancy::ActorOccupancy::new(
+                        self, nearest, layer,
+                    )),
+                    ..crate::grid::RouteUnits::new()
+                },
+            );
+        }
         let navigation = self.rubble_navigation.as_ref().unwrap_or(&self.navigation);
         let path = navigation.construct_group_path(
             &search_route.raw,

@@ -1,9 +1,12 @@
 //! SH 2bfaea60 `SpecialPowerModule` / Player shared timers, CRC=0.
 use super::{Skirmish, ai_dispatch::native_frame};
 
+pub mod queries;
+
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub tag: String,
     pub name: String,
@@ -23,17 +26,20 @@ pub struct Rules {
     pub script_only: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Timer {
     pub reload_frames: u32,
     pub shared: bool,
     pub public: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Startup {
     pub paused: bool,
     pub ready: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     available: u32,
     paused_count: i32,
@@ -43,11 +49,13 @@ pub(in crate::skirmish) struct State {
 }
 
 /// `ScriptEngine` retains notification identity; it precedes sound, view and recharge.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct EvaEvent {
     pub owner: usize,
     pub power: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Trigger {
     pub owner: usize,
     pub power: String,
@@ -249,10 +257,21 @@ impl Skirmish {
         let now = self.update_frame();
         let rules = &self.catalog[self.entities[id].type_index].special_powers[ordinal];
         if rules.timer.shared {
-            *self.players[self.entities[id].owner]
-                .special_power_ready
-                .entry(rules.name.clone())
-                .or_insert(now)
+            let owner = self.entities[id].owner;
+            if let Some(&ready) = self.players[owner].special_power_ready.get(&rules.name) {
+                return ready;
+            }
+            if !self.shared_power_queries.read_only {
+                self.players[owner]
+                    .special_power_ready
+                    .insert(rules.name.clone(), now);
+                self.shared_power_queries.pending.push(queries::Query {
+                    owner,
+                    name: rules.name.clone(),
+                    ready: now,
+                });
+            }
+            now
         } else {
             self.entities[id].behaviors.special_powers[ordinal].available
         }

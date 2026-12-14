@@ -766,3 +766,46 @@ fn intermediate_bridge_exit_uses_current_layer_quick_path_without_search_budget(
         }
     }
 }
+
+#[test]
+fn snapshot_pending_requests_preserves_fifo_zone_deadline_and_future_path_results() {
+    use crate::skirmish::persistence;
+    let mut original = crate::skirmish::tests::game();
+    let first = original.spawn(5, 0, [300.0, 300.0], true);
+    let second = original.spawn(5, 0, [310.0, 300.0], true);
+    for (id, goal) in [(second, [650.0, 300.0, 0.0]), (first, [650.0, 320.0, 0.0])] {
+        original.request_ground_path(
+            id,
+            Request {
+                goal,
+                range: 0.0,
+                kind: Kind::Move,
+            },
+        );
+    }
+    original.path_service.mark_zones_dirty(original.tick);
+    let service = &original.path_service;
+    assert_eq!(service.entries[service.head], Some(second));
+    assert_eq!(
+        service.entries[(service.head + 1) % service.entries.len()],
+        Some(first)
+    );
+    let identity = persistence::identity(&original, [101; 32], [102; 32], [93; 32]).unwrap();
+    let bytes = persistence::encode(&original, &identity).unwrap();
+    let mut restored =
+        persistence::restore(&bytes, crate::skirmish::tests::game(), &identity).unwrap();
+    assert_eq!(restored.path_service.head, original.path_service.head);
+    assert_eq!(restored.path_service.tail, original.path_service.tail);
+    assert_eq!(
+        restored.path_service.zone_recalculate_at,
+        original.path_service.zone_recalculate_at
+    );
+    for _ in 0..30 {
+        original.step();
+        restored.step();
+        assert_eq!(
+            persistence::digest(&original).unwrap(),
+            persistence::digest(&restored).unwrap()
+        );
+    }
+}

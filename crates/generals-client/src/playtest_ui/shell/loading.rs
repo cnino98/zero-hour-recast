@@ -131,6 +131,23 @@ fn image(commands: &mut Commands, data: &UiData, name: &str, area: Rect, layer: 
         .id()
 }
 
+fn backdrop(commands: &mut Commands) {
+    // W3DDisplay clears the load frame to black before drawing the WND. The
+    // Zero Hour background ends at authored (799, 599), short of the viewport.
+    commands.spawn((
+        Loading,
+        Name::new("Loading frame clear"),
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        BackgroundColor(Color::BLACK),
+        ZIndex(69),
+    ));
+}
+
 fn present(
     commands: &mut Commands,
     data: &UiData,
@@ -139,6 +156,7 @@ fn present(
     map: &crate::map_selection::MapEntry,
     size: Vec2,
 ) {
+    backdrop(commands);
     let general = &data.loading.generals[template(slots.factions[0])];
     for window in &data.loading.windows {
         let source = &window.layout;
@@ -499,6 +517,74 @@ mod tests {
         env!("GENERALS_LOCAL_VALIDATION"),
         "/client/playtest_ui/shell/loading/tests/installed_items.rs"
     ));
+
+    #[test]
+    fn loading_frame_clear_covers_viewport_across_resize_and_dpi() {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::window::WindowResolution;
+
+        let (mut app, window, camera) = crate::playtest_ui::window_geometry::tests::scene();
+        app.world_mut()
+            .run_system_once(|mut commands: Commands| backdrop(&mut commands))
+            .unwrap();
+        let backing = app
+            .world_mut()
+            .query_filtered::<Entity, With<Loading>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .entity_mut(backing)
+            .insert(UiTargetCamera(camera));
+        // This is the stock Zero Hour WND background's authored rectangle.
+        let art = app
+            .world_mut()
+            .spawn((
+                WindowRect(Rect::new(0.0, 0.0, 799.0, 599.0)),
+                Node::default(),
+                UiTargetCamera(camera),
+            ))
+            .id();
+        for (width, height, dpi, art_right, art_bottom) in [
+            (800, 600, 1.0, 799.0_f32, 599.0_f32),
+            (1111, 777, 1.25, 1109.0, 775.0),
+            (3600, 2260, 2.0, 3595.0, 2256.0),
+            (1600, 1200, 1.5, 1598.0, 1198.0),
+        ] {
+            let render = UVec2::new(width, height);
+            let mut resolution = WindowResolution::new(width, height);
+            resolution.set_scale_factor(dpi);
+            resolution.set_physical_resolution(width, height);
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .resolution = resolution;
+            app.world_mut().get_mut::<Camera>(camera).unwrap().computed = ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: render,
+                    scale_factor: dpi,
+                }),
+                ..default()
+            };
+            app.update();
+            app.update();
+            for (entity, expected) in [
+                (backing, Rect::from_corners(Vec2::ZERO, render.as_vec2())),
+                (art, Rect::new(0.0, 0.0, art_right, art_bottom)),
+            ] {
+                let node = app.world().get::<ComputedNode>(entity).unwrap();
+                let transform = app.world().get::<UiGlobalTransform>(entity).unwrap();
+                assert_eq!(
+                    Rect::from_center_size(transform.translation, node.size()),
+                    expected
+                );
+            }
+            assert_eq!(
+                app.world().get::<BackgroundColor>(backing).unwrap().0,
+                Color::BLACK
+            );
+        }
+    }
 
     #[test]
     fn original_loading_fonts_keep_point_truncation_then_gdi_pixel_rounding() {

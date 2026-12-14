@@ -13,6 +13,7 @@ use num_traits::ToPrimitive;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub orbit_turn: f32,
     pub orbit_speed: f32,
@@ -36,12 +37,14 @@ pub struct Rules {
     pub eject_sounds: [String; 2],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ParticleAttachment {
     pub object: usize,
     pub name: String,
     pub point: [f32; 3],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct NativeState {
     forward_angle: f32,
     forward_speed: f32,

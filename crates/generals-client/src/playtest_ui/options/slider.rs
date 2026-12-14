@@ -110,7 +110,6 @@ pub fn page(area: Rect, position: i32, mouse: f32, bounds: [i32; 2]) -> Option<i
 }
 
 pub struct Boxes {
-    drawable: bool,
     area: Rect,
     width: f32,
     pub count: usize,
@@ -125,7 +124,6 @@ pub fn boxes(
 ) -> Boxes {
     if !drawable(area) {
         return Boxes {
-            drawable: false,
             area,
             width: 0.0,
             count: 0,
@@ -155,7 +153,6 @@ pub fn boxes(
     let mut area = area;
     area.min.x += (blank / 2.0).trunc();
     Boxes {
-        drawable: true,
         area,
         width,
         count,
@@ -175,18 +172,9 @@ impl Boxes {
         ))
     }
     pub fn highlight(&self, index: usize) -> Option<Rect> {
-        if !self.drawable || index > self.count {
-            return None;
-        }
-        let step = self.width + 2.0;
-        let origin = self.area.min.x - (step / 2.0).trunc();
-        let offset = real(i32::try_from(index).expect("slider box count")) * step;
-        let x = origin + offset;
-        let y = self.area.min.y + (self.width / 3.0).trunc();
-        Some(Rect::from_corners(
-            Vec2::new(x, y),
-            Vec2::new(x + self.width + 2.0, y + self.width + 2.0),
-        ))
+        // Requested hover alignment: the rail and value cells share bounds.
+        // Native W3D shifts and enlarges this image and draws an extra cell.
+        self.box_rect(index)
     }
 }
 
@@ -213,7 +201,7 @@ mod tests {
         assert_eq!(scroll.min.x.to_bits(), area.min.x.to_bits());
     }
     #[test]
-    fn source_image_boxes_keep_two_physical_pixel_gaps_and_hover_background_at_double_scale() {
+    fn source_image_boxes_keep_two_physical_pixel_gaps_at_double_scale() {
         let layout = boxes(
             Rect::new(200.0, 100.0, 616.0, 152.0),
             2.0,
@@ -233,15 +221,128 @@ mod tests {
         );
         assert_eq!(
             layout.highlight(0),
-            Some(Rect::new(198.0, 113.0, 240.0, 155.0))
+            Some(Rect::new(219.0, 100.0, 259.0, 140.0))
         );
         assert!(layout.box_rect(9).is_none());
-        assert!(layout.highlight(9).is_some());
+        assert!(layout.highlight(9).is_none());
         assert!(layout.highlight(10).is_none());
         assert_eq!(
             boxes(Rect::new(0.0, 0.0, 208.0, 26.0), 1.0, 20.0, 0, [0, 100]).selected,
             0
         );
+    }
+    #[test]
+    fn horizontal_slider_hover_rail_matches_cells_at_all_values_and_display_scales() {
+        let authored = Rect::new(404.0, 128.0, 612.0, 154.0);
+        for (render, count, first, right) in [
+            (
+                Vec2::new(800.0, 600.0),
+                16,
+                Rect::new(404.0, 128.0, 415.0, 139.0),
+                610.0_f32,
+            ),
+            (
+                Vec2::new(1111.0, 777.0),
+                17,
+                // Native blankness is -1: integer division by two truncates
+                // toward zero, so the first cell stays at scaled WND x=561.
+                Rect::new(561.0, 165.0, 576.0, 180.0),
+                848.0,
+            ),
+            (
+                Vec2::new(1600.0, 1200.0),
+                17,
+                Rect::new(812.0, 256.0, 834.0, 278.0),
+                1218.0,
+            ),
+            (
+                Vec2::new(3600.0, 2260.0),
+                18,
+                Rect::new(1827.0, 482.0, 1876.0, 531.0),
+                2743.0,
+            ),
+        ] {
+            let area = crate::playtest_ui::window_geometry::render_rect(authored, render);
+            for bounds in [[0, 100], [10, 145], [15, 61]] {
+                for position in [bounds[0], i32::midpoint(bounds[0], bounds[1]), bounds[1]] {
+                    let layout = boxes(area, render.x / 800.0, 11.0, position, bounds);
+                    assert_eq!(layout.count, count);
+                    assert_eq!(layout.highlight(0), Some(first));
+                    assert_eq!(
+                        layout.highlight(count - 1).unwrap().max.x.to_bits(),
+                        right.to_bits()
+                    );
+                    assert!(layout.highlight(count).is_none());
+                    for index in 0..count {
+                        assert_eq!(layout.highlight(index), layout.box_rect(index));
+                    }
+                    if position == bounds[0] {
+                        assert_eq!(layout.selected, 0);
+                    } else if position == bounds[1] {
+                        assert_eq!(layout.selected, count);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn horizontal_slider_cells_extract_matching_physical_bounds_across_dpi() {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        use bevy::window::WindowResolution;
+        let (mut app, window, camera) = crate::playtest_ui::window_geometry::tests::scene();
+        let cells = [0, 1].map(|_| {
+            app.world_mut()
+                .spawn((Node::default(), UiTargetCamera(camera)))
+                .id()
+        });
+        for (width, height, dpi, expected) in [
+            (800, 600, 1.0, Rect::new(404.0, 128.0, 415.0, 139.0)),
+            (1111, 777, 1.25, Rect::new(561.0, 165.0, 576.0, 180.0)),
+            (3600, 2260, 2.0, Rect::new(1827.0, 482.0, 1876.0, 531.0)),
+            (1600, 1200, 1.5, Rect::new(812.0, 256.0, 834.0, 278.0)),
+        ] {
+            let render = UVec2::new(width, height);
+            let scale = render.as_vec2() / Vec2::new(800.0, 600.0);
+            let area = crate::playtest_ui::window_geometry::render_rect(
+                Rect::new(404.0, 128.0, 612.0, 154.0),
+                render.as_vec2(),
+            );
+            let layout = boxes(area, scale.x, 11.0, 50, [0, 100]);
+            for (entity, rect) in cells
+                .into_iter()
+                .zip([layout.box_rect(0), layout.highlight(0)])
+            {
+                // The Options presenter converts render bounds back to authored
+                // percentages; Taffy then extracts physical geometry at the DPI.
+                *app.world_mut().get_mut::<Node>(entity).unwrap() =
+                    crate::playtest_ui::at(super::scale(rect.unwrap(), Vec2::ONE / scale));
+            }
+            let mut resolution = WindowResolution::new(width, height);
+            resolution.set_scale_factor(dpi);
+            resolution.set_physical_resolution(width, height);
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .resolution = resolution;
+            app.world_mut().get_mut::<Camera>(camera).unwrap().computed = ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: render,
+                    scale_factor: dpi,
+                }),
+                ..default()
+            };
+            app.update();
+            app.update();
+            for entity in cells {
+                let node = app.world().get::<ComputedNode>(entity).unwrap();
+                let transform = app.world().get::<UiGlobalTransform>(entity).unwrap();
+                assert_eq!(
+                    Rect::from_center_size(transform.translation, node.size()),
+                    expected
+                );
+            }
+        }
     }
     #[test]
     fn zero_or_narrow_travel_has_no_draw_or_input_result() {

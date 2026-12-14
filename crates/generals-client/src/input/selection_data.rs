@@ -31,6 +31,16 @@ impl SelectionData {
         for (name, key, _) in keys {
             validate_key(&commands, name, key, "NONE")?;
         }
+        for (name, key) in [
+            ("CAMERA_ROTATE_LEFT", "KEY_KP4"),
+            ("CAMERA_ROTATE_RIGHT", "KEY_KP6"),
+            ("CAMERA_ZOOM_IN", "KEY_KP8"),
+            ("CAMERA_ZOOM_OUT", "KEY_KP2"),
+        ] {
+            validate_key(&commands, &format!("BEGIN_{name}"), key, "NONE")?;
+            validate_transition(&commands, &format!("END_{name}"), key, "NONE", "UP")?;
+        }
+        validate_key(&commands, "CAMERA_RESET", "KEY_KP5", "NONE")?;
         // playtest::keyboard dispatches this separate native DOWN meta command.
         validate_key(&commands, "STOP", "KEY_S", "NONE")?;
         validate_key(&commands, "CREATE_FORMATION", "KEY_F", "CTRL")?;
@@ -76,10 +86,20 @@ fn validate_key(
     key: &str,
     modifier: &str,
 ) -> Result<(), Box<dyn Error>> {
+    validate_transition(file, name, key, modifier, "DOWN")
+}
+
+fn validate_transition(
+    file: &ContentFile,
+    name: &str,
+    key: &str,
+    modifier: &str,
+    transition: &str,
+) -> Result<(), Box<dyn Error>> {
     let definition = skirmish_data::definition(std::slice::from_ref(file), "CommandMap", name)?;
     for (field, expected) in [
         ("Key", key),
-        ("Transition", "DOWN"),
+        ("Transition", transition),
         ("Modifiers", modifier),
         ("UseableIn", "GAME"),
     ] {

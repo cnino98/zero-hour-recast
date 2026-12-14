@@ -79,6 +79,32 @@ fn fixed_collapse_delays_leave_logic_rng_untouched_until_big_burst_choice() {
 #[test]
 fn transition_healing_and_filtered_damage_retire_previous_module_emitters() {
     let (mut game, id) = collapse_game();
+    let state = |conditions, offset: f32| crate::skirmish::model_bones::State {
+        conditions: vec![conditions],
+        transforms: [(
+            "fire02".into(),
+            [
+                [1.0, 0.0, 0.0, offset],
+                [0.0, 1.0, 0.0, 2.0],
+                [0.0, 0.0, 1.0, 3.0],
+            ],
+        )]
+        .into(),
+    };
+    game.catalog[0]
+        .pristine_draws
+        .push(crate::skirmish::model_bones::Draw {
+            ignored: std::collections::BTreeSet::new(),
+            states: vec![
+                state(["REALLYDAMAGED".into()].into(), 1.0),
+                state(["REALLYDAMAGED".into(), "NIGHT".into()].into(), 7.0),
+            ],
+        });
+    game.entities[id]
+        .drawable
+        .model_conditions
+        .set_flag(crate::skirmish::ModelConditions::NIGHT, true);
+    crate::skirmish::tests::register_behavior(&mut game.catalog[0], "TransitionDamageFX", 4);
     game.catalog[0].behavior.damage_transitions = vec![TransitionRules {
         suppress_water: true,
         suppress_water_fx: false,
@@ -90,7 +116,6 @@ fn transition_healing_and_filtered_damage_retire_previous_module_emitters() {
                     random_bone: false,
                     bone: "Fire02".into(),
                     template: "OriginalSmoke".into(),
-                    position: [1.0, 2.0, 3.0],
                 }]
             } else {
                 Vec::new()
@@ -99,21 +124,32 @@ fn transition_healing_and_filtered_damage_retire_previous_module_emitters() {
     }];
     let maximum = game.entities[id].max_health;
     game.entities[id].health = maximum * 0.1;
-    game.structure_damage_transition(id, maximum);
+    game.entities[id].refresh_body_health();
+    game.notify_body_damage_state_change(id, 0);
     assert_eq!(game.presentation.structure_events.len(), 2);
     assert!(matches!(
         game.presentation.structure_events[0].action,
         VisualAction::TransitionClear { module: 0 }
     ));
-    assert!(matches!(
-        game.presentation.structure_events[1].action,
-        VisualAction::TransitionParticle { module: 0, .. }
-    ));
+    let VisualAction::TransitionParticle {
+        module: 0,
+        positions,
+        ..
+    } = &game.presentation.structure_events[1].action
+    else {
+        panic!("missing damage smoke")
+    };
+    assert_eq!(positions.len(), 1);
+    assert_eq!(
+        positions[0].map(f32::to_bits),
+        [7.0_f32, 2.0, 3.0].map(f32::to_bits)
+    );
     game.apply_healing(id, None, maximum);
     assert_eq!(game.presentation.structure_events.len(), 3);
     game.entities[id].damage_state.damage_type = super::super::DamageType::Water;
     game.entities[id].health = maximum * 0.1;
-    game.structure_damage_transition(id, maximum);
+    game.entities[id].refresh_body_health();
+    game.notify_body_damage_state_change(id, 0);
     assert_eq!(game.presentation.structure_events.len(), 4);
     assert!(matches!(
         game.presentation.structure_events[3].action,
@@ -157,15 +193,16 @@ fn transition_fx_precedes_numbered_smoke_without_consuming_logic_random() {
         bone: "Smoke".into(),
         random_bone: true,
         template: "OriginalSmoke".into(),
-        position: [0.0; 3],
     });
+    crate::skirmish::tests::register_behavior(&mut game.catalog[0], "TransitionDamageFX", 4);
     game.catalog[0].behavior.damage_transitions.push(transition);
     let basis = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
     game.set_object_transform(id, [100.0, 200.0, 30.0], basis);
     let maximum = game.entities[id].max_health;
     game.entities[id].health = maximum * 0.1;
     let expected_random = game.random;
-    game.structure_damage_transition(id, maximum);
+    game.entities[id].refresh_body_health();
+    game.notify_body_damage_state_change(id, 0);
     assert_eq!(game.random, expected_random);
     let events = &game.presentation.structure_events;
     assert!(matches!(
@@ -195,6 +232,7 @@ fn transition_fx_precedes_numbered_smoke_without_consuming_logic_random() {
 #[test]
 fn transition_mask_uses_retained_body_damage_not_the_incoming_anonymous_water_hit() {
     let (mut game, id) = collapse_game();
+    crate::skirmish::tests::register_behavior(&mut game.catalog[0], "TransitionDamageFX", 4);
     game.catalog[0].behavior.damage_transitions = vec![TransitionRules {
         suppress_water: true,
         suppress_water_fx: false,
@@ -206,7 +244,6 @@ fn transition_mask_uses_retained_body_damage_not_the_incoming_anonymous_water_hi
                     bone: "None".into(),
                     random_bone: false,
                     template: "StructureTransitionMediumSmoke".into(),
-                    position: [0.0; 3],
                 }]
             } else {
                 Vec::new()
@@ -218,18 +255,21 @@ fn transition_mask_uses_retained_body_damage_not_the_incoming_anonymous_water_hi
     game.record_body_damage(id, None, super::super::DamageType::Water);
     let maximum = game.entities[id].max_health;
     game.entities[id].health = maximum * 0.1;
-    game.structure_damage_transition(id, maximum);
+    game.entities[id].refresh_body_health();
+    game.notify_body_damage_state_change(id, 0);
     assert!(matches!(
         game.presentation.structure_events.last().unwrap().action,
         VisualAction::TransitionParticle { module: 0, .. }
     ));
     game.entities[id].health = maximum;
-    game.structure_damage_transition(id, maximum * 0.1);
+    game.entities[id].refresh_body_health();
+    game.notify_body_damage_state_change(id, 2);
     let before = game.presentation.structure_events.len();
     game.tick = 12;
     game.record_body_damage(id, None, super::super::DamageType::Water);
     game.entities[id].health = maximum * 0.1;
-    game.structure_damage_transition(id, maximum);
+    game.entities[id].refresh_body_health();
+    game.notify_body_damage_state_change(id, 0);
     assert_eq!(game.presentation.structure_events.len(), before + 1);
     assert!(matches!(
         game.presentation.structure_events.last().unwrap().action,

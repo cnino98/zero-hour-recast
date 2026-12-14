@@ -33,11 +33,14 @@ pub struct Window {
     pub font_size: f32,
     pub text_color: Color,
     pub text_border: Color,
+    /// Pushbutton foreground/drop colors: enabled, highlighted, disabled.
+    pub text_states: [[Color; 2]; 3],
     pub wrap_centered: bool,
     pub centered: bool,
     pub background: Color,
     pub border: Color,
     pub image: Option<String>,
+    pub draws: bool,
 }
 
 impl Results {
@@ -64,9 +67,13 @@ pub fn load(
         "ObserverQuit.wnd:DefeatImage",
         "ScoreScreen.wnd:ParentScoreScreen",
         "ScoreScreen.wnd:MainBackdrop",
+        "ScoreScreen.wnd:",
         "ScoreScreen.wnd:GadgetParent",
         "ScoreScreen.wnd:ButtonOk",
+        "ScoreScreen.wnd:ButtonSaveReplay",
         "ScoreScreen.wnd:StaticTextPlayerName",
+        "ScoreScreen.wnd:ListboxWarschoolAdvice",
+        "ScoreScreen.wnd:StaticTextWarSchool",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -121,10 +128,7 @@ pub fn load(
     })
 }
 
-pub(super) fn window(
-    block: &str,
-    labels: &BTreeMap<String, String>,
-) -> Result<Window, Box<dyn Error>> {
+pub fn window(block: &str, labels: &BTreeMap<String, String>) -> Result<Window, Box<dyn Error>> {
     let font = property(block, "FONT")?;
     let font_size = font
         .split_once("SIZE:")
@@ -154,6 +158,7 @@ pub(super) fn window(
         font_size: f32::from(font_size),
         text_color: color(property(block, "TEXTCOLOR")?, "ENABLED:")?,
         text_border: color(property(block, "TEXTCOLOR")?, "ENABLEDBORDER:")?,
+        text_states: text_states(property(block, "TEXTCOLOR")?)?,
         wrap_centered: property(block, "STATUS")?
             .split('+')
             .any(|flag| flag == "WRAP_CENTERED"),
@@ -161,10 +166,24 @@ pub(super) fn window(
         background: color(property(block, "ENABLEDDRAWDATA")?, "COLOR:")?,
         border: color(property(block, "ENABLEDDRAWDATA")?, "BORDERCOLOR:")?,
         image: (image != "NoImage").then(|| image.to_owned()),
+        draws: quoted(property(block, "DRAWCALLBACK")?)? != "W3DNoDraw",
     })
 }
 
-pub(super) fn color(value: &str, key: &str) -> Result<Color, Box<dyn Error>> {
+fn text_states(value: &str) -> Result<[[Color; 2]; 3], Box<dyn Error>> {
+    Ok([
+        [color(value, "ENABLED:")?, color(value, "ENABLEDBORDER:")?],
+        [color(value, "HILITE:")?, color(value, "HILITEBORDER:")?],
+        [color(value, "DISABLED:")?, color(value, "DISABLEDBORDER:")?],
+    ])
+}
+
+pub fn color(value: &str, key: &str) -> Result<Color, Box<dyn Error>> {
+    let [red, green, blue, alpha] = rgba(value, key)?;
+    Ok(Color::srgba_u8(red, green, blue, alpha))
+}
+
+pub(super) fn rgba(value: &str, key: &str) -> Result<[u8; 4], Box<dyn Error>> {
     let value = value
         .split_once(key)
         .ok_or("result window color missing")?
@@ -179,10 +198,10 @@ pub(super) fn color(value: &str, key: &str) -> Result<Color, Box<dyn Error>> {
     let [red, green, blue, alpha] = channels.as_slice() else {
         return Err("invalid result window color".into());
     };
-    Ok(Color::srgba_u8(*red, *green, *blue, *alpha))
+    Ok([*red, *green, *blue, *alpha])
 }
 
-pub(super) fn property<'a>(block: &'a str, key: &str) -> Result<&'a str, Box<dyn Error>> {
+pub fn property<'a>(block: &'a str, key: &str) -> Result<&'a str, Box<dyn Error>> {
     block
         .split_once(&format!("{key} = "))
         .and_then(|(_, value)| value.split_once(';'))
@@ -190,7 +209,7 @@ pub(super) fn property<'a>(block: &'a str, key: &str) -> Result<&'a str, Box<dyn
         .ok_or_else(|| format!("missing result WND {key}").into())
 }
 
-fn quoted(value: &str) -> Result<&str, Box<dyn Error>> {
+pub fn quoted(value: &str) -> Result<&str, Box<dyn Error>> {
     value
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))

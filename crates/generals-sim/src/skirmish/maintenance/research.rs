@@ -1,6 +1,7 @@
 use super::super::{Production, ProductionItem, Skirmish};
 use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 
+#[derive(serde::Serialize)]
 pub struct Research {
     pub name: String,
     pub cost: u32,
@@ -10,6 +11,7 @@ pub struct Research {
     pub ignores_underpowered: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ResearchEvent {
     pub frame: u64,
     pub producer: usize,
@@ -112,6 +114,23 @@ impl Skirmish {
                     .iter()
                     .any(|upgrade| upgrade == name)
         })
+    }
+
+    #[must_use]
+    pub fn upgrade_in_progress(&self, owner: usize, name: &str) -> bool {
+        self.players.get(owner).is_some_and(|player| {
+            player
+                .upgrades_in_progress
+                .iter()
+                .any(|upgrade| upgrade == name)
+        })
+    }
+
+    /// `Object::affectedByUpgrade`: test combined player/object/candidate masks
+    /// against every unexecuted native `UpgradeMux` interface.
+    #[must_use]
+    pub fn object_affected_by_upgrade(&self, id: usize, name: &str) -> bool {
+        self.entities.get(id).is_some() && self.native_affected_by_upgrade(id, name)
     }
 
     #[must_use]
@@ -274,6 +293,8 @@ impl Skirmish {
         let name = upgrade.name.clone();
         let owner = actor.owner;
         self.players[owner].completed_upgrades.push(name.clone());
+        self.players[owner].academy.actions.upgrades =
+            self.players[owner].academy.actions.upgrades.wrapping_add(1);
         if player_upgrade {
             self.complete_player_upgrade(owner, &name);
         } else {

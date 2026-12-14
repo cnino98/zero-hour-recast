@@ -32,6 +32,7 @@ pub struct Configuration {
 
 impl Configuration {
     pub(crate) fn start(self, battle: &mut Match) -> Result<(), Box<dyn Error>> {
+        crate::persistence::finish_for_transition(battle)?;
         battle
             .simulation
             .configure_faction_choices(self.faction_choices)?;
@@ -62,6 +63,10 @@ pub struct Shell {
 }
 
 impl Shell {
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(crate) fn open_setup(&mut self) {
         self.setup_requested = true;
         // SkirmishGameOptionsMenu initializes its seed from a 32-bit clock.
@@ -146,7 +151,15 @@ fn window_closing(
 }
 
 pub fn shell_active(world: &World) -> bool {
-    !world.contains_resource::<Match>()
+    world
+        .get_resource::<Match>()
+        .is_none_or(|battle| battle.simulation.is_shell())
+}
+
+pub(super) fn playable(world: &World) -> bool {
+    world
+        .get_resource::<Match>()
+        .is_some_and(|battle| !battle.simulation.is_shell())
 }
 
 pub fn interactive(world: &World) -> bool {
@@ -168,11 +181,16 @@ fn prepare(
         app.world()
             .get_resource::<crate::content_overlay::ContentOverlay>(),
     )?;
+    app.insert_resource(super::shell_map::prepare(&assets, root)?);
     let options = root.join("UserData/Options.ini");
     let preferences = crate::options_preferences::Preferences::load(&assets, &options)?;
+    let presets = crate::graphics_settings::Presets::load(&assets)?;
+    app.insert_resource(presets.current(&preferences, None))
+        .insert_resource(presets);
     let mut audio = crate::source_audio::load_shell(&assets, &options)?;
     let values = preferences.applied();
     audio.apply_volumes(values.music, values.sound, values.sound3d, values.voice);
+    audio.apply_money_transaction_volume(values.money_transaction_volume);
     let data = crate::control_bar::load_shell(&assets, &options)?;
     app.insert_resource(data)
         .insert_resource(preferences)
@@ -247,7 +265,7 @@ fn window_created(
 }
 
 pub(super) fn update(world: &mut World) {
-    if world.contains_resource::<Match>() {
+    if !shell_active(world) {
         return;
     }
     if world
@@ -363,7 +381,7 @@ fn select_metadata(world: &mut World, index: usize, initial: bool) {
     });
 }
 
-fn rebuild_shell(world: &mut World) {
+pub(super) fn rebuild_shell(world: &mut World) {
     let menu = world
         .remove_resource::<playtest_ui::Menu>()
         .expect("shell menu");
@@ -527,6 +545,7 @@ fn commit(world: &mut World, mut prepared: World, settings: CameraSettings) {
     world.resource_mut::<UiData>().map_title = title;
     world.resource_mut::<MapSelection>().commit(index);
     world.insert_resource(CameraRig {
+        motion: crate::playtest::CameraMotion::default(),
         focus: Vec2::ZERO,
         distance: settings.max_height,
         generation: u32::MAX,
@@ -564,10 +583,15 @@ fn transfer<R: Resource>(world: &mut World, prepared: &mut World) {
     );
 }
 
-fn install_resources(world: &mut World, prepared: &mut World) {
+pub(super) fn install_resources(world: &mut World, prepared: &mut World) {
+    world.remove_resource::<crate::shell_presentation::Settings>();
     transfer::<Match>(world, prepared);
+    transfer::<super::saved_match::Loaded>(world, prepared);
     transfer::<crate::projectile_render::Projectiles>(world, prepared);
-    transfer::<crate::particles::Particles>(world, prepared);
+    prepared
+        .remove_resource::<crate::particles::Particles>()
+        .expect("prepared map particles")
+        .install(world);
     transfer::<crate::w3d_emitter::Emitters>(world, prepared);
     transfer::<crate::physical_debris::Models>(world, prepared);
     transfer::<crate::laser_beam::Lasers>(world, prepared);
@@ -584,8 +608,11 @@ fn install_resources(world: &mut World, prepared: &mut World) {
     transfer::<crate::water_view::WaterView>(world, prepared);
     transfer::<crate::weather_view::WeatherView>(world, prepared);
     transfer::<crate::model_animation::Animations>(world, prepared);
+    transfer::<crate::model_animation::draw_visibility::DrawVisibility>(world, prepared);
     transfer::<crate::playtest_view::WorldObjects>(world, prepared);
     transfer::<crate::tree_buffer::shadows::Shadows>(world, prepared);
+    transfer::<crate::model_shadows::Casters>(world, prepared);
+    transfer::<crate::occlusion::Settings>(world, prepared);
     transfer::<crate::model_animation::TerrainTracks>(world, prepared);
     transfer::<UiData>(world, prepared);
     transfer::<crate::sticky_bomb_icons::Art>(world, prepared);
@@ -593,6 +620,8 @@ fn install_resources(world: &mut World, prepared: &mut World) {
     transfer::<crate::input::Mouse>(world, prepared);
     transfer::<crate::move_hint::MoveHints>(world, prepared);
     transfer::<crate::dynamic_lod::DynamicLod>(world, prepared);
+    transfer::<crate::graphics_settings::Presets>(world, prepared);
+    transfer::<crate::graphics_settings::GameLod>(world, prepared);
     transfer::<crate::income::FloatingRules>(world, prepared);
     transfer::<crate::income::map_crates::Feedback>(world, prepared);
     transfer::<crate::notifications::Notifications>(world, prepared);

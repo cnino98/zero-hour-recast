@@ -4,6 +4,7 @@ use super::{Skirmish, WeaponBinding, WeaponRules, movement::distance_squared, we
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     /// Detonation, proximity and manual slots, in native field order.
     pub slots: [usize; 3],
@@ -16,6 +17,7 @@ pub struct Rules {
     pub detonation_weapon: Option<WeaponRules>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     detonated: bool,
     scan_frames: i32,

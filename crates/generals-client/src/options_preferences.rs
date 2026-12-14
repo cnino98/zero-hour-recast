@@ -67,6 +67,51 @@ pub struct Preferences {
 }
 
 impl Preferences {
+    pub fn texture_filter(&self) -> crate::source_texture::filtering::Settings {
+        crate::source_texture::filtering::Settings::parse(
+            field(&self.fields, "TextureFilter"),
+            field(&self.fields, "AnisotropyLevel").map_or(2, integer_prefix),
+        )
+    }
+
+    pub fn screen_edge_scroll_mode(&self) -> u32 {
+        let windowed = option_bool(&self.fields, "ScreenEdgeScrollEnabledInWindowedApp", false);
+        let fullscreen = option_bool(&self.fields, "ScreenEdgeScrollEnabledInFullscreenApp", true);
+        u32::from(windowed) | (u32::from(fullscreen) << 1)
+    }
+
+    pub fn move_scroll_anchor(&self) -> bool {
+        option_bool(&self.fields, "MoveScrollAnchor", false)
+    }
+
+    pub fn right_mouse_scroll_with_alternate(&self) -> bool {
+        option_bool(&self.fields, "UseRightMouseScrollWithAlternateMouse", true)
+    }
+
+    pub const fn gamma(&self) -> i32 {
+        self.applied.gamma
+    }
+
+    pub fn hud_points(&self, key: &str) -> f32 {
+        let points = field(&self.fields, key).map_or(8, integer_prefix);
+        f32::from(
+            u16::try_from(points.clamp(0, i32::from(crate::fonts::FONT_POINT_LIMIT_INTEGER)))
+                .expect("bounded font points"),
+        )
+    }
+
+    pub fn show_money_per_minute(&self) -> bool {
+        option_bool(&self.fields, "ShowMoneyPerMinute", false)
+    }
+
+    pub fn render_limit_enabled(&self, source_enabled: bool) -> bool {
+        if field(&self.fields, "StaticGameLOD").is_some_and(|s| s.eq_ignore_ascii_case("Custom")) {
+            option_bool(&self.fields, "FPSLimit", source_enabled)
+        } else {
+            source_enabled
+        }
+    }
+
     pub const fn applied(&self) -> &Values {
         &self.applied
     }
@@ -142,7 +187,17 @@ impl Preferences {
         })
     }
 
+    pub(crate) fn field(&self, key: &str) -> Option<&str> {
+        field(&self.fields, key)
+    }
     pub fn save(&mut self, draft: &Draft) -> Result<Values, Box<dyn Error>> {
+        self.save_graphics(draft, &BTreeMap::new())
+    }
+    pub(crate) fn save_graphics(
+        &mut self,
+        draft: &Draft,
+        graphics: &BTreeMap<&str, String>,
+    ) -> Result<Values, Box<dyn Error>> {
         let money_percent = option_number(
             &self.fields,
             "MoneyTransactionVolume",
@@ -175,6 +230,9 @@ impl Preferences {
                 num_traits::ToPrimitive::to_f32(&draft.scroll).expect("source scroll") / 100.0;
         }
         let mut fields = self.fields.clone();
+        for (key, value) in graphics {
+            set(&mut fields, key, value.clone());
+        }
         for (key, value) in [
             (
                 "Resolution",
@@ -395,6 +453,12 @@ fn set(fields: &mut BTreeMap<String, String>, key: &str, value: String) {
     fields.retain(|existing, _| !existing.eq_ignore_ascii_case(key));
     fields.insert(key.to_owned(), value);
 }
+/// Use the same accepted preferences for map admission, terrain, tracks and runtime UI.
+pub fn active_options(root: &Path) -> io::Result<String> {
+    read(&root.join("output/Options.ini"))?
+        .map_or_else(|| fs::read_to_string(root.join("UserData/Options.ini")), Ok)
+}
+
 fn read(path: &Path) -> Result<Option<String>, io::Error> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),

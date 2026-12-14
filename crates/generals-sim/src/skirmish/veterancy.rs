@@ -6,17 +6,20 @@ use super::{Entity, Skirmish, UnitType};
 use num_traits::ToPrimitive;
 
 /// Original `Object::createVeterancyLevelFX` callback at the promotion position.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PromotionEvent {
     pub frame: u64,
     pub object: usize,
     pub position: [f32; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct StartingVeterancy {
     pub science: Option<String>,
     pub level: u8,
 }
 
+#[derive(serde::Serialize)]
 pub struct VeterancyRules {
     pub trainable: bool,
     pub experience_value: [i32; 4],

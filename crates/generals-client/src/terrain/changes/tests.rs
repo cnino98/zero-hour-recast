@@ -37,3 +37,22 @@ fn updated_vertices_rebuild_terrain_normals_and_scorch_surface_with_original_uvs
     };
     assert_eq!(vertices[3][1].to_bits(), 0.00625_f32.to_bits());
 }
+
+#[test]
+fn changed_height_extrema_reach_terrain_ray_clipping() {
+    let mut terrain = crate::terrain::tests::terrain().unwrap();
+    let mut map = terrain.height_map();
+    map.samples.fill(10.0);
+    terrain.apply_height_map(&map);
+    let point = Vec3::new(1.5, 0.0, -1.5);
+    let contact = terrain
+        .cast_ray([point + Vec3::Y * 2.0, point - Vec3::Y])
+        .unwrap();
+    assert!((contact.y - 1.0).abs() < 0.00001);
+    map.samples.fill(0.0);
+    terrain.apply_height_map(&map);
+    let contact = terrain
+        .cast_ray([point + Vec3::Y * 0.5, point - Vec3::Y])
+        .unwrap();
+    assert!(contact.y.abs() < 0.00001);
+}

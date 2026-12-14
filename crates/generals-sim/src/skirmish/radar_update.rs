@@ -6,6 +6,7 @@ mod grant_tests;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Upgrade {
     pub triggers: Vec<String>,
     pub conflicts: Vec<String>,
@@ -13,6 +14,7 @@ pub struct Upgrade {
     pub disable_proof: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Grant {
     pub name: Option<String>,
     pub academy_radar: bool,
@@ -20,6 +22,7 @@ pub struct Grant {
     pub on_created: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub serial: u64,
     pub frame: u64,
@@ -27,6 +30,7 @@ pub struct Event {
     pub online: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct PlayerRadar {
     count: i32,
     disable_proof: i32,
@@ -46,16 +50,19 @@ impl PlayerRadar {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     /// INI parseDurationReal preserves fractional logic frames.
     pub extend_frames: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Module {
     extend_done: u32,
     complete: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     modules: Vec<Module>,
     upgrades: Vec<bool>,

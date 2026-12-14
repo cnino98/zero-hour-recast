@@ -25,6 +25,14 @@ class EntryTests(unittest.TestCase):
         self.assertFalse(ENTRY.scaling_complete("test result: ok. 0 passed; 0 failed; 1 ignored; 499 filtered out;\n"))
         self.assertTrue(ENTRY.scaling_complete("test result: ok. 1 passed; 0 failed; 0 ignored; 499 filtered out; finished in 1.0s\n"))
 
+    def test_invalid_timeout_fails_before_creating_outputs_or_running_gates(self):
+        for value in ("nan", "inf", "-inf", "0", "-1", "1e300"):
+            with self.subTest(timeout=value), patch.object(ENTRY.sys, "argv", [
+                    "tests/run.py", f"--case-timeout={value}"]), patch.object(ENTRY, "environment") as environment:
+                with self.assertRaisesRegex(ValueError, "timeout must be"):
+                    ENTRY.main()
+                environment.assert_not_called()
+
     def test_python_discovery_must_report_at_least_one_test(self):
         self.assertFalse(ENTRY.python_discovered("Ran 0 tests in 0.000s\n\nOK\n"))
         self.assertTrue(ENTRY.python_discovered("Ran 1 test in 0.001s\n\nOK\n"))

@@ -6,12 +6,14 @@ use super::{DamageType, DeathType, NeutralObject, Skirmish};
 mod walls;
 
 /// Native marker-pair bridge object; its center is absolute world XYZ.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RegularBridge {
     pub layer: u8,
     pub template_name: String,
     pub object: NeutralObject,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Binding {
     layer: u8,
     template_name: String,
@@ -273,7 +275,7 @@ impl Skirmish {
     }
 
     /// `Radar::update` consumes the real queued refresh after strictly more than 90 frames.
-    pub fn take_radar_terrain_refresh(&mut self) -> bool {
+    pub const fn take_radar_terrain_refresh(&mut self) -> bool {
         let queued = self.radar_terrain_refresh_frame;
         if queued == 0
             || self.update_frame().wrapping_sub(queued) <= RADAR_TERRAIN_REFRESH_DELAY_FRAMES

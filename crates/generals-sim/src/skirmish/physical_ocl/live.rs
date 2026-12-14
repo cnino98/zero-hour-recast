@@ -3,6 +3,7 @@ use super::{CollisionRules, Motion, MotionRules, Skirmish, physics, transform};
 use crate::skirmish::AIRBORNE_HEIGHT_GRAVITY_FACTOR;
 use crate::skirmish::{DamageType, DeathType, Entity, UnitType, partition::Identity, startup};
 
+#[derive(serde::Serialize)]
 pub struct LiveRules {
     /// Source truck draw admitted to the current zero-bounce wheel-suspension adapter.
     pub truck_suspension: bool,
@@ -23,6 +24,7 @@ const ALLOW_FALL: u8 = 8;
 const FREEFALL: u8 = 16;
 const UPDATE_EVER_RUN: u8 = 32;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct LiveState {
     pub(in crate::skirmish) motion: Motion,
     pub(in crate::skirmish) last_collidee: Option<Identity>,
@@ -159,6 +161,17 @@ fn has_locomotor(actor: &Entity, unit: &UnitType) -> bool {
 }
 
 impl Entity {
+    pub(in crate::skirmish) fn physics_draw_overlaps(&self) -> (Option<usize>, Option<usize>) {
+        self.physical.as_ref().map_or_else(
+            || {
+                self.live_physics.as_ref().map_or((None, None), |state| {
+                    (state.current_overlap, state.previous_overlap)
+                })
+            },
+            |state| (state.current_overlap, state.previous_overlap),
+        )
+    }
+
     pub(in crate::skirmish) fn physics_bounce_sound(&self) -> Option<&str> {
         self.physical.as_ref().map_or_else(
             || self.live_physics.as_ref().map(|_| ""),
@@ -986,6 +999,68 @@ mod tests {
             fall_damage_factor: 1.0,
         });
         (game, kind)
+    }
+
+    #[test]
+    fn legacy_physics_visits_survivors_after_deleted_ids_and_honors_birth_cutoff() {
+        let (mut game, kind) = fixture_catalog();
+        let removed = game.spawn(kind, 0, [100.0, 200.0], true);
+        let survivor = game.spawn(kind, 0, [200.0, 200.0], true);
+        for id in [removed, survivor] {
+            let [x, y] = game.entities[id].position;
+            game.set_object_position(id, [x, y, 100.0]);
+            game.construct_object_physics(id);
+            game.physical_force(id, [20.0, 0.0, 0.0]);
+        }
+        game.destroy_maintenance_object(removed);
+        game.process_update_destruction();
+        let count = game.entities.len();
+        let newborn = game.spawn(kind, 0, [400.0, 200.0], true);
+        game.set_object_position(newborn, [400.0, 200.0, 100.0]);
+        game.construct_object_physics(newborn);
+        game.physical_force(newborn, [20.0, 0.0, 0.0]);
+        assert!(!game.registered_physics(survivor));
+        game.tick = 1;
+        game.update_physics(count);
+        // Force 20 / mass 2 gives ten source units on the first physics frame.
+        assert_eq!(
+            game.object_position(survivor)[0].to_bits(),
+            210.0_f32.to_bits()
+        );
+        assert_eq!(
+            game.object_position(removed)[0].to_bits(),
+            100.0_f32.to_bits()
+        );
+        assert_eq!(
+            game.object_position(newborn)[0].to_bits(),
+            400.0_f32.to_bits()
+        );
+        assert!(
+            game.entities[newborn]
+                .live_physics
+                .as_ref()
+                .unwrap()
+                .frame
+                .is_none()
+        );
+        game.tick = 2;
+        game.update_physics(game.entities.len());
+        assert_eq!(
+            game.object_position(newborn)[0].to_bits(),
+            410.0_f32.to_bits()
+        );
+        assert_eq!(
+            game.object_position(removed)[0].to_bits(),
+            100.0_f32.to_bits()
+        );
+        assert!(
+            game.entities[removed]
+                .live_physics
+                .as_ref()
+                .unwrap()
+                .frame
+                .is_none()
+        );
     }
 
     #[test]

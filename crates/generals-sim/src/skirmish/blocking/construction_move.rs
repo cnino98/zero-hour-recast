@@ -2,6 +2,7 @@
 use super::{MoveAside, Skirmish, TemporaryKind, TemporaryState};
 use crate::skirmish::{Order, path_service};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct MoveTo {
     pub goal: [f32; 3],
     pub adjusts: bool,

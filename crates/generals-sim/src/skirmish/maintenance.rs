@@ -36,6 +36,7 @@ mod tests;
 
 use super::{ConstructionPhase, Entity, Kind, Order, Skirmish};
 
+#[derive(serde::Serialize)]
 pub struct MaintenanceRules {
     pub subdual: Option<super::microwave::SubdualRules>,
     pub auto_heal: Vec<super::AutoHeal>,
@@ -66,6 +67,7 @@ pub struct MaintenanceRules {
     pub rebuild: Vec<RebuildRules>,
 }
 
+#[derive(serde::Serialize)]
 pub struct HoleExposure {
     pub conditions: super::death_callbacks::Conditions,
     pub template: String,
@@ -73,6 +75,7 @@ pub struct HoleExposure {
     pub transfer_attackers: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct RebuildRules {
     pub worker: String,
     pub respawn_frames: f32,
@@ -128,6 +131,7 @@ const INSTANCE_UNSELLABLE: u8 = 2;
 const INSTANCE_SCRIPT_TARGETABLE: u8 = 4;
 const INSTANCE_INDESTRUCTIBLE: u8 = 8;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct MaintenanceState {
     pub(super) microwave: super::microwave::State,
     pub(super) healing_benefactor_until: u64,

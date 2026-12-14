@@ -4,11 +4,13 @@ use super::{Locomotor, set};
 mod tests;
 use crate::skirmish::{Entity, Skirmish, UnitAiUpdate, UnitType};
 
+#[derive(serde::Serialize)]
 pub struct LocomotorVariant {
     pub speed: f32,
     pub locomotor: Locomotor,
 }
 
+#[derive(serde::Serialize)]
 pub struct LocomotorSets {
     /// Additional normal-set locomotors after the primary `UnitType` locomotor.
     pub normal: Vec<LocomotorVariant>,

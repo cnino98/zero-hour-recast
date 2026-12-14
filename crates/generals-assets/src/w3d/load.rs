@@ -42,7 +42,7 @@ impl Model {
         if let Some(mesh) = named_mesh(&bytes, name)? {
             return Self::parse(mesh).map_err(Into::into);
         }
-        let local = prototype_names(&bytes)?;
+        let mut local = prototype_names(&bytes)?;
         if !local
             .iter()
             .any(|prototype| prototype.eq_ignore_ascii_case(name))
@@ -60,6 +60,8 @@ impl Model {
             return Ok(parsed);
         }
         let mut looked_up = BTreeMap::new();
+        let mut external_files = BTreeMap::new();
+        let mut resolved = bytes.clone();
         let mut absent = Vec::new();
         for chunk in Chunks::new(&bytes) {
             let chunk = chunk?;
@@ -94,7 +96,9 @@ impl Model {
                                         &file.bytes,
                                         hierarchy.as_ref().map(|asset| asset.bytes.as_slice()),
                                     )?;
-                                    prototype_names(&file.bytes)?
+                                    let names = prototype_names(&file.bytes)?;
+                                    external_files.insert(filename.clone(), file.bytes);
+                                    names
                                 }
                                 Ok(None) => Vec::new(),
                                 Err(error) => return Err(error.into()),
@@ -107,11 +111,19 @@ impl Model {
                     .any(|name| name.eq_ignore_ascii_case(&prototype))
                 {
                     absent.push(prototype);
+                } else if let Some(bytes) = external_files.get(&filename)
+                    && let Some(mesh) = named_mesh(bytes, &prototype)?
+                {
+                    // Native Create_Render_Obj resolves qualified children on
+                    // demand. Keep the requested original mesh chunk only; its
+                    // HLOD attachment belongs to this parent's hierarchy.
+                    resolved.extend_from_slice(mesh);
+                    local.push(prototype);
                 }
             }
         }
         Self::parse_with_absent(
-            &bytes,
+            &resolved,
             hierarchy.as_ref().map(|asset| asset.bytes.as_slice()),
             &absent,
         )
@@ -337,6 +349,125 @@ mod tests {
         hlod.extend(chunk(0x702, &bindings, true));
         bytes.extend(chunk(0x700, &hlod, true));
         bytes
+    }
+
+    fn two_lod_hlod() -> Vec<u8> {
+        let original = two_mesh_hlod();
+        let mut bytes = Vec::new();
+        for part in Chunks::new(&original) {
+            let part = part.unwrap();
+            if part.id != chunk_ids::HLOD {
+                bytes.extend(chunk(part.id, part.body, true));
+                continue;
+            }
+            let mut body = Vec::new();
+            for part in Chunks::new(part.body) {
+                let part = part.unwrap();
+                if part.id == chunk_ids::HLOD_HEADER {
+                    let mut header = part.body.to_vec();
+                    header[4..8].copy_from_slice(&2_u32.to_le_bytes());
+                    body.extend(chunk(part.id, &header, false));
+                }
+            }
+            // Distinct lowest topology is invisible to the first render LOD.
+            // The low-detail geometry retains its own source local coordinates.
+            for name in ["bundle.first", "bundle.second"] {
+                let mut array = chunk(0x703, &1_u32.to_le_bytes(), false);
+                let mut binding = [0; 36];
+                binding[..4].copy_from_slice(&1_u32.to_le_bytes());
+                binding[4..4 + name.len()].copy_from_slice(name.as_bytes());
+                array.extend(chunk(0x704, &binding, false));
+                body.extend(chunk(0x702, &array, true));
+            }
+            bytes.extend(chunk(0x700, &body, true));
+        }
+        bytes
+    }
+
+    #[test]
+    fn last_hlod_array_supplies_shadow_only_mesh_and_original_rigid_pivot() {
+        let original = two_mesh_hlod();
+        let bytes = two_lod_hlod();
+        let model = Model::parse(&bytes).unwrap();
+        assert_eq!(model.meshes.len(), 1);
+        assert_eq!(model.meshes[0].name, "bundle.first");
+        assert_eq!(
+            model.scene_bounds.min.map(f32::to_bits),
+            [101.0_f32, 202.0, 303.0].map(f32::to_bits)
+        );
+        assert_eq!(
+            model.scene_bounds.max.map(f32::to_bits),
+            [104.0_f32, 205.0, 306.0].map(f32::to_bits)
+        );
+        let shadow = model.shadow_meshes();
+        assert_eq!(shadow.len(), 1);
+        assert_eq!(shadow[0].name, "bundle.second");
+        assert_eq!(shadow[0].subobject_order, 0);
+        assert_eq!(shadow[0].bone_name.as_deref(), Some("branch"));
+        assert_eq!(
+            shadow[0].rigid_geometry().unwrap().positions[0].map(f32::to_bits),
+            [4.0_f32, 5.0, 6.0].map(f32::to_bits)
+        );
+        assert_eq!(
+            shadow[0].positions[0].map(f32::to_bits),
+            [104.0_f32, 205.0, 306.0].map(f32::to_bits)
+        );
+        let single = Model::parse(&original).unwrap();
+        assert!(single.shadow_lod.is_none());
+        assert!(std::ptr::eq(
+            single.shadow_meshes(),
+            single.meshes.as_slice()
+        ));
+    }
+
+    #[test]
+    fn last_hlod_external_named_mesh_uses_native_on_demand_prototype_and_parent_pivot() {
+        let fixture = Fixture::new("w3d-shadow-lod");
+        let directory = fixture.0.join("art/w3d");
+        fs::create_dir_all(&directory).unwrap();
+        let original = two_lod_hlod();
+        let mut parent = Vec::new();
+        let mut external = None;
+        for part in Chunks::new(&original) {
+            let part = part.unwrap();
+            let mut bytes = chunk(part.id, part.body, true);
+            if part.id == chunk_ids::MESH && named_mesh(&bytes, "bundle.second").unwrap().is_some()
+            {
+                // Equal-width qualified prefix keeps this synthetic W3D valid.
+                let offset = bytes
+                    .windows(6)
+                    .position(|value| value == b"bundle")
+                    .unwrap();
+                bytes[offset..offset + 6].copy_from_slice(b"shadow");
+                external = Some(bytes);
+            } else {
+                if part.id == chunk_ids::HLOD {
+                    let offset = bytes
+                        .windows(13)
+                        .position(|value| value == b"bundle.second")
+                        .unwrap();
+                    bytes[offset..offset + 6].copy_from_slice(b"shadow");
+                }
+                parent.extend(bytes);
+            }
+        }
+        fs::write(directory.join("bundle.w3d"), parent).unwrap();
+        fs::write(directory.join("shadow.w3d"), external.unwrap()).unwrap();
+        let assets = VirtualAssets::from_layers(vec![crate::virtual_assets::Layer::Loose(
+            fixture.0.clone(),
+        )]);
+        let model = Model::load(&assets, "bundle").unwrap();
+        assert_eq!(model.meshes[0].name, "bundle.first");
+        assert_eq!(model.shadow_meshes()[0].name, "shadow.second");
+        assert_eq!(
+            model.shadow_meshes()[0].rigid_geometry().unwrap().positions[0].map(f32::to_bits),
+            [4.0_f32, 5.0, 6.0].map(f32::to_bits)
+        );
+        assert_eq!(
+            model.shadow_meshes()[0].positions[0].map(f32::to_bits),
+            [104.0_f32, 205.0, 306.0].map(f32::to_bits)
+        );
+        assert!(model.scene_sphere.is_some());
     }
 
     #[test]

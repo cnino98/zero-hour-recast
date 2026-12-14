@@ -32,7 +32,7 @@ fn source_wnd_scales_endpoints_before_subtracting_size() {
     }
 }
 
-pub(super) fn scene() -> (App, Entity, Entity) {
+pub fn scene() -> (App, Entity, Entity) {
     let mut app = App::new();
     app.add_plugins((
         TaskPoolPlugin::default(),
@@ -74,6 +74,7 @@ fn color_window_actual_layout_keeps_native_edges_across_resize_and_dpi() {
         .world_mut()
         .spawn((
             WindowRect(source),
+            WindowBorder,
             super::super::at(source),
             UiTargetCamera(camera),
         ))
@@ -102,6 +103,7 @@ fn color_window_actual_layout_keeps_native_edges_across_resize_and_dpi() {
         app.update();
         app.update();
         let node = app.world().get::<ComputedNode>(control).unwrap();
+        assert_eq!(node.border(), BorderRect::all(1.0));
         let transform = app.world().get::<UiGlobalTransform>(control).unwrap();
         assert_eq!(
             Rect::from_center_size(transform.translation, node.size()),

@@ -12,6 +12,7 @@ pub use update::VisualEvent;
 #[cfg(test)]
 pub(in crate::skirmish) mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub lift: f32,
     pub lift_damaged: f32,
@@ -25,6 +26,7 @@ pub struct Rules {
     pub upgraded_supply_boost: i32,
 }
 
+#[derive(serde::Serialize)]
 pub struct DropRules {
     pub rope_name: String,
     pub ropes: u32,
@@ -41,7 +43,7 @@ pub struct DropRules {
     pub wait_for_ropes: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum Flight {
     Flying,
     Landing([f32; 3]),
@@ -50,7 +52,7 @@ pub(super) enum Flight {
     CombatDrop,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum Phase {
     Takeoff,
     Land,
@@ -68,6 +70,7 @@ pub(in crate::skirmish) enum Phase {
     CombatDrop,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     flight: Flight,
     phase: Option<Phase>,
@@ -83,6 +86,13 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(in crate::skirmish) fn validate_saved_waypoints(&self) -> Result<(), &'static str> {
+        if let Some(command) = &self.pending {
+            command.validate_saved_waypoint()?;
+        }
+        Ok(())
+    }
+
     pub(super) const fn new(height: f32) -> Self {
         Self {
             flight: Flight::Flying,

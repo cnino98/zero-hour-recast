@@ -59,6 +59,10 @@ fn registration() -> Arc<MeshRegistration> {
         house_color: false,
         bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
         scene_bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+        scene_sphere: bevy::camera::primitives::Sphere {
+            center: Vec3::ZERO.into(),
+            radius: 0.866_025_4,
+        },
         sphere_radius: 1.0,
         sphere_center: Vec3::ZERO,
         vertices: 3,
@@ -75,6 +79,7 @@ fn fountain_correlates_cloned_snapshot_geometry_by_original_part_and_pass() {
     // submission with its shared WW3D mesh registration.
     let snapshot_mesh = meshes.add(meshes.get(&live_mesh).unwrap().clone());
     let live = ModelSubmission {
+        rigid_model_world: None,
         mesh: registration(),
         color: [0; 3],
         bound_transform: Affine3A::IDENTITY,

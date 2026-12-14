@@ -1,7 +1,7 @@
 //! Native poison-field `FireWeaponUpdate`/`LifetimeUpdate` and `PoisonedBehavior`.
 use super::{DeathType, Entity, Skirmish, UnitType};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum Origin {
     Weapon(usize),
     FiringWeapon(usize),
@@ -29,11 +29,13 @@ impl UnitType {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct PoisonRules {
     pub interval: u32,
     pub duration: u32,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub name: String,
     pub damage: f32,
@@ -52,6 +54,7 @@ pub struct Rules {
     pub ambient: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Field {
     pub id: u64,
     pub source: usize,
@@ -71,12 +74,14 @@ impl Field {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) enum PoisonSource {
     Invalid,
     Object(usize),
 }
 
 /// Poison timers are per module; the Drawable tint is common to their Object.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct PoisonState {
     pub(super) instances: Vec<Option<Poison>>,
     pub(super) tint: bool,
@@ -91,6 +96,7 @@ impl PoisonState {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Poison {
     damage: f32,
     source: PoisonSource,

@@ -4,6 +4,7 @@ pub(in crate::skirmish) const IDLE_COUNTDOWN_DELAY: u32 = 60;
 
 use crate::skirmish::{Order, Skirmish, ai_goals::MainState, module_updates::FOREVER};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     pub(in crate::skirmish) initialized: bool,
     pub(in crate::skirmish) sleep_until: u32,
@@ -265,6 +266,7 @@ impl Skirmish {
         actor.weapon_set.status.pre_attack_animation = None;
         // AIDeadState::onEnter, distinct from AIUpdateInterface::markAsDead.
         self.notify_script_object_count_changed();
+        self.stop_move_audio(id);
     }
 }
 

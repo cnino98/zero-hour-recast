@@ -1,5 +1,6 @@
 //! Authored `JetAIUpdate` locomotor sets and state timings.
 use super::{blocks, definition, field, has_flag, locomotor, scalar, selected_pair};
+use crate::skirmish_data::fields::{module_frames, module_number};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::aircraft::{LocomotorSet, Rules};
 use std::error::Error;
@@ -45,16 +46,16 @@ pub(super) fn load(
         needs_runway: boolean(module, "NeedsRunway", true)?,
         keeps_space: boolean(module, "KeepsParkingSpaceWhenAirborne", true)?,
         helipad: has_flag(&object.lines, "KindOf", "PRODUCED_AT_HELIPAD"),
-        takeoff_pause: duration(module, "TakeoffPause")?,
-        idle_return: duration(module, "ReturnToBaseIdleTime")?,
+        takeoff_pause: module_frames(module, "TakeoffPause")?,
+        idle_return: module_frames(module, "ReturnToBaseIdleTime")?,
         out_of_ammo_damage: field(module, 1, "OutOfAmmoDamagePerSecond")
             .map(scalar)
             .transpose()?
             .map_or(Ok(0.0), percent)?,
-        min_height: real(module, "MinHeight")?,
-        parking_offset: real(module, "ParkingOffset")?,
-        attack_locomotor_frames: duration(module, "AttackLocomotorPersistTime")?,
-        attackers_miss_frames: duration(module, "AttackersMissPersistTime")?,
+        min_height: module_number(module, "MinHeight", 0.0)?,
+        parking_offset: module_number(module, "ParkingOffset", 0.0)?,
+        attack_locomotor_frames: module_frames(module, "AttackLocomotorPersistTime")?,
+        attackers_miss_frames: module_frames(module, "AttackersMissPersistTime")?,
         lockon: load_lockon(files, module)?,
         sounds: load_sounds(files, object)?,
         sneaky_offset: field(module, 1, "SneakyOffsetWhenAttacking")
@@ -120,17 +121,6 @@ fn boolean(module: &[ContentLine], key: &str, default: bool) -> Result<bool, Box
         None => Ok(default),
         Some(_) => Err(format!("invalid JetAIUpdate {key}").into()),
     }
-}
-
-fn duration(module: &[ContentLine], key: &str) -> Result<u32, Box<dyn Error>> {
-    field(module, 1, key).map_or(Ok(0), super::duration_frames)
-}
-
-fn real(module: &[ContentLine], key: &str) -> Result<f32, Box<dyn Error>> {
-    field(module, 1, key)
-        .map(scalar)
-        .transpose()?
-        .map_or(Ok(0.0), super::finite_number)
 }
 
 fn percent(value: &str) -> Result<f32, Box<dyn Error>> {

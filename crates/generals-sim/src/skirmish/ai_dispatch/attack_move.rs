@@ -9,6 +9,7 @@ use crate::skirmish::{
     ground_movement::MoveResult,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     active: bool,
     source: i32,
@@ -121,6 +122,7 @@ impl Skirmish {
         self.reset_nested_attack_idle(id);
         self.entities[id].ai.attack_move.active = false;
         self.entities[id].ai.ai_target = None;
+        self.stop_move_audio(id);
     }
 
     pub(in crate::skirmish) fn update_attack_move(&mut self, id: usize, _goal: [f32; 2]) {

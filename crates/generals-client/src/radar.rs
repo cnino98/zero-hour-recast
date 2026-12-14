@@ -19,6 +19,7 @@ use bevy::{
 };
 use generals_assets::{map::PolygonTrigger, virtual_assets::VirtualAssets};
 use generals_sim::skirmish::visibility::{RadarPriority, Status};
+use num_traits::ToPrimitive;
 use std::error::Error;
 
 // W3DRadar terrain, shroud and blip texture raster, independent of screen size.
@@ -204,21 +205,41 @@ fn has_local_radar(battle: &Match) -> bool {
     battle.simulation.has_radar(owner)
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct RadarView<'w, 's> {
+    scripts: Option<Res<'w, crate::shell_presentation::Settings>>,
+    data: Res<'w, UiData>,
+    window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
+}
+
 pub fn update(
     mut radar: ResMut<Radar>,
+    view: RadarView,
     battle: ResMut<Match>,
-    data: Res<UiData>,
     results: Res<crate::playtest_ui::ResultsScreen>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    controls: Option<Res<crate::playtest_ui::replay_controls::Controls>>,
     mut images: ResMut<Assets<Image>>,
     mut display: Single<(&mut Node, &mut Visibility), With<Display>>,
 ) {
+    let RadarView {
+        scripts,
+        data,
+        window,
+    } = view;
     let battle = battle.into_inner();
     let data = data.into_inner();
     let results = results.into_inner();
     let window = window.into_inner();
     let viewed = battle.viewed_player();
-    let visible = battle.started && !results.scores() && has_local_radar(battle);
+    let visible = battle.started
+        && !results.scores()
+        // ToggleControlBar hides LeftHUD. This system runs after generic layer
+        // visibility and must not re-show the radar while the bar is hidden.
+        && controls
+            .map(Res::into_inner)
+            .is_none_or(crate::playtest_ui::replay_controls::Controls::bar_visible)
+        && scripts.is_none_or(|s| s.enabled(crate::shell_presentation::Switch::Radar))
+        && has_local_radar(battle);
     let game = &mut battle.simulation;
     radar.refresh_bridge_terrain(game, battle.generation);
     display.1.set_if_neq(if visible {
@@ -354,21 +375,30 @@ const fn priority(priority: &RadarPriority) -> u8 {
 }
 
 pub fn input(
+    view: RadarView,
+    controls: Option<Res<crate::playtest_ui::replay_controls::Controls>>,
     mut battle: ResMut<Match>,
     mut pointer: ResMut<Mouse>,
     mut rig: ResMut<CameraRig>,
     radar: Res<Radar>,
-    data: Res<UiData>,
-    window: Single<&Window, With<PrimaryWindow>>,
     buttons: Res<ButtonInput<MouseButton>>,
 ) {
+    let RadarView {
+        scripts,
+        data,
+        window,
+    } = view;
     let radar = radar.into_inner();
     let data = data.into_inner();
     let window = window.into_inner();
     let buttons = buttons.into_inner();
-    if !battle.started
+    if controls
+        .map(Res::into_inner)
+        .is_some_and(|controls| !controls.bar_visible())
+        || !battle.in_game()
         || battle.paused
         || battle.simulation.end_game_at.is_some()
+        || scripts.is_some_and(|s| !s.enabled(crate::shell_presentation::Switch::Radar))
         || !has_local_radar(&battle)
         || buttons.pressed(MouseButton::Middle)
     {
@@ -477,23 +507,33 @@ fn pixel(point: Vec2) -> Option<[u16; 2]> {
     Some([u16::from(byte(point.x)), u16::from(byte(point.y))])
 }
 
-fn byte(value: f32) -> u8 {
-    let (mut low, mut high) = (0_u8, 255_u8);
-    while low < high {
-        let middle = low + (high - low) / 2 + 1;
-        if f32::from(middle) <= value {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    low
+pub fn byte(value: f32) -> u8 {
+    // Both radar coordinates and channels truncate fractional values.
+    value.clamp(0.0, f32::from(u8::MAX)).to_u8().unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::asset::{AssetApp, AssetPlugin};
+
+    #[test]
+    fn raster_bytes_truncate_at_every_channel_boundary_and_saturate() {
+        for channel in 1..=u8::MAX {
+            let threshold = f32::from(channel);
+            assert_eq!(byte(threshold.next_down()), channel - 1);
+            assert_eq!(byte(threshold), channel);
+        }
+        assert_eq!(byte(-1.0), 0);
+        assert_eq!(byte(f32::NAN), 0);
+        assert_eq!(byte(f32::INFINITY), 255);
+    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/radar/visibility_tests.rs"
+    ));
 
     #[test]
     fn unchanged_radar_pixels_do_not_upload_but_blip_and_fog_changes_do() {

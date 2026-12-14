@@ -357,6 +357,70 @@ fn paralysis_excludes_authored_invalid_kinds_and_does_not_affect_newly_created_u
 }
 
 #[test]
+fn paralysis_expiry_restores_spy_vision_once_after_the_last_disable_clears() {
+    for overlapping_emp in [false, true] {
+        let (mut game, center, _) = fixture();
+        let mut unit = tests::fixture_type(Faction::Gla, Kind::Tank);
+        unit.behavior
+            .spy_vision
+            .push(crate::skirmish::spy_vision::Rules {
+                needs_upgrade: false,
+                self_powered: true,
+                trigger: String::new(),
+                duration: 0,
+                interval: 0,
+                command_centers_only: false,
+            });
+        tests::register_update(&mut unit, "SpyVisionUpdate");
+        let kind = game.catalog.len();
+        game.catalog.push(unit);
+        let spy = game.spawn(kind, 0, [350.0, 300.0], true);
+        let target = game.spawn(5, 1, [600.0, 300.0], true);
+        game.activate_spy_vision(spy, 0, 0);
+        assert_eq!(game.entities[target].vision_spy_mask(), 1);
+
+        activate(&mut game, center, Plan::SearchAndDestroy);
+        assert!(game.choose_battle_plan(center, Plan::HoldTheLine));
+        let transition = game.tick + 1;
+        update(&mut game, transition);
+        let deadline = game.entities[spy].battle_bonuses.paralyzed_until;
+        assert!(deadline > game.tick);
+        assert_eq!(game.entities[target].vision_spy_mask(), 0);
+        if overlapping_emp {
+            game.set_emp_disabled_until(spy, u32::try_from(deadline + 5).unwrap());
+        }
+        game.tick = deadline - 1;
+        game.expire_paralysis();
+        assert!(game.entities[spy].paralyzed());
+        assert_eq!(game.entities[target].vision_spy_mask(), 0);
+        game.tick = deadline;
+        game.expire_paralysis();
+        assert!(!game.entities[spy].paralyzed());
+        assert_eq!(game.object_disabled(spy), overlapping_emp);
+        if overlapping_emp {
+            game.tick += 1;
+            game.run_object_updates();
+            assert_eq!(game.entities[target].vision_spy_mask(), 0);
+            game.tick = deadline + 5;
+            game.expire_emp();
+        }
+        game.tick += 1;
+        game.run_object_updates();
+        assert_eq!(game.entities[target].vision_spy_mask(), 1);
+
+        // Repeated expiry passes with no active paralysis must not duplicate
+        // activation: a single subsequent disable removes the entire spy view.
+        for _ in 0..3 {
+            game.tick += 1;
+            game.expire_paralysis();
+            game.run_object_updates();
+        }
+        game.set_default_disabled_until(spy, u32::try_from(game.tick + 10).unwrap());
+        assert_eq!(game.entities[target].vision_spy_mask(), 0);
+    }
+}
+
+#[test]
 fn projectile_detonation_uses_its_own_membership_and_retains_launch_flags() {
     use crate::skirmish::projectiles::fixtures::{launch_shell, shell_template};
     let (mut game, center, tank) = fixture();

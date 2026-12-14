@@ -1,9 +1,21 @@
 //! Resolve the original UI typefaces through the local system font inventory.
+mod coverage;
+mod layout;
+mod raster;
+mod sentence;
+pub use coverage::NativeFont;
+mod metrics;
+pub use layout::configure;
+pub use layout::measure_file_rows;
 mod policy;
 use bevy::prelude::Font;
+#[cfg(test)]
 use generals_assets::content::ContentLine;
+pub use metrics::{Metrics, extra_overlap, native_features};
 pub use policy::Policy;
-use std::{error::Error, io, sync::OnceLock};
+#[cfg(test)]
+use std::error::Error;
+use std::{io, sync::OnceLock};
 
 // FontLibrary::getFont caps the adjusted point size before glyph allocation.
 pub const FONT_POINT_LIMIT: f32 = 512.0;
@@ -13,10 +25,12 @@ pub const FONT_POINT_LIMIT_INTEGER: u16 = 512;
 pub const SOURCE_FONT_DPI: f32 = 96.0;
 pub const POINTS_PER_INCH: f32 = 72.0;
 
+#[cfg(test)]
 pub fn resolution_adjustment(language: &[ContentLine]) -> Result<f32, Box<dyn Error>> {
     Ok(Policy::parse(language, "")?.adjustment)
 }
 
+#[cfg(test)]
 pub fn display_pixels(point_size: f32, width: f32, resolution_adjustment: f32) -> f32 {
     Policy {
         method: policy::Method::ClassicNoCeiling,
@@ -82,4 +96,12 @@ mod tests {
             [13.0_f32, 13.0, 15.0, 19.0, 25.0].map(f32::to_bits)
         );
     }
+}
+
+#[cfg(all(test, local_validation))]
+pub mod installed {
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/fonts/installed.rs"
+    ));
 }

@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "tests/acceptance"))
 from retention import Payloads
-from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, LOG_READ_BYTES
+from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, LOG_READ_BYTES, validate_timeout
 SCALING = "skirmish::tests::performance::simulation_scaling"
 STRICT = ["--workspace", "--all-targets", "--all-features", "--locked"]
 
@@ -106,6 +106,7 @@ def main():
     parser.add_argument("--executable", type=Path, help="Explicit private runtime candidate; by default export the freshly built release")
     parser.add_argument("--case-timeout", type=float, default=DEFAULT_CASE_TIMEOUT_SECONDS, help="Private runtime acceptance timeout per case in seconds")
     args = parser.parse_args()
+    validate_timeout(args.case_timeout)
     if args.full and os.name != "posix":
         parser.error("Private full acceptance currently requires a POSIX desktop")
     if args.full and not os.environ.get("GENERALS_LOCAL_VALIDATION"):

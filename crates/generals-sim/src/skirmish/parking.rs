@@ -14,6 +14,7 @@ mod runway;
 #[cfg(test)]
 pub(super) mod tests;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Pose {
     pub position: [f32; 3],
     pub direction: [f32; 3],
@@ -25,6 +26,7 @@ impl Pose {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SpaceRules {
     pub hangar: Pose,
     pub parking: Pose,
@@ -32,11 +34,13 @@ struct SpaceRules {
     pub runway: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct RunwayRules {
     pub start: [f32; 3],
     pub end: [f32; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub rows: u16,
     pub columns: u16,
@@ -57,6 +61,7 @@ pub struct Info {
     pub takeoff_distance: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Space {
     geometry: SpaceRules,
     object: Option<usize>,
@@ -64,6 +69,7 @@ struct Space {
     postponed: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Runway {
     geometry: RunwayRules,
     object: Option<usize>,
@@ -71,6 +77,7 @@ struct Runway {
     was_in_line: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     spaces: Vec<Space>,
     runways: Vec<Runway>,
@@ -243,4 +250,20 @@ impl State {
 
 fn native_frame(frame: u64) -> u32 {
     u32::try_from(frame & u64::from(u32::MAX)).expect("masked native frame")
+}
+
+impl State {
+    pub(super) fn validate_persistence(&self, actors: usize) -> Result<(), &'static str> {
+        if self.spaces.iter().any(|space| {
+            space.object.is_some_and(|id| id >= actors)
+                || (!self.runways.is_empty() && space.geometry.runway >= self.runways.len())
+        }) || self.runways.iter().any(|runway| {
+            runway.object.is_some_and(|id| id >= actors)
+                || runway.next.is_some_and(|id| id >= actors)
+        }) || self.healing.iter().any(|&id| id >= actors)
+        {
+            return Err("Invalid saved aircraft parking reservation");
+        }
+        Ok(())
+    }
 }

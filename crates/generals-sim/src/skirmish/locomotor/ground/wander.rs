@@ -9,6 +9,7 @@ const WANDER_LIMIT_ANGLE: f32 = PI / 8.0;
 use crate::skirmish::startup;
 use std::f32::consts::PI;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     offset: f32,
     increment: f32,

@@ -4,6 +4,7 @@ fn native_frame(now: u64) -> u32 {
     u32::try_from(now & u64::from(u32::MAX)).expect("masked native frame")
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub count: i32,
     pub opening: u32,
@@ -12,6 +13,7 @@ pub struct Rules {
     pub complete: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Door {
     opened: u32,
     waiting: u32,
@@ -77,6 +79,7 @@ impl Door {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     doors: [Door; 4],
     complete_at: u32,

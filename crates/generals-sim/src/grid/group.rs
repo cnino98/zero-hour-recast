@@ -1,6 +1,7 @@
 //! `AIPathfind.cpp` `findGroundPath`/`groundCellsCallback`,
 //! `clearCellForDiameter` and `optimizeGroundPath`, fixed CRC/path profile.
 //! The shared ground/bridge graph retains native width penalties and connectors.
+use crate::grid::occupancy as claims;
 // AIPathfind.cpp MAX_CELL_COUNT bounds group destination examination.
 const MAX_CELL_COUNT: u32 = 500;
 use crate::skirmish::CELL_SIZE;
@@ -8,7 +9,7 @@ use crate::skirmish::CELL_SIZE;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
-use super::search::{NEIGHBORS, heuristic, line_cells, step_cost};
+use super::search::{NEIGHBORS, heuristic, step_cost};
 use super::{Grid, LayerCell, Route, RouteUnits, SearchResult};
 #[cfg(test)]
 mod tests;
@@ -29,7 +30,7 @@ struct Search<'a> {
     nodes: BTreeMap<LayerCell, Node>,
     open: BinaryHeap<Reverse<(u32, u64, LayerCell)>>,
     sequence: u64,
-    units: &'a BTreeMap<u8, &'a RouteUnits>,
+    units: &'a BTreeMap<u8, &'a RouteUnits<'a>>,
     available: usize,
     allocated: usize,
 }
@@ -38,7 +39,7 @@ pub(super) fn find_layers(
     grid: &Grid,
     start: LayerCell,
     goal: LayerCell,
-    units: &BTreeMap<u8, &RouteUnits>,
+    units: &BTreeMap<u8, &RouteUnits<'_>>,
 ) -> SearchResult {
     if grid.layer_blocked(start) || !grid.contains(goal.cell) {
         return SearchResult::empty();
@@ -76,7 +77,7 @@ pub(super) fn cost_layers(
     grid: &Grid,
     start: LayerCell,
     goal: LayerCell,
-    units: &BTreeMap<u8, &RouteUnits>,
+    units: &BTreeMap<u8, &RouteUnits<'_>>,
 ) -> CostResult {
     let mut search = Search::new(grid, goal, units);
     if search.allocated > search.available {
@@ -168,7 +169,7 @@ pub(super) fn cost_layers(
 fn adjusted_goal(
     grid: &Grid,
     goal: LayerCell,
-    units: &BTreeMap<u8, &RouteUnits>,
+    units: &BTreeMap<u8, &RouteUnits<'_>>,
 ) -> Option<LayerCell> {
     if clear_diameter(grid, goal, DIAMETER, units) == DIAMETER {
         return Some(goal);
@@ -205,7 +206,7 @@ fn clear_diameter(
     grid: &Grid,
     cell: LayerCell,
     diameter: i32,
-    units: &BTreeMap<u8, &RouteUnits>,
+    units: &BTreeMap<u8, &RouteUnits<'_>>,
 ) -> i32 {
     let layer = cell.layer;
     let radius = diameter / 2;
@@ -233,7 +234,7 @@ fn clear_diameter(
                 || (diameter >= 2
                     && units
                         .get(&node.layer)
-                        .is_some_and(|units| units.width_blockers.contains(&cell)))
+                        .is_some_and(|units| units.cell_flags(cell) & claims::WIDTH_BLOCKER != 0))
             {
                 clear = false;
                 break;
@@ -250,7 +251,7 @@ fn clear_diameter(
 }
 
 impl<'a> Search<'a> {
-    fn new(grid: &'a Grid, goal: LayerCell, units: &'a BTreeMap<u8, &'a RouteUnits>) -> Self {
+    fn new(grid: &'a Grid, goal: LayerCell, units: &'a BTreeMap<u8, &'a RouteUnits<'a>>) -> Self {
         let available = units
             .values()
             .map(|units| units.info_available)
@@ -412,15 +413,17 @@ impl<'a> Search<'a> {
 
     fn expand_line(&mut self, start: LayerCell) {
         let coordinate = self.node(start).coordinate;
-        for pair in
-            line_cells(self.grid, coordinate.cell, self.coordinate(self.goal).cell).windows(2)
-        {
-            let [from, to] = [pair[0], pair[1]].map(|cell| {
-                self.grid.resolve_layer(LayerCell {
+        let grid = self.grid;
+        let mut cells = grid
+            .line_cells(coordinate.cell, self.coordinate(self.goal).cell)
+            .map(|cell| {
+                grid.resolve_layer(LayerCell {
                     cell,
                     layer: coordinate.layer,
                 })
             });
+        let Some(mut from) = cells.next() else { return };
+        for to in cells {
             if self.nodes.contains_key(&to)
                 || clear_diameter(self.grid, to, DIAMETER, self.units) != DIAMETER
             {
@@ -429,6 +432,7 @@ impl<'a> Search<'a> {
             if !self.insert(to, Some(from), self.node(from).cost + 5) {
                 break;
             }
+            from = to;
         }
     }
 
@@ -495,7 +499,7 @@ impl Grid {
         raw: &[LayerCell],
         flags: &[super::construction::CellFlags],
         from: [f32; 3],
-        units: &BTreeMap<u8, &RouteUnits>,
+        units: &BTreeMap<u8, &RouteUnits<'_>>,
         mut position: impl FnMut(LayerCell) -> [f32; 3],
     ) -> super::construction::BuiltPath {
         use num_traits::ToPrimitive;
@@ -526,7 +530,7 @@ impl Grid {
                 return false;
             };
             let mut previous: Option<LayerCell> = None;
-            line_cells(self, start, end).into_iter().all(|cell| {
+            self.line_cells(start, end).all(|cell| {
                 let node = self.resolve_layer(LayerCell { cell, layer });
                 let passable = clear_diameter(self, node, DIAMETER, units) == DIAMETER
                     || previous.is_some_and(|prior| node.layer != 1 && prior.layer == node.layer);

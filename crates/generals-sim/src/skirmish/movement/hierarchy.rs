@@ -5,6 +5,32 @@ use crate::grid::{Cell, HierarchyQuery, HierarchyResult, LayerCell};
 use crate::skirmish::{CELL_SIZE, Skirmish};
 
 impl Skirmish {
+    /// `clientSafeQuickDoesPathExist` checks raw XYZ before path clipping and
+    /// the half-cell adjustment for non-centered movers.
+    pub(super) fn quick_path_exists(&self, id: usize, from: [f32; 3], to: [f32; 3]) -> bool {
+        // AIPathfind.h::validMovementPosition uses REAL_TO_INT (truncation)
+        // and getCell rejects outside destinations before worldToCell clamps.
+        if super::grid_coordinate((to[0] / CELL_SIZE).trunc(), self.grid.width()).is_none()
+            || super::grid_coordinate((to[1] / CELL_SIZE).trunc(), self.grid.height()).is_none()
+        {
+            return false;
+        }
+        let [start, goal] = [from, to].map(|position| LayerCell {
+            cell: self.path_cell(position),
+            layer: self.movement_terrain.get_layer_for_destination(
+                position,
+                self.ground_height([position[0], position[1]]),
+            ),
+        });
+        let actor = &self.entities[id];
+        let surfaces = actor.locomotor_surfaces(&self.catalog[actor.type_index]);
+        let ignored = self.ignored_navigation(id);
+        ignored
+            .as_ref()
+            .unwrap_or_else(|| self.navigation_for(id))
+            .quick_path_exists_layers(surfaces, start, goal)
+    }
+
     pub(in crate::skirmish) fn hierarchy_query(
         &self,
         id: usize,

@@ -120,6 +120,7 @@ fn player_identity_distinguishes_native_neutral_from_named_civilian_template_and
     game.layout
         .map_sides
         .push(crate::skirmish::map_scripts::SideDefinition {
+            color: None,
             name: "civilian1".into(),
             faction: "FactionCivilian".into(),
             human: false,
@@ -142,6 +143,14 @@ fn player_identity_distinguishes_native_neutral_from_named_civilian_template_and
     assert_eq!(game.players[named].side.as_deref(), Some("Civilian"));
     assert!(!game.players[named].playable_side);
     assert_eq!(game.players[named].color, Some(0xff11_2233));
+    game.layout.map_sides.last_mut().unwrap().color = Some(0x0045_6789);
+    game.reset_player_identities().unwrap();
+    assert_eq!(game.players[named].color, Some(0xff45_6789));
+    assert_eq!(game.players[neutral].color, Some(0xffff_ffff));
+    assert_eq!(
+        game.players[0].color,
+        Some(tests::original_multiplayer_colors()[game.player_colors[0].unwrap()])
+    );
 }
 
 #[test]

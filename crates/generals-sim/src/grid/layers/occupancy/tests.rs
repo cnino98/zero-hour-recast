@@ -93,7 +93,12 @@ fn indexed_layer_flags_match_old_footprint_queries_with_overlap_and_ground_fallb
                                 layer: requested,
                             };
                             assert_eq!(
-                                search.occupied_at(node, radius, centered),
+                                search.occupied(node),
+                                screen(&grid, &units, node, radius, centered)
+                            );
+                            // Repeat hits include cached empty footprints.
+                            assert_eq!(
+                                search.occupied(node),
                                 screen(&grid, &units, node, radius, centered)
                             );
                         }
@@ -243,4 +248,96 @@ fn bridge_routes_costs_and_info_records_ignore_unreachable_context_cells() {
     let actual_cost = grid.path_cost_counted(start, goal, &units);
     assert_eq!(expected_cost.cost, actual_cost.cost);
     same_search(&expected_cost.search, &actual_cost.search);
+}
+
+// Ordinary (non-closest-screen) source driver, with every footprint supplied by
+// the independent old traversal before any line/neighbor expansion can use it.
+fn reference_route(
+    grid: &Grid,
+    query: &LayerQuery,
+    units: &BTreeMap<u8, RouteUnits<'_>>,
+    layers: &[u8],
+) -> SearchResult {
+    use crate::grid::search::heuristic;
+    use std::cmp::Reverse;
+    let Some(mut search) = Search::new(grid, query, units, true, true) else {
+        return SearchResult::empty();
+    };
+    for &layer in layers {
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                let node = LayerCell {
+                    cell: Cell { x, y },
+                    layer,
+                };
+                let flags = screen(grid, units, node, query.radius, query.centered);
+                search.footprints.get_or_insert(grid, node, || {
+                    (u8::from(flags.0) * FIXED)
+                        | (u8::from(flags.1) * MOVING)
+                        | (u8::from(flags.2) * ENEMY)
+                });
+            }
+        }
+    }
+    if !grid.layer_destination_clear(query.goal, query.radius, query.centered)
+        || !search.insert(
+            query.start,
+            None,
+            0,
+            heuristic(
+                search.coordinate(query.start).cell,
+                search.coordinate(query.goal).cell,
+            ),
+        )
+    {
+        return search.result(None, false);
+    }
+    while let Some(Reverse((total, insertion, node))) = search.open.pop() {
+        if search.nodes[&node].insertion != insertion {
+            continue;
+        }
+        if node == query.goal {
+            return search.result(Some(node), true);
+        }
+        search.connect(node, total);
+        if !search.tunneling && !search.units.values().any(|units| units.downhill_only) {
+            search.expand_line(node);
+        }
+        search.expand_neighbors(node);
+    }
+    search.result(None, false)
+}
+
+#[test]
+fn memoized_layer_routes_match_full_footprints_at_info_capacity_boundaries() {
+    let (grid, layer) = bridge();
+    let start = LayerCell {
+        cell: Cell { x: 10, y: 12 },
+        layer: 1,
+    };
+    let goal = LayerCell {
+        cell: Cell { x: 40, y: 12 },
+        layer: 1,
+    };
+    for available in [0, 1, 8, crate::grid::CELL_INFO_CAPACITY] {
+        for radius in 0..=2 {
+            for centered in [false, true] {
+                let mut ground = RouteUnits::new();
+                let mut deck = RouteUnits::new();
+                for units in [&mut ground, &mut deck] {
+                    units.info_available = available;
+                    units.fixed_allies.insert(Cell { x: 24, y: 11 });
+                    units.moving_allies.insert(Cell { x: 23, y: 12 });
+                    units.fixed_enemies.insert(Cell { x: 25, y: 13 });
+                    units.info_cells.insert(start.cell);
+                    units.info_records.insert(start.cell, CellInfo::new(start));
+                }
+                let units = BTreeMap::from([(1, ground), (layer, deck)]);
+                let query = query(start, goal, radius, centered);
+                let actual = grid.path_for_layers_counted(&query, &units, &BTreeMap::new());
+                let expected = reference_route(&grid, &query, &units, &[1, layer]);
+                same_search(&actual, &expected);
+            }
+        }
+    }
 }

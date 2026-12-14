@@ -1,13 +1,17 @@
 use super::{Action, Field, Layer, MenuButtonPart, ReleaseButton, UiData, at, text};
 use crate::playtest::Match;
-use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use bevy::prelude::*;
 use generals_sim::skirmish::Faction;
 
 pub mod artwork;
+pub(super) mod dialog;
+pub(super) mod keyboard;
+pub(super) mod tooltips;
+pub use tooltips::update as update_tooltips;
 mod skirmish;
 pub use artwork::align as align_art;
 pub(super) use skirmish::DisabledPart;
+pub use skirmish::honors::update as update_records;
 #[cfg(local_validation)]
 pub use skirmish::verify;
 pub use skirmish::{Dropdown, OpponentSlot};
@@ -17,6 +21,8 @@ pub use skirmish::{
 };
 
 pub(super) enum Page {
+    LoadReplay,
+    Library(Box<super::library::Browser>),
     Main,
     SinglePlayer,
     Skirmish,
@@ -49,6 +55,81 @@ pub struct Menu {
 }
 
 impl Menu {
+    pub(crate) const fn skirmish_setup(&self) -> bool {
+        matches!(self.page, Page::Skirmish)
+    }
+    pub(crate) const fn library_open(&self) -> bool {
+        matches!(self.page, Page::Library(_))
+    }
+    pub(crate) const fn has_focused_dialog(&self) -> bool {
+        self.options_open || self.confirmation.is_some() || self.library_open()
+    }
+    // The animated shell and the loaded match share the same setup controls.
+    pub(super) fn update_setup_field(
+        &self,
+        data: &UiData,
+        field: &Field,
+        mut text: Mut<Text>,
+        mut color: Mut<TextColor>,
+    ) {
+        let label;
+        let value = match *field {
+            Field::Faction(slot) => {
+                // PopulatePlayerTemplateComboBox defaults Random to opaque white.
+                color.set_if_neq(TextColor(
+                    self.selected_combo_color(Dropdown::Faction(slot), Color::WHITE),
+                ));
+                self.factions[slot].map_or_else(
+                    || data.label("GUI:Random"),
+                    |faction| data.faction_label(faction),
+                )
+            }
+            Field::Opponent(slot) => data.label(self.opponents[slot].label()),
+            Field::Team(slot) => {
+                color.set_if_neq(TextColor(
+                    self.selected_combo_color(Dropdown::Team(slot), Color::WHITE),
+                ));
+                label = format!("Team:{}", self.teams[slot].map_or(0, |team| team + 1));
+                data.label(&label)
+            }
+            Field::Color(slot) => {
+                let selected = self.colors[slot].map_or(Color::WHITE, |index| {
+                    Color::srgb_from_array(data.results.colors[index])
+                });
+                color.set_if_neq(TextColor(
+                    self.selected_combo_color(Dropdown::Color(slot), selected),
+                ));
+                self.colors[slot].map_or_else(
+                    || data.label("GUI:???"),
+                    |index| data.color_labels[index].as_str(),
+                )
+            }
+            Field::Start(position) => {
+                let owner = self
+                    .starts
+                    .iter()
+                    .position(|start| *start == Some(position));
+                label = owner.map_or_else(String::new, |id| format!("NUMBER:{}", id + 1));
+                if label.is_empty() {
+                    ""
+                } else {
+                    data.label(&label)
+                }
+            }
+            Field::MapCapacityError => {
+                label = data
+                    .label("GUI:TooManyPlayers")
+                    .replace("%d", &self.capacity.to_string());
+                &label
+            }
+            Field::Money => return,
+        };
+        // Writing unchanged Text invalidates Bevy's text layout every frame.
+        if text.0 != value {
+            value.clone_into(&mut text.0);
+        }
+    }
+
     pub(super) fn selected_combo_color(&self, dropdown: Dropdown, selected: Color) -> Color {
         const DISABLED_PERCENT: u16 = 25;
         if self.enabled(dropdown) {
@@ -178,6 +259,8 @@ pub(super) fn activate_setup(action: &Action, menu: &mut Menu) -> bool {
             menu.open = None;
             menu.confirmation = Some(Confirmation::TooManyPlayers);
         }
+        Action::Library(action) => super::library::activate(menu, action),
+        Action::LoadReplay => menu.page = Page::LoadReplay,
         Action::SinglePlayer => {
             menu.page = if matches!(menu.page, Page::SinglePlayer) {
                 Page::Main
@@ -343,6 +426,7 @@ fn initialize(commands: &mut Commands, data: &UiData, capacity: usize) {
 pub(super) fn initialize_shell(commands: &mut Commands, data: &UiData) {
     initialize(commands, data, data.preferences.slots.len());
     setup_shell(commands, data);
+    tooltips::setup(commands, data);
     confirmation(commands, data, Confirmation::QuitGame);
     super::options::setup(commands, data);
     confirmation(commands, data, Confirmation::MapUnavailable);
@@ -352,6 +436,7 @@ pub(super) fn initialize_shell(commands: &mut Commands, data: &UiData) {
 pub(super) fn setup(commands: &mut Commands, data: &UiData, battle: &Match) {
     initialize(commands, data, battle.simulation.slots.len());
     setup_shell(commands, data);
+    tooltips::setup(commands, data);
     super::options::setup(commands, data);
     skirmish::setup(commands, data, battle.simulation.slots.len());
     crate::map_selection::setup(commands, data);
@@ -368,29 +453,7 @@ pub(super) fn setup_skirmish(commands: &mut Commands, data: &UiData, capacity: u
 }
 
 fn setup_shell(commands: &mut Commands, data: &UiData) {
-    for (image, window, layer, order) in [
-        (
-            "MainMenuBackdrop",
-            "MainMenu.wnd:MainMenuParent",
-            Layer::Shell,
-            30,
-        ),
-        (
-            "MainMenuRuler",
-            "MainMenu.wnd:MainMenuRuler",
-            Layer::Shell,
-            31,
-        ),
-        ("GeneralsLogo", "MainMenu.wnd:Logo", Layer::Menu, 32),
-    ] {
-        commands.spawn((
-            layer,
-            data.image(image),
-            super::window_geometry::WindowRect(data.windows[window]),
-            at(data.windows[window]),
-            ZIndex(order),
-        ));
-    }
+    shell_backdrop(commands, data);
     button(
         commands,
         data,
@@ -409,6 +472,59 @@ fn setup_shell(commands: &mut Commands, data: &UiData) {
         data.label("GUI:Exit"),
         data.window_fonts.window("MainMenu.wnd:ButtonExit"),
     );
+    for (action, layer, name, label) in [
+        (
+            Action::MainMenu,
+            Layer::SinglePlayer,
+            "ButtonSingleBack",
+            "GUI:Back",
+        ),
+        (
+            Action::LoadReplay,
+            Layer::Menu,
+            "ButtonLoadReplay",
+            "GUI:ReplayMenu",
+        ),
+        (
+            Action::MainMenu,
+            Layer::LoadReplay,
+            "ButtonLoadReplayBack",
+            "GUI:Back",
+        ),
+        (
+            Action::Library(super::library::Action::Browse(
+                super::library::Mode::Replays,
+            )),
+            Layer::LoadReplay,
+            "ButtonReplay",
+            "GUI:MainMenuLoadReplay",
+        ),
+        (
+            Action::Library(super::library::Action::Browse(super::library::Mode::Load)),
+            Layer::LoadReplay,
+            "ButtonLoadGame",
+            "GUI:MainMenuLoadGame",
+        ),
+        (
+            Action::Library(super::library::Action::Browse(
+                super::library::Mode::Credits,
+            )),
+            Layer::Menu,
+            "ButtonCredits",
+            "GUI:Credits",
+        ),
+    ] {
+        let key = format!("MainMenu.wnd:{name}");
+        button(
+            commands,
+            data,
+            action,
+            layer,
+            data.windows[&key],
+            data.label(label),
+            data.window_fonts.window(&key),
+        );
+    }
     // MainMenu::MainMenuSystem opens MapBorder, then pushes SkirmishGameOptionsMenu.
     commands.spawn((
         Layer::SinglePlayer,
@@ -437,39 +553,133 @@ fn setup_shell(commands: &mut Commands, data: &UiData) {
     );
 }
 
-fn pause(commands: &mut Commands, data: &UiData) {
-    commands.spawn((
-        Layer::Pause,
-        super::window_geometry::WindowRect(data.windows["QuitMenu.wnd:QuitMenuParent"]),
-        Node {
-            border: UiRect::all(px(1)),
-            ..at(data.windows["QuitMenu.wnd:QuitMenuParent"])
-        },
-        BackgroundColor(Color::srgba_u8(2, 2, 2, 190)),
-        BorderColor::all(Color::srgb_u8(47, 55, 168)),
-        ZIndex(40),
-    ));
-    commands.spawn((
-        Layer::Pause,
-        data.image("GeneralsLogo"),
-        super::window_geometry::WindowRect(data.windows["QuitMenu.wnd:WinLoad"]),
-        at(data.windows["QuitMenu.wnd:WinLoad"]),
-        ZIndex(41),
-    ));
-    for (action, window, label) in [
-        (Action::Options, "ButtonOptions", "GUI:Options"),
-        (Action::Restart, "ButtonRestart", "GUI:RestartGame"),
-        (Action::Menu, "ButtonExit", "GUI:Exit"),
-        (Action::Pause, "ButtonReturn", "GUI:ReturnToGame"),
+fn shell_backdrop(commands: &mut Commands, data: &UiData) {
+    for (image, window, layer, order) in [
+        (
+            "MainMenuBackdrop",
+            "MainMenu.wnd:MainMenuParent",
+            Layer::Shell,
+            30,
+        ),
+        (
+            "MainMenuRuler",
+            "MainMenu.wnd:MainMenuRuler",
+            Layer::Shell,
+            31,
+        ),
+        ("GeneralsLogo", "MainMenu.wnd:Logo", Layer::MenuLogo, 32),
     ] {
-        button(
-            commands,
-            data,
-            action,
-            Layer::Pause,
-            data.windows[&format!("QuitMenu.wnd:{window}")],
-            data.label(label),
-            data.window_fonts.window(&format!("QuitMenu.wnd:{window}")),
+        commands.spawn((
+            layer,
+            data.image(image),
+            super::window_geometry::WindowRect(data.windows[window]),
+            at(data.windows[window]),
+            ZIndex(order),
+        ));
+    }
+}
+
+#[derive(Component)]
+pub struct PauseLayout(bool);
+
+fn pause(commands: &mut Commands, data: &UiData) {
+    use super::window_geometry::{WindowBorder, WindowRect};
+    use bevy::ui::FocusPolicy;
+    for replay in [false, true] {
+        let file = if replay {
+            "QuitNoSave.wnd"
+        } else {
+            "QuitMenu.wnd"
+        };
+        let (source, logo) = data.replay_controls.pause(replay);
+        let group = commands
+            .spawn((
+                PauseLayout(replay),
+                Layer::Pause,
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100),
+                    height: percent(100),
+                    ..default()
+                },
+                FocusPolicy::Pass,
+                ZIndex(40),
+            ))
+            .id();
+        commands.spawn((
+            WindowRect(source.area),
+            WindowBorder,
+            at(source.area),
+            BackgroundColor(source.background),
+            BorderColor::all(source.border),
+            ChildOf(group),
+            ZIndex(0),
+        ));
+        if let Some(image) = logo
+            .image
+            .as_deref()
+            .and_then(|name| data.optional_image(name))
+        {
+            commands.spawn((
+                WindowRect(logo.area),
+                at(logo.area),
+                image,
+                ChildOf(group),
+                ZIndex(1),
+            ));
+        }
+        for (action, window, label) in [
+            (Action::Options, "ButtonOptions", "GUI:Options"),
+            (Action::Restart, "ButtonRestart", "GUI:RestartGame"),
+            (
+                Action::Library(super::library::Action::Browse(
+                    super::library::Mode::SaveLoad,
+                )),
+                "ButtonSaveLoad",
+                "GUI:SaveAndLoad",
+            ),
+            (Action::Menu, "ButtonExit", "GUI:Exit"),
+            (Action::Pause, "ButtonReturn", "GUI:ReturnToGame"),
+        ] {
+            if replay && window == "ButtonSaveLoad" {
+                continue;
+            }
+            let name = format!("{file}:{window}");
+            let button = button_at_size(
+                commands,
+                data,
+                action,
+                Layer::Pause,
+                data.windows[&name],
+                data.label(label),
+                data.window_fonts.window(&name),
+            );
+            commands.entity(button).insert(ChildOf(group));
+        }
+    }
+}
+
+pub fn update_pause(
+    battle: Res<Match>,
+    menu: Res<Menu>,
+    screen: Res<super::ResultsScreen>,
+    mut groups: Query<(&PauseLayout, &mut Visibility)>,
+) {
+    let battle = battle.into_inner();
+    let menu = menu.into_inner();
+    let screen = screen.into_inner();
+    for (layout, mut visibility) in &mut groups {
+        visibility.set_if_neq(
+            if battle.in_game()
+                && battle.paused
+                && !screen.scores()
+                && !menu.library_open()
+                && layout.0 == battle.commands.journal.replaying()
+            {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
         );
     }
 }
@@ -508,25 +718,9 @@ fn confirmation(commands: &mut Commands, data: &UiData, kind: Confirmation) {
             Action::CancelConfirmation,
         ),
     };
-    commands.spawn((
-        Button,
-        Action::Modal,
-        Layer::Confirmation(kind),
-        at(Rect::new(0.0, 0.0, UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT)),
-        BackgroundColor(Color::srgba_u8(2, 2, 2, 115)),
-        ZIndex(50),
-    ));
-    commands.spawn((
-        Layer::Confirmation(kind),
-        super::window_geometry::WindowRect(data.windows[&format!("{window}:MessageBoxParent")]),
-        Node {
-            border: UiRect::all(px(1)),
-            ..at(data.windows[&format!("{window}:MessageBoxParent")])
-        },
-        BackgroundColor(Color::srgb_u8(2, 2, 2)),
-        BorderColor::all(Color::srgb_u8(47, 55, 168)),
-        ZIndex(51),
-    ));
+    for entity in dialog::frame(commands, data, window, 50) {
+        commands.entity(entity).insert(Layer::Confirmation(kind));
+    }
     for (name, label, size) in [
         ("StaticTextTitle", title, 20.0),
         ("StaticTextMessage", message, 10.0),
@@ -676,6 +870,13 @@ pub(super) fn button_at_size(
         ))
         .id();
     commands.entity(parent).add_child(child);
+    if let Some(states) = font.button_text {
+        super::library::caption::attach(
+            commands,
+            parent,
+            states.map(|state| state.map(|[r, g, b, a]| Color::srgba_u8(r, g, b, a))),
+        );
+    }
     parent
 }
 

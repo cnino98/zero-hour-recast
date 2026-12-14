@@ -516,6 +516,7 @@ fn authored_civilian_income_does_not_replace_the_fixed_neutral_owner() {
     game.layout
         .map_sides
         .push(crate::skirmish::map_scripts::SideDefinition {
+            color: None,
             name: "PlyrCivilian".into(),
             faction: "FactionCivilian".into(),
             gatherers: [0; 3],

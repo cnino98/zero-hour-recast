@@ -197,7 +197,12 @@ impl Trees {
     }
 }
 
-pub fn clear(battle: Res<Match>, mut trees: ResMut<Trees>) {
+pub fn clear(
+    battle: Res<Match>,
+    mut trees: ResMut<Trees>,
+    timings: Option<Res<crate::render_performance::Timings>>,
+) {
+    let _span = timings.map(|timings| timings.into_inner().span("tree_clear"));
     let battle = battle.into_inner();
     let trees = trees.as_mut();
     trees.reset(battle.generation);
@@ -260,6 +265,8 @@ pub struct Draw<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<TreeMaterial>>,
     images: ResMut<'w, Assets<Image>>,
+    timings: Option<Res<'w, crate::render_performance::Timings>>,
+    lod: Option<Res<'w, crate::graphics_settings::GameLod>>,
 }
 
 pub fn draw(input: Draw) {
@@ -280,13 +287,17 @@ pub fn draw(input: Draw) {
         mut meshes,
         mut materials,
         mut images,
+        timings,
+        lod,
     } = input;
+    let _span = timings.map(|timings| timings.into_inner().span("tree_draw"));
     let Ok(frustum) = camera.single() else {
         return;
     };
     let trees = trees.as_mut();
     trees.cull(frustum);
     // W3DTreeBuffer queues/flushes decals after culling, before updating topples.
+    shadows.decals_enabled = lod.as_deref().is_none_or(|detail| detail.switches[1]);
     shadows.draw(
         &trees.buffer,
         &terrain,
@@ -313,8 +324,24 @@ pub fn draw(input: Draw) {
         &mut animations,
         None,
     );
-    particles.flush_effect_sounds(&mut audio);
+    particles.flush_effect_sounds(&mut audio, &battle.simulation, battle.viewed_player());
     trees.update_atlas(&mut commands, &mut meshes, &mut materials, &mut images);
+    if let Some(material) = trees
+        .material
+        .as_ref()
+        .and_then(|handle| materials.get_mut(handle))
+        && let Some(mut image) = images.get_mut(&material.atlas)
+        && crate::source_texture::levels::select(
+            image.bypass_change_detection(),
+            0,
+            true,
+            lod.as_ref()
+                .map_or(0, |settings| settings.texture_reduction),
+        )
+    {
+        image.into_inner();
+        material.into_inner();
+    }
     let Some(atlas) = &trees.atlas else {
         return;
     };
@@ -468,8 +495,7 @@ fn atlas_image(atlas: &atlas::Atlas) -> Image {
         address_mode_v: ImageAddressMode::ClampToEdge,
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..Default::default()
+        ..crate::source_texture::filtering::sampler()
     });
     image
 }

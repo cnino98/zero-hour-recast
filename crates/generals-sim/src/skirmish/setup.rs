@@ -17,7 +17,7 @@ use super::{Faction, OpponentDifficulty, Skirmish};
 use num_traits::ToPrimitive;
 
 // A copied menu selection is retained for restart, independently of live players.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlayerSlot {
     pub faction: Option<Faction>,
     pub occupied: bool,
@@ -27,6 +27,7 @@ pub struct PlayerSlot {
     pub color: Option<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct NeutralObject {
     pub time: Option<i32>,
     pub weather: Option<i32>,
@@ -127,7 +128,9 @@ impl Skirmish {
 
     #[must_use]
     pub fn player_active(&self, owner: usize) -> bool {
-        self.occupied.get(owner).copied().unwrap_or(false) && !self.defeated[owner]
+        (self.occupied.get(owner).copied().unwrap_or(false)
+            || (self.is_shell() && owner > 0 && owner < self.players.len()))
+            && !self.defeated[owner]
     }
 
     #[must_use]
@@ -273,6 +276,8 @@ impl Skirmish {
             self.update_position_claim(id);
         }
         self.native_build_complete(id);
+        // GameLogic::loadMap activates a placed object's team after build callbacks.
+        self.activate_object_team(id);
         self.adopt_neutral_obstacle(index, id);
         if civilian_owner && !bridge {
             self.civilian_objects.insert(id);

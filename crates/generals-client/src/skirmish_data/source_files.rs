@@ -13,6 +13,7 @@ const SOURCE_NAMES: &[&str] = &[
     "object/civilianbuilding",
     "object/civilianprop",
     "object/natureprop",
+    "object/natureunit",
     "object/techbuildings",
     "object/civilianunit",
     "object/americaair",

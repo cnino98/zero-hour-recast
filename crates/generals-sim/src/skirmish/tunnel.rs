@@ -7,16 +7,19 @@ mod native;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct TunnelRules {
     pub full_heal_frames: f32,
     pub conditions: super::death_callbacks::Conditions,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     created: bool,
     registered: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Network {
     nemesis: Option<usize>,
     nemesis_frame: u32,

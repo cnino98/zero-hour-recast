@@ -15,6 +15,7 @@ pub(super) mod map;
 mod powers;
 pub(super) mod priorities;
 mod recruitment;
+pub(super) mod saved;
 mod scripts;
 mod teams;
 #[cfg(test)]
@@ -24,13 +25,14 @@ mod transports;
 use super::{Faction, Skirmish};
 use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum OpponentDifficulty {
     Easy,
     Normal,
     Hard,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct OpponentRules {
     pub defense_extra_distance: f32,
     pub max_recruit_distance: f32,
@@ -54,14 +56,24 @@ pub struct OpponentRules {
     pub supply_center_safe_radius: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct OpponentMap {
     pub areas: Vec<AiArea>,
     pub waypoints: Vec<AiWaypoint>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiArea {
     pub name: String,
     pub points: Vec<[f32; 2]>,
 }
+/// Immutable inputs read by AI waypoint-follow states, without skirmish AI catalogs.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct WaypointRules {
+    pub points: Vec<AiWaypoint>,
+    pub group_fudge: f32,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct AiWaypoint {
     pub name: String,
     pub id: i32,
@@ -71,6 +83,7 @@ pub struct AiWaypoint {
     pub bidirectional: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct OpponentFaction {
     pub default_team: String,
     pub defense_template: String,
@@ -82,6 +95,7 @@ pub struct OpponentFaction {
     pub teams: Vec<AiTeam>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiBuilding {
     pub bounding_radius: f32,
     pub name: String,
@@ -91,6 +105,7 @@ pub struct AiBuilding {
     pub automatic: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiScript {
     pub group: Option<usize>,
     pub name: String,
@@ -102,22 +117,26 @@ pub struct AiScript {
     pub false_actions: Vec<AiCall>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiCall {
     pub name: String,
     pub parameters: Vec<AiParameter>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiParameter {
     pub integer: i32,
     pub real: f32,
     pub text: String,
     pub position: Option<[f32; 3]>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiScriptGroup {
     pub name: String,
     pub active: bool,
     pub subroutine: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiTeam {
     /// Bits: recruitable by other teams, automatically reinforce casualties.
     pub recruitment: u8,
@@ -140,16 +159,20 @@ pub struct AiTeam {
     pub generic_scripts: Vec<String>,
     pub initial_idle_frames: u32,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiTeamUnit {
     pub name: String,
     pub minimum: u32,
     pub maximum: u32,
 }
 
+#[derive(serde::Serialize)]
 pub(super) struct Opponent {
+    #[serde(serialize_with = "saved::rules")]
     rules: Arc<OpponentRules>,
     state: State,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct State {
     owner: usize,
     enemy: Option<usize>,
@@ -186,14 +209,17 @@ struct State {
     enabled: u8,
     unsupported: Vec<String>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ScriptState {
     active: bool,
     next: u64,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Counter {
     value: i32,
     countdown: bool,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Building {
     name: String,
     position: [f32; 2],
@@ -205,15 +231,18 @@ struct Building {
     destroyed_at: Option<u64>,
     supply: Option<SupplyQuota>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SupplyQuota {
     desired: u32,
     current: i32,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 enum RequestPhase {
     Building,
     Ready,
     Finished,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct BuildRequest {
     reinforcement: bool,
     reinforcement_unit: Option<usize>,
@@ -223,6 +252,7 @@ struct BuildRequest {
     phase: RequestPhase,
     priority: bool,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Team {
     native_instance: Option<usize>,
     recruitable: Option<bool>,
@@ -234,6 +264,7 @@ struct Team {
     sequence: Option<(usize, usize)>,
     pending_sequences: std::collections::VecDeque<usize>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 struct WorkOrder {
     type_index: usize,
     remaining: u32,

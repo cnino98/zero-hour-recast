@@ -5,7 +5,9 @@ use crate::skirmish::Skirmish;
 // Money.h retains one bucket per second for the previous minute.
 const INCOME_HISTORY_SECONDS: u8 = 60;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
+    #[serde(with = "crate::skirmish::persistence::array")]
     buckets: [u32; INCOME_HISTORY_SECONDS as usize],
     current: usize,
     per_minute: u32,
@@ -25,6 +27,21 @@ impl State {
     }
 }
 
+impl crate::skirmish::Player {
+    pub(in crate::skirmish) const fn academy_income_timing(&self) -> (u32, u32) {
+        (
+            self.native_money.last_income,
+            self.native_money.max_between_income,
+        )
+    }
+
+    #[must_use]
+    pub const fn cash_per_minute(&self) -> u32 {
+        self.native_money.per_minute
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub owner: usize,
     pub frame: u64,

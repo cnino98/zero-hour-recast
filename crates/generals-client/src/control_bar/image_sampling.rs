@@ -41,7 +41,7 @@ pub(super) fn cache(
             );
         }
         let source = decoded.get(&picture.texture).unwrap_or(source);
-        let image = crop(source, picture.rect)
+        let image = crop(source, picture.atlas_rect(source.size_f32()))
             .map_err(|error| format!("mapped image {name}, atlas {}: {error}", picture.texture))?;
         textures.insert(key(name), image);
     }
@@ -49,10 +49,12 @@ pub(super) fn cache(
 }
 
 fn crop(source: &Image, region: Rect) -> Result<Image, Box<dyn Error>> {
-    let min = region.min.as_uvec2();
-    let max = region.max.as_uvec2();
-    if min.as_vec2() != region.min
-        || max.as_vec2() != region.max
+    let min = region.min.floor().as_uvec2();
+    let max = region.max.ceil().as_uvec2();
+    if !region.min.is_finite()
+        || !region.max.is_finite()
+        || !region.min.cmpge(Vec2::ZERO).all()
+        || !region.max.cmpgt(region.min).all()
         || !max.cmpgt(min).all()
         || !max.cmple(source.size()).all()
     {

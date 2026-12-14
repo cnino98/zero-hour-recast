@@ -1,5 +1,6 @@
 //! Spectre authored module data and source defaults, SH 2bfaea60.
 use super::{blocks, definition, field, finite_number, scalar, source_numbers, weapons};
+use crate::skirmish_data::fields::{module_name, module_number};
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::{
     WeaponRules,
@@ -26,11 +27,11 @@ pub(super) fn gunship(
             "multiple SpectreGunshipUpdate instances require separate native power bindings".into(),
         );
     }
-    let power = name(module, "SpecialPowerTemplate", "")?;
+    let power = module_name(module, "SpecialPowerTemplate", "")?;
     definition(files, "SpecialPower", &power)?;
-    let gunner = name(module, "GattlingTemplateName", "")?;
+    let gunner = module_name(module, "GattlingTemplateName", "")?;
     definition(files, "Object", &gunner)?;
-    let howitzer = name(module, "HowitzerWeaponTemplate", "")?;
+    let howitzer = module_name(module, "HowitzerWeaponTemplate", "")?;
     let howitzer = super::instant_death::nullable(files, "Weapon", &howitzer)?
         .map(|declaration| {
             let mut rules = WeaponRules::unarmed();
@@ -47,7 +48,7 @@ pub(super) fn gunship(
     let sound = |key| -> Result<String, Box<dyn Error>> {
         sounds
             .first()
-            .map_or(Ok(String::new()), |lines| name(lines, key, ""))
+            .map_or(Ok(String::new()), |lines| module_name(lines, key, ""))
     };
     Ok(Some(Rules {
         power,
@@ -56,13 +57,13 @@ pub(super) fn gunship(
         orbit_frames: duration(module, "OrbitTime", 0)?,
         firing_rate,
         follow_lag: duration(module, "HowitzerFollowLag", 0)?,
-        attack_radius: real(module, "AttackAreaRadius", 200.0)?,
-        reticle_radius: real(module, "TargetingReticleRadius", 25.0)?,
-        orbit_radius: real(module, "GunshipOrbitRadius", 250.0)?,
-        strafe_increment: real(module, "StrafingIncrement", 20.0)?,
-        insertion_slope: real(module, "OrbitInsertionSlope", 0.7)?,
-        howitzer_offset: real(module, "RandomOffsetForHowitzer", 20.0)?,
-        strafe_particle: name(module, "GattlingStrafeFXParticleSystem", "")?,
+        attack_radius: module_number(module, "AttackAreaRadius", 200.0)?,
+        reticle_radius: module_number(module, "TargetingReticleRadius", 25.0)?,
+        orbit_radius: module_number(module, "GunshipOrbitRadius", 250.0)?,
+        strafe_increment: module_number(module, "StrafingIncrement", 20.0)?,
+        insertion_slope: module_number(module, "OrbitInsertionSlope", 0.7)?,
+        howitzer_offset: module_number(module, "RandomOffsetForHowitzer", 20.0)?,
+        strafe_particle: module_name(module, "GattlingStrafeFXParticleSystem", "")?,
         decals: [
             decal(module, "AttackAreaDecal")?,
             decal(module, "TargetingReticleDecal")?,
@@ -90,11 +91,11 @@ pub(super) fn deployments(
                 .is_some_and(|name| name == "SpectreGunshipDeploymentUpdate")
         })
         .map(|module| {
-            let power = name(module, "SpecialPowerTemplate", "")?;
+            let power = module_name(module, "SpecialPowerTemplate", "")?;
             definition(files, "SpecialPower", &power)?;
-            let gunship = name(module, "GunshipTemplateName", "")?;
+            let gunship = module_name(module, "GunshipTemplateName", "")?;
             definition(files, "Object", &gunship)?;
-            let edge = match name(
+            let edge = match module_name(
                 module,
                 "CreateLocation",
                 "CREATE_AT_EDGE_FARTHEST_FROM_TARGET",
@@ -111,23 +112,13 @@ pub(super) fn deployments(
                 power,
                 gunship,
                 edge,
-                required_science: name(module, "RequiredScience", "")?,
-                attack_radius: real(module, "AttackAreaRadius", 200.0)?,
+                required_science: module_name(module, "RequiredScience", "")?,
+                attack_radius: module_number(module, "AttackAreaRadius", 200.0)?,
             })
         })
         .collect()
 }
 
-fn name(lines: &[ContentLine], key: &str, default: &str) -> Result<String, Box<dyn Error>> {
-    Ok(field(lines, 1, key)
-        .map(scalar)
-        .transpose()?
-        .unwrap_or(default)
-        .into())
-}
-fn real(lines: &[ContentLine], key: &str, default: f32) -> Result<f32, Box<dyn Error>> {
-    field(lines, 1, key).map_or(Ok(default), |line| finite_number(scalar(line)?))
-}
 fn duration(lines: &[ContentLine], key: &str, default: u32) -> Result<u32, Box<dyn Error>> {
     field(lines, 1, key).map_or(Ok(default), |line| {
         source_numbers::duration_frames(scalar(line)?)

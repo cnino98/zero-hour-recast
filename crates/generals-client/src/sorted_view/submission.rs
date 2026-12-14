@@ -13,6 +13,7 @@ pub struct MeshRegistration {
     pub house_color: bool,
     pub bounds: Aabb,
     pub scene_bounds: Aabb,
+    pub scene_sphere: bevy::camera::primitives::Sphere,
     pub sphere_radius: f32,
     pub sphere_center: Vec3,
     pub vertices: usize,
@@ -26,6 +27,8 @@ pub struct ModelSubmission {
     pub mesh: Arc<MeshRegistration>,
     pub color: [u32; 3],
     pub bound_transform: Affine3A,
+    /// Local rigid vertices draw with geometry world; HLOD culls with this root.
+    pub rigid_model_world: Option<Affine3A>,
     pub mesh_order: usize,
     pub subobject_order: usize,
     pub pass: usize,
@@ -39,7 +42,9 @@ impl ModelSubmission {
         self.bound_transform = bound_transform(pose.bound_transform);
     }
     pub(super) fn sort_center(&self, world: Affine3A, scale: f32) -> Vec3 {
-        let mesh_world = world * self.bound_transform;
+        let mesh_world = self
+            .rigid_model_world
+            .map_or(world * self.bound_transform, |_| world);
         let center = mesh_world.transform_point3(self.mesh.sphere_center);
         // RenderObjClass caches a world-space sphere. Render_Sorted passes it
         // unchanged; Insert_Triangles applies the current world a second time.
@@ -224,7 +229,23 @@ pub(super) fn order(
     // Insert_To_Sorting_Pool discards nodes beyond its fixed 4096-entry array.
     // Admission follows the center ordering and zero-center splice, before
     // the common triangle sort (and independent of the index upload chunks).
-    result.truncate(4096);
+    let mut admitted = std::collections::HashSet::new();
+    let mut count = 0;
+    result.retain(|&index| {
+        if let Some(batch) = &nodes[index].particle_batch {
+            if admitted.contains(&batch.group) {
+                return true;
+            }
+            if count == 4096 {
+                return false;
+            }
+            admitted.insert(batch.group);
+        } else if count == 4096 {
+            return false;
+        }
+        count += 1;
+        true
+    });
     result
 }
 
@@ -326,6 +347,10 @@ mod tests {
             house_color: false,
             bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
             scene_bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+            scene_sphere: bevy::camera::primitives::Sphere {
+                center: Vec3::ZERO.into(),
+                radius: 0.866_025_4,
+            },
             sphere_radius: 1.0,
             sphere_center: Vec3::splat(0.5),
             vertices: 3000,
@@ -337,6 +362,10 @@ mod tests {
             house_color: false,
             bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
             scene_bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+            scene_sphere: bevy::camera::primitives::Sphere {
+                center: Vec3::ZERO.into(),
+                radius: 0.866_025_4,
+            },
             sphere_radius: 1.0,
             sphere_center: Vec3::splat(0.5),
             vertices: 1500,
@@ -348,6 +377,10 @@ mod tests {
             house_color: false,
             bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
             scene_bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+            scene_sphere: bevy::camera::primitives::Sphere {
+                center: Vec3::ZERO.into(),
+                radius: 0.866_025_4,
+            },
             sphere_radius: 1.0,
             sphere_center: Vec3::splat(0.5),
             vertices: 1000,
@@ -359,6 +392,10 @@ mod tests {
             house_color: false,
             bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
             scene_bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+            scene_sphere: bevy::camera::primitives::Sphere {
+                center: Vec3::ZERO.into(),
+                radius: 0.866_025_4,
+            },
             sphere_radius: 1.0,
             sphere_center: Vec3::splat(0.5),
             vertices: 5000,
@@ -378,6 +415,10 @@ mod tests {
             house_color: false,
             bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
             scene_bounds: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+            scene_sphere: bevy::camera::primitives::Sphere {
+                center: Vec3::ZERO.into(),
+                radius: 0.866_025_4,
+            },
             sphere_radius: 1.0,
             sphere_center: Vec3::splat(0.5),
             vertices: 3,
@@ -402,11 +443,13 @@ mod tests {
             depth: -1.0,
             sequence,
             particle: false,
+            particle_batch: None,
             unbounded: false,
             submission: Some(ModelSubmission {
                 mesh,
                 color: [0; 3],
                 bound_transform: Affine3A::IDENTITY,
+                rigid_model_world: None,
                 subobject_order: mesh_order,
                 mesh_order,
                 pass,
@@ -462,6 +505,7 @@ mod tests {
                 sequence,
                 submission: None,
                 particle: sequence != 5,
+                particle_batch: None,
                 unbounded: sequence != 5,
             })
             .collect();
@@ -492,6 +536,7 @@ mod tests {
                 sequence,
                 submission: None,
                 particle: true,
+                particle_batch: None,
                 unbounded: true,
             })
             .collect();
@@ -535,6 +580,7 @@ mod tests {
             mesh: registration(false),
             color: [0; 3],
             bound_transform: Affine3A::from_translation(Vec3::X * 2.0),
+            rigid_model_world: None,
             mesh_order: 0,
             subobject_order: 0,
             pass: 0,
@@ -593,5 +639,184 @@ mod tests {
             model(mesh, 0, 0, 0, 1, material),
         ];
         assert_eq!(order(&nodes, &mut Registry::new(), &materials), [2, 1, 0]);
+    }
+}
+
+// Native point buffers are flushed at 512 points, on texture/shader/alignment
+// changes, and before unbatchable streak/volume systems. The shared triangle
+// pool admits each flush as one node, even when it spans several ECS meshes.
+const PARTICLE_BATCH_POINTS: usize = 512;
+
+#[derive(Clone)]
+pub(super) struct ParticleBatch {
+    batchable: bool,
+    aligned: bool,
+    count: usize,
+    group: usize,
+    barrier: u64,
+    sections: Vec<crate::particles::MeshSection>,
+    pub(super) section: Option<crate::particles::MeshSection>,
+}
+impl ParticleBatch {
+    pub(super) fn from_visual(visual: &crate::particles::ParticleVisual) -> Self {
+        Self::new(
+            visual.batchable,
+            visual.ground_aligned,
+            visual.points,
+            visual.batch_barrier,
+            visual.sections.clone(),
+        )
+    }
+
+    pub(super) const fn new(
+        batchable: bool,
+        aligned: bool,
+        count: usize,
+        barrier: u64,
+        sections: Vec<crate::particles::MeshSection>,
+    ) -> Self {
+        Self {
+            batchable,
+            aligned,
+            count,
+            group: 0,
+            barrier,
+            sections,
+            section: None,
+        }
+    }
+}
+
+pub(super) fn particle_batches(nodes: Vec<super::Node>) -> Vec<super::Node> {
+    let (mut particles, mut result): (Vec<_>, Vec<_>) =
+        nodes.into_iter().partition(|node| node.particle);
+    particles.sort_by_key(|node| node.sequence);
+    let mut group = 0;
+    let mut occupied = 0;
+    let mut previous = None;
+    for node in particles {
+        let Some(batch) = &node.particle_batch else {
+            result.push(node.clone());
+            continue;
+        };
+        let key = (node.material.id(), batch.aligned, batch.barrier);
+        if !batch.batchable {
+            if batch.sections.is_empty() {
+                group += 1;
+                let mut node = node.clone();
+                node.particle_batch.as_mut().expect("particle batch").group = group;
+                result.push(node);
+            } else {
+                for section in &batch.sections {
+                    group += 1;
+                    let mut node = node.clone();
+                    let batch = node.particle_batch.as_mut().expect("particle batch");
+                    batch.group = group;
+                    batch.section = Some(section.clone());
+                    result.push(node);
+                }
+            }
+            occupied = 0;
+            previous = None;
+            continue;
+        }
+        if previous != Some(key) {
+            occupied = 0;
+            previous = Some(key);
+        }
+        let mut first = 0;
+        while first < batch.count {
+            if occupied == 0 {
+                group += 1;
+            }
+            let count = (PARTICLE_BATCH_POINTS - occupied).min(batch.count - first);
+            let mut node = node.clone();
+            let batch = node.particle_batch.as_mut().expect("particle batch");
+            batch.group = group;
+            batch.section = Some(crate::particles::MeshSection {
+                vertices: first * 4..(first + count) * 4,
+                triangles: first * 2..(first + count) * 2,
+            });
+            result.push(node);
+            first += count;
+            occupied = (occupied + count) % PARTICLE_BATCH_POINTS;
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod particle_tests {
+    use super::super::Node;
+    use super::*;
+    fn point(sequence: u64, barrier: u64) -> Node {
+        Node {
+            mesh: Handle::default(),
+            material: Handle::default(),
+            clear: false,
+            world: Affine3A::IDENTITY,
+            scale: 1.0,
+            depth: 0.0,
+            sequence,
+            submission: None,
+            particle: true,
+            unbounded: true,
+            particle_batch: Some(ParticleBatch::new(true, false, 1, barrier, Vec::new())),
+        }
+    }
+    #[test]
+    fn direct_draw_barriers_prevent_sorted_emitters_from_merging_across_a_ground_system() {
+        let merged = particle_batches(vec![point(0, 7), point(2, 7)]);
+        assert_eq!(
+            merged
+                .iter()
+                .map(|node| node.particle_batch.as_ref().unwrap().group)
+                .collect::<Vec<_>>(),
+            [1, 1]
+        );
+        // The omitted direct ground-aligned system was encountered between these
+        // emitters by the full particle traversal, and changed the native key.
+        let split = particle_batches(vec![point(0, 7), point(2, 9)]);
+        assert_eq!(
+            split
+                .iter()
+                .map(|node| node.particle_batch.as_ref().unwrap().group)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+    }
+    #[test]
+    fn last_sorting_slot_admits_only_first_volume_layer() {
+        let mut nodes = Vec::new();
+        for sequence in 0..4095 {
+            let mut node = point(sequence, 0);
+            node.particle = false;
+            node.particle_batch = None;
+            node.depth = 1.0;
+            nodes.push(node);
+        }
+        let mut volume = point(4095, 0);
+        volume.particle_batch = Some(ParticleBatch::new(
+            false,
+            false,
+            1,
+            0,
+            (0..3)
+                .map(|layer| crate::particles::MeshSection {
+                    vertices: layer * 4..(layer + 1) * 4,
+                    triangles: layer * 2..(layer + 1) * 2,
+                })
+                .collect(),
+        ));
+        nodes.push(volume);
+        let nodes = particle_batches(nodes);
+        let order = order(&nodes, &mut Registry::new(), &Assets::default());
+        assert_eq!(order.len(), 4096);
+        let admitted: Vec<_> = order
+            .iter()
+            .filter_map(|&index| nodes[index].particle_batch.as_ref())
+            .collect();
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].section.as_ref().unwrap().triangles, 0..2);
     }
 }

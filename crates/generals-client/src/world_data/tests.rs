@@ -80,3 +80,62 @@ include!(concat!(
     env!("GENERALS_LOCAL_VALIDATION"),
     "/client/world_data/tests/installed_items.rs"
 ));
+
+#[test]
+fn neutral_primary_and_secondary_draws_keep_independent_authored_animation_selection() {
+    let file = content::scan(Asset {
+        path: "world-motion.ini".into(),
+        origin: "neutral authored draw admission".into(),
+        bytes: b"Object Scenery\nDraw=W3DModelDraw Body\nDefaultConditionState\nModel=NONE\nAnimation=RIG.IDLE\nAnimationMode=LOOP\nEnd\nConditionState=NIGHT\nAnimation=NONE\nEnd\nEnd\nDraw=W3DModelDraw Detail\nDefaultConditionState\nModel=NONE\nIdleAnimation=RIG.DETAIL\nEnd\nEnd\nEnd\n".to_vec(),
+    })
+    .unwrap();
+    let object = &file.declarations[0];
+    let assets = generals_assets::virtual_assets::VirtualAssets::from_layers(Vec::new());
+    let mut models = Vec::new();
+    let day = super::map_models(
+        &assets,
+        object,
+        object,
+        false,
+        &mut models,
+        &std::collections::BTreeSet::new(),
+    )
+    .unwrap();
+    assert_eq!(day.len(), 2);
+    assert_eq!(day[0].animation.as_ref().unwrap().module, "Body");
+    assert_eq!(day[1].animation.as_ref().unwrap().module, "Detail");
+    let night = super::map_models(
+        &assets,
+        object,
+        object,
+        false,
+        &mut models,
+        &["NIGHT".into()].into(),
+    )
+    .unwrap();
+    assert_eq!(night.len(), 2);
+    assert!(night[0].animation.is_none());
+    assert_eq!(
+        night[1].animation.as_ref().unwrap().conditions,
+        ["NIGHT".into()].into()
+    );
+}
+
+#[test]
+fn native_default_draw_has_no_geometry_without_debug_test_assets() {
+    let file=content::scan(Asset {path:"map.ini".into(),origin:"native invisible draw fixture".into(),bytes:b"Object Ambient\nKindOf=IMMOBILE\nSoundAmbient=OriginalEvent\nDraw=W3DDefaultDraw Tag\nEnd\nEnd\n".to_vec()}).unwrap();
+    let object = &file.declarations[0];
+    let assets = generals_assets::virtual_assets::VirtualAssets::from_layers(Vec::new());
+    let mut models = Vec::new();
+    let draws = super::map_models(
+        &assets,
+        object,
+        object,
+        false,
+        &mut models,
+        &std::collections::BTreeSet::new(),
+    )
+    .unwrap();
+    assert!(draws.is_empty() && models.is_empty());
+    assert_eq!(super::value(object, "SoundAmbient"), Some("OriginalEvent"));
+}

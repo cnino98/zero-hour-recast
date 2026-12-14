@@ -11,8 +11,11 @@ const VERTEX_BUFFER_TILE_LENGTH: u16 = 32;
 const RENDER_HEIGHT_SCALE: f32 = HeightMap::HEIGHT_SCALE * crate::world_data::SOURCE_TO_RENDER;
 
 pub mod changes;
-mod decal;
+pub mod decal;
 mod movement;
+mod particle_view;
+mod picking;
+pub use particle_view::ParticleViewBounds;
 mod radar;
 pub use radar::RadarSamples;
 mod road;
@@ -37,12 +40,18 @@ pub struct Terrain {
     raw_height: u16,
     path_extent: [i32; 2],
     heights: Vec<u16>,
+    minimum_raw_height: u16,
+    maximum_raw_height: u16,
     tiles: TerrainTiles,
     adjust_cliff_textures: bool,
     use_three_way_blends: bool,
 }
 
 impl Terrain {
+    pub(crate) fn minimum_height(&self) -> f32 {
+        f32::from(self.minimum_raw_height) * HeightMap::HEIGHT_SCALE
+    }
+
     pub(crate) fn tree_bounds(&self) -> [f32; 2] {
         [self.raw_width, self.raw_height]
             .map(|extent| f32::from(extent - 2 * self.border) * HeightMap::CELL_SIZE)
@@ -142,6 +151,8 @@ impl Terrain {
             path_extent: map.boundaries.iter().fold([0, 0], |extent, boundary| {
                 [extent[0].max(boundary[0]), extent[1].max(boundary[1])]
             }),
+            minimum_raw_height: *map.heights.iter().min().expect("validated terrain extent"),
+            maximum_raw_height: *map.heights.iter().max().expect("validated terrain extent"),
             heights: map.heights,
             tiles,
             adjust_cliff_textures,
@@ -402,41 +413,6 @@ impl Terrain {
             primary.is_some_and(|blend| blend.alpha_and_flip().1)
         }
     }
-
-    pub fn ray_point(&self, ray: Ray3d) -> Option<Vec2> {
-        // Bounded heightfield march: work and precision limits of this renderer.
-        const MARCH_STEPS: u16 = 4096;
-        const STEP_DISTANCE: f32 = 0.25;
-        const REFINEMENT_STEPS: u8 = 10;
-        let mut previous = ray.origin;
-        for step in 1..=MARCH_STEPS {
-            let point = ray.get_point(f32::from(step) * STEP_DISTANCE);
-            let ground = Vec2::new(point.x, -point.z);
-            if ground.x < 0.0
-                || ground.y < 0.0
-                || ground.x >= f32::from(self.width)
-                || ground.y >= f32::from(self.height)
-            {
-                previous = point;
-                continue;
-            }
-            if point.y <= self.sample(ground) {
-                let mut above = previous;
-                let mut below = point;
-                for _ in 0..REFINEMENT_STEPS {
-                    let middle = (above + below) * 0.5;
-                    if middle.y > self.sample(Vec2::new(middle.x, -middle.z)) {
-                        above = middle;
-                    } else {
-                        below = middle;
-                    }
-                }
-                return Some(Vec2::new(below.x, -below.z));
-            }
-            previous = point;
-        }
-        None
-    }
 }
 
 #[derive(Default)]
@@ -550,10 +526,15 @@ mod tests {
         assert_eq!((terrain.width, terrain.height), (5, 4));
         terrain.heights[18] = 16; // raw (2,2) is native world origin.
         assert!((terrain.sample(Vec2::ZERO) - 1.0).abs() < f32::EPSILON);
-        let ray = Ray3d::new(Vec3::new(4.75, 10.0, -1.75), Dir3::NEG_Y);
-        assert_eq!(terrain.ray_point(ray), Some(Vec2::new(4.75, 1.75)));
-        let outside = Ray3d::new(Vec3::new(5.25, 10.0, -1.75), Dir3::NEG_Y);
-        assert_eq!(terrain.ray_point(outside), None);
+        terrain.maximum_raw_height = 16;
+        let vertical = |x| [Vec3::new(x, 10.0, -1.75), Vec3::new(x, -10.0, -1.75)];
+        assert_eq!(
+            terrain.cast_ray(vertical(4.75)),
+            Some(Vec3::new(4.75, 0.0, -1.75))
+        );
+        // Cast_Ray intentionally permits picking beyond the playable boundary.
+        assert!(terrain.cast_ray(vertical(5.25)).is_some());
+        assert_eq!(terrain.cast_ray(vertical(1000.0)), None);
         terrain.tiles.cliff_flags[3] = 1 << 6; // native (4,1) -> raw (6,3)
         let classified = terrain.classify_movement(&[], &[])?;
         assert!(matches!(

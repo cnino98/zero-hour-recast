@@ -1,4 +1,5 @@
 use super::{blocks, definition, field, locomotor, optional_number, scalar, selected_pair};
+use crate::skirmish_data::fields::module_name;
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::chinook::{DropRules, Rules};
@@ -54,7 +55,7 @@ pub(super) fn load(
         taxi: locomotor::load(taxi, globals, &object.lines)?,
         taxi_speed: optional_number(taxi, "Speed", 0.0)?,
         drop: drop_rules(module, gravity)?,
-        rotor_wash: name(module, "RotorWashParticleSystem", "")?,
+        rotor_wash: module_name(module, "RotorWashParticleSystem", "")?,
         upgraded_supply_boost: field(module, 1, "UpgradedSupplyBoost").map_or(Ok(0), |line| {
             scalar(line)?
                 .parse::<i32>()
@@ -93,14 +94,6 @@ pub(super) fn combat_drop_fx(object: &Declaration) -> Result<Option<String>, Box
         .transpose()
 }
 
-fn name(lines: &[ContentLine], key: &str, default: &str) -> Result<String, Box<dyn Error>> {
-    Ok(field(lines, 1, key)
-        .map(scalar)
-        .transpose()?
-        .unwrap_or(default)
-        .into())
-}
-
 fn drop_rules(lines: &[ContentLine], gravity: f32) -> Result<DropRules, Box<dyn Error>> {
     let real = |key, default| locomotor::signed_real(lines, 1, key, default);
     let velocity = |key, default| {
@@ -127,7 +120,7 @@ fn drop_rules(lines: &[ContentLine], gravity: f32) -> Result<DropRules, Box<dyn 
         [0.9, 0.8, 0.7]
     };
     let rules = DropRules {
-        rope_name: name(lines, "RopeName", "GenericRope")?,
+        rope_name: module_name(lines, "RopeName", "GenericRope")?,
         ropes: field(lines, 1, "NumRopes").map_or(Ok(4), |line| {
             scalar(line)?
                 .parse::<u32>()
@@ -152,7 +145,7 @@ fn drop_rules(lines: &[ContentLine], gravity: f32) -> Result<DropRules, Box<dyn 
         )?,
         delay: [duration("PerRopeDelayMin")?, duration("PerRopeDelayMax")?],
         min_height: real("MinDropHeight", 30.0)?,
-        wait_for_ropes: match name(lines, "WaitForRopesToDrop", "Yes")?
+        wait_for_ropes: match module_name(lines, "WaitForRopesToDrop", "Yes")?
             .to_ascii_lowercase()
             .as_str()
         {
@@ -181,7 +174,7 @@ pub(super) fn rope_templates(
                 .get(1)
                 .is_some_and(|name| name == "ChinookAIUpdate")
             {
-                let rope = name(module, "RopeName", "GenericRope")?;
+                let rope = module_name(module, "RopeName", "GenericRope")?;
                 definition(files, "Object", &rope)?;
                 if !names.contains(&rope) {
                     names.push(rope);

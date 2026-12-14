@@ -4,6 +4,32 @@ use crate::skirmish::{CELL_SIZE, locomotor};
 use crate::skirmish::{Kind, LaunchTransform, WeaponMotion};
 
 #[test]
+fn source_less_death_has_no_score_credit_but_enemy_and_allied_kills_keep_theirs() {
+    use crate::skirmish::DeathType;
+
+    let mut game = crate::skirmish::tests::game();
+    let source = game.spawn(5, 0, [300.0, 300.0], true);
+    for kill in [true, false] {
+        let victim = game.spawn(5, 1, [400.0, 300.0], true);
+        if kill {
+            game.kill_object(victim, DeathType::Normal);
+        } else {
+            game.apply_native_damage(victim, None, 100_000.0, DeathType::Normal);
+        }
+        assert!(!game.entities[victim].alive());
+        assert_eq!(game.players[1].statistics.units_lost, 0);
+    }
+    let enemy = game.spawn(5, 1, [400.0, 300.0], true);
+    game.apply_native_damage(enemy, Some(source), 100_000.0, DeathType::Normal);
+    assert_eq!(game.players[1].statistics.units_lost, 1);
+    assert_eq!(game.players[0].statistics.units_destroyed, 1);
+    let own = game.spawn(5, 0, [400.0, 300.0], true);
+    game.apply_native_damage(own, Some(source), 100_000.0, DeathType::Normal);
+    assert_eq!(game.players[0].statistics.units_lost, 1);
+    assert_eq!(game.players[0].statistics.units_destroyed, 1);
+}
+
+#[test]
 fn lethal_damage_retains_preferred_damage_and_the_incoming_death_type() {
     use crate::skirmish::{DamageType, DeathType};
     let mut game = crate::skirmish::tests::game();

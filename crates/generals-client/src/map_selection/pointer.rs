@@ -1,6 +1,5 @@
 //! Original listbox release/double-click, wheel and vertical-slider input.
 use super::MapSelection;
-use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::{control_bar::UiData, playtest_ui::Action};
 use bevy::{
     ecs::system::SystemParam,
@@ -16,9 +15,24 @@ use std::time::Duration;
 #[derive(Resource)]
 pub struct DoubleClickInterval(pub Duration);
 
+impl DoubleClickInterval {
+    // GadgetListBox compares the clicked row with the selection at release;
+    // keyboard navigation may have changed that selection after the first click.
+    pub(crate) fn matches_list_release(
+        &self,
+        previous: Option<Duration>,
+        now: Duration,
+        selected: Option<usize>,
+        row: usize,
+    ) -> bool {
+        selected.is_none_or(|old| old == row)
+            && previous.is_some_and(|at| now.as_millis() - at.as_millis() < self.0.as_millis())
+    }
+}
+
 #[derive(Default)]
 pub struct Pointer {
-    release: Option<f64>,
+    release: Option<Duration>,
     dragging: Option<f32>,
     track_down: bool,
 }
@@ -46,15 +60,18 @@ pub fn input(mut input: Input, mut pointer: Local<Pointer>) {
         return;
     }
     let (entity, window) = *input.window;
+    if !window.focused {
+        *pointer = Pointer::default();
+        input.buttons.clear();
+        input.wheel.clear();
+        return;
+    }
     let Some(cursor) = window.cursor_position() else {
         return;
     };
-    let point = cursor
-        * Vec2::new(
-            UI_DESIGN_WIDTH / window.width(),
-            UI_DESIGN_HEIGHT / window.height(),
-        );
-    let list = input.data.windows["SkirmishMapSelectMenu.wnd:ListboxMap"];
+    selection.configure_view(&input.data, window);
+    let point = cursor * window.scale_factor();
+    let list = selection.geometry.expect("configured native chooser").list;
     let track = track(list);
     for event in input.wheel.read() {
         if event.window == entity && list.contains(point) && event.y != 0.0 {
@@ -66,31 +83,27 @@ pub fn input(mut input: Input, mut pointer: Local<Pointer>) {
             continue;
         }
         if event.state == ButtonState::Pressed {
-            let thumb = thumb(
-                track,
-                selection.display_pos,
-                maximum(selection.count(), list),
-            );
+            let thumb = thumb(track, selection.thumb_display(), selection.maximum());
             pointer.dragging = thumb.contains(point).then_some(point.y - thumb.min.y);
             pointer.track_down = pointer.dragging.is_none() && track.contains(point);
         } else {
             let dragging = pointer.dragging.take().is_some();
             if !dragging && pointer.track_down && track.contains(point) {
-                let max = maximum(selection.count(), list);
-                let centre = thumb(track, selection.display_pos, max).center().y;
+                let max = selection.maximum();
+                let centre = thumb(track, selection.thumb_display(), max).center().y;
                 let change = (track.height() / 5.0).trunc();
                 let centre = if point.y >= centre {
                     (centre + change).min(point.y)
                 } else {
                     (centre - change).max(point.y)
                 };
-                set_position(selection, drag_position(track, centre - 11.0, max), max);
+                set_position(selection, drag_position(track, centre - 8.0, max), max);
             } else if !dragging
                 && !pointer.track_down
                 && point.x < list.max.x - 23.0
                 && list.contains(point)
             {
-                let row = ((point.y - list.min.y + selection.display_pos) / super::ui::ROW_HEIGHT)
+                let row = ((point.y - list.min.y + selection.display_pos) / selection.row_height())
                     .floor();
                 if let Some(row) =
                     num_traits::ToPrimitive::to_usize(&row).filter(|&row| row < selection.count())
@@ -99,7 +112,7 @@ pub fn input(mut input: Input, mut pointer: Local<Pointer>) {
                         selection,
                         &mut pointer,
                         row,
-                        input.time.elapsed_secs_f64(),
+                        input.time.elapsed(),
                         input.interval.as_deref(),
                     );
                 }
@@ -109,7 +122,7 @@ pub fn input(mut input: Input, mut pointer: Local<Pointer>) {
     }
     if let Some(offset) = pointer.dragging {
         if input.held.pressed(MouseButton::Left) {
-            let max = maximum(selection.count(), list);
+            let max = selection.maximum();
             set_position(selection, drag_position(track, point.y - offset, max), max);
         } else {
             pointer.dragging = None;
@@ -121,16 +134,14 @@ fn release(
     selection: &mut MapSelection,
     pointer: &mut Pointer,
     row: usize,
-    now: f64,
+    now: Duration,
     interval: Option<&DoubleClickInterval>,
 ) {
-    let double = pointer
-        .release
+    let double = selection
+        .index(row)
         .zip(interval)
-        .is_some_and(|(previous, interval)| {
-            previous + interval.0.as_secs_f64() > now
-                && (selection.highlighted == selection.index(row)
-                    || selection.highlighted.is_none())
+        .is_some_and(|(index, interval)| {
+            interval.matches_list_release(pointer.release, now, selection.highlighted, index)
         });
     selection.activate(&Action::MapRow(row));
     if double {
@@ -139,6 +150,7 @@ fn release(
     pointer.release = Some(now);
 }
 
+#[cfg(test)]
 pub(super) fn row_position(top: usize) -> f32 {
     if top == 0 {
         0.0
@@ -149,13 +161,14 @@ pub(super) fn row_position(top: usize) -> f32 {
     }
 }
 
+#[cfg(test)]
 pub(super) fn maximum(count: usize, list: Rect) -> f32 {
     let pixels =
         f32::from(u16::try_from(count).expect("original list capacity")) * super::ui::ROW_HEIGHT;
     (pixels - (list.height() - 2.0) + 1.0).max(0.0)
 }
 
-pub(super) fn track(list: Rect) -> Rect {
+pub fn track(list: Rect) -> Rect {
     Rect::new(
         list.max.x - 23.0,
         list.min.y + 25.0,
@@ -164,10 +177,12 @@ pub(super) fn track(list: Rect) -> Rect {
     )
 }
 
-pub(super) fn thumb(track: Rect, display: f32, maximum: f32) -> Rect {
+pub fn thumb(track: Rect, display: f32, maximum: f32) -> Rect {
     let offset = if maximum > 0.0 {
-        let ticks = (track.height() - 22.0) / maximum;
-        (display * ticks).trunc()
+        let ticks = (track.height() - 16.0) / maximum;
+        (display * ticks)
+            .trunc()
+            .clamp(0.0, (track.height() - 16.0).max(0.0))
     } else {
         0.0
     };
@@ -175,23 +190,26 @@ pub(super) fn thumb(track: Rect, display: f32, maximum: f32) -> Rect {
         track.min.x,
         track.min.y + offset,
         track.max.x,
-        track.min.y + offset + 22.0,
+        track.min.y + offset + 16.0,
     )
 }
 
-fn drag_position(track: Rect, top: f32, maximum: f32) -> f32 {
+pub fn drag_position(track: Rect, top: f32, maximum: f32) -> f32 {
     if maximum <= 0.0 {
         return 0.0;
     }
-    let ticks = (track.height() - 22.0) / maximum;
+    let ticks = (track.height() - 16.0) / maximum;
     ((top - track.min.y) / ticks).trunc().clamp(0.0, maximum)
 }
 
 fn set_position(selection: &mut MapSelection, position: f32, maximum: f32) {
-    selection.display_pos = position.clamp(0.0, maximum);
-    selection.top =
-        num_traits::ToPrimitive::to_usize(&(selection.display_pos / super::ui::ROW_HEIGHT).floor())
-            .expect("nonnegative bounded list position");
+    let raw = position.clamp(0.0, maximum);
+    selection.slider_display = Some(raw);
+    selection.display_pos = raw.min((maximum - 2.0).max(0.0));
+    selection.top = num_traits::ToPrimitive::to_usize(
+        &(selection.display_pos / selection.row_height()).floor(),
+    )
+    .expect("nonnegative bounded list position");
 }
 
 #[cfg(test)]
@@ -222,9 +240,12 @@ mod tests {
             catalog_state: crate::map_selection::CatalogState::Ready,
             unlisted: None,
             highlighted: Some(0),
+            previewed: Some(0),
             top: 0,
             display_pos: 0.0,
+            slider_display: None,
             list_focused: false,
+            geometry: None,
         }
     }
 
@@ -233,22 +254,58 @@ mod tests {
         let mut maps = selection();
         let mut pointer = Pointer::default();
         let interval = DoubleClickInterval(Duration::from_millis(500));
-        release(&mut maps, &mut pointer, 1, 1.0, Some(&interval));
+        release(
+            &mut maps,
+            &mut pointer,
+            1,
+            Duration::from_secs(1),
+            Some(&interval),
+        );
         assert_eq!(maps.highlighted, Some(1));
         assert!(maps.requested.is_none());
-        release(&mut maps, &mut pointer, 2, 1.1, Some(&interval));
+        release(
+            &mut maps,
+            &mut pointer,
+            2,
+            Duration::from_millis(1100),
+            Some(&interval),
+        );
         assert!(maps.requested.is_none());
-        release(&mut maps, &mut pointer, 2, 1.6, Some(&interval));
+        release(
+            &mut maps,
+            &mut pointer,
+            2,
+            Duration::from_millis(1600),
+            Some(&interval),
+        );
         assert!(maps.requested.is_none());
-        release(&mut maps, &mut pointer, 2, 1.7, Some(&interval));
+        release(
+            &mut maps,
+            &mut pointer,
+            2,
+            Duration::from_millis(1700),
+            Some(&interval),
+        );
         assert_eq!(maps.requested, Some(2));
         maps.requested = None;
         maps.maps[2].admission =
             crate::map_selection::Admission::Rejected("mandatory data unavailable".to_owned());
-        release(&mut maps, &mut pointer, 2, 1.8, Some(&interval));
+        release(
+            &mut maps,
+            &mut pointer,
+            2,
+            Duration::from_millis(1800),
+            Some(&interval),
+        );
         assert!(maps.requested.is_none());
         maps.maps[2].admission = crate::map_selection::Admission::Unknown;
-        release(&mut maps, &mut pointer, 2, 1.9, None);
+        release(
+            &mut maps,
+            &mut pointer,
+            2,
+            Duration::from_millis(1900),
+            None,
+        );
         assert!(maps.requested.is_none());
     }
 
@@ -259,15 +316,16 @@ mod tests {
         assert_eq!(track, Rect::new(187.0, 45.0, 208.0, 141.0));
         let max = maximum(20, list);
         assert_eq!(max.to_bits(), 177.0_f32.to_bits());
-        assert_eq!(thumb(track, 0.0, max), Rect::new(187.0, 45.0, 208.0, 67.0));
+        assert_eq!(thumb(track, 0.0, max), Rect::new(187.0, 45.0, 208.0, 61.0));
         assert_eq!(
             thumb(track, max, max),
-            Rect::new(187.0, 119.0, 208.0, 141.0)
+            Rect::new(187.0, 125.0, 208.0, 141.0)
         );
         let mut maps = selection();
         set_position(&mut maps, drag_position(track, 200.0, max), max);
-        assert_eq!(maps.display_pos.to_bits(), max.to_bits());
-        assert_eq!(maps.top, 11);
+        assert_eq!(maps.slider_display.unwrap().to_bits(), max.to_bits());
+        assert_eq!(maps.display_pos.to_bits(), (max - 2.0).to_bits());
+        assert_eq!(maps.top, 10);
         set_position(&mut maps, drag_position(track, -1.0, max), max);
         assert_eq!(maps.top, 0);
         assert_eq!(maps.display_pos.to_bits(), 0.0_f32.to_bits());

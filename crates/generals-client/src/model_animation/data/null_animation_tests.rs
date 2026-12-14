@@ -1,4 +1,5 @@
 use super::*;
+use generals_assets::AssetError;
 #[cfg(local_validation)]
 use generals_assets::virtual_assets::Asset;
 

@@ -6,6 +6,7 @@ use crate::skirmish::{
     combat::attack::Goal,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum VisualEvent {
     RopeCreated(u64),
     RotorWash {

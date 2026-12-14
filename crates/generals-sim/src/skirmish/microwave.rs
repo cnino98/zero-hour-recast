@@ -2,12 +2,14 @@
 use super::{Entity, Order, Skirmish};
 use crate::skirmish::module_updates::SLEEP_FOREVER;
 
+#[derive(serde::Serialize)]
 pub struct SubdualRules {
     pub cap: f32,
     pub heal_rate: u32,
     pub heal_amount: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     amount: f32,
     subdued: bool,

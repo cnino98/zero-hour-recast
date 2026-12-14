@@ -95,7 +95,7 @@ fn ground_projection_follows_rotated_offset_and_constructor_randomness_without_z
             x + y
         },
         0.0,
-        &mut rng::real_only(|low, high| {
+        &mut rng::real_only(|low: f32, high: f32| {
             if low < high {
                 events
                     .borrow_mut()
@@ -244,7 +244,7 @@ fn fx_delay_overrides_after_constructor_and_placement_and_preserves_slave_lifeti
         &[],
         &|_| 0.0,
         0.0,
-        &mut rng::real_only(|low, high| {
+        &mut rng::real_only(|low: f32, high: f32| {
             draws.borrow_mut().push([low, high]);
             low
         }),
@@ -345,7 +345,7 @@ fn attached_fx_keeps_native_local_matrix_and_ignores_placement_offset() {
         &[],
         &|_| panic!("no ground projection"),
         0.0,
-        &mut rng::real_only(|low, high| {
+        &mut rng::real_only(|low: f32, high: f32| {
             draws.push([low.to_bits(), high.to_bits()]);
             low
         }),
@@ -381,7 +381,7 @@ fn attached_fx_keeps_native_local_matrix_and_ignores_placement_offset() {
         &[],
         &|_| panic!("no ground projection"),
         0.0,
-        &mut rng::real_only(|low, high| {
+        &mut rng::real_only(|low: f32, high: f32| {
             draws.push([low.to_bits(), high.to_bits()]);
             low
         }),
@@ -444,7 +444,7 @@ fn repeated_death_fx_samples_constructor_radius_angle_height_delay_in_source_ord
             &[],
             &|_| 40.0,
             0.0,
-            &mut rng::real_only(|low, high| {
+            &mut rng::real_only(|low: f32, high: f32| {
                 if low < high {
                     draws.push([low.to_bits(), high.to_bits()]);
                 }

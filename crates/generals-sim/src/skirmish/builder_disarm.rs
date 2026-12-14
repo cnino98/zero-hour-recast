@@ -4,7 +4,7 @@ use super::{DamageType, Order, Skirmish, UnitType};
 
 mod location;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Source {
     Player,
     Script,
@@ -23,6 +23,7 @@ impl Source {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Attack {
     pub source: Source,
     original_position: Option<[f32; 2]>,

@@ -45,7 +45,6 @@ fn native_shared_ground_corridor_keeps_a_wall_opening_after_corner_optimization(
     for pair in path.windows(2) {
         assert!(
             grid.line_cells(pair[0], pair[1])
-                .into_iter()
                 .all(|cell| !grid.is_blocked(cell))
         );
     }
@@ -152,7 +151,6 @@ fn fixed_enemy_cannot_be_bypassed_by_line_expansion_or_corner_optimization() {
     for pair in path.make_contiguous().windows(2) {
         assert!(
             grid.line_cells(pair[0].cell, pair[1].cell)
-                .into_iter()
                 .all(|cell| { !units.fixed_enemies.contains(&cell) })
         );
     }

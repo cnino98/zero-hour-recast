@@ -136,7 +136,8 @@ fn atlas_image_preserves_full_mip_payload_at_native_512_and_2048_extents() {
         assert_eq!(sampler.address_mode_v, ImageAddressMode::ClampToEdge);
         assert_eq!(sampler.mag_filter, ImageFilterMode::Linear);
         assert_eq!(sampler.min_filter, ImageFilterMode::Linear);
-        assert_eq!(sampler.mipmap_filter, ImageFilterMode::Linear);
+        // W3DTreeTexture clamps U/V but keeps the stock Bilinear mode's point mip selection.
+        assert_eq!(sampler.mipmap_filter, ImageFilterMode::Nearest);
     }
 }
 

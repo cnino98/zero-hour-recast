@@ -1,5 +1,5 @@
 //! Original `W3DModelDraw` state/animation playback (EA GPL-3.0-or-later).
-//! Reference revision: `SuperHackers` 2bfaea60. Adaptive-delta clips remain omitted.
+//! Reference revision: `SuperHackers` 2bfaea60.
 use crate::world_data::SOURCE_TO_RENDER;
 #[cfg(all(test, local_validation))]
 mod aircraft_tests {
@@ -32,6 +32,7 @@ mod combat_bike;
 mod data;
 #[cfg(test)]
 mod logical_models_tests;
+pub mod saved;
 pub use data::condition_state;
 #[cfg(local_validation)]
 mod defenses;
@@ -66,6 +67,7 @@ mod laser_snapshot_tests {
 }
 #[cfg(all(test, local_validation))]
 pub use laser_snapshot_tests::cached_gattling as laser_snapshot_fixture;
+mod lod;
 mod logical_bones;
 #[cfg(all(test, local_validation))]
 mod mob_capture_tests {
@@ -87,6 +89,7 @@ mod performance {
 mod playback;
 #[cfg(local_validation)]
 mod point_defense;
+mod police;
 #[cfg(all(test, local_validation))]
 mod render_object_tests {
     include!(concat!(
@@ -100,6 +103,7 @@ mod salvage;
 pub mod state_particles;
 #[cfg(local_validation)]
 mod strategy;
+pub mod thrust;
 mod tracks;
 #[cfg(local_validation)]
 mod tractor;
@@ -124,8 +128,10 @@ use bevy::prelude::*;
 use clock::FrameTime;
 pub use clock::{Clock, update_clock};
 pub use data::load;
+pub use data::world_animation;
 use data::{Draw, Motion};
 use generals_assets::w3d::{BoneControl, MeshPose, Model, animation::Clip};
+use generals_sim::skirmish::ModelFlags;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -173,12 +179,16 @@ pub struct Animations {
     pub(crate) tree_draws: BTreeMap<usize, (std::sync::Arc<crate::tree_buffer::data::Data>, f32)>,
     logical_bones: Vec<Vec<generals_sim::skirmish::model_bones::Draw>>,
     draws: Vec<Vec<Draw>>,
+    lod: lod::Profile,
     weapon_contexts: Vec<Vec<(usize, u16)>>,
     weapon_clips: Vec<Vec<u32>>,
     animate_when_disabled: Vec<bool>,
     world_draws: BTreeMap<usize, Draw>,
+    pub(crate) thrust: BTreeMap<usize, thrust::Rules>,
+    police_lights: BTreeMap<(u32, usize, u64, usize), u64>,
     clips: BTreeMap<String, Clip>,
     models: Vec<Model>,
+    rigid_meshes: Vec<Vec<bool>>,
     random: playback::Random,
     seed: u32,
     generation: Option<u32>,
@@ -333,12 +343,16 @@ impl Animations {
             tree_draws: BTreeMap::new(),
             logical_bones: Vec::new(),
             draws,
+            lod: lod::Profile::all(),
             weapon_contexts: Vec::new(),
             weapon_clips: Vec::new(),
             animate_when_disabled: Vec::new(),
             world_draws: BTreeMap::new(),
+            thrust: BTreeMap::new(),
+            police_lights: BTreeMap::new(),
             clips,
             models: Vec::new(),
+            rigid_meshes: Vec::new(),
             random: playback::Random::new(0),
             seed: 0,
             generation: None,
@@ -374,9 +388,23 @@ impl Animations {
     }
 
     pub fn retain_models(&mut self, models: Vec<Model>, seed: u32) {
+        self.rigid_meshes = models
+            .iter()
+            .map(|model| {
+                model
+                    .meshes
+                    .iter()
+                    .map(model_render::can_instance_rigid)
+                    .collect()
+            })
+            .collect();
         self.models = models;
         self.random = playback::Random::new(seed);
         self.seed = seed;
+    }
+
+    pub fn shadow_model(&self, model: usize) -> &Model {
+        &self.models[model]
     }
 
     pub fn decal_model(&self, players: &Players, type_index: usize) -> Option<(usize, [f32; 2])> {
@@ -553,12 +581,12 @@ impl Animations {
         player: &mut Player,
         unit: &generals_sim::skirmish::Entity,
         module: usize,
-        flags: &BTreeSet<String>,
+        flags: &ModelFlags,
         time: &FrameTime,
         paused: bool,
     ) {
         let draw = &self.draws[player.draw_type(unit.type_index)][module];
-        let desired = draw.select(flags);
+        let desired = draw.select_compact(flags);
         if !paused {
             playback::manual_frame(player, draw, &self.clips, unit.animation_frame());
         }
@@ -675,7 +703,12 @@ impl Animations {
         let clip = player
             .animation(draw)
             .and_then(|(_, motion)| self.clips.get(&motion.name));
-        match model.controlled_pose_and_bones(clip, player.frame, &controls) {
+        match model.controlled_render_pose_and_bones(
+            clip,
+            player.frame,
+            &controls,
+            &self.rigid_meshes[model_index],
+        ) {
             Ok((mut pose, bones)) => {
                 player.current_bones = bones;
                 for bone in &mut player.current_bones {
@@ -755,6 +788,12 @@ impl Animations {
         }
         if draw.attach_bone.is_some() {
             for mesh in pose {
+                if let Some(matrix) = &mut mesh.rigid_transform {
+                    mesh.model_offset = draw.attach_offset;
+                    for (axis, offset) in matrix[3].iter_mut().zip(draw.attach_offset) {
+                        *axis += offset;
+                    }
+                }
                 for position in &mut mesh.positions {
                     for (axis, offset) in position.iter_mut().zip(draw.attach_offset) {
                         *axis += offset;
@@ -768,6 +807,7 @@ impl Animations {
 // One previous pure geometry input, never a cache indexed by every float frame.
 type PoseSample = (usize, Option<usize>, (usize, usize), u32, [u32; 4]);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Player {
     drawn_disguise: Option<(usize, u32)>,
     owner: Option<usize>,
@@ -790,10 +830,13 @@ pub struct Player {
     position: [f32; 2],
     muzzle: muzzle::Player,
     truck_wheels: combat_bike::Wheels,
+    police_frame: Option<f32>,
     treads: treads::State,
     projectile_clips: [(u32, u32); 3],
     sub_object_overrides: Vec<generals_sim::skirmish::SubObjectOverride>,
+    #[serde(skip)]
     sampled: Option<PoseSample>,
+    #[serde(skip)]
     current_bones: Vec<BoneControl>,
     transform_revision: u64,
 }
@@ -802,6 +845,13 @@ pub struct Player {
 pub struct Players(pub Vec<Player>);
 
 impl Players {
+    pub fn shadow_models(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(module, player)| Some((module, player.model?)))
+    }
+
     pub(crate) fn draw_type(&self, original: usize) -> usize {
         self.0
             .first()
@@ -834,6 +884,10 @@ pub struct WorldPlayer {
 }
 
 impl WorldPlayer {
+    pub const fn shadow_model(&self) -> Option<usize> {
+        self.player.model
+    }
+
     pub const fn new(original_model: usize, source: Option<usize>) -> Self {
         Self {
             original_model,
@@ -888,6 +942,7 @@ impl Player {
             position,
             muzzle: muzzle::Player::new(),
             truck_wheels: combat_bike::Wheels::new(),
+            police_frame: None,
             treads: treads::State::new(),
             projectile_clips: [(0, 0); 3],
             sub_object_overrides: Vec::new(),
@@ -900,6 +955,7 @@ impl Player {
 
 #[derive(Component)]
 pub struct AnimatedPart {
+    pub module: usize,
     pub model: usize,
     pub binding: Arc<model_render::PartBinding>,
 }
@@ -989,7 +1045,8 @@ type AnimatedVisual = (
     &'static UnitVisual,
     &'static mut Players,
     Option<&'static Children>,
-    Option<&'static crate::light_environment::DrawPose>,
+    Option<&'static mut crate::light_environment::DrawPose>,
+    &'static mut Transform,
 );
 
 type AnimatedMesh = (
@@ -1000,82 +1057,48 @@ type AnimatedMesh = (
     &'static mut Transform,
     Option<&'static mut crate::sorted_view::submission::ModelSubmission>,
     Option<&'static mut crate::light_environment::Bounds>,
+    Option<&'static mut model_render::RigidMesh>,
 );
 
-type TruckVisual = (
-    &'static UnitVisual,
-    &'static mut Players,
-    Option<&'static Children>,
-    &'static Visibility,
-    &'static mut Transform,
-    &'static mut DrawPose,
-);
-
-pub fn update_truck_chassis(
-    mut commands: Commands,
-    battle: Res<Match>,
-    clock: Res<Clock>,
-    animations: Res<Animations>,
-    mut visuals: Query<TruckVisual>,
-    parts: Query<&AnimatedPart>,
+fn update_truck_chassis(
+    animations: &mut Animations,
+    players: &mut Players,
+    battle: &Match,
+    id: usize,
+    clock: &Clock,
+    transform: &mut Transform,
+    pose: Option<&mut DrawPose>,
 ) {
-    let battle = battle.into_inner();
-    let clock = clock.into_inner();
-    let animations = animations.into_inner();
-    if !battle.started {
+    let game = &battle.simulation;
+    let unit = &game.entities[id];
+    if unit.disabled_held() {
         return;
     }
-    let game = &battle.simulation;
-    for (visual, mut players, children, visibility, mut transform, mut pose) in &mut visuals {
-        if visual.generation != battle.generation
-            || *visibility == Visibility::Hidden
-            || !matches!(
-                game.visibility_status(battle.viewed_player(), visual.index),
-                generals_sim::skirmish::visibility::Status::Clear
-                    | generals_sim::skirmish::visibility::Status::Partial
-            )
-        {
-            continue;
-        }
-        let unit = &game.entities[visual.index];
-        if unit.disabled_held() {
-            continue;
-        }
-        let Some(motion) = game.wheel_draw_motion(visual.index) else {
-            continue;
-        };
-        let suspension = animations.draws[unit.type_index]
-            .iter()
-            .find_map(|draw| draw.truck_wheels.as_ref())
-            .expect("original truck suspension");
-        let draw_type = animations.bind_unit_draws(
-            &mut commands,
-            children,
-            &parts,
-            &mut players,
-            unit,
-            game.tick,
-        );
-        let Some((module, rules)) = animations.draws[draw_type]
+    let Some(motion) = game.wheel_draw_motion(id) else {
+        return;
+    };
+    let draw_type = players.draw_type(unit.type_index);
+    let Some((module, rules)) =
+        animations.draws[draw_type]
             .iter()
             .enumerate()
-            .find_map(|(module, draw)| draw.truck_wheels.as_ref().map(|rules| (module, rules)))
-        else {
-            continue;
-        };
-        let wheels = &mut players.0[module].truck_wheels;
-        if clock.frame_milliseconds() != 0 && !battle.paused {
-            let geometry = &game.catalog[unit.type_index].geometry;
-            wheels.update_chassis(
-                rules,
-                suspension,
-                &motion,
-                unit.facing,
-                [geometry.major, geometry.minor],
-                clock,
-            );
-        }
-        wheels.apply_chassis(clock.logic_frame_phase(), &mut transform, &mut pose);
+            .find_map(|(module, draw)| {
+                (!players.0[module].omitted()).then_some(())?;
+                draw.truck_wheels.as_ref().map(|rules| (module, rules))
+            })
+    else {
+        return;
+    };
+    let suspension = animations.draws[unit.type_index]
+        .iter()
+        .find_map(|draw| draw.truck_wheels.as_ref())
+        .expect("original truck suspension");
+    let wheels = &mut players.0[module].truck_wheels;
+    if clock.frame_milliseconds() != 0 && !battle.paused {
+        wheels.update_chassis(rules, suspension, &motion, clock, &mut animations.random);
+    }
+    if let Some(pose) = pose {
+        wheels.apply_chassis(clock.logic_frame_phase(), transform, pose);
     }
 }
 
@@ -1084,6 +1107,7 @@ pub struct AnimationResources<'w> {
     animations: ResMut<'w, Animations>,
     clock: Res<'w, Clock>,
     geometry: Res<'w, Geometry>,
+    detail: Option<Res<'w, crate::graphics_settings::GameLod>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     timings: Option<Res<'w, crate::render_performance::Timings>>,
 }
@@ -1092,6 +1116,7 @@ type DrawCamera = (&'static Transform, &'static Projection, &'static Camera);
 type DrawCameraFilter = (
     With<crate::playtest_view::WorldCamera>,
     Without<AnimatedPart>,
+    Without<UnitVisual>,
 );
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1108,26 +1133,31 @@ pub fn initialize(
     mut commands: Commands,
     battle: Res<Match>,
     mut animations: ResMut<Animations>,
-    geometry: Res<Geometry>,
+    geometry: (
+        Res<Geometry>,
+        Option<Res<crate::graphics_settings::GameLod>>,
+    ),
     mut meshes: ResMut<Assets<Mesh>>,
-    mut visuals: Query<AnimatedVisual>,
+    mut visuals: Query<AnimatedVisual, Without<AnimatedPart>>,
     parts: Query<&AnimatedPart>,
 ) {
     let battle = battle.into_inner();
+    let (geometry, detail) = geometry;
     let geometry = geometry.into_inner();
     if !battle.started {
         return;
     }
     let animations = animations.as_mut();
+    animations.lod = lod::Profile::from_detail(detail.as_deref());
     animations.reset_random(battle.generation);
     let mut order: Vec<_> = visuals
         .iter()
-        .filter(|(_, visual, players, _, _)| {
+        .filter(|(_, visual, players, _, _, _)| {
             visual.generation == battle.generation
                 && (players.0.is_empty()
                     || players.0.iter().any(|player| player.state == usize::MAX))
         })
-        .map(|(entity, visual, _, _, _)| {
+        .map(|(entity, visual, _, _, _, _)| {
             (
                 battle.simulation.entities[visual.index].drawable_birth(),
                 entity,
@@ -1138,7 +1168,8 @@ pub fn initialize(
     // drawable update list. Each viewer shares this one client RNG stream.
     order.sort_unstable_by_key(|&(birth, _)| birth);
     for (_, entity) in order {
-        let (_, visual, mut players, children, _) = visuals.get_mut(entity).expect("new drawable");
+        let (_, visual, mut players, children, _, _) =
+            visuals.get_mut(entity).expect("new drawable");
         let game = &battle.simulation;
         let actor = &game.entities[visual.index];
         let draw_type = animations.bind_unit_draws(
@@ -1149,7 +1180,7 @@ pub fn initialize(
             actor,
             game.tick,
         );
-        let (owner, color) = draw_owner(battle, visual.index);
+        let (owner, color) = draw_owner(battle, visual.index, geometry);
         for (module, player) in players.0.iter_mut().enumerate() {
             if player.state != usize::MAX {
                 continue;
@@ -1163,6 +1194,9 @@ pub fn initialize(
                 initial,
                 &mut animations.random,
             );
+            if draw.police {
+                player.police_frame = Some(animations.random.real(0.0, 10.0));
+            }
             let state = &animations.draws[draw_type][module].states[player.state];
             let model = state.render_model;
             player.model = model;
@@ -1170,7 +1204,14 @@ pub fn initialize(
             if let Some(model) = model {
                 let pose = animations.pose(player, actor, module, game.tick, None);
                 let frame = animations.draw_frame(player, game, visual.index, module, pose);
-                geometry.spawn_unit_parts(&mut commands, entity, model, color, &mut meshes, &frame);
+                geometry.spawn_module_parts(
+                    &mut commands,
+                    entity,
+                    (module, model),
+                    color,
+                    &mut meshes,
+                    &frame,
+                );
             }
         }
     }
@@ -1180,33 +1221,28 @@ pub fn update(
     mut commands: Commands,
     battle: Res<Match>,
     mut resources: AnimationResources,
-    mut visuals: Query<AnimatedVisual>,
+    mut visuals: Query<AnimatedVisual, Without<AnimatedPart>>,
     draw_parts: Query<&AnimatedPart>,
     mut parts: Query<AnimatedMesh>,
     mut draw: DrawableResources,
 ) {
-    let _span = resources
-        .timings
-        .as_deref()
-        .map(|timings| timings.span("animation"));
+    let timings = resources.timings.take();
+    let _span = timings.as_deref().map(|timings| timings.span("animation"));
     let battle = battle.into_inner();
     if !battle.started {
         return;
     }
-    // SkirmishGameOptionsMenu::startGame and QuitMenu restart reseed both
-    // logic and client streams through InitRandom(the selected game seed).
-    resources.animations.reset_random(battle.generation);
+    resources.animations.lod = lod::Profile::from_detail(resources.detail.as_deref());
     let mut poses = BTreeMap::new();
-    let mut frame = draw.particles.as_deref_mut().and_then(|particles| {
-        particle_frame(
-            particles,
-            battle,
-            draw.visibility.as_deref(),
-            &draw.camera,
-            draw.terrain.as_deref(),
-            !battle.paused && resources.clock.frame_milliseconds() != 0,
-        )
-    });
+    let mut posed_parts = Vec::new();
+    let mut frame = begin_draw_frame(
+        &mut resources,
+        battle,
+        draw.particles.as_deref_mut(),
+        draw.visibility.as_deref(),
+        &draw.camera,
+        draw.terrain.as_deref(),
+    );
     for (id, entity) in draw_order(battle, &visuals, frame.as_ref()) {
         let Some(entity) = entity else {
             if let (Some(frame), Some(particles)) = (&frame, draw.particles.as_deref_mut()) {
@@ -1214,7 +1250,7 @@ pub fn update(
             }
             continue;
         };
-        let (entity, visual, mut players, children, draw_pose) =
+        let (entity, visual, mut players, children, mut draw_pose, mut transform) =
             visuals.get_mut(entity).expect("ordered drawable");
         let unit = &battle.simulation.entities[visual.index];
         if !crate::playtest_view::drawable_present(&battle.simulation, visual.index) {
@@ -1231,55 +1267,55 @@ pub fn update(
             unit,
             battle.simulation.tick,
         );
-        let (draw_owner, color) = draw_owner(battle, visual.index);
-        let flags = object_conditions(battle, unit, resources.animations.damage_thresholds);
+        if can_draw {
+            update_truck_chassis(
+                &mut resources.animations,
+                &mut players,
+                battle,
+                id,
+                &resources.clock,
+                &mut transform,
+                draw_pose.as_deref_mut(),
+            );
+        }
+        let mut target = ModuleTarget::new(
+            (entity, id, draw_type),
+            battle,
+            &resources.geometry,
+            resources.animations.damage_thresholds,
+            children,
+        );
+        let mut root_has_pose = false;
         for module in 0..players.0.len() {
+            if players.0[module].omitted() {
+                continue;
+            }
             if can_draw {
-                let player = &mut players.0[module];
-                let frame = resources.animations.animate_module(
-                    player,
-                    battle,
-                    (id, module),
-                    draw_owner,
-                    &flags,
-                    &resources.clock.time(battle.simulation.tick),
-                );
-                let state = &resources.animations.draws[draw_type][module].states[player.state];
-                if replace_draw_model(
-                    player,
-                    state,
-                    draw_owner,
+                target.module = module;
+                if let Some((model, frame)) = animate_visible_module(
                     &mut commands,
-                    children,
+                    battle,
+                    &mut resources,
                     &draw_parts,
+                    &mut players.0[module],
+                    &target,
+                    draw.particles.as_deref_mut(),
                 ) {
-                    if let Some(model) = state.render_model {
-                        resources.geometry.spawn_unit_parts(
-                            &mut commands,
-                            entity,
-                            model,
-                            color,
-                            &mut resources.meshes,
-                            &frame,
-                        );
-                    }
-                    // Deferred old children keep their old model key, so they cannot
-                    // receive another draw module's new pose in this frame.
-                } else if let Some(model) = state.render_model {
-                    poses.insert((entity, model), frame);
+                    poses.insert((entity, module, model), frame);
+                    root_has_pose = true;
                 }
             }
             if let (Some(frame), Some(particles)) = (&mut frame, draw.particles.as_deref_mut()) {
-                frame.module(
-                    particles,
-                    &mut resources.animations,
-                    &crate::particles::ModuleDraw {
-                        key: (id, module),
-                        players: &players,
-                        pose: draw_pose,
-                    },
-                );
+                let module_draw = crate::particles::ModuleDraw {
+                    key: (id, module),
+                    players: &players,
+                    pose: draw_pose.as_deref(),
+                };
+                frame.module(particles, &mut resources.animations, &module_draw);
             }
+        }
+        if root_has_pose {
+            posed_parts.extend(children.into_iter().flatten().copied());
         }
         if let (Some(frame), Some(particles)) = (&frame, draw.particles.as_deref_mut()) {
             frame.fire(particles, &mut resources.animations, id);
@@ -1288,22 +1324,125 @@ pub fn update(
     if let (Some(frame), Some(particles)) = (frame, draw.particles.as_deref_mut()) {
         frame.finish(particles);
     }
-    apply_poses(&mut resources.meshes, &mut parts, &poses);
+    apply_poses(&mut resources.meshes, &mut parts, &poses, &posed_parts);
 }
 
-fn draw_owner(battle: &Match, id: usize) -> (usize, Option<usize>) {
+struct ModuleTarget<'a> {
+    entity: Entity,
+    id: usize,
+    module: usize,
+    draw_type: usize,
+    owner: usize,
+    color: Option<usize>,
+    flags: ModelFlags,
+    children: Option<&'a Children>,
+}
+
+impl<'a> ModuleTarget<'a> {
+    fn new(
+        (entity, id, draw_type): (Entity, usize, usize),
+        battle: &Match,
+        geometry: &Geometry,
+        damage_thresholds: [f32; 2],
+        children: Option<&'a Children>,
+    ) -> Self {
+        let (owner, color) = draw_owner(battle, id, geometry);
+        Self {
+            entity,
+            id,
+            draw_type,
+            module: 0,
+            owner,
+            color,
+            children,
+            flags: object_conditions(battle, &battle.simulation.entities[id], damage_thresholds),
+        }
+    }
+}
+
+fn animate_visible_module(
+    commands: &mut Commands,
+    battle: &Match,
+    resources: &mut AnimationResources,
+    parts: &Query<&AnimatedPart>,
+    player: &mut Player,
+    target: &ModuleTarget<'_>,
+    particles: Option<&mut crate::particles::Particles>,
+) -> Option<(usize, Frame)> {
+    advance_police(
+        &mut resources.animations,
+        player,
+        battle,
+        (target.id, target.module, target.draw_type),
+        resources.clock.logic_step(),
+        particles,
+    );
+    let frame = resources.animations.animate_module(
+        player,
+        battle,
+        (target.id, target.module),
+        target.owner,
+        &target.flags,
+        &resources.clock.time(battle.simulation.tick),
+    );
+    let state = &resources.animations.draws[target.draw_type][target.module].states[player.state];
+    if replace_draw_model(
+        player,
+        (target.module, state),
+        target.owner,
+        commands,
+        target.children,
+        parts,
+    ) {
+        if let Some(model) = state.render_model {
+            resources.geometry.spawn_module_parts(
+                commands,
+                target.entity,
+                (target.module, model),
+                target.color,
+                &mut resources.meshes,
+                &frame,
+            );
+        }
+        // Deferred old children keep their old model key, so they cannot
+        // receive another draw module's new pose in this frame.
+        None
+    } else {
+        state.render_model.map(|model| (model, frame))
+    }
+}
+
+fn advance_police(
+    animations: &mut Animations,
+    player: &mut Player,
+    battle: &Match,
+    (id, module, draw_type): (usize, usize, usize),
+    step: f32,
+    particles: Option<&mut crate::particles::Particles>,
+) {
+    let color = police::advance(
+        player,
+        &animations.draws[draw_type][module],
+        &animations.clips,
+        step,
+    );
+    if let (Some(color), Some(particles)) = (color, particles) {
+        police::update_light(
+            &mut animations.police_lights,
+            battle,
+            id,
+            module,
+            color,
+            particles,
+        );
+    }
+}
+
+fn draw_owner(battle: &Match, id: usize, geometry: &Geometry) -> (usize, Option<usize>) {
     let owner = battle
         .simulation
         .apparent_disguise_owner(id, battle.viewed_player());
-    (
-        owner,
-        battle
-            .simulation
-            .player_colors
-            .get(owner)
-            .copied()
-            .flatten(),
-    )
+    (owner, geometry.player_color(&battle.simulation, owner))
 }
 
 fn tracked_building_visible(battle: &Match, id: usize) -> bool {
@@ -1321,7 +1460,7 @@ fn tracked_building_visible(battle: &Match, id: usize) -> bool {
 
 fn replace_draw_model(
     player: &mut Player,
-    state: &State,
+    (module, state): (usize, &State),
     owner: usize,
     commands: &mut Commands,
     children: Option<&Children>,
@@ -1331,21 +1470,27 @@ fn replace_draw_model(
         return false;
     }
     if let Some(model) = player.model {
-        despawn_draw_parts(commands, children, parts, Some(model));
+        despawn_draw_parts(commands, children, parts, Some((module, model)));
     }
     player.model = state.render_model;
     player.owner = Some(owner);
     true
 }
 
-fn particle_frame<'a>(
-    particles: &mut crate::particles::Particles,
+fn begin_draw_frame<'a>(
+    resources: &mut AnimationResources,
     battle: &'a Match,
+    particles: Option<&mut crate::particles::Particles>,
     visibility: Option<&'a draw_visibility::DrawVisibility>,
     camera: &Query<DrawCamera, DrawCameraFilter>,
     terrain: Option<&crate::terrain::Terrain>,
-    committed: bool,
 ) -> Option<crate::particles::DrawFrame<'a>> {
+    // SkirmishGameOptionsMenu::startGame and QuitMenu restart reseed both
+    // logic and client streams through InitRandom(the selected game seed).
+    resources.animations.reset_random(battle.generation);
+    let particles = particles?;
+    police::retire_lights(&mut resources.animations.police_lights, battle, particles);
+    let committed = !battle.paused && resources.clock.frame_milliseconds() != 0;
     let (transform, projection, camera) = camera.single().ok()?;
     let region =
         crate::particles::drawable_region(transform, projection, camera, terrain?.draw_region());
@@ -1356,13 +1501,13 @@ fn particle_frame<'a>(
 
 fn draw_order(
     battle: &Match,
-    visuals: &Query<AnimatedVisual>,
+    visuals: &Query<AnimatedVisual, Without<AnimatedPart>>,
     frame: Option<&crate::particles::DrawFrame<'_>>,
 ) -> Vec<(usize, Option<Entity>)> {
     let mut objects: BTreeMap<_, _> = visuals
         .iter()
-        .filter(|(_, visual, _, _, _)| visual.generation == battle.generation)
-        .map(|(entity, visual, _, _, _)| (visual.index, Some(entity)))
+        .filter(|(_, visual, _, _, _, _)| visual.generation == battle.generation)
+        .map(|(entity, visual, _, _, _, _)| (visual.index, Some(entity)))
         .collect();
     if let Some(frame) = frame {
         for id in frame.extra_objects() {
@@ -1380,12 +1525,12 @@ fn despawn_draw_parts(
     commands: &mut Commands,
     children: Option<&Children>,
     parts: &Query<&AnimatedPart>,
-    model: Option<usize>,
+    target: Option<(usize, usize)>,
 ) {
     for &child in children.into_iter().flatten() {
         if parts
             .get(child)
-            .is_ok_and(|part| model.is_none_or(|model| part.model == model))
+            .is_ok_and(|part| target.is_none_or(|target| (part.module, part.model) == target))
         {
             commands.entity(child).despawn();
         }
@@ -1399,7 +1544,7 @@ impl Animations {
         battle: &Match,
         key: (usize, usize),
         draw_owner: usize,
-        flags: &BTreeSet<String>,
+        flags: &ModelFlags,
         time: &clock::FrameTime,
     ) -> Frame {
         if player.owner != Some(draw_owner) {
@@ -1441,8 +1586,10 @@ impl Animations {
         }
         if players.0.is_empty() {
             players.0 = (0..self.draws[draw_type].len())
-                .map(|_| {
-                    let mut player = Player::new(unit.position, tick);
+                .map(|module| {
+                    let mut player =
+                        self.lod
+                            .construct(&self.draws[draw_type][module], unit.position, tick);
                     player.drawn_disguise = disguise;
                     player
                 })
@@ -1456,10 +1603,10 @@ fn object_conditions(
     battle: &Match,
     unit: &generals_sim::skirmish::Entity,
     thresholds: [f32; 2],
-) -> BTreeSet<String> {
-    let mut flags = battle.simulation.model_flags(unit, thresholds);
+) -> ModelFlags {
+    let mut flags = battle.simulation.model_flag_mask(unit, thresholds);
     if unit.disguised_appearance().is_some() {
-        flags.insert("DISGUISED".into());
+        flags.insert("DISGUISED");
     }
     flags
 }
@@ -1484,10 +1631,18 @@ fn construction_height(
 fn apply_poses(
     meshes: &mut Assets<Mesh>,
     parts: &mut Query<AnimatedMesh>,
-    poses: &BTreeMap<(Entity, usize), Frame>,
+    poses: &BTreeMap<(Entity, usize, usize), Frame>,
+    posed_parts: &[Entity],
 ) {
-    for (part, mesh, parent, mut visibility, mut transform, submission, bounds) in parts {
-        let Some(frame) = poses.get(&(parent.parent(), part.model)) else {
+    // Drawable children retain authored part order. Other actors and map props
+    // cannot consume these root/model poses and need no mesh-query scan.
+    for &entity in posed_parts {
+        let Ok((part, mesh, parent, mut visibility, mut transform, submission, bounds, rigid)) =
+            parts.get_mut(entity)
+        else {
+            continue;
+        };
+        let Some(frame) = poses.get(&(parent.parent(), part.module, part.model)) else {
             continue;
         };
         let view_height = frame.height_offset * SOURCE_TO_RENDER;
@@ -1503,7 +1658,35 @@ fn apply_poses(
         if let Some(mut submission) = submission
             && let Some(mesh_pose) = pose.get(part.binding.mesh)
         {
-            submission.set_pose(mesh_pose);
+            let bound = crate::sorted_view::submission::bound_transform(mesh_pose.bound_transform);
+            if submission.bound_transform.to_cols_array().map(f32::to_bits)
+                != bound.to_cols_array().map(f32::to_bits)
+            {
+                submission.bound_transform = bound;
+            }
+        }
+        if let Some(matrix) = pose
+            .get(part.binding.mesh)
+            .and_then(|pose| pose.rigid_transform)
+        {
+            let Some(mut rigid) = rigid else {
+                error!("Original rigid animation lacks shared local geometry");
+                continue;
+            };
+            let current =
+                model_render::RigidMesh::new(matrix, pose[part.binding.mesh].model_offset);
+            if rigid.local != current.local {
+                rigid.local = current.local;
+            }
+            if rigid.model_offset != current.model_offset {
+                rigid.model_offset = current.model_offset;
+            }
+            visibility.set_if_neq(if pose[part.binding.mesh].visible {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+            continue;
         }
         let Some(current) = meshes.get(&mesh.0) else {
             continue;
@@ -1541,12 +1724,33 @@ type WorldVisual = (
     &'static mut Visibility,
 );
 
+pub fn initialize_world(
+    commands: Commands,
+    battle: Res<Match>,
+    resources: AnimationResources,
+    visuals: Query<WorldVisual, Without<AnimatedPart>>,
+    parts: Query<AnimatedMesh>,
+) {
+    update_world_players(commands, battle, resources, visuals, parts, true);
+}
+
 pub fn update_world(
+    commands: Commands,
+    battle: Res<Match>,
+    resources: AnimationResources,
+    visuals: Query<WorldVisual, Without<AnimatedPart>>,
+    parts: Query<AnimatedMesh>,
+) {
+    update_world_players(commands, battle, resources, visuals, parts, false);
+}
+
+fn update_world_players(
     mut commands: Commands,
     battle: Res<Match>,
     resources: AnimationResources,
     mut visuals: Query<WorldVisual, Without<AnimatedPart>>,
     mut parts: Query<AnimatedMesh>,
+    initializing: bool,
 ) {
     let AnimationResources {
         mut animations,
@@ -1554,10 +1758,12 @@ pub fn update_world(
         geometry,
         mut meshes,
         timings,
+        detail,
     } = resources;
     let _span = timings
         .as_deref()
         .map(|timings| timings.span("world_animation"));
+    let profile = lod::Profile::from_detail(detail.as_deref());
     let battle = battle.into_inner();
     let geometry = geometry.into_inner();
     if !battle.started {
@@ -1567,30 +1773,48 @@ pub fn update_world(
         world_draws,
         clips,
         models,
+        rigid_meshes,
         random,
         ..
     } = &mut *animations;
     let mut poses = BTreeMap::new();
+    let mut posed_parts = Vec::new();
     for (entity, mut visual, children, mut visibility) in &mut visuals {
-        if visual.generation != Some(battle.generation) {
-            visual.player = Player::new([0.0; 2], battle.simulation.tick);
-            visual.generation = Some(battle.generation);
+        let draw = &world_draws[&visual.original_model];
+        if profile.bind_world(&mut visual, draw, battle.generation, battle.simulation.tick)
+            && let Some(children) = children
+        {
+            for child in children {
+                commands.entity(*child).despawn();
+            }
+        }
+        if visual.player.omitted() {
+            continue;
+        }
+        if initializing && visual.player.state != usize::MAX {
+            continue;
         }
         let visible = visual.source.is_none_or(|index| {
             let supply = &battle.simulation.supplies[index];
             battle.simulation.entities[supply.object].exists()
         });
-        visibility.set_if_neq(if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        let draw = &world_draws[&visual.original_model];
+        if visual.source.is_some() {
+            visibility.set_if_neq(if visible {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+        }
+        // W3DGhostObject owns noncatalog root visibility. Its frozen clone
+        // remains visible while this original drawable is obscured.
+        if *visibility == Visibility::Hidden && visual.player.state != usize::MAX {
+            continue;
+        }
         if !battle.paused || visual.player.state == usize::MAX {
             playback::select(&mut visual.player, draw, clips, 0, random);
         }
         let state = &draw.states[visual.player.state];
-        if battle.paused {
+        if initializing || battle.paused {
             visual.player.last_sync_ms = clock.time(battle.simulation.tick).milliseconds;
         } else {
             playback::update(
@@ -1601,7 +1825,7 @@ pub fn update_world(
                 &clock.time(battle.simulation.tick),
             );
         }
-        let pose = world_pose(&mut visual.player, draw, models, clips);
+        let pose = world_pose(&mut visual.player, draw, models, clips, rigid_meshes);
         let frame = Frame {
             supply: None,
             meshes: pose,
@@ -1618,10 +1842,11 @@ pub fn update_world(
                 geometry.spawn_unit_parts(&mut commands, entity, model, None, &mut meshes, &frame);
             }
         } else if let Some(model) = state.model {
-            poses.insert((entity, model), frame);
+            poses.insert((entity, 0, model), frame);
+            posed_parts.extend(children.into_iter().flatten().copied());
         }
     }
-    apply_poses(&mut meshes, &mut parts, &poses);
+    apply_poses(&mut meshes, &mut parts, &poses, &posed_parts);
 }
 
 fn world_pose(
@@ -1629,6 +1854,7 @@ fn world_pose(
     draw: &Draw,
     models: &[Model],
     clips: &BTreeMap<String, Clip>,
+    rigid_meshes: &[Vec<bool>],
 ) -> Option<Vec<MeshPose>> {
     let state = &draw.states[player.state];
     let sample = player.sample(state, [0.0; 4]);
@@ -1639,8 +1865,13 @@ fn world_pose(
     let clip = player
         .animation(draw)
         .and_then(|(_, motion)| clips.get(&motion.name));
-    match models[model].controlled_pose(clip, player.frame, &[]) {
-        Ok(pose) => {
+    match models[model].controlled_render_pose_and_bones(
+        clip,
+        player.frame,
+        &[],
+        &rigid_meshes[model],
+    ) {
+        Ok((pose, _)) => {
             player.sampled = Some(sample);
             Some(pose)
         }

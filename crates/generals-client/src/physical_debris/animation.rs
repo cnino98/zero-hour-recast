@@ -8,6 +8,7 @@ use generals_assets::w3d::{MeshPose, animation::Clip};
 use generals_sim::skirmish::physical_ocl::DebrisDraw;
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Playback {
     phase: usize,
     frames: u32,
@@ -17,6 +18,40 @@ pub(super) struct Playback {
 }
 
 impl Playback {
+    pub(super) fn valid_saved(&self) -> bool {
+        self.phase <= 2
+            && self.playing.is_none_or(|phase| phase <= 2)
+            && self.frame.is_finite()
+            && self.frame >= 0.0
+    }
+
+    pub(super) fn valid_for(&self, setup: Option<&DebrisDraw>, models: &Models) -> bool {
+        if !self.valid_saved() {
+            return false;
+        }
+        let Some(names) = setup.and_then(|setup| setup.animations.as_ref()) else {
+            // Full-matrix Draw components also belong to ordinary physical
+            // actors and collapsing structures. They never enter draw's clock.
+            return self.phase == 0
+                && self.frames == 0
+                && self.playing.is_none()
+                && self.frame.to_bits() == 0
+                && self.milliseconds == 0;
+        };
+        let Some(phase) = self.playing else {
+            return self.frame.to_bits() == 0;
+        };
+        let phase = if phase == 2 && names[2].eq_ignore_ascii_case("STOP") {
+            1
+        } else {
+            phase
+        };
+        models
+            .1
+            .get(&names[phase])
+            .is_some_and(|clip| self.frame <= f32::from(clip.frame_count - 1))
+    }
+
     pub(super) const fn new() -> Self {
         Self {
             phase: 0,
@@ -74,7 +109,7 @@ impl Playback {
                 .wrapping_sub(self.milliseconds)
                 .to_f32()
                 .expect("native milliseconds");
-            let advance = f32::from(clip.frame_rate) * elapsed * 0.001;
+            let advance = clip.frame_rate * elapsed * 0.001;
             self.frame += advance;
             let end = f32::from(clip.frame_count - 1);
             if playing == 1 {
@@ -167,9 +202,11 @@ pub fn update(
             );
         }
     }
-    resources
-        .particles
-        .flush_effect_sounds(&mut resources.audio);
+    resources.particles.flush_effect_sounds(
+        &mut resources.audio,
+        &battle.simulation,
+        battle.viewed_player(),
+    );
     apply_poses(&poses, &mut parts, &mut resources.meshes);
 }
 
@@ -183,7 +220,14 @@ fn apply_poses(
             continue;
         };
         if let Some(mut submission) = submission {
-            submission.set_pose(&pose[part.binding.mesh]);
+            let bound = crate::sorted_view::submission::bound_transform(
+                pose[part.binding.mesh].bound_transform,
+            );
+            if submission.bound_transform.to_cols_array().map(f32::to_bits)
+                != bound.to_cols_array().map(f32::to_bits)
+            {
+                submission.bound_transform = bound;
+            }
         }
         let Some(mut mesh) = meshes.get_mut(&mesh.0) else {
             continue;

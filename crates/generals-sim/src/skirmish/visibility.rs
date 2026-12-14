@@ -2,7 +2,7 @@
 use crate::skirmish::CELL_SIZE;
 use crate::skirmish::MAX_PLAYER_COUNT;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use super::Skirmish;
 use crate::collision_geometry::{Body, coverage};
@@ -11,8 +11,11 @@ mod circle;
 mod clear_region;
 pub use clear_region::ClearRegion;
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Status {
     Clear,
     Partial,
@@ -20,6 +23,7 @@ pub enum Status {
     Shrouded,
 }
 
+#[derive(serde::Serialize)]
 pub enum RadarPriority {
     None,
     Unit,
@@ -27,6 +31,7 @@ pub enum RadarPriority {
     Structure,
 }
 
+#[derive(serde::Serialize)]
 pub struct Sight {
     pub clearing_range: f32,
     pub reveal_to_all_range: f32,
@@ -50,6 +55,7 @@ impl Sight {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct VisibilityRules {
     pub enable_player_observer: bool,
     pub cell_size: f32,
@@ -57,6 +63,7 @@ pub struct VisibilityRules {
     pub use_shroud: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum AttackKind {
     Unit,
     Harvester,
@@ -64,6 +71,7 @@ pub enum AttackKind {
     Other,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AttackWarning {
     pub frame: u64,
     pub serial: u64,
@@ -72,17 +80,20 @@ pub struct AttackWarning {
     pub kind: AttackKind,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Look {
     center: [i32; 2],
     radius: i32,
     owners: Vec<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Pending {
     look: Look,
     deadline: u64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Record {
     center: [i32; 2],
     range: f32,
@@ -95,6 +106,7 @@ struct Record {
     statuses: Vec<Status>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Visibility {
     rules: VisibilityRules,
     dimensions: [u16; 2],
@@ -103,6 +115,7 @@ pub(super) struct Visibility {
     cell_changes: Vec<Vec<u64>>,
     change_sequence: u64,
     records: Vec<Option<Record>>,
+    record_ids: BTreeSet<usize>,
     pending: VecDeque<Pending>,
 }
 
@@ -138,12 +151,14 @@ impl Visibility {
             ],
             change_sequence: 0,
             records: Vec::new(),
+            record_ids: BTreeSet::new(),
             pending: VecDeque::new(),
         }
     }
 
     pub(super) fn reset(&mut self, players: usize) {
         self.records.clear();
+        self.record_ids.clear();
         self.pending.clear();
         self.permanent = vec![false; players];
         self.cell_changes =
@@ -307,7 +322,13 @@ impl Skirmish {
 
     pub(super) fn reveal_defeated_player(&mut self, owner: usize) {
         // VictoryConditions::update calls the permanent reveal only after frame 1.
-        if self.tick > 1 && !self.visibility.permanent[owner] {
+        if self.tick > 1 {
+            self.reveal_script_player(owner);
+        }
+    }
+
+    pub(in crate::skirmish) fn reveal_script_player(&mut self, owner: usize) {
+        if !self.visibility.permanent[owner] {
             self.visibility.permanent[owner] = true;
             for (index, cell) in self.visibility.cells[owner].iter_mut().enumerate() {
                 let old_status = cell_status_code(*cell);
@@ -435,6 +456,9 @@ impl Skirmish {
         };
         let spy_mask = actor.vision_spy_mask();
         let prior = self.visibility.records[id].take();
+        if prior.is_none() {
+            self.visibility.record_ids.insert(id);
+        }
         if let Some(record) = prior.as_ref()
             && record.center == center
             && record.range.to_bits() == range.to_bits()
@@ -492,6 +516,8 @@ impl Skirmish {
         }
         if record.seen.iter().any(|&seen| seen) {
             self.visibility.records[id] = Some(record);
+        } else {
+            self.visibility.record_ids.remove(&id);
         }
     }
 
@@ -509,12 +535,19 @@ impl Skirmish {
                 *neutral = !self.allied(viewer, owner) && !self.enemies(viewer, owner);
             }
         }
-        for (id, actor) in self.entities.iter().enumerate() {
-            let Some(record) = self.visibility.records.get_mut(id).and_then(Option::as_mut) else {
-                continue;
+        let player_count = self.players.len();
+        let entities = &self.entities;
+        let catalog = &self.catalog;
+        let visibility = &mut self.visibility;
+        // PartitionData remains registered for live bodies and orphaned fog
+        // memories. Visit exactly those records, in the original source ID order.
+        visibility.record_ids.retain(|&id| {
+            let actor = &entities[id];
+            let Some(record) = visibility.records.get_mut(id).and_then(Option::as_mut) else {
+                return false;
             };
             let orphan = !actor.exists();
-            let unit = &self.catalog[actor.type_index];
+            let unit = &catalog[actor.type_index];
             let body = Body {
                 geometry: &unit.geometry,
                 position: [actor.position[0], actor.position[1], 0.0],
@@ -523,25 +556,24 @@ impl Skirmish {
             let cells = coverage(
                 &body,
                 unit.geometry.is_small,
-                self.visibility.rules.cell_size,
-                self.visibility.dimensions,
+                visibility.rules.cell_size,
+                visibility.dimensions,
             );
-            for (owner, relations) in neutral_relationships
-                .iter()
-                .enumerate()
-                .take(self.players.len())
-            {
+            for (owner, relations) in neutral_relationships.iter().enumerate().take(player_count) {
                 if orphan && !record.seen[owner] {
                     record.statuses[owner] = Status::Shrouded;
                     continue;
                 }
-                let values = cells.iter().map(|[x, y]| {
-                    self.visibility.cells[owner][usize::from(*y)
-                        * usize::from(self.visibility.dimensions[0])
-                        + usize::from(*x)]
+                // Native getShroudedStatus counts both classes in one COI pass.
+                let (shrouded, fogged) = cells.iter().fold((0, 0), |(shrouded, fogged), [x, y]| {
+                    match visibility.cells[owner]
+                        [usize::from(*y) * usize::from(visibility.dimensions[0]) + usize::from(*x)]
+                    {
+                        1 => (shrouded + 1, fogged),
+                        0 => (shrouded, fogged + 1),
+                        _ => (shrouded, fogged),
+                    }
                 });
-                let shrouded = values.clone().filter(|&value| value == 1).count();
-                let fogged = values.filter(|&value| value == 0).count();
                 record.statuses[owner] = if cells.is_empty() || shrouded == cells.len() {
                     record.seen[owner] = false;
                     Status::Shrouded
@@ -565,9 +597,11 @@ impl Skirmish {
                 };
             }
             if orphan && !record.seen.iter().any(|&seen| seen) {
-                self.visibility.records[id] = None;
+                visibility.records[id] = None;
+                return false;
             }
-        }
+            true
+        });
     }
 
     #[must_use]
@@ -587,6 +621,19 @@ impl Skirmish {
     #[must_use]
     pub fn visible_to(&self, owner: usize, id: usize) -> bool {
         matches!(self.visibility_status(owner, id), Status::Clear)
+    }
+
+    /// Moving projectile footprints follow flight physics, including launch jitter.
+    #[must_use]
+    pub fn projectile_visibility(&self, owner: usize, id: usize) -> Option<Status> {
+        let actor = self.entities.get(id)?;
+        let (position, axes) = actor.projectile_transform()?;
+        let body = Body {
+            geometry: &self.catalog[actor.type_index].geometry,
+            position,
+            angle: axes[0][1].atan2(axes[0][0]),
+        };
+        Some(self.visibility_footprint(owner, &body))
     }
 
     /// Partition coverage status before the immobile-object ghost policy.
@@ -618,10 +665,15 @@ impl Skirmish {
         }
     }
 
+    #[must_use]
+    pub fn map_object(&self, index: usize) -> Option<&super::MapWorldObject> {
+        self.layout.world_objects.get(index)
+    }
+
     /// Native map Objects share the partition grid without synthetic Entity instances.
     #[must_use]
     pub fn map_object_visibility(&self, owner: usize, index: usize) -> Option<(Status, bool)> {
-        let object = self.layout.world_objects.get(index)?;
+        let object = self.map_object(index)?;
         if !object.kind_of.iter().any(|kind| kind == "IMMOBILE") {
             return None;
         }
@@ -718,5 +770,52 @@ const fn cell_status_code(count: i32) -> u8 {
         1 => 2,
         0 => 1,
         _ => 0,
+    }
+}
+
+impl Visibility {
+    pub(super) fn validate_persistence(
+        &self,
+        players: usize,
+        actors: usize,
+    ) -> Result<(), &'static str> {
+        let cells = usize::from(self.dimensions[0]) * usize::from(self.dimensions[1]);
+        if cells == 0
+            || !self.rules.cell_size.is_finite()
+            || self.rules.cell_size <= 0.0
+            || self.cells.len() != players
+            || self.permanent.len() != players
+            || self.cell_changes.len() != players
+            || self.cells.iter().any(|row| row.len() != cells)
+            || self.cell_changes.iter().any(|row| row.len() != cells)
+            || self.records.len() > actors
+            || self
+                .record_ids
+                .iter()
+                .any(|&id| self.records.get(id).is_none_or(Option::is_none))
+        {
+            return Err("Invalid saved fog storage or object references");
+        }
+        for record in self.records.iter().flatten() {
+            if record.owner >= players
+                || record.seen.len() != players
+                || record.statuses.len() != players
+                || record
+                    .look
+                    .iter()
+                    .chain(&record.reveal)
+                    .any(|look| look.owners.iter().any(|&owner| owner >= players))
+            {
+                return Err("Invalid saved fog owner or looker");
+            }
+        }
+        if self
+            .pending
+            .iter()
+            .any(|pending| pending.look.owners.iter().any(|&owner| owner >= players))
+        {
+            return Err("Invalid saved deferred shroud looker");
+        }
+        Ok(())
     }
 }

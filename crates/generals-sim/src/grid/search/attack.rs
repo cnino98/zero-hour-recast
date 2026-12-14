@@ -1,4 +1,5 @@
 //! Ground `Pathfinder::findAttackPath`, with the original bounded search.
+use crate::grid::occupancy as claims;
 // AIPathfind attack path cost weights differ for vehicles and foot units.
 pub(in crate::grid) const VEHICLE_ATTACK_COST_FACTOR: u32 = 30;
 pub(in crate::grid) const FOOT_ATTACK_COST_FACTOR: u32 = 10;
@@ -44,7 +45,7 @@ impl Grid {
     pub(crate) fn attack_search_counted(
         &self,
         attack: &Attack<'_>,
-        units: &RouteUnits,
+        units: &RouteUnits<'_>,
         mut view: impl FnMut(AttackPoint) -> bool,
     ) -> super::SearchResult {
         let shift = if attack.centered { 5.0 } else { 0.0 };
@@ -170,7 +171,7 @@ impl Search<'_> {
             };
             let occupied = self.occupied_at(cell, radius, centered);
             let ally = (occupied.fixed || self.goal_occupied(cell, radius, centered))
-                && !self.units.idle_positions.contains(&cell);
+                && self.units.cell_flags(cell) & claims::IDLE_POSITION == 0;
             let above = radius + i32::from(centered);
             let inside = i32::from(cell.x) >= radius
                 && i32::from(cell.y) >= radius

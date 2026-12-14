@@ -40,6 +40,14 @@ impl Plugin for SortedPlugin {
             sequence: 0,
             instances: HashMap::new(),
         });
+        app.add_systems(
+            PostUpdate,
+            crate::model_render::update_rigid_meshes
+                .after(TransformSystems::Propagate)
+                .after(crate::stealth_view::render)
+                .before(update)
+                .before(VisibilitySystems::CheckVisibility),
+        );
         observe_sources(app);
         order::register(app);
         draw::register(app);
@@ -49,6 +57,7 @@ impl Plugin for SortedPlugin {
                 .run_if(resource_exists::<crate::playtest::Match>)
                 .in_set(VisibilitySystems::CheckVisibility)
                 .after(bevy::camera::visibility::check_visibility_cpu_culling)
+                .after(crate::playtest_view::visibility_traversal::check_visibility)
                 .after(bevy::camera::visibility::check_visibility_gpu_culling),
         );
         app.add_systems(
@@ -59,6 +68,18 @@ impl Plugin for SortedPlugin {
                 .after(VisibilitySystems::VisibilityPropagate)
                 .after(VisibilitySystems::UpdateFrusta)
                 .before(VisibilitySystems::CheckVisibility),
+        );
+        app.add_systems(
+            PostUpdate,
+            crate::playtest_view::pass_visibility::update
+                .after(update)
+                .after(VisibilitySystems::VisibilityPropagate)
+                .before(VisibilitySystems::CheckVisibility),
+        );
+        app.add_systems(
+            PostUpdate,
+            crate::playtest_view::pass_visibility::skip_invisible
+                .after(VisibilitySystems::CheckVisibility),
         );
     }
 }
@@ -115,6 +136,7 @@ fn register_source(
     });
     commands.entity(entity).insert(SubmissionSequence(sequence));
 }
+#[derive(Clone)]
 struct Node {
     mesh: Handle<Mesh>,
     material: Handle<SourceMaterial>,
@@ -125,6 +147,7 @@ struct Node {
     sequence: u64,
     submission: Option<submission::ModelSubmission>,
     particle: bool,
+    particle_batch: Option<submission::ParticleBatch>,
     unbounded: bool,
 }
 
@@ -211,6 +234,14 @@ type Source = (
     Option<&'static NoFrustumCulling>,
     Option<&'static ChildOf>,
 );
+type RigidHeat = (
+    &'static crate::stealth_view::HeatPart,
+    &'static mut RenderLayers,
+);
+type RigidHeatFilter = (
+    With<crate::model_render::RigidMesh>,
+    With<crate::stealth_view::HeatPart>,
+);
 #[derive(SystemParam)]
 struct Resources<'w, 's> {
     battle: Option<Res<'w, Match>>,
@@ -219,7 +250,8 @@ struct Resources<'w, 's> {
     materials: ResMut<'w, Assets<SourceMaterial>>,
     batches: Query<'w, 's, Entity, With<SortedBatch>>,
     scales: Query<'w, 's, &'static SourceScale>,
-    sources: Query<'w, 's, Source, Without<SortedBatch>>,
+    sources: Query<'w, 's, Source, (Without<SortedBatch>, Without<crate::stealth_view::HeatPart>)>,
+    heat: Query<'w, 's, RigidHeat, RigidHeatFilter>,
 }
 
 fn update(
@@ -227,7 +259,9 @@ fn update(
     camera: Single<(&GlobalTransform, &Frustum), With<WorldCamera>>,
     mut pool: ResMut<Pool>,
     mut resources: Resources,
+    timings: Option<Res<crate::render_performance::Timings>>,
 ) {
+    let _span = timings.map(|timings| timings.into_inner().span("sorted_scene"));
     let pool = pool.as_mut();
     if pool
         .runs
@@ -254,6 +288,23 @@ fn update(
     let (camera, frustum) = camera.into_inner();
     let view = camera.affine().inverse();
     let nodes = collect_nodes(&mut commands, &mut resources, view, frustum);
+    // Heat is an extra pass of the admitted source mesh, not an independently
+    // visible HLOD. Copy this frame's native gate while retaining its heat layer.
+    for (heat, mut layers) in &mut resources.heat {
+        let admitted = resources
+            .sources
+            .get(heat.source)
+            .is_ok_and(|source| *source.5 != RenderLayers::none());
+        let desired = if admitted {
+            RenderLayers::layer(2)
+        } else {
+            RenderLayers::none()
+        };
+        if *layers != desired {
+            *layers = desired;
+        }
+    }
+    let nodes = submission::particle_batches(nodes);
     let ordered = submission::order(&nodes, &mut pool.registry, &resources.materials);
     for index in ordered {
         let node = &nodes[index];
@@ -261,11 +312,14 @@ fn update(
             .meshes
             .get(&node.mesh)
             .expect("sorted source mesh exists");
-        geometry::append(
+        geometry::append_range(
             source,
             node.world,
             view,
             index,
+            node.particle_batch
+                .as_ref()
+                .and_then(|batch| batch.section.as_ref()),
             &mut pool.vertices,
             &mut pool.triangles,
         );
@@ -310,6 +364,27 @@ fn collect_nodes(
             },
         );
         if !requested {
+            if let Some(submission) =
+                submission.filter(|submission| submission.rigid_model_world.is_some())
+            {
+                let scale = parent
+                    .and_then(|parent| resources.scales.get(parent.parent()).ok())
+                    .map_or(1.0, |scale| scale.0);
+                let desired = rigid_layers(
+                    submission,
+                    world.affine(),
+                    scale,
+                    frustum,
+                    *order.expect("rigid source render order"),
+                    resources
+                        .materials
+                        .get(&material.0)
+                        .expect("source material exists"),
+                );
+                if *layers != desired {
+                    *layers = desired;
+                }
+            }
             if marked.is_some() {
                 commands.entity(entity).remove::<SortedSource>();
                 if let Some(order) = order {
@@ -334,48 +409,29 @@ fn collect_nodes(
         {
             let scale = parent
                 .and_then(|parent| resources.scales.get(parent.parent()).ok())
-                .map_or(1.0, |scale| scale.0);
+                .map_or(1.0, |scale| source_scale(scale.0));
             // PointGroup has no bound. Multipoint StreakLine uses its sphere.
             let unbounded = particle.is_some_and(|visual| !visual.bounded)
                 || submission.is_some_and(|submission| submission.mesh.sphere_radius <= 0.0);
             let depth = if unbounded {
                 0.0
             } else {
-                submission.map_or_else(
-                    || bound.map_or(0.0, |bounds| view.transform_point3(bounds.center.into()).z),
-                    |submission| {
-                        view.transform_point3(submission.sort_center(world.affine(), scale))
-                            .z
-                    },
-                )
+                source_depth(bound, submission, world.affine(), view, scale)
             };
             // Sorted sources contribute triangles before their ViewVisibility is
             // published. Read their current native actor state, not last frame's tag.
-            let clear = submission.is_some()
-                && parent.is_some_and(|parent| {
-                    resources.battle.as_deref().is_some_and(|battle| {
-                        resources
-                            .roots
-                            .clear(battle, parent.parent(), |id| {
-                                battle
-                                    .simulation
-                                    .projectiles
-                                    .iter()
-                                    .find(|shot| shot.id == id)
-                            })
-                            .is_some()
-                    })
-                });
             nodes.push(Node {
                 mesh: mesh.0.clone(),
                 material: material.0.clone(),
-                clear,
+                clear: submission.is_some()
+                    && source_clear(&resources.roots, resources.battle.as_deref(), parent),
                 world: world.affine(),
                 scale,
                 depth,
-                sequence: particle.map_or(sequence.0, |visual| visual.system),
+                sequence: particle.map_or(sequence.0, |visual| visual.draw_order),
                 submission: submission.cloned(),
                 particle: particle.is_some(),
+                particle_batch: particle.map(submission::ParticleBatch::from_visual),
                 unbounded,
             });
         }
@@ -383,14 +439,71 @@ fn collect_nodes(
     nodes
 }
 
+fn source_clear(
+    roots: &DrawableRoots<'_, '_>,
+    battle: Option<&Match>,
+    parent: Option<&ChildOf>,
+) -> bool {
+    parent.is_some_and(|parent| {
+        battle.is_some_and(|battle| {
+            roots
+                .clear(battle, parent.parent(), |id| {
+                    battle
+                        .simulation
+                        .projectiles
+                        .iter()
+                        .find(|shot| shot.id == id)
+                })
+                .is_some()
+        })
+    })
+}
+
+fn rigid_layers(
+    submission: &submission::ModelSubmission,
+    world: bevy::math::Affine3A,
+    scale: f32,
+    frustum: &Frustum,
+    order: RenderOrder,
+    material: &SourceMaterial,
+) -> RenderLayers {
+    // RTS3DScene culls the HLOD sphere, then MeshClass::Render culls the rigid
+    // world AABB. NoFrustumCulling suppresses Bevy's later OBB test only.
+    let bound = source_bounds(None, Some(submission), world);
+    if rigid_in_frustum(bound, submission, scale, frustum) {
+        RenderLayers::layer(order.layer(material.parameters.opacity))
+    } else {
+        RenderLayers::none()
+    }
+}
+
+fn source_depth(
+    bound: Option<Aabb>,
+    submission: Option<&submission::ModelSubmission>,
+    world: bevy::math::Affine3A,
+    view: bevy::math::Affine3A,
+    scale: f32,
+) -> f32 {
+    submission.map_or_else(
+        || bound.map_or(0.0, |bounds| view.transform_point3(bounds.center.into()).z),
+        |submission| {
+            view.transform_point3(submission.sort_center(world, scale))
+                .z
+        },
+    )
+}
+
 // Sorted outputs use identity transforms and override both phase and sort bias.
 // Compare every remaining uniform/pipeline/texture bit before sharing a draw.
 fn interchangeable_materials(left: &SourceMaterial, right: &SourceMaterial) -> bool {
     let SourceMaterial {
+        render_asset_id: _,
         mapper,
         parameters,
         texture,
         detail_texture,
+        sampler_overrides,
+        noise,
         shroud,
         alpha_mode,
         double_sided,
@@ -419,6 +532,7 @@ fn interchangeable_materials(left: &SourceMaterial, right: &SourceMaterial) -> b
         detail_color,
         detail_alpha,
         shroud_mode,
+        terrain_noise,
     } = parameters;
     let bits = |value: Vec4| value.to_array().map(f32::to_bits);
     let b = &right.parameters;
@@ -432,6 +546,9 @@ fn interchangeable_materials(left: &SourceMaterial, right: &SourceMaterial) -> b
         && bits(*uv_transform) == bits(b.uv_transform)
         && texture == &right.texture
         && detail_texture == &right.detail_texture
+        && sampler_overrides == &right.sampler_overrides
+        && noise == &right.noise
+        && bits(*terrain_noise) == bits(b.terrain_noise)
         && bits(*detail_uv_transform) == bits(b.detail_uv_transform)
         && *detail_color == b.detail_color
         && *detail_alpha == b.detail_alpha
@@ -597,7 +714,12 @@ fn source_bounds(
     world: bevy::math::Affine3A,
 ) -> Option<Aabb> {
     let (bounds, transform) = if let Some(submission) = submission {
-        (submission.mesh.bounds, world * submission.bound_transform)
+        (
+            submission.mesh.bounds,
+            submission
+                .rigid_model_world
+                .map_or(world * submission.bound_transform, |_| world),
+        )
     } else {
         (mesh.and_then(Mesh::compute_aabb)?, world)
     };
@@ -610,6 +732,55 @@ fn transform_bounds(bounds: Aabb, transform: bevy::math::Affine3A) -> Aabb {
         half_extents: transform.matrix3.abs() * bounds.half_extents,
     }
 }
+// GeneralsMD W3DScene.cpp:465 and Core rendobj.cpp:899: the HLOD center
+// follows the root matrix; its radius uses ObjectScale, not matrix-axis lengths.
+// MeshClass::Render then tests the rigid leaf's world-axis-aligned authored box.
+fn rigid_in_frustum(
+    bounds: Option<Aabb>,
+    submission: &submission::ModelSubmission,
+    object_scale: f32,
+    frustum: &Frustum,
+) -> bool {
+    let root = submission.rigid_model_world.expect("rigid HLOD root");
+    let sphere = &submission.mesh.scene_sphere;
+    let center = root.transform_point3a(sphere.center);
+    let radius = sphere.radius * object_scale;
+    // Native colmathplane.cpp:160 uses strict outside comparisons. Bevy's
+    // intersects_sphere rejects exact tangency, which native keeps visible.
+    let inside = frustum
+        .half_spaces
+        .iter()
+        .all(|plane| plane.normal_d().dot(center.extend(1.0)) >= -radius);
+    inside
+        && bounds.is_some_and(|bounds| {
+            // colmathplane.h:129 tests the nearest/farthest box points with the
+            // source COINCIDENCE_EPSILON (colmath.cpp:40), in render units here.
+            const COINCIDENCE_EPSILON: f32 = 0.000_001 * crate::world_data::SOURCE_TO_RENDER;
+            frustum.half_spaces.iter().all(|plane| {
+                let normal = plane.normal();
+                let far = bounds.center
+                    + bevy::math::Vec3A::new(
+                        if normal.x >= 0.0 {
+                            bounds.half_extents.x
+                        } else {
+                            -bounds.half_extents.x
+                        },
+                        if normal.y >= 0.0 {
+                            bounds.half_extents.y
+                        } else {
+                            -bounds.half_extents.y
+                        },
+                        if normal.z >= 0.0 {
+                            bounds.half_extents.z
+                        } else {
+                            -bounds.half_extents.z
+                        },
+                    );
+                plane.normal_d().dot(far.extend(1.0)) >= -COINCIDENCE_EPSILON
+            })
+        })
+}
+
 fn source_in_frustum(
     bounds: Option<Aabb>,
     submission: Option<&submission::ModelSubmission>,
@@ -619,7 +790,8 @@ fn source_in_frustum(
     let intersects =
         |bounds: Aabb| frustum.intersects_obb(&bounds, &bevy::math::Affine3A::IDENTITY, true, true);
     if let Some(submission) = submission {
-        if !intersects(transform_bounds(submission.mesh.scene_bounds, world)) {
+        let model_world = submission.rigid_model_world.unwrap_or(world);
+        if !intersects(transform_bounds(submission.mesh.scene_bounds, model_world)) {
             return false;
         }
         if submission.mesh.skin {

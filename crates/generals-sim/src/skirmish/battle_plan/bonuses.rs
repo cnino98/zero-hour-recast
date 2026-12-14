@@ -1,5 +1,6 @@
 use super::{Entity, Plan, Rules, Skirmish, UnitType};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Army {
     counts: [i32; 3],
     pub(super) mask: u8,
@@ -22,6 +23,7 @@ impl Army {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct Bonuses {
     pub(in crate::skirmish) mask: u8,
     pub(in crate::skirmish) armor: f32,

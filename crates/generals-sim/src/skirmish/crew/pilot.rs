@@ -171,6 +171,8 @@ impl Skirmish {
             return;
         }
         let unit = &self.catalog[self.entities[target].type_index];
+        let records_snipe =
+            unit.combat_bike.is_some() || unit.kind_of.iter().any(|kind| kind == "VEHICLE");
         if unit.combat_bike.is_some() {
             self.bike_kill_pilot(target, source);
         } else if unit.kind_of.iter().any(|kind| kind == "VEHICLE") {
@@ -181,6 +183,11 @@ impl Skirmish {
             }
             // ActiveBody changes ownership after setDisabled and its callbacks.
             self.transfer_maintenance_owner(target, self.neutral_owner());
+        }
+        if records_snipe {
+            let neutral = self.neutral_owner();
+            let sniped = &mut self.players[neutral].academy.actions.vehicles_sniped;
+            *sniped = sniped.wrapping_add(1);
         }
         // Handled pilot damage changes no health and does not invoke OnDamage.
         if amount > 0.0 {

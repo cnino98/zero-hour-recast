@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 mod tests;
 
 /// `TerrainVisual::removeTreesAndPropsForConstruction` after object removal.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ConstructionClear {
     pub geometry: crate::collision_geometry::Geometry,
     pub position: [f32; 3],

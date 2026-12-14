@@ -65,6 +65,8 @@ mod tests {
         let mut audio = crate::source_audio::speech_tests::audio();
         audio.car_bomb = std::array::from_fn(|_| "second".into());
         audio.units.push(UnitAudio {
+            created: std::array::from_fn(|_| String::new()),
+            movement: std::array::from_fn(|_| String::new()),
             #[cfg(local_validation)]
             name: "CarTaxiCab02".into(),
             voices: (0..19)

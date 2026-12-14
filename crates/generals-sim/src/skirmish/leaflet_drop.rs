@@ -3,6 +3,7 @@ use super::{
     Skirmish, WeaponFxEvent, helicopter_death::ParticleAttachment, module_updates::FOREVER,
 };
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub delay: u32,
     pub disabled: u32,
@@ -10,6 +11,7 @@ pub struct Rules {
     pub particle: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     start: u32,
     fx_fired: bool,

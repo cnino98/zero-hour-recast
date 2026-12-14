@@ -19,7 +19,27 @@ pub struct Models(BTreeMap<String, usize>, BTreeMap<String, Clip>);
 #[derive(Component)]
 pub struct Draw(Option<GlobalTransform>, animation::Playback);
 
+/// A ghost owns the complete last-rendered matrix, independently of its live root.
+#[derive(Component)]
+pub struct FrozenTransform(GlobalTransform);
+
+impl FrozenTransform {
+    pub(crate) fn saved_matrix(&self) -> [f32; 16] {
+        self.0.to_matrix().to_cols_array()
+    }
+    pub(crate) fn from_saved_matrix(matrix: [f32; 16]) -> Self {
+        Self(GlobalTransform::from(Mat4::from_cols_array(&matrix)))
+    }
+}
+
+impl Draw {
+    pub fn snapshot_transform(&self) -> Option<FrozenTransform> {
+        self.0.map(FrozenTransform)
+    }
+}
+
 pub mod animation;
+pub mod saved;
 
 pub fn load(
     assets: &VirtualAssets,
@@ -151,12 +171,21 @@ type PhysicalRoot = (
     Option<&'static mut crate::light_environment::DrawPose>,
 );
 
+type FrozenRoot = (
+    &'static FrozenTransform,
+    Option<&'static Children>,
+    &'static mut GlobalTransform,
+);
+type PhysicalPart = (&'static Transform, &'static mut GlobalTransform);
+type PhysicalPartFilter = (Without<UnitVisual>, Without<FrozenTransform>);
+
 /// Keep the full native basis: quaternion decomposition would discard matrix drift.
 pub fn transform(
     battle: Res<Match>,
     structures: Res<crate::structure_view::Structures>,
     mut roots: Query<PhysicalRoot>,
-    mut parts: Query<(&Transform, &mut GlobalTransform), Without<UnitVisual>>,
+    frozen: Query<FrozenRoot, Without<UnitVisual>>,
+    mut parts: Query<PhysicalPart, PhysicalPartFilter>,
 ) {
     let battle = battle.into_inner();
     let structures = structures.into_inner();
@@ -207,6 +236,21 @@ pub fn transform(
         for child in children.into_iter().flatten() {
             if let Ok((local, mut transform)) = parts.get_mut(*child) {
                 transform.set_if_neq(next.mul_transform(*local));
+            }
+        }
+    }
+    transform_frozen(frozen, parts);
+}
+
+fn transform_frozen(
+    mut frozen: Query<FrozenRoot, Without<UnitVisual>>,
+    mut parts: Query<PhysicalPart, PhysicalPartFilter>,
+) {
+    for (frozen, children, mut world) in &mut frozen {
+        world.set_if_neq(frozen.0);
+        for child in children.into_iter().flatten() {
+            if let Ok((local, mut transform)) = parts.get_mut(*child) {
+                transform.set_if_neq(frozen.0.mul_transform(*local));
             }
         }
     }

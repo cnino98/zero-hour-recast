@@ -137,12 +137,16 @@ pub fn load(
         material.depth_bias = parts.len().to_f32().ok_or("Too many road draw batches")?;
         material.parameters.vertex_diffuse = 2;
         parts.push(crate::model_render::Part {
+            rigid_mesh: None,
             light_bounds: None,
             submission: None,
             order: crate::model_render::RenderOrder::ordinary(),
             mesh,
             material,
-            texture: Some((road.texture.to_ascii_lowercase(), 0x8000)),
+            texture: Some((
+                road.texture.to_ascii_lowercase(),
+                crate::source_texture::levels::ROAD,
+            )),
             texture_extent: None,
             detail_texture: None,
             texture_mappers: [None, None],

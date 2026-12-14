@@ -22,35 +22,41 @@ pub use payload::Payload;
 #[cfg(test)]
 pub(super) mod tests;
 
+#[derive(serde::Serialize)]
 pub struct FirePoint {
     pub position: [f32; 3],
     /// Pristine logical bone basis, in native matrix rows.
     pub basis: [[f32; 3]; 3],
 }
 
+#[derive(serde::Serialize)]
 pub struct Art {
     pub exits: Vec<([f32; 3], [f32; 3])>,
     pub fire_points: Vec<FirePoint>,
 }
 
+#[derive(serde::Serialize)]
 pub struct RiderDeath {
     pub damage: f32,
     pub burned: bool,
     pub destroy_if_not_free: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct PassengerWeapons {
     pub pass_bonuses: bool,
     pub fire: bool,
     pub upgrade_transport: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Relationships {
     pub allies: bool,
     pub enemies: bool,
     pub neutral: bool,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub cave_index: Option<usize>,
     pub payload: Option<Payload>,
@@ -78,12 +84,14 @@ pub struct Rules {
     pub art: [Art; 3],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum GarrisonPlacement {
     None,
     Enclosed,
     Station,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) tunnel: Option<super::tunnel::State>,
     pub(super) payload_created: bool,

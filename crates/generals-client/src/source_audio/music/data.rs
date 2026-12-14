@@ -21,6 +21,7 @@ pub(super) fn load(
     let scores = score_tracks(&templates)?;
     let names: Vec<_> = scripts
         .tracks()
+        .chain(["Credits", "Shell"])
         .chain(
             scores
                 .iter()
@@ -63,7 +64,7 @@ pub(super) fn load_shell(
     assets: &VirtualAssets,
     options: &Path,
 ) -> Result<LoadedTracks, Box<dyn Error>> {
-    load_tracks(assets, options, &["Shell"])
+    load_tracks(assets, options, &["Shell", "Credits"])
 }
 
 pub(super) fn load_track(assets: &VirtualAssets, name: &str) -> Result<Track, Box<dyn Error>> {

@@ -1,11 +1,13 @@
 //! Pinned `HordeUpdate` and `AIUpdateInterface::evaluateNationalismBonus*`.
 use super::{Entity, Skirmish, TerrainDecal, UnitType};
 
+#[derive(serde::Serialize)]
 pub enum Action {
     Classic,
     Fixed,
 }
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub update_frames: u32,
     pub count: i32,
@@ -18,6 +20,7 @@ pub struct Rules {
     pub action: Action,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     last_refresh: u64,
     in_horde: bool,

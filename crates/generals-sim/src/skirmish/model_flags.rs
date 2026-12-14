@@ -3,6 +3,10 @@
 //! including weapon transitions, even when they select the same model.
 use super::{Entity, ModelConditions, ModelEnvironment, Skirmish, docking_flags};
 use std::collections::BTreeSet;
+mod mask;
+pub use mask::ModelFlags;
+#[cfg(test)]
+mod reference;
 
 impl ModelEnvironment {
     #[must_use]
@@ -41,6 +45,11 @@ impl Skirmish {
 
     #[must_use]
     pub fn model_flags(&self, unit: &Entity, thresholds: [f32; 2]) -> BTreeSet<String> {
+        self.model_flag_mask(unit, thresholds).to_set()
+    }
+
+    #[must_use]
+    pub fn model_flag_mask(&self, unit: &Entity, thresholds: [f32; 2]) -> ModelFlags {
         let physical_active_body = self.catalog[unit.type_index]
             .physical
             .as_ref()
@@ -55,49 +64,61 @@ impl Skirmish {
             thresholds,
             self.tick,
         );
-        flags.extend(unit.radar.conditions().into_iter().map(str::to_owned));
-        if unit.railroad_over_water() {
-            flags.insert("OVER_WATER".into());
+        for name in unit.radar.conditions() {
+            flags.insert(name);
         }
-        flags.extend(unit.container_conditions().into_iter().map(str::to_owned));
-        flags.extend(unit.combat_bike.rider_model.map(str::to_owned));
-        flags.extend(unit.combat_bike.steering.map(str::to_owned));
+        if unit.railroad_over_water()
+            || unit
+                .drawable
+                .model_conditions
+                .has_flag(super::ModelConditions::OVER_WATER)
+        {
+            flags.insert("OVER_WATER");
+        }
+        for name in unit.container_conditions() {
+            flags.insert(name);
+        }
+        if let Some(name) = unit.combat_bike.rider_model {
+            flags.insert(name);
+        }
+        if let Some(name) = unit.combat_bike.steering {
+            flags.insert(name);
+        }
         if unit.freefall_disabled() {
-            flags.insert("FREEFALL".into());
+            flags.insert("FREEFALL");
         }
         if unit.helpers.special.cheering {
-            flags.insert("SPECIAL_CHEERING".into());
+            flags.insert("SPECIAL_CHEERING");
         }
-        flags.extend(unit.aircraft_conditions().into_iter().map(str::to_owned));
-        flags.extend(unit.nuclear_launcher_model_condition().map(str::to_owned));
+        for name in unit.aircraft_conditions() {
+            flags.insert(name);
+        }
+        if let Some(name) = unit.nuclear_launcher_model_condition() {
+            flags.insert(name);
+        }
         if unit.spectre_afterburners() {
-            flags.insert("JETAFTERBURNER".into());
+            flags.insert("JETAFTERBURNER");
         }
         if let Some(open) = unit
             .delivery_doors_open()
             .or_else(|| unit.spectre_doors_open())
         {
-            flags.insert(
-                if open {
-                    "DOOR_1_OPENING"
-                } else {
-                    "DOOR_1_CLOSING"
-                }
-                .into(),
-            );
+            flags.insert(if open {
+                "DOOR_1_OPENING"
+            } else {
+                "DOOR_1_CLOSING"
+            });
         }
-        flags.extend(
-            crate::skirmish::parking::doors::condition_names(unit.production_door_flags)
-                .into_iter()
-                .map(str::to_owned),
-        );
+        for name in crate::skirmish::parking::doors::condition_names(unit.production_door_flags) {
+            flags.insert(name);
+        }
         if unit.loaded()
             && self.catalog[unit.type_index]
                 .contain
                 .as_ref()
                 .is_some_and(|rules| rules.garrison.is_some())
         {
-            flags.insert("GARRISONED".into());
+            flags.insert("GARRISONED");
         }
         if self.players[unit.owner].power < 0
             && self.catalog[unit.type_index]
@@ -105,14 +126,14 @@ impl Skirmish {
                 .iter()
                 .any(|name| name == "POWERED")
         {
-            flags.insert("DISABLED".into());
+            flags.insert("DISABLED");
         }
         if unit
             .drawable
             .model_conditions
             .has_flag(super::ModelConditions::CAPTURED)
         {
-            flags.insert("CAPTURED".into());
+            flags.insert("CAPTURED");
         }
         flags
     }
@@ -124,13 +145,14 @@ fn entity_flags(
     inactive_body: bool,
     thresholds: [f32; 2],
     tick: u64,
-) -> BTreeSet<String> {
+) -> ModelFlags {
     let ratio = if unit.max_health > 0.0 {
         unit.health / unit.max_health
     } else {
         1.0
     };
-    let mut flags: BTreeSet<String> = [
+    let mut flags = ModelFlags::default();
+    for (name, active) in [
         (
             "NIGHT",
             unit.drawable
@@ -190,27 +212,34 @@ fn entity_flags(
         ("FRONTCRUSHED", unit.damage_state.front_crushed),
         ("BACKCRUSHED", unit.damage_state.back_crushed),
         ("CARRYING", unit.cargo > 0),
-    ]
-    .into_iter()
-    .filter(|(_, active)| *active)
-    .map(|(name, _)| name.into())
-    .collect();
+    ] {
+        if active {
+            flags.insert(name);
+        }
+    }
     append_docking_conditions(unit, &mut flags);
     append_construction_conditions(unit, &mut flags);
     append_death_conditions(unit, &mut flags);
-    flags.extend(
-        [
-            unit.continuous_fire_condition(),
-            unit.death_condition(),
-            unit.drone_condition(),
-            unit.battle_plan_condition(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(str::to_owned),
-    );
-    flags.extend(unit.upgrade_conditions(tick).into_iter().map(str::to_owned));
+    for name in [
+        unit.continuous_fire_condition(),
+        unit.death_condition(),
+        unit.drone_condition(),
+        unit.battle_plan_condition(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        flags.insert(name);
+    }
+    for name in unit.upgrade_conditions(tick) {
+        flags.insert(name);
+    }
     append_weapon_conditions(unit, &mut flags);
+    append_ability_conditions(unit, &mut flags);
+    flags
+}
+
+fn append_ability_conditions(unit: &Entity, flags: &mut ModelFlags) {
     for (name, bit) in [
         ("FIRING_A", 36),
         ("PACKING", 73),
@@ -219,13 +248,12 @@ fn entity_flags(
         ("RAISING_FLAG", 87),
     ] {
         if unit.drawable.model_conditions.has_flag(1 << bit) {
-            flags.insert(name.into());
+            flags.insert(name);
         }
     }
-    flags
 }
 
-fn append_docking_conditions(unit: &Entity, flags: &mut BTreeSet<String>) {
+fn append_docking_conditions(unit: &Entity, flags: &mut ModelFlags) {
     for (name, bit) in [
         ("DOCKING", docking_flags::DOCKING),
         ("DOCKING_BEGINNING", docking_flags::BEGINNING),
@@ -233,30 +261,29 @@ fn append_docking_conditions(unit: &Entity, flags: &mut BTreeSet<String>) {
         ("DOCKING_ENDING", docking_flags::ENDING),
     ] {
         if unit.docking_flags & bit != 0 {
-            flags.insert(name.into());
+            flags.insert(name);
         }
     }
 }
 
-fn append_construction_conditions(unit: &Entity, flags: &mut BTreeSet<String>) {
-    flags.extend(
-        [
-            ("ACTIVELY_CONSTRUCTING", unit.actively_constructing()),
-            ("AWAITING_CONSTRUCTION", unit.awaiting_construction()),
-            ("PARTIALLY_CONSTRUCTED", unit.partially_constructed()),
-            ("SOLD", unit.sold_model()),
-            (
-                "ACTIVELY_BEING_CONSTRUCTED",
-                unit.actively_being_constructed(),
-            ),
-        ]
-        .into_iter()
-        .filter(|(_, active)| *active)
-        .map(|(name, _)| name.into()),
-    );
+fn append_construction_conditions(unit: &Entity, flags: &mut ModelFlags) {
+    for (name, active) in [
+        ("ACTIVELY_CONSTRUCTING", unit.actively_constructing()),
+        ("AWAITING_CONSTRUCTION", unit.awaiting_construction()),
+        ("PARTIALLY_CONSTRUCTED", unit.partially_constructed()),
+        ("SOLD", unit.sold_model()),
+        (
+            "ACTIVELY_BEING_CONSTRUCTED",
+            unit.actively_being_constructed(),
+        ),
+    ] {
+        if active {
+            flags.insert(name);
+        }
+    }
 }
 
-fn append_death_conditions(unit: &Entity, flags: &mut BTreeSet<String>) {
+fn append_death_conditions(unit: &Entity, flags: &mut ModelFlags) {
     for (name, flag) in [
         ("TOPPLED", super::ModelConditions::TOPPLED),
         ("BURNED", super::ModelConditions::BURNED),
@@ -272,39 +299,36 @@ fn append_death_conditions(unit: &Entity, flags: &mut BTreeSet<String>) {
         ),
     ] {
         if unit.drawable.model_conditions.has_flag(flag) {
-            flags.insert(name.into());
+            flags.insert(name);
         }
     }
 }
 
-fn append_weapon_conditions(unit: &Entity, flags: &mut BTreeSet<String>) {
+fn append_weapon_conditions(unit: &Entity, flags: &mut ModelFlags) {
     match unit.armor_salvage_level() {
         1 => {
-            flags.insert("ARMORSET_CRATEUPGRADE_ONE".into());
+            flags.insert("ARMORSET_CRATEUPGRADE_ONE");
         }
         2 => {
-            flags.insert("ARMORSET_CRATEUPGRADE_TWO".into());
+            flags.insert("ARMORSET_CRATEUPGRADE_TWO");
         }
         _ => {}
     }
     if unit.weapon_set_upgraded() {
-        flags.insert("WEAPONSET_PLAYER_UPGRADE".into());
+        flags.insert("WEAPONSET_PLAYER_UPGRADE");
     }
     if unit.salvage_level() != 0 {
-        flags.insert(
-            if unit.salvage_level() == 1 {
-                "WEAPONSET_CRATEUPGRADE_ONE"
-            } else {
-                "WEAPONSET_CRATEUPGRADE_TWO"
-            }
-            .into(),
-        );
+        flags.insert(if unit.salvage_level() == 1 {
+            "WEAPONSET_CRATEUPGRADE_ONE"
+        } else {
+            "WEAPONSET_CRATEUPGRADE_TWO"
+        });
     }
 
     for (slot, condition) in unit.weapon_set.status.condition.iter().enumerate() {
         if let Some(condition) = condition {
-            flags.insert((*condition).into());
-            flags.insert(["USING_WEAPON_A", "USING_WEAPON_B", "USING_WEAPON_C"][slot].into());
+            flags.insert(condition);
+            flags.insert(["USING_WEAPON_A", "USING_WEAPON_B", "USING_WEAPON_C"][slot]);
         }
     }
 }

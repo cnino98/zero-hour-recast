@@ -9,6 +9,7 @@ use crate::skirmish::object_state::{
 };
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub(super) gaining_subdual: bool,
     pub(super) special: SpecialState,
@@ -17,17 +18,20 @@ pub(super) struct State {
     pub(super) defection: Defection,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct SpecialState {
     pub(super) cheering: bool,
     pub(super) until: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct StatusDamage {
     pub(super) painted: bool,
     to_heal: bool,
     pub(super) until: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct TemporaryBonus {
     pub(super) bonus: Option<u8>,
     pub(super) until: u32,
@@ -35,6 +39,7 @@ pub(super) struct TemporaryBonus {
     pub(super) frenzy_tint: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Defection {
     pub(super) undetected: bool,
     start: u32,

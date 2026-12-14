@@ -235,7 +235,8 @@ void position(Coord3D point) { bits(point.x); bits(point.y); bits(point.z); }
 
 
 def rust_sampler():
-    source = (PROJECT / "crates/generals-sim/src/skirmish/path_following.rs").read_text()
+    source = reference_support.without_persistence_annotations(
+        (PROJECT / "crates/generals-sim/src/skirmish/path_following.rs").read_text())
     # Keep the production samplers/helpers verbatim. Exclude debug formatting,
     # caller arrival adapters and route mutations. The C++ fixture supplies its
     # own nodes and does not execute Path::appendNode or Path::updateLastNode.

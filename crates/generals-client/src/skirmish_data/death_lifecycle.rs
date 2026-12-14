@@ -1,5 +1,6 @@
 //! Native Terrorist and toxin-corpse modules; unsupported death forms fail admission.
-use super::{blocks, definition, duration_frames, field, scalar};
+use super::{blocks, definition, field, scalar};
+use crate::skirmish_data::fields::module_frames;
 use generals_assets::content::{ContentFile, ContentLine, Declaration};
 use generals_sim::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use generals_sim::skirmish::{
@@ -151,10 +152,6 @@ fn coefficient(lines: &[ContentLine], name: &str, default: f32) -> Result<f32, B
     super::locomotor::per_frame(lines, 1, name, default, FRAME_SECONDS)
 }
 
-fn frames(lines: &[ContentLine], name: &str) -> Result<u32, Box<dyn Error>> {
-    field(lines, 1, name).map_or(Ok(0), duration_frames)
-}
-
 fn slow(
     files: &[ContentFile],
     module: &[ContentLine],
@@ -236,12 +233,12 @@ fn slow(
                 super::finite_number(value.trim_end_matches('%')).map(|value| value * 0.01)
             })?,
         sink_delay: [
-            frames(module, "SinkDelay")?,
-            frames(module, "SinkDelayVariance")?,
+            module_frames(module, "SinkDelay")?,
+            module_frames(module, "SinkDelayVariance")?,
         ],
         destruction_delay: [
-            frames(module, "DestructionDelay")?,
-            frames(module, "DestructionDelayVariance")?,
+            module_frames(module, "DestructionDelay")?,
+            module_frames(module, "DestructionDelayVariance")?,
         ],
         sink_rate: coefficient(module, "SinkRate", 0.0)?,
         fling,

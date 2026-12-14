@@ -5,6 +5,7 @@ mod states;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct TransportRules {
     pub door_delay: u32,
     pub exit_bone: String,
@@ -14,13 +15,13 @@ pub struct TransportRules {
 }
 
 // The real OCL creation callback owns its copy while newObject runs constructors.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Payload {
     pub object: String,
     pub count: i32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Rules {
     pub name: String,
     pub transport: String,
@@ -41,14 +42,14 @@ pub struct Rules {
     pub decal: Option<(f32, super::radius_decal::Template)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct TransportStart {
     pub preferred_height: bool,
     pub max_speed: bool,
     pub delay_delivery_max: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Release {
     pub drop_offset: [f32; 3],
     pub drop_delay: u32,
@@ -59,7 +60,7 @@ pub struct Release {
     pub fire_weapon: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct VisiblePayload {
     pub per_interval: u32,
     pub count: u32,
@@ -69,7 +70,7 @@ pub struct VisiblePayload {
     pub weapon: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Dive {
     pub start: f32,
     pub end: f32,
@@ -77,7 +78,7 @@ pub struct Dive {
     pub effect: String,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Approach,
     Delivering,
@@ -87,6 +88,7 @@ enum Phase {
     CleanUp,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Mission {
     list: usize,
     move_to: [f32; 3],
@@ -100,12 +102,14 @@ struct Mission {
     dive: DiveState,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum DiveState {
     Before,
     Diving,
     After,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     mission: Option<Mission>,
     previous_squared: f32,

@@ -22,10 +22,12 @@ pub(super) fn audio() -> SourceAudio {
         );
     }
     SourceAudio {
+        eva_enabled: true,
         speech_disallowed: false,
         events,
         samples,
         units: Vec::new(),
+        volumes: super::volumes::Volumes::new(1.0, 0.2, 0.3, 0.7),
         settings: data::Settings {
             speech_volume: 0.7,
             streaming_folder: "Speech".into(),
@@ -58,15 +60,90 @@ pub(super) fn audio() -> SourceAudio {
         pilot: String::new(),
         object_fx: BTreeMap::new(),
         object_sounds: super::object_sounds::State::new(),
+        move_sounds: super::lifecycle::State::new(),
         research: Vec::new(),
         requests: Vec::new(),
         volume_changes: Vec::new(),
         listener: Vec3::ZERO,
+        listener_right: Vec3::X,
         zoom_volume: 1.0,
         generation: 0,
         serial: 0,
         music: Music::test_fixture(),
     }
+}
+
+#[test]
+fn positional_sound_uses_final_cell_after_rng_with_global_critical_and_2d_exceptions() {
+    let mut hidden = audio();
+    let mut clear = audio();
+    for audio in [&mut hidden, &mut clear] {
+        let event = audio.events.get_mut("click").unwrap();
+        event.world = true;
+        event.restrictions = data::ST_SHROUDED;
+        event.pitch = [0.8, 1.2];
+    }
+    hidden.fx("click", [10.0, 20.0, 30.0], false);
+    clear.fx("click", [10.0, 20.0, 30.0], true);
+    assert!(hidden.requests.is_empty());
+    assert_eq!(
+        clear.requests[0].position,
+        Some(Vec3::new(10.0, 30.0, -20.0))
+    );
+    assert_eq!(
+        hidden.random.lock().unwrap().index(10_000),
+        clear.random.lock().unwrap().index(10_000)
+    );
+    hidden.events.get_mut("click").unwrap().priority = 4;
+    hidden.fx("click", [10.0, 20.0, 30.0], false);
+    hidden.events.get_mut("click").unwrap().priority = 0;
+    hidden.events.get_mut("click").unwrap().restrictions |= data::ST_GLOBAL;
+    hidden.fx("click", [10.0, 20.0, 30.0], false);
+    hidden.events.get_mut("click").unwrap().restrictions = data::ST_SHROUDED;
+    hidden.events.get_mut("click").unwrap().world = false;
+    hidden.fx("click", [10.0, 20.0, 30.0], false);
+    assert_eq!(hidden.requests.len(), 3);
+}
+
+#[test]
+fn missing_later_finite_portion_keeps_attack_and_does_not_skip_to_decay() {
+    let mut audio = audio();
+    let event = audio.events.get_mut("click").unwrap();
+    event.attack = vec!["first".into()];
+    event.sounds = vec!["missing-body".into()];
+    event.decay = vec!["second".into()];
+    audio.samples.insert("missing-body".into(), None);
+    audio.ui("click");
+    assert_eq!(audio.requests.len(), 1);
+    let samples = &audio.requests[0].samples;
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].clone().collect::<Vec<_>>(), [0.1; 32]);
+}
+
+#[test]
+fn missing_attack_still_consumes_original_decay_variant_draw() {
+    let mut present = audio();
+    let mut missing = audio();
+    for audio in [&mut present, &mut missing] {
+        let event = audio.events.get_mut("click").unwrap();
+        event.attack = vec!["attack-a".into(), "attack-b".into()];
+        event.decay = vec!["decay-a".into(), "decay-b".into(), "decay-c".into()];
+        event.pitch = [0.8, 1.2];
+        let sample = audio.samples["click"].clone();
+        for name in ["attack-a", "attack-b", "decay-a", "decay-b", "decay-c"] {
+            audio.samples.insert(name.into(), sample.clone());
+        }
+    }
+    missing.samples.insert("attack-a".into(), None);
+    missing.samples.insert("attack-b".into(), None);
+    present.ui("click");
+    missing.ui("click");
+    assert_eq!(present.requests.len(), 1);
+    assert!(missing.requests.is_empty());
+    assert_eq!(
+        present.random.lock().unwrap().index(10_000),
+        missing.random.lock().unwrap().index(10_000)
+    );
 }
 
 #[test]

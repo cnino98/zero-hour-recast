@@ -1,5 +1,7 @@
+mod rigid;
 use crate::source_material::ALPHA_TEST_THRESHOLD;
 use crate::world_data::SOURCE_TO_RENDER;
+pub use rigid::{CLEAR_DRAWABLE, RigidMesh, update_rigid_meshes};
 #[cfg(test)]
 mod deformation_tests;
 #[cfg(all(test, local_validation))]
@@ -23,6 +25,7 @@ use std::{collections::BTreeMap, error::Error};
 use generals_assets::w3d::{GEOMETRY_TYPE_MASK, GEOMETRY_TYPE_SKIN, MESH_FLAG_HIDDEN};
 
 pub struct Part {
+    pub rigid_mesh: Option<generals_assets::w3d::SharedRigidGeometry>,
     pub submission: Option<crate::sorted_view::submission::ModelSubmission>,
     pub light_bounds: Option<crate::light_environment::Bounds>,
     pub order: RenderOrder,
@@ -97,7 +100,6 @@ pub struct Pickable;
 
 pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
     let mut result = Vec::new();
-    let scene_bounds = convert_bounds(&model.scene_bounds);
     for (mesh_index, mesh) in model.meshes.iter().enumerate() {
         if mesh.attributes & MESH_FLAG_HIDDEN != 0 {
             continue;
@@ -111,7 +113,7 @@ pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
         {
             return Err(format!("{} exceeds the original skin vertex buffer", mesh.name).into());
         }
-        let registration = registration(mesh, materials, scene_bounds);
+        let registration = registration(model, mesh, materials)?;
         for (pass_index, pass) in materials.passes.iter().enumerate() {
             let mut groups = BTreeMap::<(u32, u32, u32, u32), Vec<usize>>::new();
             for (face, triangle) in mesh.indices.chunks_exact(3).enumerate() {
@@ -163,6 +165,7 @@ pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
                 part.submission = Some(crate::sorted_view::submission::ModelSubmission {
                     mesh: registration.clone(),
                     color: [0; 3],
+                    rigid_model_world: None,
                     bound_transform: crate::sorted_view::submission::bound_transform(
                         mesh.bound_transform,
                     ),
@@ -185,38 +188,91 @@ pub fn parts(model: &Model) -> Result<Vec<Part>, Box<dyn Error>> {
     Ok(result)
 }
 
+/// The first native slice keeps skins and triangle-sorted/static-sort meshes
+/// on their existing CPU path. Every material part of a mesh agrees on this.
+pub fn can_instance_rigid(mesh: &SourceMesh) -> bool {
+    mesh.rigid_geometry().is_some()
+        && mesh.sort_level == 0
+        && mesh.materials.as_ref().is_some_and(|materials| {
+            !materials.passes[0].shader_ids.iter().any(|&id| {
+                let shader = materials.shaders[usize::try_from(id).expect("validated shader")];
+                shader[3] != 0 && shader[12] == 0
+            })
+        })
+}
+
 fn registration(
+    model: &Model,
     mesh: &SourceMesh,
     materials: &Materials,
-    scene_bounds: bevy::camera::primitives::Aabb,
-) -> std::sync::Arc<crate::sorted_view::submission::MeshRegistration> {
-    std::sync::Arc::new(crate::sorted_view::submission::MeshRegistration {
-        name: mesh.name.to_ascii_lowercase(),
-        house_color: mesh
-            .name
-            .rsplit('.')
-            .next()
-            .is_some_and(|name| name.to_ascii_uppercase().starts_with("HOUSECOLOR"))
-            || materials
-                .textures
-                .iter()
-                .any(|texture| texture.name.to_ascii_uppercase().starts_with("ZHC")),
-        bounds: original_bounds(mesh),
-        scene_bounds,
-        sphere_radius: mesh.sphere_radius * SOURCE_TO_RENDER,
-        sphere_center: Vec3::new(
-            mesh.sphere_center[0],
-            mesh.sphere_center[2],
-            -mesh.sphere_center[1],
-        ) * SOURCE_TO_RENDER,
-        vertices: mesh.positions.len(),
-        indices: mesh.indices.len() * materials.passes.len(),
-        skin: mesh.attributes & GEOMETRY_TYPE_MASK == GEOMETRY_TYPE_SKIN,
-    })
+) -> Result<std::sync::Arc<crate::sorted_view::submission::MeshRegistration>, Box<dyn Error>> {
+    let (center, radius) = if let Some(sphere) = &model.scene_sphere {
+        (sphere.center, sphere.radius)
+    } else if !model.hlod {
+        (mesh.sphere_center, mesh.sphere_radius)
+    } else {
+        return Err(format!("unresolved HLOD prototype sphere for {}", mesh.name).into());
+    };
+    Ok(std::sync::Arc::new(
+        crate::sorted_view::submission::MeshRegistration {
+            name: mesh.name.to_ascii_lowercase(),
+            house_color: mesh
+                .name
+                .rsplit('.')
+                .next()
+                .is_some_and(|name| name.to_ascii_uppercase().starts_with("HOUSECOLOR"))
+                || materials
+                    .textures
+                    .iter()
+                    .any(|texture| texture.name.to_ascii_uppercase().starts_with("ZHC")),
+            bounds: original_bounds(mesh),
+            scene_bounds: convert_bounds(&model.scene_bounds),
+            scene_sphere: bevy::camera::primitives::Sphere {
+                center: (Vec3::new(center[0], center[2], -center[1]) * SOURCE_TO_RENDER).into(),
+                radius: radius * SOURCE_TO_RENDER,
+            },
+            sphere_radius: mesh.sphere_radius * SOURCE_TO_RENDER,
+            sphere_center: Vec3::new(
+                mesh.sphere_center[0],
+                mesh.sphere_center[2],
+                -mesh.sphere_center[1],
+            ) * SOURCE_TO_RENDER,
+            vertices: mesh.positions.len(),
+            indices: mesh.indices.len() * materials.passes.len(),
+            skin: mesh.attributes & GEOMETRY_TYPE_MASK == GEOMETRY_TYPE_SKIN,
+        },
+    ))
 }
 
 fn original_bounds(mesh: &SourceMesh) -> bevy::camera::primitives::Aabb {
     convert_bounds(&mesh.bounds)
+}
+
+#[must_use]
+pub fn rigid_part_mesh(
+    mut mesh: Mesh,
+    source: &generals_assets::w3d::SharedRigidGeometry,
+    vertices: &[usize],
+) -> Mesh {
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vertices
+            .iter()
+            .map(|&vertex| render_point(source.positions[vertex], SOURCE_TO_RENDER))
+            .collect::<Vec<_>>(),
+    );
+    if let Some(normals) = &source.normals {
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_NORMAL,
+            vertices
+                .iter()
+                .map(|&vertex| render_point(normals[vertex], 1.0))
+                .collect::<Vec<_>>(),
+        );
+    } else {
+        mesh.compute_flat_normals();
+    }
+    mesh
 }
 fn convert_bounds(bounds: &generals_assets::w3d::Bounds) -> bevy::camera::primitives::Aabb {
     bevy::camera::primitives::Aabb::from_min_max(
@@ -326,14 +382,20 @@ fn part(
     let texture_id = texture_ids[0];
     let texture = if shader[8] != 0 && texture_id != u32::MAX {
         let texture = &materials.textures[usize::try_from(texture_id)?];
-        Some((texture.name.to_ascii_lowercase(), texture.attributes & 0x18))
+        Some((
+            texture.name.to_ascii_lowercase(),
+            texture.attributes & crate::source_texture::levels::ATTRIBUTES,
+        ))
     } else {
         None
     };
     let detail_active = shader[8] != 0 && (shader[9] != 0 || shader[10] != 0);
     let detail_texture = if detail_active && texture_ids[1] != u32::MAX {
         let texture = &materials.textures[usize::try_from(texture_ids[1])?];
-        Some((texture.name.to_ascii_lowercase(), texture.attributes & 0x18))
+        Some((
+            texture.name.to_ascii_lowercase(),
+            texture.attributes & crate::source_texture::levels::ATTRIBUTES,
+        ))
     } else {
         None
     };
@@ -361,7 +423,13 @@ fn part(
     } else {
         -1.0
     };
+    let rigid_mesh = if can_instance_rigid(source) {
+        source.shared_rigid_geometry()
+    } else {
+        None
+    };
     Ok(Part {
+        rigid_mesh,
         light_bounds: None,
         submission: None,
         order: render_order(source, materials)?,
@@ -493,6 +561,9 @@ fn validate_deformation<'a>(
     let pose = poses
         .get(binding.mesh)
         .ok_or("animation mesh binding missing")?;
+    if pose.rigid_transform.is_some() {
+        return Err("rigid render pose requires shared local geometry".into());
+    }
     // Validate every source index before touching a live asset. The prepared
     // expanded triangle topology and its UV/color buffers remain unchanged.
     if binding.vertices.iter().any(|&index| {

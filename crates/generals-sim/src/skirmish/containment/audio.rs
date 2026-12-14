@@ -1,11 +1,13 @@
 //! `OpenContain::doLoadSound/doUnloadSound`, `SuperHackers` 2bfaea60.
 use super::Skirmish;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct AudioState {
     pub(super) enabled: bool,
     pub(super) frames: [u64; 2],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum SoundHook {
     EnterSound,
     ExitSound,
@@ -14,6 +16,7 @@ pub enum SoundHook {
     SoundFalling,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Sound {
     pub frame: u64,
     pub object: usize,

@@ -1,6 +1,4 @@
 //! World cursor names from `InGameUI::createMouseoverHint` and `Mouse::drawTooltip`.
-use crate::fonts::{POINTS_PER_INCH, SOURCE_FONT_DPI};
-use crate::playtest_ui::UI_DESIGN_WIDTH;
 use crate::{
     control_bar::UiData,
     input::Mouse,
@@ -16,7 +14,6 @@ use std::{error::Error, time::Duration};
 pub struct Style {
     font: Option<Font>,
     points: f32,
-    font_adjustment: f32,
     delay: Duration,
     fill: Duration,
     width_fraction: f32,
@@ -60,7 +57,6 @@ pub fn load(assets: &VirtualAssets) -> Result<Style, Box<dyn Error>> {
             bold.eq_ignore_ascii_case("yes"),
         )?),
         points: size.parse()?,
-        font_adjustment: text(language, 0, "ResolutionFontAdjustment")?.parse()?,
         delay: Duration::from_millis(value("TooltipDelayTime")?.parse()?),
         fill: Duration::from_millis(value("TooltipFillTime")?.parse()?),
         width_fraction: value("TooltipWidth")?.parse::<f32>()? / 100.0,
@@ -83,13 +79,6 @@ const fn rgba([red, green, blue, alpha]: [u8; 4]) -> Color {
 }
 
 impl Style {
-    fn font_pixels(&self, width: f32) -> f32 {
-        // GlobalLanguage::adjustFontSize, then FontCharsClass's MulDiv(points, 96, 72).
-        let increase = (width / UI_DESIGN_WIDTH - 1.0) * self.font_adjustment;
-        let scale = (1.0 + increase).max(1.0);
-        ((self.points * scale).floor() * SOURCE_FONT_DPI / POINTS_PER_INCH).round()
-    }
-
     fn text_color(&self, owner: Option<u32>) -> Color {
         self.player_color(owner.filter(|_| self.player_colors[0]), self.text, 255)
     }
@@ -183,7 +172,12 @@ pub fn spawn(
                     .with_child((
                         Label { highlight },
                         Text::default(),
-                        TextFont::default().with_font(font.clone()),
+                        crate::fonts::NativeFont,
+                        TextFont {
+                            font: font.clone().into(),
+                            font_features: crate::fonts::native_features(),
+                            ..default()
+                        },
                         TextColor::default(),
                         TextShadow {
                             offset: Vec2::ONE,
@@ -257,13 +251,21 @@ pub fn update(
     let tooltip = target
         .filter(|_| battle.simulation.map_script_fade().is_none())
         .and_then(|id| hint(battle, data, id));
-    view.draw(style, cursor, tooltip, elapsed, &mut hover);
+    view.draw(
+        style,
+        &data.window_fonts.policy,
+        cursor,
+        tooltip,
+        elapsed,
+        &mut hover,
+    );
 }
 
 impl View<'_, '_> {
     fn draw(
         mut self,
         style: &Style,
+        policy: &crate::fonts::Policy,
         cursor: Option<Vec2>,
         tooltip: Option<(String, Option<u32>)>,
         elapsed: Option<Duration>,
@@ -285,7 +287,7 @@ impl View<'_, '_> {
         } else {
             width.min(screen.x)
         };
-        let font_size = FontSize::Px(style.font_pixels(screen.x) / scale);
+        let font_size = FontSize::Px(policy.pixels(style.points, true, screen, scale.recip()));
         let mut size = Vec2::ZERO;
         let mut matched = true;
         for (label, mut node, mut text, mut font, mut color, mut shadow, layout) in &mut self.labels
@@ -395,7 +397,10 @@ fn tooltip_origin(cursor: Vec2, size: Vec2, screen: Vec2) -> Vec2 {
 
 fn identity(game: &Skirmish, target: usize, local: usize) -> Appearance {
     let actor = &game.entities[target];
-    if !game.allied(actor.owner, local)
+    let owner = game
+        .container_apparent_owner(target, local)
+        .unwrap_or(actor.owner);
+    if !game.allied(owner, local)
         && game.player_active(local)
         && game.catalog[actor.type_index]
             .kind_of
@@ -407,14 +412,14 @@ fn identity(game: &Skirmish, target: usize, local: usize) -> Appearance {
     }
     Appearance {
         type_index: actor.type_index,
-        owner: actor.owner,
+        owner,
     }
 }
 
 fn hint(battle: &Match, data: &UiData, target: usize) -> Option<(String, Option<u32>)> {
     let game = &battle.simulation;
     let actor = game.entities.get(target)?;
-    let observer = battle.resource_owner()?;
+    let observer = battle.viewed_player();
     if !actor.exists()
         || !matches!(
             game.visibility_cell(observer, actor.position),
@@ -423,12 +428,12 @@ fn hint(battle: &Match, data: &UiData, target: usize) -> Option<(String, Option<
     {
         return None;
     }
-    let appearance = identity(game, target, 0);
+    let appearance = identity(game, target, battle.local_player());
     let display_name = &data.units.get(appearance.type_index)?.name;
     if display_name == data.label("OBJECT:Prop") {
         return None;
     }
-    let name = if display_name.is_empty() {
+    let mut name = if display_name.is_empty() {
         data.label(&format!(
             "ThingTemplate:{}",
             game.catalog[actor.type_index].name
@@ -437,6 +442,25 @@ fn hint(battle: &Match, data: &UiData, target: usize) -> Option<(String, Option<
     } else {
         display_name.clone()
     };
+    if let Some(value) = game.warehouse_value(target) {
+        name.push_str(
+            &data
+                .label("TOOLTIP:SupplyWarehouse")
+                .replace("%d", &value.to_string()),
+        );
+    }
+    if game
+        .slots
+        .get(appearance.owner)
+        .is_some_and(|slot| slot.occupied)
+    {
+        name.push('\n');
+        name.push_str(crate::playtest_ui::results::player_name(
+            battle,
+            data,
+            appearance.owner,
+        ));
+    }
     Some((name, game.players.get(appearance.owner)?.color))
 }
 

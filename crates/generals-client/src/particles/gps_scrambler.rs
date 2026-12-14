@@ -16,7 +16,7 @@ impl Particles {
     pub(super) fn gps_scrambler_effects(
         &mut self,
         game: &Skirmish,
-        random: &mut impl FnMut(f32, f32) -> f32,
+        random: &mut impl crate::particles::Random,
     ) {
         for event in &game.presentation.stealth_events {
             match *event {

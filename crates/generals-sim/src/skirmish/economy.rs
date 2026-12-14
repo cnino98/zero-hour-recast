@@ -5,8 +5,10 @@ use crate::skirmish::object_state::{
 #[cfg(test)]
 mod collector_spawn_tests;
 mod money;
+mod tooltip;
 pub use money::Event as MoneyDepositEvent;
 pub(super) use money::State as MoneyState;
+pub use tooltip::ProductionTooltipStatus;
 mod dock;
 mod docking;
 mod warehouse;
@@ -27,6 +29,7 @@ use num_traits::ToPrimitive;
 pub(super) use super::ai_dispatch::supply::State as SupplyAi;
 
 // Player::m_energy owns production, consumption and sabotage timing.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Energy {
     pub(super) sabotaged_until: u64,
     pub(super) brownout: bool,
@@ -52,6 +55,10 @@ impl Energy {
 }
 
 impl super::Player {
+    #[must_use]
+    pub const fn has_sufficient_power(&self, frame: u64) -> bool {
+        frame >= self.energy.sabotaged_until && self.energy.native[0] >= self.energy.native[1]
+    }
     #[must_use]
     pub const fn energy(&self) -> (f32, f32) {
         (self.energy.production, self.energy.consumption)
@@ -609,10 +616,12 @@ impl Skirmish {
                     .statistics
                     .money_spent += self.build_cost(self.entities[building].owner, type_index);
             }
+            self.academy_produced(building);
             // Player::onStructureConstructionComplete adjusts power before notifying AI.
             self.update_power();
             self.opponent_structure_produced(building);
             self.map_structure_produced(building);
+            self.advisor_structure_completed(building);
             self.native_build_complete(building);
             self.observe_ground_partition(building);
             self.observe_visibility(building);
@@ -678,12 +687,16 @@ impl Skirmish {
                 let production = &self.entities[producer].production_queue_at(ordinal)[0];
                 let remaining = production.quantity - production.produced;
                 for _ in 0..remaining {
-                    if !self.production_exit_ready(producer, ordinal)
-                        || self
-                            .spawn_produced_unit_at(producer, type_index, false, ordinal)
-                            .is_none()
-                    {
+                    if !self.production_exit_ready(producer, ordinal) {
                         continue;
+                    }
+                    let Some(spawned) =
+                        self.spawn_produced_unit_at(producer, type_index, false, ordinal)
+                    else {
+                        continue;
+                    };
+                    if self.entities[producer].production_queue_at(ordinal)[0].produced == 0 {
+                        self.sound_callback(spawned, super::sound_callbacks::Kind::ProducedFirst);
                     }
                     self.entities[producer].production_queue_at_mut(ordinal)[0].produced += 1;
                     self.entities[producer].production_queue_at_mut(ordinal)[0].parking_door = None;

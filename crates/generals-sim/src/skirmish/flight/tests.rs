@@ -54,6 +54,123 @@ fn setup(appearance: Appearance) -> (crate::skirmish::Skirmish, usize) {
 }
 
 #[test]
+fn amphibious_hover_routes_across_water_with_surface_height_without_air_or_cliff_permission() {
+    use crate::skirmish::{MovementSurface, ai_goals::COMMAND_FROM_SCRIPT};
+    use crate::{
+        Cell,
+        terrain::{TerrainMap, WaterPolygon},
+    };
+
+    let (mut game, id) = setup(Appearance::Hover);
+    let kind = game.entities[id].type_index;
+    let unit = &mut game.catalog[kind];
+    unit.movement_surface = MovementSurface::Ground;
+    unit.locomotor.legal_surfaces = 3;
+    unit.speed = 40.0;
+    unit.locomotor.speed_damaged = 30.0;
+    unit.preferred_height = 4.0;
+    unit.locomotor.flight.as_mut().unwrap().preferred_height = 4.0;
+    let mut terrain = TerrainMap::classify(
+        80,
+        60,
+        (0..60).map(|y| Cell { x: 60, y }),
+        (20..31).flat_map(|x| (0..60).map(move |y| Cell { x, y })),
+    )
+    .unwrap();
+    terrain.set_water_polygons(vec![
+        WaterPolygon::new(vec![
+            [200, 0, 25],
+            [310, 0, 25],
+            [310, 600, 25],
+            [200, 600, 25],
+        ])
+        .unwrap(),
+    ]);
+    game.configure_movement_terrain(terrain).unwrap();
+    game.set_object_position(id, [100.0, 400.0, 4.0]);
+    game.entities[id].ai.mood.next_check = u64::MAX;
+    assert!(
+        game.movement_path(id, [100.0, 400.0], [450.0, 400.0])
+            .is_some()
+    );
+    assert!(
+        game.movement_path(id, [100.0, 400.0], [700.0, 400.0])
+            .is_none()
+    );
+    let ground = game.spawn(
+        game.type_for(0, Kind::Builder).unwrap(),
+        0,
+        [100.0, 430.0],
+        true,
+    );
+    assert!(
+        game.movement_path(ground, [100.0, 430.0], [450.0, 430.0])
+            .is_none()
+    );
+    game.native_move_from(id, [450.0, 400.0, 0.0], COMMAND_FROM_SCRIPT);
+    let mut water_height = None;
+    let mut routed = false;
+    for _ in 0..900 {
+        game.step();
+        routed |= game.entities[id].ai.ground_path.is_some();
+        if (240.0..290.0).contains(&game.entities[id].position[0]) {
+            water_height = Some(game.object_position(id)[2]);
+            assert!(
+                game.model_flags(&game.entities[id], [0.5, 0.1])
+                    .contains("OVER_WATER")
+            );
+        }
+    }
+    assert!(
+        routed,
+        "amphibious movement must use native ground/water routing"
+    );
+    assert!(water_height.is_some_and(|height| height > 25.0));
+    assert!(game.entities[id].position[0] > 400.0);
+    assert!((game.object_position(id)[2] - 4.0).abs() < 1.0);
+    assert!(
+        !game
+            .model_flags(&game.entities[id], [0.5, 0.1])
+            .contains("OVER_WATER")
+    );
+}
+
+#[test]
+fn hover_water_condition_changes_only_during_movement_and_survives_idle() {
+    use crate::terrain::WaterPolygon;
+    let (mut game, id) = setup(Appearance::Hover);
+    game.movement_terrain.set_water_polygons(vec![
+        WaterPolygon::new(vec![
+            [50, 50, 25],
+            [150, 50, 25],
+            [150, 150, 25],
+            [50, 150, 25],
+        ])
+        .unwrap(),
+    ]);
+    assert!(!game.travel_flight(id, [300.0, 100.0], 1.0));
+    game.update_flight(id);
+    assert!(
+        game.model_flags(&game.entities[id], [0.5, 0.1])
+            .contains("OVER_WATER")
+    );
+    game.entities[id].flight.as_mut().unwrap().goal = None;
+    game.movement_terrain.set_water_polygons(Vec::new());
+    game.update_flight(id);
+    assert!(
+        game.model_flags(&game.entities[id], [0.5, 0.1])
+            .contains("OVER_WATER")
+    );
+    assert!(!game.travel_flight(id, [300.0, 100.0], 1.0));
+    game.update_flight(id);
+    assert!(
+        !game
+            .model_flags(&game.entities[id], [0.5, 0.1])
+            .contains("OVER_WATER")
+    );
+}
+
+#[test]
 fn stationary_spy_hover_tracks_water_surface_and_other_drones_track_bridge_layers() {
     use crate::terrain::{BridgeGeometry, WaterPolygon};
 

@@ -171,6 +171,67 @@ fn temporary_deadline_is_strict_and_original_command_remains_available() {
 }
 
 #[test]
+fn yielding_with_a_destroyed_path_waits_once_then_resumes_the_parent_order() {
+    use crate::skirmish::persistence;
+
+    let baseline = game();
+    let mut game = game();
+    let tank = game.type_for(0, Kind::Tank).unwrap();
+    let id = game.spawn(tank, 0, [105.0, 105.0], true);
+    let destination = [355.0, 105.0];
+    game.move_to(id, destination).unwrap();
+    game.process_path_service();
+    let actor = &mut game.entities[id];
+    actor.ai.blocking.temporary = Some(TemporaryState::Movement(MoveAside {
+        kind: TemporaryKind::OutOfWay,
+        parent_goal: Some(destination),
+        goal: [105.0, 155.0],
+        until: 300,
+    }));
+    // Completion can destroy the path while the temporary state retains its goal.
+    actor.ai.ground_path = None;
+    actor.ai.path.clear();
+    assert!(actor.ai.path_endpoint.is_some());
+    assert!(game.update_move_aside(id));
+    assert!(game.entities[id].ai.path_request.pending.is_none());
+    let key = persistence::identity(&game, [1; 32], [2; 32], [3; 32]).unwrap();
+    let saved = persistence::encode(&game, &key).unwrap();
+    let mut restored = persistence::restore(&saved, baseline, &key).unwrap();
+    assert!(!restored.update_move_aside(id));
+    assert!(!game.update_move_aside(id));
+    assert_eq!(
+        persistence::digest(&game).unwrap(),
+        persistence::digest(&restored).unwrap()
+    );
+    let actor = &game.entities[id];
+    assert!(
+        matches!(actor.ai.order, Order::Move(goal) if goal.map(f32::to_bits) == destination.map(f32::to_bits))
+    );
+    assert_eq!(actor.position.map(f32::to_bits), [105.0_f32.to_bits(); 2]);
+    assert!(actor.ai.blocking.temporary_goal().is_none());
+}
+
+#[test]
+fn effectively_dead_yielding_unit_exits_before_waiting_for_a_path() {
+    let mut game = game();
+    let tank = game.type_for(0, Kind::Tank).unwrap();
+    let id = game.spawn(tank, 0, [105.0, 105.0], true);
+    game.move_to(id, [355.0, 105.0]).unwrap();
+    let actor = &mut game.entities[id];
+    actor.ai.blocking.temporary = Some(TemporaryState::Movement(MoveAside {
+        kind: TemporaryKind::OutOfWayWaiting,
+        parent_goal: None,
+        goal: [105.0, 155.0],
+        until: 300,
+    }));
+    assert!(actor.ai.path_request.pending.is_some());
+    assert!(game.update_move_aside(id));
+    game.entities[id].set_effectively_dead(true);
+    assert!(!game.update_move_aside(id));
+    assert!(game.entities[id].ai.path_request.pending.is_none());
+}
+
+#[test]
 fn native_idle_query_observes_the_parent_even_during_temporary_motion() {
     let mut game = game();
     let tank = game.type_for(0, Kind::Tank).unwrap();

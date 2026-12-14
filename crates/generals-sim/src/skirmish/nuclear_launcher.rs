@@ -1,6 +1,7 @@
 //! SH `MissileLauncherBuildingUpdate` door, timer and launch callbacks.
 use super::{Entity, Skirmish, object_sounds::Action};
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub power: String,
     pub open_frames: u32,
@@ -10,7 +11,7 @@ pub struct Rules {
     pub open_sound: String,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Door {
     #[default]
     Closed,
@@ -20,7 +21,7 @@ enum Door {
     Closing,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(in crate::skirmish) struct State {
     door: Door,
     next: Door,

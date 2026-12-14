@@ -3,6 +3,7 @@ use super::{Skirmish, progression::integer_real, radius_decal};
 use num_traits::ToPrimitive;
 use std::f32::consts::TAU;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub final_vision: f32,
     pub change_interval: u32,
@@ -14,7 +15,7 @@ pub struct Rules {
     pub grid_decal: Option<radius_decal::Template>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     NotStarted,
     Growing,
@@ -24,6 +25,7 @@ enum Phase {
     Sleeping,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     phase: Phase,
     remaining: u32,

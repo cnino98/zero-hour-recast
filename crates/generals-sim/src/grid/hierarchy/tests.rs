@@ -8,7 +8,7 @@ fn native_hierarchy_cost_rounds_euclidean_distance_after_double_sqrt() {
     assert_eq!(hier_cost(Cell { x: 9, y: 4 }, Cell { x: 9, y: 5 }), 10);
 }
 
-fn fixture(mode: u8) -> (Grid, HierarchyQuery, BTreeMap<u8, RouteUnits>) {
+fn fixture(mode: u8) -> (Grid, HierarchyQuery, BTreeMap<u8, RouteUnits<'static>>) {
     let mut grid = Grid::new(30, 10, []).unwrap();
     let mut units = RouteUnits::new();
     let mut query = HierarchyQuery {
@@ -194,7 +194,7 @@ fn group_corridor_margin_checks_only_four_native_corners() {
     assert!(passable(Some(&blocks), Cell { x: 10, y: 10 }));
 }
 
-fn existing(units: &mut RouteUnits, x: u16, coordinate: Cell, cost: u32, total: u32) {
+fn existing(units: &mut RouteUnits<'_>, x: u16, coordinate: Cell, cost: u32, total: u32) {
     let cell = Cell { x, y: 5 };
     units.info_cells.insert(cell);
     units.info_records.insert(

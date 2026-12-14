@@ -9,17 +9,20 @@ use crate::skirmish::LOGIC_FRAMES_PER_SECOND_REAL;
 use super::ai_dispatch::{WeaponStatus, native_frame};
 use num_traits::ToPrimitive;
 
+#[derive(serde::Serialize)]
 pub struct ContinuousFire {
     pub mean_shots: i32,
     pub fast_shots: i32,
     pub coast_frames: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct PreAttack {
     pub start: u64,
     pub frames: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct WeaponState {
     pub status: WeaponStatus,
     pub leech_range_active: bool,

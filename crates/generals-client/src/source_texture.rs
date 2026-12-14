@@ -9,9 +9,12 @@ use bevy::{
 };
 use generals_assets::{AssetError, virtual_assets::VirtualAssets};
 use std::error::Error;
+pub mod filtering;
+pub mod levels;
+pub mod terrain_filter;
 
 pub fn load(assets: &VirtualAssets, name: &str) -> Result<Image, Box<dyn Error>> {
-    read(assets, name)?.ok_or_else(|| {
+    read(assets, name, false)?.ok_or_else(|| {
         format!("cannot load original texture {name}: DDS and TGA are absent").into()
     })
 }
@@ -20,14 +23,14 @@ pub fn load(assets: &VirtualAssets, name: &str) -> Result<Image, Box<dyn Error>>
 /// # Errors
 /// Preserves I/O and texture decoding errors; only absent files use the surface.
 pub fn load_w3d(assets: &VirtualAssets, name: &str) -> Result<Image, Box<dyn Error>> {
-    if let Some(image) = read(assets, name)? {
+    if let Some(image) = read(assets, name, true)? {
         return Ok(image);
     }
     eprintln!("Original W3D texture absent: {name}; binding native MissingTexture");
     Ok(missing_mesh_texture())
 }
 
-fn read(assets: &VirtualAssets, name: &str) -> Result<Option<Image>, Box<dyn Error>> {
+fn read(assets: &VirtualAssets, name: &str, model: bool) -> Result<Option<Image>, Box<dyn Error>> {
     let mut failures = Vec::new();
     for extension in ["dds", "tga"] {
         let asset = match texture_asset(assets, name, extension) {
@@ -45,7 +48,12 @@ fn read(assets: &VirtualAssets, name: &str) -> Result<Option<Image>, Box<dyn Err
             sampler(),
             RenderAssetUsages::default(),
         ) {
-            Ok(image) => return Ok(Some(image)),
+            Ok(mut image) => {
+                if model && extension == "tga" {
+                    levels::generate(&mut image);
+                }
+                return Ok(Some(image));
+            }
             Err(error) => failures.push(format!("{path}: {error}")),
         }
     }
@@ -103,14 +111,7 @@ pub fn ui_pixels(
 }
 
 fn sampler() -> ImageSampler {
-    ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..Default::default()
-    })
+    ImageSampler::Descriptor(filtering::sampler())
 }
 
 fn missing_mesh_texture() -> Image {
@@ -144,6 +145,17 @@ fn missing_mesh_texture() -> Image {
 }
 
 pub fn load_terrain(
+    assets: &VirtualAssets,
+    name: &str,
+    extent: u32,
+) -> Result<Image, Box<dyn Error>> {
+    let mut image = load_terrain_pixels(assets, name, extent)?;
+    levels::terrain_surface(&mut image);
+    Ok(image)
+}
+
+/// Original unquantized `TileData` pixels, also used by radar's CPU mip averages.
+pub fn load_terrain_pixels(
     assets: &VirtualAssets,
     name: &str,
     extent: u32,
@@ -284,7 +296,7 @@ mod tests {
         fs::create_dir_all(path.join("art/textures")).unwrap();
         let assets = VirtualAssets::from_layers(vec![Layer::Loose(path.clone())]);
 
-        assert!(read(&assets, "missing").unwrap().is_none());
+        assert!(read(&assets, "missing", true).unwrap().is_none());
         assert!(load(&assets, "missing").is_err());
         let missing = load_w3d(&assets, "missing").unwrap();
         assert_eq!(
@@ -308,10 +320,56 @@ mod tests {
         for extension in ["dds", "tga"] {
             let file = path.join(format!("art/textures/corrupt.{extension}"));
             fs::write(&file, [0_u8; 4]).unwrap();
-            assert!(read(&assets, "corrupt").is_err());
+            assert!(read(&assets, "corrupt", true).is_err());
             assert!(load_w3d(&assets, "corrupt").is_err());
             fs::remove_file(file).unwrap();
         }
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn terrain_reader_keeps_raw_radar_pixels_separate_from_native_gpu_surface() {
+        use generals_assets::virtual_assets::{Layer, VirtualAssets};
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("terrain-surface-{}-{unique}", std::process::id()));
+        fs::create_dir_all(path.join("art/terrain")).unwrap();
+        // Source bottom-origin uncompressed BGRA TGA. Deliberately non-five-bit
+        // channels and zero alpha expose both terrain conversion boundaries.
+        let mut bytes = vec![0_u8; 18];
+        bytes[2] = 2;
+        bytes[12] = 4;
+        bytes[14] = 4;
+        bytes[16] = 32;
+        bytes[17] = 8;
+        bytes.extend([63, 127, 255, 0].repeat(16));
+        fs::write(path.join("art/terrain/surface.tga"), bytes).unwrap();
+        let assets = VirtualAssets::from_layers(vec![Layer::Loose(path.clone())]);
+        let raw = super::load_terrain_pixels(&assets, "art/terrain/surface.tga", 4).unwrap();
+        assert_eq!(raw.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(raw.texture_descriptor.mip_level_count, 1);
+        assert_eq!(raw.data.as_ref().unwrap(), &[255, 127, 63, 0].repeat(16));
+        let gpu = super::load_terrain(&assets, "art/terrain/surface.tga", 4).unwrap();
+        assert_eq!(gpu.texture_descriptor.format, TextureFormat::Rgb10a2Unorm);
+        assert_eq!(gpu.texture_descriptor.mip_level_count, 3);
+        assert_eq!(gpu.data.as_ref().unwrap().len(), (16 + 4 + 1) * 4);
+        let word = u32::from_le_bytes(gpu.data.as_ref().unwrap()[..4].try_into().unwrap());
+        assert_eq!(
+            [
+                word & 1023,
+                (word >> 10) & 1023,
+                (word >> 20) & 1023,
+                word >> 30
+            ],
+            [1023, 495, 231, 3]
+        );
         fs::remove_dir_all(path).unwrap();
     }
 

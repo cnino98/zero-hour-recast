@@ -6,6 +6,7 @@ use crate::skirmish::module_updates::SLEEP_FOREVER;
 #[cfg(test)]
 mod tests;
 
+#[derive(serde::Serialize)]
 pub struct Rules {
     pub needs_upgrade: bool,
     pub self_powered: bool,
@@ -15,6 +16,7 @@ pub struct Rules {
     pub command_centers_only: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Module {
     upgraded: bool,
     active: bool,
@@ -33,6 +35,7 @@ impl Module {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     modules: Vec<Module>,
     by: [i32; MAX_PLAYER_COUNT],

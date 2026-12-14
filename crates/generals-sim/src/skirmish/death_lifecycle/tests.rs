@@ -72,6 +72,33 @@ pub(super) fn kill(game: &mut Skirmish, actor: usize, kind: DeathType) {
 }
 
 #[test]
+fn slow_death_choice_filters_veterancy_and_all_status_bits_before_drawing() {
+    let (mut game, actor) = fixture(DeathType::Normal);
+    let mut veteran = slow(DeathType::Normal);
+    veteran.conditions.veterancy_mask = 1 << 3;
+    let mut requires = slow(DeathType::Normal);
+    requires.conditions.required_status = (1 << 20) | (1 << 30);
+    let mut exempt = slow(DeathType::Normal);
+    exempt.conditions.exempt_status = 1 << 20;
+    game.entities[actor].object_status |= 1 << 20;
+    game.catalog[5].death_lifecycle.as_mut().unwrap().slow = vec![veteran, requires, exempt];
+    let initial_rng = game.random;
+    game.begin_slow_death(actor);
+    assert_eq!(game.random, initial_rng);
+    assert!(game.entities[actor].death_condition().is_none());
+    game.entities[actor].object_status |= 1 << 30;
+    game.begin_slow_death(actor);
+    let timing = game.entities[actor]
+        .death_lifecycle
+        .as_ref()
+        .unwrap()
+        .slow
+        .as_ref()
+        .unwrap();
+    assert_eq!(timing.index, 1);
+}
+
+#[test]
 fn normal_corpse_preserves_source_frame_delays_then_sinks_and_disappears() {
     let (mut game, actor) = fixture(DeathType::Normal);
     // Factory placement has already emitted its real terrain/Drawable timeline.
@@ -256,4 +283,63 @@ fn inactive_body_slow_death_uses_x86_indefinite_modifier_and_retires() {
         game.step();
     }
     assert!(!game.entities[actor].exists());
+}
+
+#[test]
+fn absent_and_sleeping_fallbacks_preserve_frame_bookkeeping_and_rng() {
+    let (mut game, actor) = fixture(DeathType::Normal);
+    let state = game.entities[actor].death_lifecycle.take();
+    let random = game.random;
+    let effects = game.presentation.weapon_fx.len();
+    game.update_death_lifecycle(actor);
+    assert!(game.entities[actor].death_lifecycle.is_none());
+    game.entities[actor].death_lifecycle = state;
+    game.update_death_lifecycle(actor);
+    assert_eq!(
+        game.entities[actor]
+            .death_lifecycle
+            .as_ref()
+            .unwrap()
+            .update_frame,
+        None
+    );
+    assert_eq!(game.random, random);
+    assert_eq!(game.presentation.weapon_fx.len(), effects);
+
+    kill(&mut game, actor, DeathType::Normal);
+    let wake = game.tick + 2;
+    game.entities[actor]
+        .death_lifecycle
+        .as_mut()
+        .unwrap()
+        .slow
+        .as_mut()
+        .unwrap()
+        .wake = wake;
+    let random = game.random;
+    let effects = game.presentation.weapon_fx.len();
+    game.update_death_lifecycle(actor);
+    assert_eq!(
+        game.entities[actor]
+            .death_lifecycle
+            .as_ref()
+            .unwrap()
+            .update_frame,
+        None
+    );
+    game.tick = wake;
+    game.update_death_lifecycle(actor);
+    assert_eq!(
+        game.entities[actor]
+            .death_lifecycle
+            .as_ref()
+            .unwrap()
+            .update_frame,
+        Some(wake)
+    );
+    let height = game.object_position(actor)[2].to_bits();
+    game.update_death_lifecycle(actor);
+    assert_eq!(game.object_position(actor)[2].to_bits(), height);
+    assert_eq!(game.random, random);
+    assert_eq!(game.presentation.weapon_fx.len(), effects);
 }

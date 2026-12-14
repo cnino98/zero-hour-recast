@@ -64,12 +64,14 @@ impl Rules {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Phase {
     Idle,
     Start,
     Settle,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Barrel {
     mesh: Option<usize>,
     recoil: bool,
@@ -115,6 +117,7 @@ impl Barrel {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Player {
     state: usize,
     tick: Option<u64>,
@@ -122,6 +125,14 @@ pub(super) struct Player {
 }
 
 impl Player {
+    pub(super) fn valid_saved(&self, meshes: usize) -> bool {
+        self.barrels.iter().flatten().all(|barrel| {
+            barrel.shift.is_finite()
+                && barrel.rate.is_finite()
+                && barrel.mesh.is_none_or(|mesh| mesh < meshes)
+        })
+    }
+
     pub const fn new() -> Self {
         Self {
             state: usize::MAX,
@@ -352,6 +363,7 @@ mod tests {
         let mut model = Model {
             hlod: true,
             emitter: None,
+            shadow_lod: None,
             scene_sphere: None,
             scene_bounds: generals_assets::w3d::Bounds {
                 min: [0.0; 3],
@@ -401,6 +413,8 @@ mod tests {
             player.update(0, &fields, &model, &Rules::new(), tick, shot);
             let mut pose = (0..3)
                 .map(|_| MeshPose {
+                    rigid_transform: None,
+                    model_offset: [0.0; 3],
                     bound_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
                     positions: Vec::new(),
                     normals: None,
@@ -428,6 +442,7 @@ mod tests {
         let mut model = Model {
             hlod: true,
             emitter: None,
+            shadow_lod: None,
             scene_sphere: None,
             scene_bounds: generals_assets::w3d::Bounds {
                 min: [0.0; 3],
@@ -482,6 +497,7 @@ mod tests {
         let mut model = Model {
             hlod: true,
             emitter: None,
+            shadow_lod: None,
             scene_sphere: None,
             scene_bounds: generals_assets::w3d::Bounds {
                 min: [0.0; 3],

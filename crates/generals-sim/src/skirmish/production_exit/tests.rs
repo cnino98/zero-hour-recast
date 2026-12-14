@@ -822,3 +822,31 @@ fn delivered_supply_exit_keeps_raw_airborne_user_rally_while_default_exit_does_n
         }
     }
 }
+
+#[test]
+fn paired_production_calls_legacy_each_birth_but_unit_specific_voice_only_first() {
+    use crate::skirmish::sound_callbacks::Kind;
+    let (mut game, producer, unit) = factory(false);
+    let factory = game.entities[producer].type_index;
+    game.catalog[factory].production = Some(vec![(game.catalog[unit].name.clone(), 2)]);
+    game.catalog[unit].build_seconds = 1.0 / 30.0;
+    game.train(producer, unit).unwrap();
+    game.presentation.sound_callbacks.clear();
+    game.tick = 1;
+    game.run_object_updates();
+    let callbacks: Vec<_> = game
+        .presentation
+        .sound_callbacks
+        .iter()
+        .filter_map(|event| match event.kind {
+            Kind::ProducedLegacy => Some((0, event.object)),
+            Kind::ProducedFirst => Some((1, event.object)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(callbacks.len(), 3);
+    assert_eq!(callbacks[0].0, 0);
+    assert_eq!(callbacks[1], (1, callbacks[0].1));
+    assert_eq!(callbacks[2].0, 0);
+    assert_ne!(callbacks[0].1, callbacks[2].1);
+}

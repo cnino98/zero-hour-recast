@@ -61,7 +61,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential clang pkg-config libasound2-dev libudev-dev libx11-dev libxi-dev libxkbcommon-dev libxrandr-dev libxinerama-dev libxcursor-dev libgl1-mesa-dev libvulkan-dev
+          sudo apt-get install --no-install-recommends -y build-essential clang pkg-config libasound2-dev libfontconfig-dev libudev-dev libx11-dev libxi-dev libxkbcommon-dev libxrandr-dev libxinerama-dev libxcursor-dev libgl1-mesa-dev libvulkan-dev
+          pkg-config --modversion fontconfig
       - name: Select native Visual Studio environment
         if: runner.os == 'Windows'
         shell: pwsh

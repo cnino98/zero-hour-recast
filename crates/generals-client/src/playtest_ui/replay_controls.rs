@@ -426,7 +426,7 @@ pub fn input(
     data: Res<UiData>,
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
-    mut messages: Option<ResMut<crate::notifications::Notifications>>,
+    mut messages: Option<ResMut<crate::hud::notifications::Notifications>>,
 ) {
     let data = data.into_inner();
     let keys = keys.into_inner();

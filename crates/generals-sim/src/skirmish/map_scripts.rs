@@ -2,7 +2,9 @@
 // ScriptEngine initial delayed-script evaluation is randomized over zero through sixty frames.
 pub(super) const MAX_INITIAL_EVALUATION_DELAY_FRAMES: u32 = 60;
 
+mod names;
 use super::{Skirmish, startup};
+pub(super) use names::ObjectNames;
 
 mod actions;
 mod breeze;
@@ -332,7 +334,7 @@ impl Skirmish {
         if name.is_empty() || name == "None" {
             return;
         }
-        let previous = self.map_objects.insert("<This Object>".into(), object);
+        let previous = self.map_objects.enter_script(object);
         let mut state = std::mem::replace(&mut self.map_scripts, State::new(Vec::new()));
         let definitions = std::mem::take(&mut state.scripts);
         let group = definitions
@@ -370,11 +372,7 @@ impl Skirmish {
         }
         state.scripts = definitions;
         self.map_scripts = state;
-        if let Some(previous) = previous {
-            self.map_objects.insert("<This Object>".into(), previous);
-        } else {
-            self.map_objects.remove("<This Object>");
-        }
+        self.map_objects.leave_script(previous);
     }
 
     fn map_script_player(&self, state: &State, name: &str) -> Option<usize> {
@@ -856,8 +854,8 @@ mod tests {
                 entity.owner == 1 && game.catalog[entity.type_index].kind == Kind::CommandCenter
             })
             .unwrap();
-        game.map_objects.insert("Gate".into(), actor);
-        game.map_objects.insert("Neighbor".into(), target);
+        game.map_objects.bind("Gate".into(), actor);
+        game.map_objects.bind("Neighbor".into(), target);
         game.install_map_scripts(vec![
             script(
                 vec![vec![Condition::NamedDestroyed("Never existed".into())]],

@@ -354,6 +354,10 @@ fn floor_index(value: f32, maximum: u16) -> u16 {
     low
 }
 
+// WWMath::Init stores binary32 table entries. Evaluate the transcendental
+// functions in double precision, then round at the table or Acos return
+// boundary. Platform sinf/acosf can differ by a bit, changing Fast_Slerp's
+// rounded sine times its reciprocal even on an exact frame.
 fn fast_sin(value: f32) -> f32 {
     let value =
         (value * (SIN_TABLE_STEPS / (2.0 * std::f32::consts::PI))).rem_euclid(SIN_TABLE_STEPS);
@@ -361,7 +365,7 @@ fn fast_sin(value: f32) -> f32 {
     let fraction = value - f32::from(index);
     let table = |index: u16| {
         let angle = f32::from(index) * 2.0 * std::f32::consts::PI / SIN_TABLE_STEPS;
-        angle.sin()
+        f64::from(angle).sin().to_f32().expect("WWMath sine")
     };
     let left = (1.0 - fraction) * table(index);
     let right = fraction * table((index + 1) % SIN_TABLE_LENGTH);
@@ -369,14 +373,15 @@ fn fast_sin(value: f32) -> f32 {
 }
 
 fn fast_acos(value: f32) -> f32 {
+    let acos = |cosine: f32| f64::from(cosine).acos().to_f32().expect("WWMath acos");
     if value.abs() > ACOS_DIRECT_THRESHOLD {
-        return value.acos();
+        return acos(value);
     }
     let scaled = value * ACOS_TABLE_SCALE;
     let index = floor_index(scaled, ACOS_TABLE_LAST_INDEX);
     let fraction = scaled - f32::from(index);
-    let left = (1.0 - fraction) * (f32::from(index) / ACOS_TABLE_SCALE).acos();
-    let right = fraction * (f32::from(index + 1) / ACOS_TABLE_SCALE).acos();
+    let left = (1.0 - fraction) * acos(f32::from(index) / ACOS_TABLE_SCALE);
+    let right = fraction * acos(f32::from(index + 1) / ACOS_TABLE_SCALE);
     left + right
 }
 

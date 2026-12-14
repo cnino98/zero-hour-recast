@@ -2,14 +2,14 @@
 //! and `W3DTruckDraw::doDrawModule`, using the committed WW3D sync clock.
 mod tread_body;
 
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 use crate::{
-    light_environment::DrawPose,
     skirmish_data::{
         definition, field,
         locomotor::{self, signed_real},
         scalar,
     },
+    world::light_environment::DrawPose,
 };
 use bevy::prelude::{Quat, Transform, Vec3};
 use generals_assets::{

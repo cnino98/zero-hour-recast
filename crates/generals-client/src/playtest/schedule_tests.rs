@@ -121,20 +121,23 @@ pub fn assert_capture_graph(register: fn(&mut App), observer: &str) {
 fn affected_capture_graphs_initialize_after_current_tick_effects() {
     for (register, observer) in [
         (
-            crate::microwave_capture::register as fn(&mut App),
+            crate::validation::microwave_capture::register as fn(&mut App),
             "microwave_capture::record",
         ),
-        (crate::ecm_capture::register, "ecm_capture::record"),
         (
-            crate::structure_capture::register,
+            crate::validation::ecm_capture::register,
+            "ecm_capture::record",
+        ),
+        (
+            crate::validation::structure_capture::register,
             "structure_capture::record",
         ),
         (
-            crate::china_aircraft_capture::register,
+            crate::validation::china_aircraft_capture::register,
             "china_aircraft_capture::record",
         ),
         (
-            crate::aircraft_capture::register,
+            crate::validation::aircraft_capture::register,
             "aircraft_capture::record_shots",
         ),
     ] {
@@ -147,5 +150,5 @@ fn affected_capture_graphs_initialize_after_current_tick_effects() {
 }
 
 fn register_infantry(app: &mut App) {
-    crate::infantry_verification::register(app);
+    crate::validation::infantry_verification::register(app);
 }

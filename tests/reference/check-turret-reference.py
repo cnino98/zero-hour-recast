@@ -16,7 +16,7 @@ reference = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reference)
 SOURCE = "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/TurretAI.cpp"
 COMMON = "Core/GameEngine/Source/Common/System/GameCommon.cpp"
-RUST = PROJECT / "crates/generals-sim/src/skirmish/turret.rs"
+RUST = PROJECT / "crates/generals-sim/src/skirmish/armament/turret.rs"
 
 
 def function(source, signature):

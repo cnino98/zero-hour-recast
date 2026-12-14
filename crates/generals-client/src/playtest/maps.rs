@@ -3,9 +3,10 @@ use super::{CameraRig, LoadConfiguration, Match, load_map_configured};
 #[cfg(local_validation)]
 use super::{ScreenCapture, load_map};
 #[cfg(any(test, local_validation))]
-use crate::map_selection::Admission;
+use crate::content::map_selection::Admission;
 use crate::{
-    control_bar::UiData, map_selection::MapSelection, playtest_ui, playtest_view, world_data,
+    content::map_selection::MapSelection, content::world_data, control_bar::UiData, playtest_ui,
+    playtest_view,
 };
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use generals_assets::{map::MapData, virtual_assets::VirtualAssets};
@@ -19,12 +20,12 @@ pub(super) struct Location(pub(super) PathBuf);
 
 #[cfg(local_validation)]
 pub(super) fn initialize(world: &mut World, root: &Path, path: &str) -> Result<(), Box<dyn Error>> {
-    let assets = crate::content_overlay::assets(
+    let assets = crate::content::content_overlay::assets(
         root,
-        world.get_resource::<crate::content_overlay::ContentOverlay>(),
+        world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
     )?;
     let mut selection =
-        crate::map_selection::load(&assets, &mut world.resource_mut::<UiData>(), path)?;
+        crate::content::map_selection::load(&assets, &mut world.resource_mut::<UiData>(), path)?;
     for (path, reason) in &selection.rejected {
         eprintln!("Map metadata unavailable: {path}: {reason}");
     }
@@ -63,9 +64,9 @@ fn candidate_preflight(
     if overrides.effective_files.is_empty() {
         return preflight(assets, path, settings, definitions);
     }
-    let effective = crate::content_overlay::assets(
+    let effective = crate::content::content_overlay::assets(
         root,
-        world.get_resource::<crate::content_overlay::ContentOverlay>(),
+        world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
     )?
     .with_map_ini_provenance(overrides.effective_files, overrides.raw_sources)?;
     let definitions = world_data::object_definitions(&effective)?;
@@ -85,21 +86,22 @@ fn preflight(
     let mut data = crate::skirmish_data::load(assets, &map.objects)?;
     let types = &data.types;
     let mut scripts = generals_assets::scripts::map_scripts(&bytes)?;
-    let startup = crate::map_scripts::load_startup(&scripts, types, assets)?;
+    let startup = crate::content::map_scripts::load_startup(&scripts, types, assets)?;
     world_data::map_labels(assets, path, &mut std::collections::BTreeMap::new())?;
-    crate::water_view::data::load(assets, &settings.time_of_day, [1.0; 3])?;
-    crate::weather_view::data::load(assets)?;
+    crate::world::water_view::data::load(assets, &settings.time_of_day, [1.0; 3])?;
+    crate::world::weather_view::data::load(assets)?;
     world_data::validate_map_objects(&map.objects, definitions, types)?;
-    let opponent = crate::opponent_data::load_for_factions(assets, &map, &[], &mut scripts)
-        .map_err(|error| format!("Map AI: {error}"))?;
-    let graph = crate::opponent_data::map_data(&map)?;
-    let terrain = crate::terrain::Terrain::new(
+    let opponent =
+        crate::content::opponent_data::load_for_factions(assets, &map, &[], &mut scripts)
+            .map_err(|error| format!("Map AI: {error}"))?;
+    let graph = crate::content::opponent_data::map_data(&map)?;
+    let terrain = crate::world::terrain::Terrain::new(
         map.heightmap,
         map.tiles,
         settings.adjust_cliffs,
         settings.three_way_blends,
     )?;
-    crate::road_view::load(assets, &map.objects, &terrain)?;
+    crate::world::road_view::load(assets, &map.objects, &terrain)?;
     let mut movement = terrain
         .classify_movement(&map.triggers, &map.objects)
         .map_err(|error| format!("Map navigation: {error}"))?;
@@ -117,7 +119,7 @@ fn preflight(
     )
     .map_err(|error| format!("Placed map objects: {error}"))?;
     for model in &data.models {
-        crate::model_render::parts(model)
+        crate::models::model_render::parts(model)
             .map_err(|error| format!("Original world models: {error}"))?;
     }
     layout.regular_bridges = regular_bridges;
@@ -125,7 +127,7 @@ fn preflight(
     layout.map_teams = startup.teams;
     layout.map_build_lists = startup.build_lists;
     layout.map_template_order = startup.template_order;
-    crate::map_scripts::load(assets, &scripts, &map.objects, &layout, types, &graph)?;
+    crate::content::map_scripts::load(assets, &scripts, &map.objects, &layout, types, &graph)?;
     if !(2..=8).contains(&layout.starts.len()) {
         return Err("original skirmish map must have two to eight start positions".into());
     }
@@ -144,7 +146,9 @@ fn preflight(
 }
 
 #[cfg(any(test, local_validation))]
-fn require_official_maps(entries: &[crate::map_selection::MapEntry]) -> Result<(), Box<dyn Error>> {
+fn require_official_maps(
+    entries: &[crate::content::map_selection::MapEntry],
+) -> Result<(), Box<dyn Error>> {
     let official: Vec<_> = entries
         .iter()
         .filter(|entry| !entry.path.starts_with("user-maps/"))
@@ -192,7 +196,7 @@ mod admission_tests {
     #[test]
     fn official_census_cannot_succeed_by_silently_filtering_rejected_maps() {
         let mut entries: Vec<_> = (0..62)
-            .map(|index| crate::map_selection::MapEntry {
+            .map(|index| crate::content::map_selection::MapEntry {
                 path: format!("maps/map{index}/map{index}.map"),
                 title: String::new(),
                 preview: String::new(),
@@ -243,12 +247,12 @@ pub(super) fn reload(world: &mut World) {
     if world.get_resource::<MapSelection>().is_some_and(|maps| {
         matches!(
             maps.catalog_state,
-            crate::map_selection::CatalogState::RefreshRequested
+            crate::content::map_selection::CatalogState::RefreshRequested
         ) && maps.open
     }) && let Err(error) = refresh(world)
     {
         let mut maps = world.resource_mut::<MapSelection>();
-        maps.catalog_state = crate::map_selection::CatalogState::Ready;
+        maps.catalog_state = crate::content::map_selection::CatalogState::Ready;
         let current = maps.current;
         maps.reject(current, error.to_string());
         maps.open = false;
@@ -337,9 +341,9 @@ pub(super) fn reload(world: &mut World) {
 
 pub(super) fn refresh(world: &mut World) -> Result<(), Box<dyn Error>> {
     let root = world.resource::<Location>().0.clone();
-    let assets = crate::content_overlay::assets(
+    let assets = crate::content::content_overlay::assets(
         &root,
-        world.get_resource::<crate::content_overlay::ContentOverlay>(),
+        world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
     )?;
     world.resource_scope(|world, mut maps: Mut<MapSelection>| {
         maps.refresh(&assets, &mut world.resource_mut::<UiData>())?;
@@ -359,9 +363,9 @@ pub(super) fn validate_request(
     root: &Path,
     path: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let assets = crate::content_overlay::assets(
+    let assets = crate::content::content_overlay::assets(
         root,
-        world.get_resource::<crate::content_overlay::ContentOverlay>(),
+        world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
     )?;
     let settings = world_data::camera_settings(&assets, root)?;
     let definitions = world_data::object_definitions(&assets)?;
@@ -372,7 +376,7 @@ pub(super) fn clear_scene(world: &mut World) {
     clear_scene_except(world, &[]);
 }
 pub(super) fn clear_scene_except(world: &mut World, keep: &[Entity]) {
-    crate::source_material::mappers::retire(world);
+    crate::render::source_material::mappers::retire(world);
     let roots: Vec<_> = world
         .query_filtered::<Entity, (
             Without<ChildOf>,
@@ -392,12 +396,12 @@ pub(super) fn setup_scene(world: &mut World) -> Result<(), bevy::ecs::system::Ru
     world.run_system_once(playtest_view::setup)?;
     world.run_system_once(playtest_ui::setup)?;
     world.run_system_once(crate::input::setup)?;
-    world.run_system_once(crate::waypoint_display::setup)?;
-    world.run_system_once(crate::move_hint::setup)?;
-    world.run_system_once(crate::attack_cursor::setup)?;
-    world.run_system_once(crate::radius_cursor::setup)?;
-    world.run_system_once(crate::radar::setup)?;
-    world.run_system_once(crate::notifications::setup)?;
+    world.run_system_once(crate::hud::waypoint_display::setup)?;
+    world.run_system_once(crate::hud::move_hint::setup)?;
+    world.run_system_once(crate::hud::attack_cursor::setup)?;
+    world.run_system_once(crate::hud::radius_cursor::setup)?;
+    world.run_system_once(crate::hud::radar::setup)?;
+    world.run_system_once(crate::hud::notifications::setup)?;
     Ok(())
 }
 

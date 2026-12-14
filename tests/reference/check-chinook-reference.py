@@ -11,7 +11,7 @@ turret = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(turret)
 reference = turret.reference
 SOURCE = "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Locomotor.cpp"
-RUST = PROJECT / "crates/generals-sim/src/skirmish/flight/physics.rs"
+RUST = PROJECT / "crates/generals-sim/src/skirmish/aviation/flight/physics.rs"
 
 
 def cases():

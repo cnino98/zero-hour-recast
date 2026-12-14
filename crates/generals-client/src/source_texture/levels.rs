@@ -1,5 +1,5 @@
 //! `TextureClass::Load_W3D` attributes and `W3DGameClient::setTextureLOD`.
-use crate::{graphics_settings::GameLod, source_material::SourceMaterial};
+use crate::{render::source_material::SourceMaterial, settings::graphics_settings::GameLod};
 use bevy::{prelude::*, render::render_resource::TextureFormat};
 use std::collections::HashSet;
 

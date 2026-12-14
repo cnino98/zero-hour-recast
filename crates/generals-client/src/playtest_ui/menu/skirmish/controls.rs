@@ -45,7 +45,7 @@ impl Menu {
 
 pub(super) fn preview(commands: &mut Commands, data: &UiData) {
     let window = data.windows["SkirmishGameOptionsMenu.wnd:MapWindow"];
-    let bounds = crate::radar::projection::fit(window, data.map_extent);
+    let bounds = crate::hud::radar::projection::fit(window, data.map_extent);
     commands.spawn((
         Layer::Skirmish,
         at(window),

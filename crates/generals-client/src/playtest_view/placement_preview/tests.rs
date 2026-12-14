@@ -76,7 +76,7 @@ fn fixture() -> App {
                 rigid_mesh: None,
                 light_bounds: None,
                 submission: None,
-                order: crate::model_render::RenderOrder::ordinary(),
+                order: crate::models::model_render::RenderOrder::ordinary(),
                 binding: None,
                 pickable: false,
                 mesh: mesh.clone(),

@@ -1,9 +1,10 @@
 //! Owned mutable state; field order matches `Skirmish` serialization.
 use super::super::{
     AutoDepositUpgradeLookup, ConstructionClear, Entity, Faction, Grid, Player, PlayerSlot,
-    PresentationEvents, Projectile, Skirmish, Supply, bridges, chinook, fire, hazards, map_scripts,
-    module_updates, movement, occupancy, opponent, partition, path_service, progression,
-    projectile_stream, projectiles, special_power, team_membership, tunnel, visibility,
+    PresentationEvents, Projectile, Skirmish, Supply, bridges, chinook, fire, group, hazards,
+    map_scripts, module_updates, movement, occupancy, opponent, partition, path_service,
+    progression, projectile_stream, projectiles, special_power, team_membership, tunnel,
+    visibility,
 };
 
 #[derive(serde::Deserialize)]
@@ -35,8 +36,7 @@ pub(super) struct Snapshot {
     idle_workers: Vec<(usize, usize)>,
     tunnels: Vec<tunnel::Network>,
     caves: Vec<Option<tunnel::Network>>,
-    map_objects: std::collections::BTreeMap<String, usize>,
-    removed_map_names: std::collections::BTreeSet<String>,
+    map_objects: map_scripts::ObjectNames,
     map_scripts: map_scripts::State,
     map_side_state: map_scripts::SideState,
     bridge_objects: Vec<bridges::Binding>,
@@ -68,8 +68,7 @@ pub(super) struct Snapshot {
     navigation: Grid,
     navigation_obstacles: movement::obstacles::Obstacles,
     path_service: path_service::Service,
-    next_formation_id: u32,
-    next_ai_group_id: u32,
+    group_ids: group::Ids,
     rubble_navigation: Option<Grid>,
     cliff_navigation: Option<Grid>,
     movement_terrain: crate::terrain::TerrainMap,
@@ -129,7 +128,6 @@ impl Snapshot {
             tunnels: self.tunnels,
             caves: self.caves,
             map_objects: self.map_objects,
-            removed_map_names: self.removed_map_names,
             map_scripts: self.map_scripts,
             map_side_state: self.map_side_state,
             bridge_objects: self.bridge_objects,
@@ -161,8 +159,7 @@ impl Snapshot {
             navigation: self.navigation,
             navigation_obstacles: self.navigation_obstacles,
             path_service: self.path_service,
-            next_formation_id: self.next_formation_id,
-            next_ai_group_id: self.next_ai_group_id,
+            group_ids: self.group_ids,
             rubble_navigation: self.rubble_navigation,
             cliff_navigation: self.cliff_navigation,
             movement_terrain: self.movement_terrain,

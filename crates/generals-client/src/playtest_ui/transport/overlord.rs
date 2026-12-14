@@ -1,6 +1,6 @@
 //! Installed original Overlord command-set changes and dependent model rendering.
 use super::{passenger, visible};
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 use crate::{
     control_bar::{CommandAction, UiData},
     input::{self, Mouse, PickTarget},
@@ -8,7 +8,7 @@ use crate::{
     playtest::{CameraRig, Match},
     playtest_ui::{Action, PromotionIcon, dispatch_command, selected_command},
     playtest_view::{Capture, UnitVisual, WorldCamera},
-    skirmish_verification::{advance_until, require},
+    validation::skirmish_verification::{advance_until, require},
 };
 use bevy::{app::AppExit, prelude::*, ui_render::ui_material::MaterialNode};
 use std::error::Error;
@@ -23,7 +23,8 @@ struct Check {
 }
 
 pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let setup = crate::skirmish_verification::overlord::prepare(&mut battle.simulation)?;
+    let setup =
+        crate::validation::skirmish_verification::overlord::prepare(&mut battle.simulation)?;
     let bunker = setup.tanks[2];
     battle.select_objects(&[bunker], true);
     let data = app.world().resource::<UiData>();
@@ -87,7 +88,10 @@ pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> 
     for _ in 0..12 {
         input::commands::step(battle, &mut mouse);
     }
-    crate::skirmish_verification::overlord::engage(&mut battle.simulation, setup.tanks[0])?;
+    crate::validation::skirmish_verification::overlord::engage(
+        &mut battle.simulation,
+        setup.tanks[0],
+    )?;
     mouse.voices.clear();
     app.insert_resource(mouse).insert_resource(Check {
         tanks: setup.tanks,
@@ -131,7 +135,7 @@ struct Completion<'w, 's> {
     icons: Res<'w, Assets<PromotionIcon>>,
     animations: Res<'w, Animations>,
     clock: ResMut<'w, Time<Virtual>>,
-    particles: crate::particles::ParticleInspection<'w, 's>,
+    particles: crate::effects::particles::ParticleInspection<'w, 's>,
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<WorldCamera>>,
 }
 

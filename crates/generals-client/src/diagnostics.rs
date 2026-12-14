@@ -72,7 +72,7 @@ pub fn frame_time(
     battle: Res<Match>,
     windows: Query<&Window, With<PrimaryWindow>>,
     meshes: Res<Assets<Mesh>>,
-    materials: Res<Assets<crate::source_material::SourceMaterial>>,
+    materials: Res<Assets<crate::render::source_material::SourceMaterial>>,
     sounds: Query<(), With<AudioSink>>,
     mut clock: Local<Option<FrameClock>>,
 ) {

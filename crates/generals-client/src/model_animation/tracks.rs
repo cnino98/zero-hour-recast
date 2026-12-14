@@ -1,11 +1,11 @@
 //! SH 2bfaea60 `W3DModelDraw::reactToTransformChange` and `W3DTerrainTracks`.
 use super::{Animations, Clock, Players};
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 use crate::{
     playtest::Match,
     playtest_view::UnitVisual,
+    render::source_material::SourceMaterial,
     skirmish_data::{definition, field, scalar},
-    source_material::SourceMaterial,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -248,7 +248,7 @@ impl TerrainTracks {
             .any(|track| track.visual.is_some())
     }
 
-    fn set_detail(&mut self, detail: &crate::graphics_settings::GameLod) {
+    fn set_detail(&mut self, detail: &crate::settings::graphics_settings::GameLod) {
         // W3DTerrainTracks::setDetail clears segments while retaining attached modules.
         for track in &mut self.tracks {
             track.anchor = None;
@@ -285,7 +285,7 @@ impl TerrainTracks {
 
 pub fn load_tracks(
     assets: &VirtualAssets,
-    detail: &crate::graphics_settings::GameLod,
+    detail: &crate::settings::graphics_settings::GameLod,
     animations: &Animations,
 ) -> Result<TerrainTracks, Box<dyn Error>> {
     let globals = [content::scan(assets.read("data/ini/gamedata.ini")?)?];
@@ -350,7 +350,7 @@ struct TrackVisualMesh;
 
 #[derive(SystemParam)]
 pub struct TrackArtResources<'w, 's> {
-    detail: Option<Res<'w, crate::graphics_settings::GameLod>>,
+    detail: Option<Res<'w, crate::settings::graphics_settings::GameLod>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     images: ResMut<'w, Assets<Image>>,
     materials: ResMut<'w, Assets<SourceMaterial>>,
@@ -586,7 +586,7 @@ impl Track {
             }
             return;
         };
-        let order = crate::source_material::terrain::TrackOrder(order);
+        let order = crate::render::source_material::terrain::TrackOrder(order);
         if let Some((entity, handle)) = &self.visual {
             if let Some(mut current) = meshes.get_mut(handle) {
                 *current = mesh;
@@ -603,7 +603,7 @@ impl Track {
                 MeshMaterial3d(material),
                 Transform::IDENTITY,
                 NoFrustumCulling,
-                RenderLayers::layer(crate::source_material::terrain::TRACK),
+                RenderLayers::layer(crate::render::source_material::terrain::TRACK),
             ))
             .id();
         self.visual = Some((entity, mesh));
@@ -871,7 +871,7 @@ mod tests {
             previous_sync: 60,
             color: [1.0; 3],
         };
-        let detail = crate::graphics_settings::GameLod {
+        let detail = crate::settings::graphics_settings::GameLod {
             switches: [true; 10],
             level: 0,
             max_particles: 500,

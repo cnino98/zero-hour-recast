@@ -2,7 +2,7 @@
 use crate::playtest_ui::Action;
 #[cfg(local_validation)]
 use crate::{
-    map_selection::{Admission, MapSelection},
+    content::map_selection::{Admission, MapSelection},
     playtest::{Match, startup::Shell},
     playtest_ui::Menu,
     playtest_view::Capture,
@@ -349,7 +349,7 @@ fn plan_build(world: &mut World, check: &mut Check) -> Result<(), &'static str> 
     if placement.type_index != build.product || battle.selected != [build.builder] {
         return Err("HUD click bound placement to the wrong USA object");
     }
-    let terrain = world.resource::<crate::terrain::Terrain>();
+    let terrain = world.resource::<crate::world::terrain::Terrain>();
     let data = world.resource::<crate::control_bar::UiData>();
     let promotions = world.resource::<super::super::PromotionTransition>();
     let window = window_query
@@ -688,12 +688,24 @@ struct MenuProbes {
 
 #[cfg(local_validation)]
 pub fn register_menu_probes(app: &mut App, output: std::path::PathBuf) {
+    use bevy::render::view::screenshot::Screenshot;
+
     app.insert_resource(MenuProbes { next: 0, output });
-    app.add_systems(Last, probe_menu);
+    // Update may already have requested the verified frame. Bevy drops
+    // duplicate targets within one extraction, so the optional probe waits.
+    app.add_systems(
+        Last,
+        probe_menu.run_if(not(any_with_component::<Screenshot>)),
+    );
 }
 
 #[cfg(local_validation)]
-fn probe_menu(mut commands: Commands, shell: Res<Shell>, mut probes: ResMut<MenuProbes>) {
+fn probe_menu(
+    mut commands: Commands,
+    shell: Res<Shell>,
+    mut probes: ResMut<MenuProbes>,
+    surface: Res<crate::playtest_view::CaptureSurface>,
+) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
     const TARGETS: [(f64, &str); 3] = [
         (750.0, "shell-menu-probe-0750ms.png"),
@@ -704,7 +716,7 @@ fn probe_menu(mut commands: Commands, shell: Res<Shell>, mut probes: ResMut<Menu
         return;
     };
     let requested_ms = shell.into_inner().startup_elapsed_ms();
-    if requested_ms < target_ms {
+    if requested_ms < target_ms || !surface.into_inner().can_capture() {
         return;
     }
     probes.next += 1;
@@ -743,10 +755,26 @@ mod tests {
     #[cfg(local_validation)]
     use crate::{
         input,
-        skirmish_verification::{construction_position, friendly_entity},
+        validation::skirmish_verification::{construction_position, friendly_entity},
     };
     #[cfg(local_validation)]
     use generals_sim::skirmish::{Faction, Kind};
+
+    #[cfg(local_validation)]
+    #[test]
+    fn early_probe_yields_to_a_verified_screenshot_in_the_same_update() {
+        use bevy::render::view::screenshot::Screenshot;
+        let mut app = App::new();
+        super::register_menu_probes(&mut app, std::path::PathBuf::new());
+        app.add_systems(Update, |mut commands: Commands| {
+            commands.spawn(Screenshot::primary_window());
+        });
+        // No shell is needed. A pending capture must prevent probe execution.
+        app.update();
+        assert_eq!(app.world().resource::<super::MenuProbes>().next, 0);
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Screenshot>().iter(world).count(), 1);
+    }
 
     #[test]
     fn shell_click_uses_clipped_intersection_and_rejects_fully_clipped_targets() {

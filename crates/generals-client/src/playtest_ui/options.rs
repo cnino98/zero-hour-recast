@@ -3,8 +3,8 @@ use super::{Action, Layer, Menu, ReleaseButton, UiData, at, text};
 use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::{
     input::Mouse,
-    options_preferences::{Draft, Preferences},
     playtest::CameraRig,
+    settings::options_preferences::{Draft, Preferences},
     source_audio::SourceAudio,
 };
 use bevy::{
@@ -505,7 +505,7 @@ pub struct Presentation<'w, 's> {
     data: Res<'w, UiData>,
     visible: Local<'s, bool>,
     preferences: Option<ResMut<'w, Preferences>>,
-    lod: Option<Res<'w, crate::graphics_settings::GameLod>>,
+    lod: Option<Res<'w, crate::settings::graphics_settings::GameLod>>,
     audio: Option<ResMut<'w, SourceAudio>>,
     mouse: Option<ResMut<'w, Mouse>>,
     camera: Option<ResMut<'w, CameraRig>>,
@@ -645,32 +645,31 @@ fn restore_resolution(
     entity: Entity,
     commands: &mut Commands,
 ) -> bool {
-    let Some(previous) = editor.display.previous.take() else {
+    let Some((previous, mode)) = editor.display.previous else {
         return true;
     };
     let mut draft = preferences.draft();
     draft.resolution = previous;
-    match preferences.save(&draft) {
-        Ok(_) => super::window_geometry::request_resolution(commands, entity, window, previous),
-        Err(error) => {
-            editor.display.previous = Some(previous);
-            error!("Unable to revert display options: {error}");
-            return false;
-        }
+    if let Err(error) = preferences.save(&draft) {
+        error!("Unable to revert display options: {error}");
+        return false;
     }
+    editor.display.previous = None;
+    window.mode = mode;
+    super::window_geometry::request_size(commands, entity, window, previous);
     true
 }
 
 fn accept_resolution(view: &mut Presentation, resolution: [u32; 2]) {
     let previous = view.window.physical_size().to_array();
     if view.editor.display.enabled && resolution != previous {
+        view.editor.display.previous = Some((previous, view.window.mode));
         super::window_geometry::request_resolution(
             &mut view.commands,
             *view.window_entity,
             &mut view.window,
             resolution,
         );
-        view.editor.display.previous = Some(previous);
     } else {
         view.menu.options_open = false;
     }
@@ -679,7 +678,7 @@ fn accept_resolution(view: &mut Presentation, resolution: [u32; 2]) {
 fn initialize_editor(
     editor: &mut Editor,
     preferences: &Preferences,
-    lod: Option<&crate::graphics_settings::GameLod>,
+    lod: Option<&crate::settings::graphics_settings::GameLod>,
     data: &UiData,
     monitor: Option<&bevy::window::Monitor>,
     window: &Window,

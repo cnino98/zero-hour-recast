@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    model_render::RenderOrder,
+    models::model_render::RenderOrder,
     persistence::{decode_value, encode_value},
     playtest_view::PreparedPart,
 };
@@ -17,7 +17,7 @@ fn frozen_part_rebinds_fresh_assets_and_keeps_subobject_matrix_vertices_uv_and_v
         .init_asset::<SourceMaterial>()
         .add_systems(
             PostUpdate,
-            crate::model_render::update_rigid_meshes
+            crate::models::model_render::update_rigid_meshes
                 .after(bevy::transform::TransformSystems::Propagate),
         );
     let positions = vec![[1.0, 2.0, 3.0], [2.0, 3.0, 4.0], [-1.0, 0.0, 2.0]];

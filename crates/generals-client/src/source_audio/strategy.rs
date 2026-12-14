@@ -1,9 +1,9 @@
 //! `BattlePlanUpdate::setStatus` announcement callbacks over the installed audio data.
 use super::{SourceAudio, data::Event};
-use crate::world_data::RENDER_TO_SOURCE;
+use crate::content::world_data::RENDER_TO_SOURCE;
 use crate::{
     control_bar::UiData,
-    notifications::Notifications,
+    hud::notifications::Notifications,
     playtest::Match,
     playtest_view,
     skirmish_data::{blocks, field, scalar},
@@ -84,7 +84,7 @@ pub fn record(
     mut audio: ResMut<SourceAudio>,
     mut messages: ResMut<Notifications>,
     data: Res<UiData>,
-    mut radar: ResMut<crate::radar::Radar>,
+    mut radar: ResMut<crate::hud::radar::Radar>,
 ) {
     let data = data.into_inner();
     if !battle.started || battle.paused {

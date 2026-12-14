@@ -1,5 +1,12 @@
-use crate::source_material::ALPHA_TEST_THRESHOLD;
-use crate::world_data::SOURCE_TO_RENDER;
+mod scene_setup;
+use scene_setup::apply_lighting;
+#[cfg(test)]
+use scene_setup::{cameras, prepare_part, spawn_world_objects};
+pub use scene_setup::{setup, sync_pass_cameras};
+mod capture;
+use crate::content::world_data::SOURCE_TO_RENDER;
+use crate::render::source_material::ALPHA_TEST_THRESHOLD;
+pub use capture::{capture, register_capture};
 #[cfg(test)]
 pub mod animation_fixture;
 #[cfg(local_validation)]
@@ -36,11 +43,11 @@ pub use placement_preview::Placement;
 pub use placement_preview::update as placement;
 
 use crate::{
-    model_render,
+    models::model_render,
     playtest::{CameraRig, Match},
-    source_material::SourceMaterial,
+    render::source_material::SourceMaterial,
     source_texture,
-    terrain::Terrain,
+    world::terrain::Terrain,
 };
 use bevy::{
     app::AppExit,
@@ -88,10 +95,10 @@ pub struct WorldObject {
     pub angle: f32,
     pub scale: f32,
     pub tree: bool,
-    pub tree_data: Option<(usize, Arc<crate::tree_buffer::data::Data>)>,
+    pub tree_data: Option<(usize, Arc<crate::world::tree_buffer::data::Data>)>,
     pub prop_radius: Option<f32>,
     pub supply: Option<usize>,
-    pub supply_draw: Option<crate::supply_presentation::SupplyDraw>,
+    pub supply_draw: Option<crate::world::supply_presentation::SupplyDraw>,
 }
 
 #[derive(Component)]
@@ -121,7 +128,7 @@ impl Models {
             .ok_or("Missing terrain lighting")?
             .material
             .parameters;
-        let mut roads = crate::road_view::load(assets, records, terrain)?;
+        let mut roads = crate::world::road_view::load(assets, records, terrain)?;
         let terrain_filter = source_texture::terrain_filter::load(assets)?;
         for part in &mut roads {
             part.material.parameters.shroud_mode = 1;
@@ -262,7 +269,7 @@ impl Models {
                 textures.insert(key.clone(), image);
             }
         }
-        for name in crate::source_material::terrain::NOISE_TEXTURES {
+        for name in crate::render::source_material::terrain::NOISE_TEXTURES {
             let mut image = source_texture::load_w3d(assets, name)?;
             if name == "tsnoiseurb.tga" {
                 image.sampler = source_texture::terrain_filter::noise();
@@ -636,7 +643,7 @@ impl Capture {
         if !matches!(self.stage, CaptureStage::Rendering | CaptureStage::Verified) {
             return false;
         }
-        if !self.pipelines_ready || !surface.available {
+        if !self.pipelines_ready || !surface.can_capture() {
             if matches!(self.stage, CaptureStage::Rendering) {
                 self.frames = 0;
             }
@@ -682,6 +689,11 @@ impl Capture {
 pub struct CaptureSurface(Arc<Mutex<SurfaceFrame>>);
 
 impl CaptureSurface {
+    #[cfg(local_validation)]
+    pub fn can_capture(&self) -> bool {
+        self.0.lock().expect("capture surface lock").can_capture()
+    }
+
     pub fn available(&self) -> bool {
         self.0.lock().expect("capture surface lock").available
     }
@@ -695,9 +707,16 @@ impl CaptureSurface {
 struct SurfaceFrame {
     saved: bool,
     available: bool,
+    copy_format: Option<bevy::render::render_resource::TextureFormat>,
     requested: bool,
     captured: Option<bool>,
     pipeline_error: Option<String>,
+}
+
+impl SurfaceFrame {
+    const fn can_capture(&self) -> bool {
+        self.available && self.copy_format.is_some()
+    }
 }
 
 fn pipeline_error(state: &CachedPipelineState) -> Option<String> {
@@ -720,8 +739,8 @@ pub struct Geometry {
 
 struct PreparedPart {
     rigid_mesh: Option<prepared_meshes::RigidMesh>,
-    light_bounds: Option<crate::light_environment::Bounds>,
-    submission: Option<crate::sorted_view::submission::ModelSubmission>,
+    light_bounds: Option<crate::world::light_environment::Bounds>,
+    submission: Option<crate::render::sorted_view::submission::ModelSubmission>,
     order: model_render::RenderOrder,
     binding: Option<Arc<model_render::PartBinding>>,
     pickable: bool,
@@ -791,18 +810,15 @@ impl Geometry {
         meshes: &mut Assets<Mesh>,
         frame: &crate::model_animation::Frame,
     ) {
-        let instance = crate::sorted_view::RenderInstance::new();
+        let instance = crate::render::sorted_view::RenderInstance::new();
         commands.entity(entity).with_children(|parent| {
             for part in &self.models[model] {
                 let mut visible = true;
                 let rigid_pose = frame
                     .meshes
                     .as_ref()
-                    .and_then(|poses| {
-                        part.binding
-                            .as_ref()
-                            .and_then(|binding| poses.get(binding.mesh))
-                    })
+                    .zip(part.binding.as_ref())
+                    .and_then(|(poses, binding)| poses.get(binding.mesh))
                     .and_then(|pose| {
                         pose.rigid_transform
                             .map(|matrix| (matrix, pose.model_offset, pose.visible))
@@ -876,7 +892,12 @@ impl Geometry {
                 if let Some((source, _, draw)) = &frame.supply
                     && let Some(binding) = &part.binding
                 {
-                    crate::supply_presentation::attach(&mut child, *source, draw, binding.mesh);
+                    crate::world::supply_presentation::attach(
+                        &mut child,
+                        *source,
+                        draw,
+                        binding.mesh,
+                    );
                 }
                 if let Some(binding) = &part.binding {
                     child.insert(crate::model_animation::AnimatedPart {
@@ -909,479 +930,12 @@ pub struct SetupAssets<'w> {
     images: ResMut<'w, Assets<Image>>,
 }
 
-pub fn setup(
-    mut commands: Commands,
-    assets: SetupAssets,
-    mut models: ResMut<Models>,
-    objects: Res<WorldObjects>,
-    terrain: Res<Terrain>,
-    clock: Option<Res<crate::model_animation::Clock>>,
-) {
-    let SetupAssets {
-        mut meshes,
-        mut source_materials,
-        mut images,
-    } = assets;
-    let objects = objects.into_inner();
-    let terrain = terrain.into_inner();
-    let (textures, owner_textures) = models.take_texture_handles(&mut commands, &mut images);
-    setup_tree_buffer(&mut commands, &mut models, objects, terrain);
-    let mut model_parts = std::mem::take(&mut models.parts);
-    commands.insert_resource(crate::source_material::mappers::Mappers::new(
-        &mut model_parts,
-        clock.map_or(0, |clock| clock.into_inner().committed_milliseconds()),
-    ));
-    let static_levels: std::collections::BTreeSet<_> = model_parts
-        .iter()
-        .flatten()
-        .filter_map(|part| part.order.static_level())
-        .collect();
-    let terrain_parts = std::mem::take(&mut models.terrain);
-    let road_parts = std::mem::take(&mut models.roads);
-    let colors = &models.colors;
-    let mut prepared_materials = prepared_materials::Cache::new();
-    let mut prepare = |part| {
-        prepare_part(
-            part,
-            &textures,
-            &owner_textures,
-            colors,
-            &mut meshes,
-            &mut source_materials,
-            &mut prepared_materials,
-        )
-    };
-
-    let noise = crate::source_material::terrain::NOISE_TEXTURES
-        .map(|name| textures[&(name.into(), 0)].clone());
-    let mut shroud_meshes = Vec::new();
-    for (index, mut part) in terrain_parts.into_iter().enumerate() {
-        part.material.noise = noise.clone().map(Some);
-        let base = matches!(part.material.alpha_mode, AlphaMode::Opaque);
-        let part = prepare(part);
-        if base {
-            shroud_meshes.push(part.mesh.clone());
-        }
-        commands.spawn((
-            Mesh3d(part.mesh),
-            MeshMaterial3d(part.materials[0].clone()),
-            crate::terrain::changes::Surface(index),
-        ));
-    }
-    for mut part in road_parts {
-        part.material.noise = noise.clone().map(Some);
-        let part = prepare(part);
-        commands.spawn((
-            crate::terrain::changes::Road,
-            Mesh3d(part.mesh),
-            MeshMaterial3d(part.materials[0].clone()),
-            RenderLayers::layer(11),
-            bevy::camera::visibility::NoFrustumCulling,
-        ));
-    }
-    let handles: Vec<Vec<_>> = model_parts
-        .into_iter()
-        .map(|parts| parts.into_iter().map(&mut prepare).collect())
-        .collect();
-    let shroud = source_materials.add(crate::source_material::terrain::shroud_material());
-    for mesh in shroud_meshes {
-        commands.spawn((
-            Mesh3d(mesh),
-            MeshMaterial3d(shroud.clone()),
-            RenderLayers::layer(crate::source_material::terrain::SHROUD),
-        ));
-    }
-    spawn_world_objects(
-        &mut commands,
-        objects,
-        &handles,
-        &mut source_materials,
-        &shroud,
-        Some(&noise[0]),
-    );
-    let noise_passes = source_materials
-        .iter()
-        .filter_map(|(id, material)| (material.noise[0].as_ref() == Some(&noise[0])).then_some(id))
-        .collect();
-    commands.insert_resource(crate::source_material::terrain::Noise::new(noise_passes));
-    commands.insert_resource(placement_preview::Previews::new(models.placement_opacity));
-    commands.insert_resource(Geometry {
-        colors: colors.iter().map(|color| color.map(f32::to_bits)).collect(),
-        models: handles,
-        generation: u32::MAX,
-        spawned: 0,
-    });
-    commands.remove_resource::<Models>();
-    cameras(&mut commands, &static_levels);
-}
-
-type TextureHandles<T> = BTreeMap<(String, u16), T>;
-impl Models {
-    fn take_texture_handles(
-        &mut self,
-        commands: &mut Commands,
-        images: &mut Assets<Image>,
-    ) -> (
-        TextureHandles<Handle<Image>>,
-        TextureHandles<Vec<Handle<Image>>>,
-    ) {
-        let mut texture_levels = source_texture::levels::Textures::default();
-        let textures: BTreeMap<_, _> = std::mem::take(&mut self.textures)
-            .into_iter()
-            .map(|(key, image)| {
-                let handle = texture_levels.add(images, &key, image);
-                (key, handle)
-            })
-            .collect();
-        let owner_textures: BTreeMap<_, _> = std::mem::take(&mut self.owner_textures)
-            .into_iter()
-            .map(|(key, pair)| {
-                let handles = pair
-                    .into_iter()
-                    .map(|image| texture_levels.add(images, &key, image))
-                    .collect();
-                (key, handles)
-            })
-            .collect();
-        commands.insert_resource(texture_levels);
-        (textures, owner_textures)
-    }
-}
-
-fn setup_tree_buffer(
-    commands: &mut Commands,
-    models: &mut Models,
-    objects: &WorldObjects,
-    terrain: &Terrain,
-) {
-    prepare_tree_materials(models, objects);
-    let lighting = &models.tree_lighting;
-    let tree_lighting = crate::tree_buffer::Lighting {
-        ambient: lighting.ambient,
-        colors: std::array::from_fn(|index| lighting.lights[index].0),
-        directions: std::array::from_fn(|index| lighting.lights[index].1),
-    };
-    commands.insert_resource(crate::tree_buffer::Trees::new(
-        terrain.tree_bounds(),
-        tree_lighting,
-    ));
-}
-
-fn prepare_tree_materials(models: &mut Models, objects: &WorldObjects) {
-    for object in &objects.0 {
-        if object.tree {
-            for part in &mut models.parts[object.model_index] {
-                // W3DTreeBuffer::doLighting uses full ambient/diffuse and post-light DCG.
-                part.material.parameters.ambient = Vec4::ONE;
-                part.material.parameters.diffuse = Vec4::ONE;
-                part.material.parameters.vertex_diffuse = 2;
-                part.material.parameters.alpha_test = ALPHA_TEST_THRESHOLD;
-                part.material.alpha_mode = AlphaMode::Mask(ALPHA_TEST_THRESHOLD);
-                part.material.double_sided = true;
-                part.material.depth_write = true;
-            }
-        }
-    }
-}
-
-fn spawn_world_objects(
-    commands: &mut Commands,
-    objects: &WorldObjects,
-    handles: &[Vec<PreparedPart>],
-    materials: &mut Assets<SourceMaterial>,
-    shroud: &Handle<SourceMaterial>,
-    cloud: Option<&Handle<Image>>,
-) {
-    let mut bridge_materials = BTreeMap::new();
-    for (index, object) in objects.0.iter().enumerate() {
-        if object.tree {
-            continue;
-        }
-        let mut entity = commands.spawn((
-            WorldPlacement(index),
-            Transform::from_translation(source_position(object.position))
-                .with_rotation(Quat::from_rotation_y(object.angle))
-                .with_scale(Vec3::splat(crate::sorted_view::source_scale(object.scale))),
-            crate::sorted_view::SourceScale(object.scale),
-            Visibility::Visible,
-        ));
-        if let Some(index) = object.native_object {
-            entity.insert(ghosts::NativeWorld::new(index));
-            if object.prop_radius.is_none() && !object.terrain_bridge {
-                entity.insert(crate::model_shadows::WorldCaster {
-                    index,
-                    model: object.model_index,
-                });
-            }
-        }
-        if object.tree || object.prop_radius.is_some() {
-            entity.insert(crate::scenery_clear::Scenery::new(index));
-        }
-        if let Some(supply) = object.supply {
-            entity.insert(SupplyVisual(supply));
-        }
-        if object.animation.is_some() {
-            entity.insert(crate::model_animation::WorldPlayer::new(
-                object.model_index,
-                object.supply,
-            ));
-            continue;
-        }
-        let instance = crate::sorted_view::RenderInstance::new();
-        entity.with_children(|parent| {
-            for part in &handles[object.model_index] {
-                let material = if object.terrain_bridge {
-                    bridge_materials
-                        .entry(part.materials[0].id())
-                        .or_insert_with(|| {
-                            let mut material = materials
-                                .get(&part.materials[0])
-                                .expect("prepared bridge material")
-                                .clone();
-                            material.parameters.shroud_mode = 1;
-                            material.noise[0] = cloud.cloned();
-                            materials.add(material)
-                        })
-                        .clone()
-                } else {
-                    part.materials[0].clone()
-                };
-                if object.terrain_bridge {
-                    parent.spawn((
-                        Mesh3d(part.mesh.clone()),
-                        MeshMaterial3d(shroud.clone()),
-                        RenderLayers::from_layers(&[
-                            crate::source_material::terrain::BRIDGE_SHROUD,
-                        ]),
-                    ));
-                }
-                let mut child = parent.spawn((
-                    instance.clone(),
-                    Mesh3d(part.mesh.clone()),
-                    MeshMaterial3d(material),
-                    RenderLayers::layer(if object.terrain_bridge {
-                        crate::source_material::terrain::BRIDGE
-                    } else {
-                        part.order.layer(1.0)
-                    }),
-                ));
-                if !object.terrain_bridge {
-                    child.insert(part.order);
-                    if object.native_object.is_some()
-                        && object.prop_radius.is_none()
-                        && let Some(binding) = &part.binding
-                    {
-                        child.insert(crate::model_shadows::StaticShadowPart(binding.mesh));
-                    }
-                }
-                if object.supply.is_some() && part.pickable {
-                    child.insert(model_render::Pickable);
-                }
-                if let Some(submission) = &part.submission {
-                    child.insert(submission.clone());
-                }
-                if let (Some(source), Some(draw), Some(binding)) =
-                    (object.supply, &object.supply_draw, &part.binding)
-                {
-                    crate::supply_presentation::attach(&mut child, source, draw, binding.mesh);
-                }
-            }
-        });
-    }
-}
-
-fn cameras(commands: &mut Commands, static_levels: &std::collections::BTreeSet<u8>) {
-    // Select Bevy's direct draw path at spawn; CPU visibility and GPU mesh
-    // uniform preprocessing remain enabled for every original 3D scene pass.
-    commands.spawn((
-        Camera3d::default(),
-        // OptionPreferences::getAntiAliasing defaults to NONE when absent.
-        Msaa::Off,
-        NoIndirectDrawing,
-        bevy::camera::CompositingSpace::Srgb,
-        WorldCamera,
-        Tonemapping::None,
-        Transform::default(),
-        RenderLayers::layer(0),
-    ));
-    // W3DScene renders waypoint feedback after terrain and before drawables.
-    // Bevy shares the target's depth texture; later passes preserve its contents.
-    // RTS3DScene::Flush: opaque/occluded objects, tree decals, trees, static lists.
-    let mut layers = vec![11];
-    layers.extend(crate::source_material::terrain::PASSES);
-    layers.extend([crate::model_shadows::DECAL_LAYER, 1, 2, 12, 13]);
-    layers.extend(
-        static_levels
-            .iter()
-            .rev()
-            .filter(|&&level| level >= 2)
-            .map(|&level| 16 + usize::from(level)),
-    );
-    layers.extend([5, 6]);
-    if static_levels.contains(&1) {
-        layers.push(17);
-    }
-    layers.extend([8, 7, 9, 4, 3, 10]);
-    let final_pass = layers.len() - 1;
-    for (index, layer) in layers.into_iter().enumerate() {
-        let order = isize::try_from(index + 1).expect("bounded original scene passes");
-        let mut pass = commands.spawn((
-            Camera3d {
-                depth_load_op: Camera3dDepthLoadOp::Load,
-                depth_texture_usages: if layer == 13 {
-                    (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT
-                        | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING)
-                        .into()
-                } else {
-                    Camera3d::default().depth_texture_usages
-                },
-            },
-            // All scene passes must share the world's color/depth sample count.
-            Msaa::Off,
-            Camera {
-                order,
-                clear_color: ClearColorConfig::None,
-                // All 3D passes share the intermediate color/depth textures.
-                // WorldCamera retains the initial window clear; only the final
-                // scene pass needs to copy the accumulated framebuffer again.
-                output_mode: if index == final_pass {
-                    // Native water uses framebuffer alpha as scratch data;
-                    // replace the output rather than compositing by that alpha.
-                    CameraOutputMode::Write {
-                        blend_state: Some(BlendState::REPLACE),
-                        clear_color: ClearColorConfig::None,
-                    }
-                } else {
-                    CameraOutputMode::Skip
-                },
-                ..default()
-            },
-            bevy::camera::CompositingSpace::Srgb,
-            ScenePassCamera,
-            NoIndirectDrawing,
-            Tonemapping::None,
-            Transform::default(),
-            RenderLayers::from_layers(&[layer]),
-        ));
-        if layer == crate::source_material::terrain::SHROUD {
-            pass.insert(crate::occlusion::OcclusionPreparePass);
-        } else if layer == 2 {
-            pass.insert(crate::occlusion::OcclusionResolvePass);
-        }
-        if layer == 13 {
-            pass.insert(crate::model_shadow_volume::ShadowVolumePass);
-        }
-    }
-}
-
-type ScenePassFilter = (With<ScenePassCamera>, Without<WorldCamera>);
-
-pub fn sync_pass_cameras(
-    main: Single<(&Transform, Ref<Projection>, &Camera), With<WorldCamera>>,
-    mut passes: Query<(&mut Transform, &mut Projection, &mut Camera), ScenePassFilter>,
-) {
-    let (main_transform, main_projection, main_camera) = main.into_inner();
-    for (mut transform, mut projection, mut camera) in &mut passes {
-        transform.set_if_neq(*main_transform);
-        if projection.is_added() || main_projection.is_changed() {
-            projection.clone_from(&main_projection);
-        }
-        let same_viewport = match (&camera.viewport, &main_camera.viewport) {
-            (None, None) => true,
-            (Some(current), Some(main)) => {
-                current.physical_position == main.physical_position
-                    && current.physical_size == main.physical_size
-                    && current.depth.start.to_bits() == main.depth.start.to_bits()
-                    && current.depth.end.to_bits() == main.depth.end.to_bits()
-            }
-            _ => false,
-        };
-        if !same_viewport {
-            camera.viewport.clone_from(&main_camera.viewport);
-        }
-    }
-}
-
-fn prepare_part(
-    part: model_render::Part,
-    textures: &BTreeMap<(String, u16), Handle<Image>>,
-    owner_textures: &BTreeMap<(String, u16), Vec<Handle<Image>>>,
-    colors: &[[f32; 3]],
-    meshes: &mut Assets<Mesh>,
-    source_materials: &mut Assets<SourceMaterial>,
-    prepared_materials: &mut prepared_materials::Cache,
-) -> PreparedPart {
-    let mut material = part.material;
-    material.texture = part
-        .texture
-        .as_ref()
-        .and_then(|key| textures.get(key).cloned());
-    material.detail_texture = part
-        .detail_texture
-        .as_ref()
-        .and_then(|key| textures.get(key).cloned());
-    let neutral = prepared_materials.add(material.clone(), source_materials);
-    let mut materials = vec![neutral; colors.len() + 1];
-    for owner in 0..colors.len() {
-        let texture = part
-            .texture
-            .as_ref()
-            .and_then(|key| owner_textures.get(key));
-        if part.house_color || texture.is_some() {
-            let mut owned = material.clone();
-            if part.house_color {
-                owned.parameters.ambient = Vec3::from_array(colors[owner]).extend(0.0);
-                let opacity = owned.parameters.diffuse.w;
-                owned.parameters.diffuse = Vec3::from_array(colors[owner]).extend(opacity);
-            }
-            if let Some(texture) = texture {
-                owned.texture = Some(texture[owner].clone());
-            }
-            materials[owner + 1] = prepared_materials.add(owned, source_materials);
-        }
-    }
-    // Keep animation-state prototypes available for pose/binding work without
-    // allocating GPU buffers for models that have never been instantiated.
-    let mut mesh = part.mesh;
-    mesh.asset_usage = bevy::asset::RenderAssetUsages::MAIN_WORLD;
-    let rigid_mesh = part.rigid_mesh.map(prepared_meshes::RigidMesh::new);
-    PreparedPart {
-        rigid_mesh,
-        light_bounds: part.light_bounds,
-        submission: part.submission,
-        order: part.order,
-        binding: part.binding.map(Arc::new),
-        pickable: part.pickable,
-        mesh: meshes.add(mesh),
-        materials,
-    }
-}
-
-fn apply_lighting(material: &mut SourceMaterial, lighting: &Lighting) {
-    material.parameters.scene_ambient = Vec3::from_array(lighting.ambient).extend(0.0);
-    for (index, &(color, direction)) in lighting.lights.iter().enumerate() {
-        material.parameters.light_color[index] = Vec3::from_array(color).extend(0.0);
-        material.parameters.light_direction[index] =
-            Vec3::new(direction[0], direction[2], -direction[1])
-                .normalize_or_zero()
-                .extend(0.0);
-    }
-}
-
-fn source_position(position: [f32; 3]) -> Vec3 {
-    Vec3::new(
-        position[0] * SOURCE_TO_RENDER,
-        position[2] * SOURCE_TO_RENDER,
-        -position[1] * SOURCE_TO_RENDER,
-    )
-}
-
 type UnitRoot = (
     Entity,
     &'static UnitVisual,
     &'static mut Transform,
     &'static mut Visibility,
-    Option<&'static mut crate::light_environment::DrawPose>,
+    Option<&'static mut crate::world::light_environment::DrawPose>,
     Option<&'static ghosts::Memory>,
 );
 
@@ -1390,7 +944,7 @@ pub fn render(
     mut geometry: ResMut<Geometry>,
     battle: Res<Match>,
     mut visuals: Query<UnitRoot>,
-    timings: Option<Res<crate::render_performance::Timings>>,
+    timings: Option<Res<crate::render::render_performance::Timings>>,
     draw_visibility: Option<Res<crate::model_animation::draw_visibility::DrawVisibility>>,
 ) {
     let timings = timings.map(Res::into_inner);
@@ -1491,8 +1045,10 @@ pub fn render(
         );
         transform.set_if_neq(unit_transform(&battle.simulation, visual.index));
         if let Some(mut pose) = draw_pose {
-            *pose =
-                crate::light_environment::DrawPose::from_object(&battle.simulation, visual.index);
+            *pose = crate::world::light_environment::DrawPose::from_object(
+                &battle.simulation,
+                visual.index,
+            );
             pose.position[2] += unit.aircraft_draw_height();
         }
     }
@@ -1515,7 +1071,7 @@ fn spawn_units(commands: &mut Commands, geometry: &mut Geometry, battle: &Match)
             continue;
         }
         let mut draw_pose =
-            crate::light_environment::DrawPose::from_object(&battle.simulation, index);
+            crate::world::light_environment::DrawPose::from_object(&battle.simulation, index);
         draw_pose.position[2] += unit.aircraft_draw_height();
         let mut visual = commands.spawn((
             UnitVisual {
@@ -1601,262 +1157,6 @@ pub fn unit_position(game: &generals_sim::skirmish::Skirmish, id: usize) -> Vec3
     )
 }
 
-pub fn register_capture(app: &mut App, enabled: bool, output: PathBuf) {
-    app.insert_resource(Capture {
-        stage: if enabled {
-            CaptureStage::Rendering
-        } else {
-            CaptureStage::Disabled
-        },
-        frames: 0,
-        output,
-        intermediate: None,
-        pipelines_ready: false,
-        pipeline_error: None,
-        started_at: None,
-    });
-    let surface = CaptureSurface(Arc::new(Mutex::new(SurfaceFrame {
-        saved: false,
-        available: false,
-        requested: false,
-        captured: None,
-        pipeline_error: None,
-    })));
-    app.insert_resource(surface.clone());
-    if enabled
-        || app
-            .world()
-            .contains_resource::<crate::render_performance::Timings>()
-    {
-        app.add_systems(Update, capture_window_events);
-        app.sub_app_mut(RenderApp)
-            .insert_resource(surface)
-            .add_systems(ExtractSchedule, capture_readiness)
-            .add_systems(
-                Render,
-                (
-                    capture_surface
-                        .after(RenderSystems::PrepareViews)
-                        .before(RenderSystems::Render),
-                    capture_pipeline_result
-                        .after(RenderSystems::Render)
-                        .before(RenderSystems::Cleanup),
-                ),
-            );
-    }
-}
-
-fn capture_window_events(
-    mut occlusion: MessageReader<bevy::window::WindowOccluded>,
-    mut focus: MessageReader<bevy::window::WindowFocused>,
-) {
-    for event in occlusion.read() {
-        eprintln!(
-            "Diagnostic window {:?}: occluded={}",
-            event.window, event.occluded
-        );
-    }
-    for event in focus.read() {
-        eprintln!(
-            "Diagnostic window {:?}: focused={}",
-            event.window, event.focused
-        );
-    }
-}
-
-fn capture_surface(
-    windows: Res<ExtractedWindows>,
-    cameras: Res<bevy::render::camera::SortedCameras>,
-    surface: Res<CaptureSurface>,
-) {
-    let windows = windows.into_inner();
-    let cameras = cameras.into_inner();
-    let surface = surface.into_inner();
-    let available = windows
-        .primary
-        .and_then(|entity| windows.get(&entity))
-        .is_some_and(|window| window.swap_chain_texture_view.is_some());
-    let mut frame = surface.0.lock().expect("capture surface lock");
-    if frame.available != available {
-        eprintln!(
-            "Diagnostic drawable available={available} primary={:?} windows={} cameras={}",
-            windows.primary,
-            windows.len(),
-            cameras.0.len()
-        );
-    }
-    frame.available = available;
-    if frame.requested {
-        frame.captured = Some(available);
-    }
-}
-
-fn capture_pipeline_result(pipelines: Res<PipelineCache>, surface: Res<CaptureSurface>) {
-    let pipelines = pipelines.into_inner();
-    let surface = surface.into_inner();
-    let mut frame = surface.0.lock().expect("capture surface lock");
-    if frame.requested {
-        frame.pipeline_error = pipelines
-            .pipelines()
-            .find_map(|pipeline| pipeline_error(&pipeline.state));
-        frame.captured = frame.captured.map(|available| {
-            available
-                && pipelines.waiting_pipelines().next().is_none()
-                && frame.pipeline_error.is_none()
-        });
-        frame.requested = false;
-    }
-}
-
-fn capture_readiness(
-    mut main_world: ResMut<MainWorld>,
-    pipelines: Res<PipelineCache>,
-    surface: Res<CaptureSurface>,
-) {
-    let pipelines = pipelines.into_inner();
-    let surface = surface.into_inner();
-    // Follow Bevy's loading_screen example: pipeline compilation belongs to the
-    // render world, while screenshot requests are issued by the main world.
-    if let Some(mut capture) = main_world.get_resource_mut::<Capture>() {
-        capture.inspect_pipelines(
-            pipelines.waiting_pipelines().next().is_some(),
-            pipelines.pipelines().map(|pipeline| &pipeline.state),
-        );
-        let mut frame = surface.0.lock().expect("capture surface lock");
-        if matches!(capture.stage, CaptureStage::Pending) && frame.captured.is_none() {
-            frame.requested = true;
-        }
-    }
-}
-
-pub fn capture(
-    mut commands: Commands,
-    mut capture: ResMut<Capture>,
-    rig: Option<Res<CameraRig>>,
-    shell: Option<Res<crate::playtest::startup::Shell>>,
-    surface: Res<CaptureSurface>,
-    time: Res<Time<Real>>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    let shell = shell.map(Res::into_inner);
-    let surface = surface.into_inner();
-    let time = time.into_inner();
-
-    if !matches!(capture.stage, CaptureStage::Disabled)
-        && let Some(error) = capture.pipeline_error.take()
-    {
-        capture.stage = CaptureStage::Disabled;
-        eprintln!("Smoke capture rejected a failed render pipeline: {error}");
-        exit.write(AppExit::error());
-        return;
-    }
-
-    if matches!(
-        capture.stage,
-        CaptureStage::Disabled | CaptureStage::Waiting
-    ) || rig.is_some_and(|rig| rig.generation == u32::MAX)
-    {
-        return;
-    }
-    let started_at = *capture
-        .started_at
-        .get_or_insert_with(|| time.elapsed_secs());
-    if time.elapsed_secs() - started_at >= 60.0 {
-        let pending = matches!(capture.stage, CaptureStage::Pending);
-        capture.stage = CaptureStage::Disabled;
-        eprintln!(
-            "Smoke capture timed out: stable frames={}, pipelines ready={}, drawable available={}, pending={}",
-            capture.frames,
-            capture.pipelines_ready,
-            surface.0.lock().expect("capture surface lock").available,
-            pending
-        );
-        exit.write(AppExit::error());
-        return;
-    }
-    if matches!(capture.stage, CaptureStage::Pending) {
-        return;
-    }
-    let mut frame = surface.0.lock().expect("capture surface lock");
-    if matches!(capture.stage, CaptureStage::Rendering)
-        && capture.frames == 0
-        && capture.pipelines_ready
-        && frame.available
-    {
-        eprintln!(
-            "Smoke render became ready after {:.2} seconds; waiting for stable frames",
-            time.elapsed_secs() - started_at
-        );
-        if let Some(shell) = &shell {
-            eprintln!(
-                "Startup shell render ready: elapsed_ms={:.3}",
-                shell.startup_elapsed_ms()
-            );
-        }
-    }
-    if !capture.request_ready(&mut frame) {
-        return;
-    }
-    drop(frame);
-    commands
-        .spawn(Screenshot::primary_window())
-        .observe(finish_capture);
-}
-
-fn finish_capture(
-    mut event: On<ScreenshotCaptured>,
-    mut capture: ResMut<Capture>,
-    surface: Res<CaptureSurface>,
-    mut exit: MessageWriter<AppExit>,
-    timings: Option<Res<crate::render_performance::Timings>>,
-) {
-    let profiling = timings.map(Res::into_inner).is_some();
-    let surface = surface.into_inner();
-    if !matches!(capture.stage, CaptureStage::Pending) {
-        return;
-    }
-    let accepted = capture.complete_frame(&mut surface.0.lock().expect("capture surface lock"));
-    if accepted {
-        let output = capture.intermediate.map_or_else(
-            || capture.output.clone(),
-            |filename| capture.output.with_file_name(filename),
-        );
-        let result = std::mem::take(&mut event.image)
-            .try_into_dynamic()
-            .map_err(|error| error.to_string())
-            .and_then(|image| {
-                image
-                    .to_rgb8()
-                    .save(&output)
-                    .map_err(|error| error.to_string())
-            });
-        match result {
-            Ok(()) => {
-                let final_image = capture.intermediate.take().is_none();
-                capture.started_at = None;
-                surface.0.lock().expect("capture surface lock").saved = final_image;
-                eprintln!("Verified screenshot saved: {}", output.display());
-                if final_image && !profiling {
-                    exit.write(AppExit::Success);
-                }
-            }
-            Err(error) => {
-                eprintln!("Unable to save verified screenshot: {error}");
-                exit.write(AppExit::error());
-            }
-        }
-    } else {
-        // Bevy can emit an untouched zero buffer when macOS supplies no drawable.
-        // Reject that frame using its surface status, without inspecting pixels.
-        // Bevy marks the completed request Captured and removes it next First.
-        // Request another real frame within the existing deadline; never save
-        // this readback or reuse another frame's drawable result.
-        eprintln!(
-            "Smoke capture discarded: requested frame lacked a drawable or ready shaders; retrying."
-        );
-    }
-}
-
 #[cfg(test)]
 mod capture_tests {
     use super::{Capture, CaptureStage, SurfaceFrame};
@@ -1878,10 +1178,28 @@ mod capture_tests {
         SurfaceFrame {
             saved: false,
             available: false,
+            copy_format: Some(bevy::render::render_resource::TextureFormat::Bgra8UnormSrgb),
             requested: false,
             captured: None,
             pipeline_error: None,
         }
+    }
+
+    #[test]
+    fn screenshot_waits_for_the_window_copy_without_consuming_a_stable_frame() {
+        let mut capture = capture();
+        capture.pipelines_ready = true;
+        let mut frame = surface();
+        frame.available = true;
+        let format = frame.copy_format.take();
+        for _ in 0..100 {
+            assert!(!capture.request_ready(&mut frame));
+        }
+        assert_eq!(capture.frames, 0);
+        capture.finish_scenario();
+        assert!(!capture.request_ready(&mut frame));
+        frame.copy_format = format;
+        assert!(capture.request_ready(&mut frame));
     }
 
     #[test]
@@ -2161,7 +1479,7 @@ mod transform_tests {
 
     #[test]
     fn buffered_bridge_overlay_spawns_on_its_own_high_layer_and_camera() {
-        use crate::source_material::terrain::{BRIDGE, BRIDGE_SHROUD};
+        use crate::render::source_material::terrain::{BRIDGE, BRIDGE_SHROUD};
         use bevy::ecs::world::CommandQueue;
         let mut world = World::new();
         let mut queue = CommandQueue::default();
@@ -2174,7 +1492,7 @@ mod transform_tests {
             AlphaMode::Opaque,
             false,
         ));
-        let shroud = materials.add(crate::source_material::terrain::shroud_material());
+        let shroud = materials.add(crate::render::source_material::terrain::shroud_material());
         let parts = vec![vec![PreparedPart {
             rigid_mesh: None,
             light_bounds: None,

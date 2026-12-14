@@ -23,7 +23,7 @@ pub struct Selection {
 }
 
 type InputContext<'w> = (
-    Option<Res<'w, crate::map_selection::MapSelection>>,
+    Option<Res<'w, crate::content::map_selection::MapSelection>>,
     Option<Res<'w, crate::playtest::Match>>,
     Res<'w, UiData>,
 );

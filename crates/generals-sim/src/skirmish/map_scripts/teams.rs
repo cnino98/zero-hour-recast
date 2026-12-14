@@ -45,6 +45,20 @@ pub(super) fn side_units_in_area(
 }
 
 impl Skirmish {
+    /// Native `Relationship`: enemies 0, neutral 1, allies 2.
+    pub(in crate::skirmish) fn object_relationship(&self, actor: usize, target: usize) -> u8 {
+        self.map_team_relationship(actor, target)
+            .unwrap_or_else(|| {
+                let first = self.entities[actor].owner;
+                let second = self.entities[target].owner;
+                if self.allied(first, second) {
+                    2
+                } else {
+                    u8::from(!self.enemies(first, second))
+                }
+            })
+    }
+
     pub(in crate::skirmish) fn observe_map_member_team(&mut self, id: usize) {
         if let Some(team) = self.team_membership.team_of(id) {
             let name = self.team_membership.team_name(team).to_owned();

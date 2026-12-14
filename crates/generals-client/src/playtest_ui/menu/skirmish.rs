@@ -194,7 +194,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, capacity: usize) {
                 .window(&format!("SkirmishGameOptionsMenu.wnd:{window}")),
         );
     }
-    for slot in 0..crate::skirmish_preferences::MAX_SKIRMISH_SLOTS {
+    for slot in 0..crate::settings::skirmish_preferences::MAX_SKIRMISH_SLOTS {
         combo(commands, data, Dropdown::Faction(slot));
         combo(commands, data, Dropdown::Team(slot));
         combo(commands, data, Dropdown::Color(slot));

@@ -130,7 +130,7 @@ impl Skirmish {
             .expect("retained NPC side");
         self.register_map_member(id, team);
         if !entry.name.is_empty() {
-            self.map_objects.insert(entry.name.clone(), id);
+            self.map_objects.bind(entry.name.clone(), id);
         }
         self.set_map_unsellable(id, entry.properties & BuildEntry::UNSELLABLE != 0);
         // CRC=0 preserves scaffold health rather than applying authored percentage.

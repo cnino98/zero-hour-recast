@@ -1,5 +1,5 @@
 use super::*;
-use crate::sorted_view::submission::{MeshRegistration, ModelSubmission};
+use crate::render::sorted_view::submission::{MeshRegistration, ModelSubmission};
 use bevy::{
     camera::primitives::{Aabb, Sphere},
     math::Affine3A,
@@ -23,7 +23,7 @@ fn submission() -> ModelSubmission {
             skin: false,
         }),
         color: [0; 3],
-        bound_transform: crate::sorted_view::submission::bound_transform([
+        bound_transform: crate::render::sorted_view::submission::bound_transform([
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
             [0.0, 0.0, 1.0],
@@ -114,7 +114,7 @@ fn unchanged_production_pose_keeps_submission_tick_but_changed_bound_is_publishe
         let submission = entity.get_ref::<ModelSubmission>().unwrap();
         assert_eq!(
             submission.bound_transform.to_cols_array().map(f32::to_bits),
-            crate::sorted_view::submission::bound_transform(bound)
+            crate::render::sorted_view::submission::bound_transform(bound)
                 .to_cols_array()
                 .map(f32::to_bits)
         );

@@ -223,8 +223,8 @@ fn speed_setup(commands: &mut Commands, data: &UiData) {
 
 fn speed_bounds() -> [i32; 2] {
     [
-        i32::from(crate::skirmish_preferences::MIN_GAME_SPEED),
-        i32::from(crate::skirmish_preferences::UNLIMITED_GAME_SPEED),
+        i32::from(crate::settings::skirmish_preferences::MIN_GAME_SPEED),
+        i32::from(crate::settings::skirmish_preferences::UNLIMITED_GAME_SPEED),
     ]
 }
 
@@ -351,12 +351,12 @@ fn speed_key(menu: &mut Menu, event: &bevy::input::keyboard::KeyboardInput) {
     }
     match event.key_code {
         KeyCode::ArrowRight
-            if menu.game_speed > crate::skirmish_preferences::MIN_GAME_SPEED + 1 =>
+            if menu.game_speed > crate::settings::skirmish_preferences::MIN_GAME_SPEED + 1 =>
         {
             menu.game_speed -= 2;
         }
         KeyCode::ArrowLeft
-            if menu.game_speed < crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED =>
+            if menu.game_speed < crate::settings::skirmish_preferences::MAX_LIMITED_GAME_SPEED =>
         {
             menu.game_speed += 2;
         }
@@ -385,7 +385,8 @@ pub fn labels(menu: Res<Menu>, data: Res<UiData>, mut labels: OptionLabels) {
                 cash_label(data.label("GUI:StartingMoneyFormat"), menu.starting_cash)
             }
             OptionText::Speed => {
-                let active = menu.game_speed > crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED
+                let active = menu.game_speed
+                    > crate::settings::skirmish_preferences::MAX_LIMITED_GAME_SPEED
                     || menu.game_speed != data.default_game_speed;
                 if let Some(mut enabled) = enabled {
                     enabled.0 = active;
@@ -400,7 +401,7 @@ pub fn labels(menu: Res<Menu>, data: Res<UiData>, mut labels: OptionLabels) {
                 if let Some(mut shadow) = shadow {
                     shadow.color = draw.text_border;
                 }
-                if menu.game_speed > crate::skirmish_preferences::MAX_LIMITED_GAME_SPEED {
+                if menu.game_speed > crate::settings::skirmish_preferences::MAX_LIMITED_GAME_SPEED {
                     "--".into()
                 } else {
                     format!("{:2}", menu.game_speed)

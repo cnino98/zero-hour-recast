@@ -1,5 +1,5 @@
 //! Share identical prepared W3D passes, retaining every original render value.
-use crate::source_material::{Parameters, SourceMaterial};
+use crate::render::source_material::{Parameters, SourceMaterial};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 

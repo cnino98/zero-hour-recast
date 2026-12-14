@@ -27,11 +27,11 @@ spec.loader.exec_module(service)
 reference = service.reference
 SOURCE = "Core/GameEngine/Source/GameLogic/AI/AIPathfind.cpp"
 TRIG = "GeneralsMD/Code/GameEngine/Source/Common/System/Trig.cpp"
-RASTER = "crates/generals-sim/src/skirmish/movement/obstacles/raster.rs"
-MOVEMENT = "crates/generals-sim/src/skirmish/movement.rs"
+RASTER = "crates/generals-sim/src/skirmish/navigation/movement/obstacles/raster.rs"
+MOVEMENT = "crates/generals-sim/src/skirmish/navigation/movement.rs"
 GRID = "crates/generals-sim/src/grid.rs"
 SHAPE = "crates/generals-sim/src/collision_geometry.rs"
-FOOTPRINT = "crates/generals-sim/src/skirmish.rs"
+FOOTPRINT = "crates/generals-sim/src/skirmish/map_layout.rs"
 
 
 def bits(value):
@@ -163,7 +163,7 @@ def rust_source(fixtures):
                           for name in ["width", "height"])
     shape = service.extract((PROJECT / SHAPE).read_text(), "pub enum Shape")
     footprint = service.extract((PROJECT / FOOTPRINT).read_text(), "pub struct Footprint")
-    coordinate = service.extract((PROJECT / MOVEMENT).read_text(), "pub(super) fn grid_coordinate(")
+    coordinate = service.extract((PROJECT / MOVEMENT).read_text(), "pub(in crate::skirmish) fn grid_coordinate(")
     raster = (PROJECT / RASTER).read_text()
     # This harness owns the shape classifier; the separate fence callback is
     # covered by its map-world tests, not the extracted switch below.

@@ -42,6 +42,8 @@ For a different layout, pass `--game-root "/path/to/runtime"` to the executable 
 
 ## Run the checks
 
+The [architecture guide](ARCHITECTURE.md) traces a map load and a simulation frame, identifies the owner of each subsystem and explains where to add code and tests.
+
 From the checkout root, run the following with Python 3.11 or later. This checks formatting, Rust and Python tests, strict Clippy, a linked build and simulation scaling. It runs without an installed game, display or audio device.
 
 ```sh

@@ -1,8 +1,8 @@
 //! `OptionsMenu` detail, MSAA and advanced display controls.
 use super::{Editor, Menu, UiData};
 use crate::{
-    options_preferences::Preferences,
     playtest_ui::{self, Layer, menu, window_geometry::WindowRect},
+    settings::options_preferences::Preferences,
 };
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -142,7 +142,7 @@ impl Edit {
     pub(super) fn load(
         &mut self,
         prefs: &Preferences,
-        lod: Option<&crate::graphics_settings::GameLod>,
+        lod: Option<&crate::settings::graphics_settings::GameLod>,
         enabled: bool,
         data: &UiData,
     ) {
@@ -392,7 +392,7 @@ fn label(data: &UiData, edit: &Edit, combo: Combo, row: usize) -> String {
 #[cfg(all(test, local_validation))]
 mod tests {
     use super::*;
-    use crate::options_preferences::Preferences;
+    use crate::settings::options_preferences::Preferences;
     include!(concat!(
         env!("GENERALS_LOCAL_VALIDATION"),
         "/client/playtest_ui/options/graphics/installed.rs"
@@ -400,4 +400,29 @@ mod tests {
 }
 
 #[cfg(test)]
-mod list_tests;
+mod list_tests {
+    use super::*;
+
+    #[test]
+    fn native_slider_scalar_clips_display_two_pixels_before_thumb_and_keeps_programmatic_top() {
+        // Five15px text cells advance16px; Combo MAXDISPLAY4 reserves72px.
+        let mut list = List {
+            open: Some(Combo::Detail),
+            count: 5,
+            geometry: Some((Rect::new(100.0, 200.0, 300.0, 272.0), 16.0)),
+            ..Default::default()
+        };
+        assert_eq!(list.maximum().to_bits(), 11.0_f32.to_bits());
+        list.scroll_to(11.0);
+        assert_eq!(list.position(16.0).to_bits(), 9.0_f32.to_bits());
+        assert_eq!(list.thumb_position.unwrap().to_bits(), 11.0_f32.to_bits());
+        assert_eq!(list.first, 0);
+        // adjustDisplay(updateSlider=TRUE) keeps native row+1 overscroll;
+        // only the scrollbar child clamps, not the programmed display position.
+        list.position = None;
+        list.first = 1;
+        assert_eq!(list.position(16.0).to_bits(), 17.0_f32.to_bits());
+        list.first = 4;
+        assert_eq!(list.position(16.0).to_bits(), 65.0_f32.to_bits());
+    }
+}

@@ -1,5 +1,5 @@
 //! SH `W3DView::zoomCameraToDesiredHeight` / movePivotToGround / buildCameraPosition.
-use crate::world_data::{CameraSettings, RENDER_TO_SOURCE, SOURCE_TO_RENDER};
+use crate::content::world_data::{CameraSettings, RENDER_TO_SOURCE, SOURCE_TO_RENDER};
 use bevy::prelude::*;
 use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
@@ -109,7 +109,7 @@ impl State {
             && (current_height <= settings.max_height * RENDER_TO_SOURCE
                 || matches!(
                     settings.height_limit,
-                    crate::world_data::HeightLimit::Unrestricted
+                    crate::content::world_data::HeightLimit::Unrestricted
                 ));
         if !is_scrolling
             || scrolling < settings.scroll_cutoff * settings.scroll_cutoff
@@ -288,7 +288,7 @@ mod tests {
             adjust_speed: 0.3,
             scroll_cutoff: 50.0,
             rotate_speed: 0.1,
-            height_limit: crate::world_data::HeightLimit::Enforced,
+            height_limit: crate::content::world_data::HeightLimit::Enforced,
             draw_entire_terrain: false,
             default_yaw: 0.0,
             default_pitch: 37.5_f32.to_radians(),

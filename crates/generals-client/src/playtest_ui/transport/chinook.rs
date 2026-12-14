@@ -1,16 +1,16 @@
 //! Original Chinook inventory actions and its authoritative landing transform.
 use super::{passenger, visible};
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 use crate::{
-    capture_framing::AircraftFrame,
     control_bar::{CommandAction, UiData},
+    effects::weapon_fx::RopeSegment,
     input::{self, Mouse, PickTarget},
     playtest::{CameraRig, Match},
     playtest_ui::{Action, PromotionIcon, dispatch_command, selected_command},
     playtest_view::{Capture, UnitVisual},
-    skirmish_verification::{advance_until, require},
-    terrain::Terrain,
-    weapon_fx::RopeSegment,
+    validation::capture_framing::AircraftFrame,
+    validation::skirmish_verification::{advance_until, require},
+    world::terrain::Terrain,
 };
 use bevy::{
     app::AppExit, ecs::system::SystemParam, prelude::*, ui_render::ui_material::MaterialNode,
@@ -36,7 +36,8 @@ enum Phase {
 }
 
 pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let (host, riders) = crate::transport_verification::chinook::prepare(&mut battle.simulation)?;
+    let (host, riders) =
+        crate::validation::transport_verification::chinook::prepare(&mut battle.simulation)?;
     battle.select_objects(&[host], true);
     let mut mouse = app
         .world_mut()
@@ -319,7 +320,7 @@ fn focus(
     // Minimum ground zoom places the camera at the Chinook's cruise altitude.
     // Use the original far zoom to include its rotors and the descending rider.
     camera.distance = camera.settings.max_height;
-    crate::capture_framing::focus_on(&mut camera, terrain.into_inner(), position);
+    crate::validation::capture_framing::focus_on(&mut camera, terrain.into_inner(), position);
 }
 
 #[derive(SystemParam)]

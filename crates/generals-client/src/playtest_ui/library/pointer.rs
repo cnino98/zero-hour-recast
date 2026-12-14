@@ -1,6 +1,6 @@
 //! File list input follows the native vertical slider's physical pixel range.
 use super::{Action, Browser, Menu, Page};
-use crate::map_selection::{list_drag_position, list_thumb, list_track};
+use crate::content::map_selection::{list_drag_position, list_thumb, list_track};
 use bevy::{
     prelude::*,
     window::{PrimaryWindow, WindowEvent},

@@ -32,7 +32,7 @@ pub(in crate::playtest_ui) fn attach(
 pub(super) fn update(
     window: Single<&Window, With<PrimaryWindow>>,
     parents: Query<(&Interaction, Has<DisabledButton>, Option<&Action>)>,
-    maps: Option<Res<crate::map_selection::MapSelection>>,
+    maps: Option<Res<crate::content::map_selection::MapSelection>>,
     battle: Option<Res<crate::playtest::Match>>,
     mut captions: Query<(&Caption, &mut TextColor, &mut TextShadow)>,
 ) {

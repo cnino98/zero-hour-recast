@@ -4,10 +4,10 @@
 mod camera;
 use super::{CameraRig, LoadConfiguration, Match, maps, startup};
 use crate::{
+    content::world_data::{CameraSettings, RENDER_TO_SOURCE, SOURCE_TO_RENDER},
     control_bar::UiData,
     playtest_ui,
-    terrain::Terrain,
-    world_data::{CameraSettings, RENDER_TO_SOURCE, SOURCE_TO_RENDER},
+    world::terrain::Terrain,
 };
 use bevy::{ecs::system::RunSystemOnce, prelude::*, window::PrimaryWindow};
 use generals_assets::{content, map::MapValue, virtual_assets::VirtualAssets};
@@ -166,10 +166,10 @@ fn update(world: &mut World) {
     };
     let root = world.resource::<Runtime>().root.clone();
     let preferences = world
-        .resource::<crate::options_preferences::Preferences>()
+        .resource::<crate::settings::options_preferences::Preferences>()
         .clone();
     let overlay = world
-        .get_resource::<crate::content_overlay::ContentOverlay>()
+        .get_resource::<crate::content::content_overlay::ContentOverlay>()
         .cloned();
     world.resource_mut::<Runtime>().task = Some(std::thread::spawn(move || {
         let mut prepared = World::new();
@@ -233,15 +233,15 @@ fn return_to_shell(world: &mut World) -> Result<(), String> {
     world.remove_resource::<CameraRig>();
     world.remove_resource::<View>();
     let root = world.resource::<Runtime>().root.clone();
-    let assets = crate::content_overlay::assets(
+    let assets = crate::content::content_overlay::assets(
         &root,
-        world.get_resource::<crate::content_overlay::ContentOverlay>(),
+        world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
     )
     .map_err(|error| error.to_string())?;
     let mut audio = crate::source_audio::load_shell(&assets, &root.join("UserData/Options.ini"))
         .map_err(|error| error.to_string())?;
     let values = world
-        .resource::<crate::options_preferences::Preferences>()
+        .resource::<crate::settings::options_preferences::Preferences>()
         .applied();
     audio.apply_volumes(values.music, values.sound, values.sound3d, values.voice);
     audio.apply_money_transaction_volume(values.money_transaction_volume);
@@ -270,7 +270,7 @@ fn commit(
     data.map_preview.clone_from(&old.map_preview);
     data.map_starts.clone_from(&old.map_starts);
     data.map_extent = old.map_extent;
-    if let Some(maps) = world.get_resource::<crate::map_selection::MapSelection>() {
+    if let Some(maps) = world.get_resource::<crate::content::map_selection::MapSelection>() {
         for entry in &maps.maps {
             if let Some(handle) = old.handles.get(&entry.preview) {
                 data.handles.insert(entry.preview.clone(), handle.clone());
@@ -294,7 +294,7 @@ fn commit(
         motion: super::camera_motion::State::default(),
     });
     world.insert_resource(view);
-    world.insert_resource(crate::shell_presentation::Settings::default());
+    world.insert_resource(crate::world::shell_presentation::Settings::default());
     world
         .run_system_once(crate::playtest_view::setup)
         .map_err(|error| error.to_string())?;
@@ -350,12 +350,12 @@ impl View {
         path: &str,
         settings: &CameraSettings,
     ) -> Result<Self, Box<dyn Error>> {
-        let assets = crate::content_overlay::assets(
+        let assets = crate::content::content_overlay::assets(
             root,
-            world.get_resource::<crate::content_overlay::ContentOverlay>(),
+            world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
         )?;
         let map = generals_assets::map::MapData::parse(&assets.read(path)?.bytes)?;
-        let local = crate::world_data::map_content(&assets, path)?;
+        let local = crate::content::world_data::map_content(&assets, path)?;
         let assets = assets.with_map_ini_provenance(local.effective_files, local.raw_sources)?;
         // GameLogic::loadMap uses this waypoint, with literal (50,50,0) fallback.
         let mut position = initial_position(&map.objects);
@@ -464,9 +464,9 @@ fn maximum_ground(terrain: &Terrain, position: Vec2) -> f32 {
 struct SceneResources<'w> {
     terrain: Res<'w, Terrain>,
     time: Res<'w, Time<Virtual>>,
-    particles: Res<'w, crate::particles::Particles>,
+    particles: Res<'w, crate::effects::particles::Particles>,
     audio: ResMut<'w, crate::source_audio::SourceAudio>,
-    presentation: ResMut<'w, crate::shell_presentation::Settings>,
+    presentation: ResMut<'w, crate::world::shell_presentation::Settings>,
 }
 fn update_camera(
     mut battle: ResMut<Match>,
@@ -491,7 +491,7 @@ fn update_camera(
     let particles = particles.into_inner();
     let window = window.into_inner();
     for action in battle.simulation.take_map_script_presentation() {
-        crate::shell_presentation::apply(&action, &mut presentation, &mut audio);
+        crate::world::shell_presentation::apply(&action, &mut presentation, &mut audio);
         view.action(&action, terrain);
     }
     if !battle.paused {

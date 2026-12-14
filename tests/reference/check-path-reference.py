@@ -235,15 +235,15 @@ void position(Coord3D point) { bits(point.x); bits(point.y); bits(point.z); }
 
 def rust_sampler():
     source = reference_support.without_persistence_annotations(
-        (PROJECT / "crates/generals-sim/src/skirmish/path_following.rs").read_text())
+        (PROJECT / "crates/generals-sim/src/skirmish/navigation/path_following.rs").read_text())
     # Keep the production samplers/helpers verbatim. Exclude debug formatting,
     # caller arrival adapters and route mutations. The C++ fixture supplies its
     # own nodes and does not execute Path::appendNode or Path::updateLastNode.
-    for signature in ["    pub(super) fn sampling_details(",
-                      "    pub(super) fn last_position(",
-                      "    pub(super) fn append_ground_node(",
-                      "    pub(super) fn update_last_position(",
-                      "    pub(super) const fn is_direct(",
+    for signature in ["    pub(in crate::skirmish) fn sampling_details(",
+                      "    pub(in crate::skirmish) fn last_position(",
+                      "    pub(in crate::skirmish) fn append_ground_node(",
+                      "    pub(in crate::skirmish) fn update_last_position(",
+                      "    pub(in crate::skirmish) const fn is_direct(",
                       "    pub fn distance_to_goal(",
                       "    pub fn waypoint_distance_to_goal(",
                       "    pub fn arrived("]:
@@ -261,7 +261,7 @@ def rust_sampler():
 
 
 def rust_source():
-    parts = ["mod path_following {", rust_sampler(), "}", "fn main() {"]
+    parts = ["mod skirmish { mod path_following {", rust_sampler(), "}", "pub fn run() {"]
     for name, nodes, queries in CASES:
         entries = ["path_following::Node { position: " + vector(point, "[", "]")
                    + ", layer: " + str(NODE_LAYERS.get(name,[1]*len(nodes))[index]) + ", previous_layer: " + str(previous_layers(name, nodes)[index]) + ", can_optimize: " + str(optimize).lower() + " }"
@@ -288,7 +288,7 @@ def rust_source():
                      "for position in path.positions() { for value in position {"
                      "print!(\":{}\",value.to_bits()); }} println!();")
         parts.append("}")
-    return "\n".join(parts) + "\n}\n"
+    return "\n".join(parts) + "\n}\n}\nfn main() { skirmish::run(); }\n"
 
 
 def main():

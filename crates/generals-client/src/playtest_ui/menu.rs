@@ -172,13 +172,15 @@ impl Menu {
             .factions
             .iter()
             .enumerate()
-            .map(|(owner, &faction)| crate::skirmish_preferences::Slot {
-                faction,
-                opponent: self.opponents[owner],
-                color: self.colors[owner],
-                start: self.starts[owner],
-                team: self.teams[owner],
-            })
+            .map(
+                |(owner, &faction)| crate::settings::skirmish_preferences::Slot {
+                    faction,
+                    opponent: self.opponents[owner],
+                    color: self.colors[owner],
+                    start: self.starts[owner],
+                    team: self.teams[owner],
+                },
+            )
             .collect();
         if let Err(error) = data.preferences.save(
             &selections,
@@ -439,7 +441,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, battle: &Match) {
     tooltips::setup(commands, data);
     super::options::setup(commands, data);
     skirmish::setup(commands, data, battle.simulation.slots.len());
-    crate::map_selection::setup(commands, data);
+    crate::content::map_selection::setup(commands, data);
     pause(commands, data);
     confirmation(commands, data, Confirmation::Exit);
     confirmation(commands, data, Confirmation::Restart);
@@ -449,7 +451,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData, battle: &Match) {
 
 pub(super) fn setup_skirmish(commands: &mut Commands, data: &UiData, capacity: usize) {
     skirmish::setup(commands, data, capacity);
-    crate::map_selection::setup(commands, data);
+    crate::content::map_selection::setup(commands, data);
 }
 
 fn setup_shell(commands: &mut Commands, data: &UiData) {

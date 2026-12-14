@@ -47,13 +47,13 @@ pub struct StaticDraw {
 struct Face {
     family: String,
     bold: bool,
-    metrics: crate::fonts::Metrics,
+    metrics: crate::render::fonts::Metrics,
     loaded: Option<Font>,
     handle: Handle<Font>,
 }
 
 pub struct Data {
-    pub policy: crate::fonts::Policy,
+    pub policy: crate::render::fonts::Policy,
     pub hard_wrap: bool,
     windows: BTreeMap<String, WindowFont>,
     command_popup_hotkey_face: usize,
@@ -80,7 +80,7 @@ impl Data {
         let templates = content::scan(assets.read("data/english/headertemplate.ini")?)?;
         let headers = headers(&templates)?;
         let mut data = Self {
-            policy: crate::fonts::Policy::parse(&language.lines, &options)?,
+            policy: crate::render::fonts::Policy::parse(&language.lines, &options)?,
             hard_wrap: hard_wrap(&language.lines)?,
             windows: BTreeMap::new(),
             command_popup_hotkey_face: 0,
@@ -172,8 +172,8 @@ impl Data {
         } else {
             &authored.family
         };
-        let loaded = crate::fonts::load(family, authored.bold)?;
-        let metrics = crate::fonts::Metrics::read(&loaded)?;
+        let loaded = crate::render::fonts::load(family, authored.bold)?;
+        let metrics = crate::render::fonts::Metrics::read(&loaded)?;
         if authored.family == "Generals" {
             metrics.validate_generals_width()?;
         }
@@ -231,7 +231,7 @@ impl Data {
         if font.font_size != size {
             font.font_size = size;
         }
-        let features = crate::fonts::native_features();
+        let features = crate::render::fonts::native_features();
         if font.font_features != features {
             font.font_features = features;
         }

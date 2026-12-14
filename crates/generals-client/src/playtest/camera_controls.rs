@@ -1,9 +1,9 @@
 //! Native tactical view input and projection; shell camera has its own scripted consumer.
 use super::{CameraRig, Match, camera_motion, camera_terrain};
 use crate::{
+    content::world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER},
     playtest_ui, playtest_view,
-    terrain::Terrain,
-    world_data::{RENDER_TO_SOURCE, SOURCE_TO_RENDER},
+    world::terrain::Terrain,
 };
 use bevy::{
     ecs::system::SystemParam, input::mouse::AccumulatedMouseScroll, prelude::*,
@@ -20,7 +20,7 @@ pub struct Controls<'w, 's> {
     battle: Res<'w, Match>,
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
     buttons: Option<Res<'w, ButtonInput<MouseButton>>>,
-    preferences: Option<Res<'w, crate::options_preferences::Preferences>>,
+    preferences: Option<Res<'w, crate::settings::options_preferences::Preferences>>,
     layers: Query<'w, 's, (&'static playtest_ui::Layer, &'static Visibility)>,
 }
 
@@ -164,7 +164,7 @@ impl Controls<'_, '_> {
         let physical_size = window.physical_size().as_vec2();
         let edge_mode = preferences.as_deref().map_or(
             2,
-            crate::options_preferences::Preferences::screen_edge_scroll_mode,
+            crate::settings::options_preferences::Preferences::screen_edge_scroll_mode,
         );
         let edge_bit = if matches!(window.mode, bevy::window::WindowMode::Windowed) {
             1
@@ -259,7 +259,7 @@ impl Controls<'_, '_> {
                 && direction == Vec2::ZERO
                 && (!mouse.alternate_mouse()
                     || preferences.as_deref().is_none_or(
-                        crate::options_preferences::Preferences::right_mouse_scroll_with_alternate,
+                        crate::settings::options_preferences::Preferences::right_mouse_scroll_with_alternate,
                     ))
             {
                 pointer.right = cursor;
@@ -313,7 +313,7 @@ impl Controls<'_, '_> {
         {
             if preferences
                 .as_deref()
-                .is_some_and(crate::options_preferences::Preferences::move_scroll_anchor)
+                .is_some_and(crate::settings::options_preferences::Preferences::move_scroll_anchor)
             {
                 *anchor = anchor.clamp(cursor - physical_size * 0.5, cursor + physical_size * 0.5);
             }
@@ -360,7 +360,7 @@ pub struct ViewInputs<'w> {
     shell: Option<Res<'w, Match>>,
     controls: Option<Res<'w, crate::playtest_ui::replay_controls::Controls>>,
     terrain: Res<'w, Terrain>,
-    particles: Res<'w, crate::particles::Particles>,
+    particles: Res<'w, crate::effects::particles::Particles>,
     time: Res<'w, Time<Real>>,
 }
 pub fn update_camera(

@@ -22,7 +22,7 @@ try:
     SPEC.loader.exec_module(RUNNER)
 finally:
     sys.path.pop(0)
-SOURCE = (PROJECT / "crates/generals-client/src/validation_cases.rs").read_text()
+SOURCE = (PROJECT / "crates/generals-client/src/validation/cases.rs").read_text()
 
 
 def help_fixture():
@@ -51,14 +51,14 @@ class AcceptanceInventoryTests(unittest.TestCase):
                 launch.assert_not_called()
 
     def test_alpine_train_requires_every_segment_before_and_after_image(self):
-        source = (PROJECT / "crates/generals-client/src/world_interaction_capture.rs").read_text()
+        source = (PROJECT / "crates/generals-client/src/validation/world_interaction_capture.rs").read_text()
         declared = source.split("const TRAIN_IMAGES:", 1)[1].split("\n];", 1)[0]
         images = tuple(re.findall(r'world-train-[1-5]-(?:before|after)\.png', declared))
         self.assertEqual(len(images), 10)
         self.assertEqual(RUNNER.REQUIRED_IMAGES["native-world-train-capture"], images)
 
     def test_world_money_capture_keeps_all_four_original_crates_and_later_views(self):
-        source = (PROJECT / "crates/generals-client/src/world_interaction_capture.rs").read_text()
+        source = (PROJECT / "crates/generals-client/src/validation/world_interaction_capture.rs").read_text()
         declared = source.split("const MONEY_IMAGES:", 1)[1].split("\n];", 1)[0]
         images = tuple(re.findall(r'world-money-[1-4]\.png', declared))
         self.assertEqual(len(images), 4)
@@ -116,7 +116,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "posix", "POSIX private runtime acceptance evidence")
 class AcceptanceEvidenceTests(unittest.TestCase):
     def test_explicit_case_order_is_preserved_and_duplicates_are_deduplicated(self):
-        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
+        source_path = self.project / "crates/generals-client/src/validation/cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         requested = ["profiles-profile-performance", "native-smoke-menu",
@@ -143,7 +143,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
         self.assertEqual(manifest["not_run"], [])
 
     def test_overlay_change_stops_after_first_native_case_and_retains_failed_evidence(self):
-        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
+        source_path = self.project / "crates/generals-client/src/validation/cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         overlay = self.output / "content-overlays" / "selected"
@@ -225,10 +225,16 @@ class AcceptanceEvidenceTests(unittest.TestCase):
                                         "CFBundleName": "Generals Rust Playtest"}))
         return binary, info
 
-    def test_backend_error_rejects_successful_process_with_fresh_image(self):
+    def test_backend_and_lifecycle_errors_reject_successful_process_with_fresh_image(self):
         for index, (diagnostic, expected) in enumerate([
             ("ERROR bevy_render::slab_allocator: Use-after-free: attempted to copy element data for an unallocated key", "fail"),
             ("ERROR wgpu::backend: invalid render attachment", "fail"),
+            ("WARN bevy_render::gpu_readback: Failed to send readback result: sending into a closed channel", "fail"),
+            ("ERROR bevy_log: Could not set global logger and tracing subscriber as they are already set.", "fail"),
+            ("WARN bevy_winit::state: Skipped event Destroyed for unknown winit Window Id WindowId(123)", "fail"),
+            ("WARN bevy_winit::winit_windows: Could not find valid fullscreen video mode for Primary Current", "fail"),
+            ("WARN bevy_render::view::window::screenshot: Duplicate render target for screenshot, skipping entity 3v0", "fail"),
+            ("ERROR bevy_ecs::world: Unable to send event `bevy_window::event::WindowResized`", "fail"),
             ("WARN bevy_render::renderer: optional adapter feature unavailable", "pass"),
         ]):
             with self.subTest(diagnostic=diagnostic):
@@ -244,14 +250,16 @@ class AcceptanceEvidenceTests(unittest.TestCase):
                 self.assertEqual(result["process_gates"], expected)
                 self.assertEqual(len(result["images"]), 1)
                 if expected == "fail":
-                    self.assertIn("Rendering backend reported an error", result["errors"][0])
+                    reason = ("Rendering backend reported an error" if diagnostic.startswith(("ERROR bevy_render", "ERROR wgpu"))
+                              else "Bevy lifecycle failure")
+                    self.assertIn(reason, result["errors"][0])
 
     def test_bundle_snapshot_keeps_identity_supervision_and_fresh_image_gate(self):
         binary, info = self.bundled_candidate()
         unused = binary.parent.parent / "Resources"
         unused.mkdir()
         (unused / "unrelated-resource").write_bytes(b"do not import")
-        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
+        source_path = self.project / "crates/generals-client/src/validation/cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(binary), group=["native"],
@@ -666,7 +674,7 @@ class AcceptanceEvidenceTests(unittest.TestCase):
             self.assertEqual(result["process_gates"], "pass" if passed else "fail")
 
     def test_contained_environment_is_set_before_help_and_inherited_by_case(self):
-        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
+        source_path = self.project / "crates/generals-client/src/validation/cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(self.binary), group=["native"],
@@ -747,7 +755,7 @@ print('exact accepted child output')
         launch.assert_not_called()
 
     def test_signal_stops_batch_and_retains_all_unrun_cases_and_original_binary(self):
-        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
+        source_path = self.project / "crates/generals-client/src/validation/cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(self.binary), group=["native"], case=[],
@@ -776,7 +784,7 @@ print('exact accepted child output')
         self.assertEqual(RUNNER.digest(self.binary), self.identity)
 
     def test_source_change_during_case_fails_even_when_process_succeeds(self):
-        source_path = self.project / "crates/generals-client/src/validation_cases.rs"
+        source_path = self.project / "crates/generals-client/src/validation/cases.rs"
         source_path.parent.mkdir(parents=True)
         source_path.write_text(SOURCE)
         arguments = argparse.Namespace(executable=str(self.binary), group=["installed"], case=[],

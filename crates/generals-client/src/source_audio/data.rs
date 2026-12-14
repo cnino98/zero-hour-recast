@@ -12,6 +12,16 @@ use crate::skirmish_data::{blocks, definition, field, finite_number, scalar};
 
 use super::{Binding, UnitAudio};
 
+pub fn repair_sound(assets: &VirtualAssets) -> Result<String, Box<dyn Error>> {
+    let files = [content::scan(assets.read("data/ini/miscaudio.ini")?)?];
+    let lines = &definition(&files, "MiscAudio", "")?.lines;
+    Ok(field(lines, 0, "RepairSparks")
+        .map(scalar)
+        .transpose()?
+        .unwrap_or_default()
+        .into())
+}
+
 pub const LOOP: u8 = 1;
 pub const ALL: u8 = 4;
 pub const RANDOM: u8 = 2;

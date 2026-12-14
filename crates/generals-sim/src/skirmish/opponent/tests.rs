@@ -1280,10 +1280,10 @@ fn pilot_returns_once_to_actual_ai_build_list_center_without_reissuing_after_idl
         expected.map(f32::to_bits)
     );
     game.native_idle_from(pilot, crate::skirmish::ai_goals::COMMAND_FROM_AI);
-    let revision = game.entities[pilot].ai.command_revision;
+    let revision = game.entities[pilot].ai.command_revision();
     assert_eq!(game.update_pilot_find_vehicle(pilot, 0), 30);
     assert!(game.entities[pilot].ai_idle());
-    assert_eq!(game.entities[pilot].ai.command_revision, revision);
+    assert_eq!(game.entities[pilot].ai.command_revision(), revision);
 }
 
 #[test]

@@ -21,7 +21,8 @@ import threading
 import time
 from xml.parsers.expat import ExpatError
 
-from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, SIGNAL_STATUS_BASE, run_logged, validate_timeout
+from run_logged import (DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, SIGNAL_STATUS_BASE,
+                        lifecycle_failures, run_logged, validate_timeout)
 from retention import Payloads
 
 
@@ -422,6 +423,7 @@ def run_case(project, binary, identity, case, destination, bundle=None, payloads
     log = ""
     if session.is_file():
         log = session.read_text(errors="replace")
+        errors.extend(lifecycle_failures(log))
         if re.search(r"(?m)^.*\bERROR (?:bevy_render|bevy_pbr|wgpu)(?:::|:)", log):
             errors.append("Rendering backend reported an error; inspect the preserved session log")
         if case["id"] == "native-verify-audio" and AUDIO_COMPLETE not in log.splitlines():
@@ -497,7 +499,7 @@ def run(arguments):
     frozen_source = source_identity(PROJECT)
     help_result = subprocess.run([str(executable), "--help"], cwd=project,
                                  capture_output=True, text=True, check=True, timeout=HELP_TIMEOUT_SECONDS)
-    source = (PROJECT / "crates/generals-client/src/validation_cases.rs").read_text()
+    source = (PROJECT / "crates/generals-client/src/validation/cases.rs").read_text()
     cases = inventory(help_result.stdout, source)
     groups = arguments.group or (["all"] if arguments.list else [])
     selected = [case for case in cases if "all" in groups or case["group"] in groups]
@@ -533,7 +535,7 @@ def run(arguments):
         snapshot, frozen_bundle = preserve_runtime(executable, destination, identity, payloads)
         (destination / "runtime-help.txt").write_text(help_result.stdout)
         manifest = {"runtime_sha256": identity, "runtime": str(snapshot), "original_runtime": str(executable),
-                    "registry_source_sha256": digest(PROJECT / "crates/generals-client/src/validation_cases.rs"),
+                    "registry_source_sha256": digest(PROJECT / "crates/generals-client/src/validation/cases.rs"),
                     "source": frozen_source, "content_overlay": frozen_overlay, "runtime_bundle": frozen_bundle,
                     "counts": counts(selected),
                     "cases": selected, "results": [], "not_run": [case["id"] for case in selected],

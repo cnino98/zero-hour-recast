@@ -467,7 +467,7 @@ fn named_team_guard_moves_again_only_when_idle_guardee_axis_exceeds_two_cells() 
     let first = game.spawn(tank, 1, [305.0, 335.0], true);
     let second = game.spawn(tank, 1, [305.0, 375.0], true);
     let target = game.spawn(tank, 1, [500.0, 350.0], true);
-    game.map_objects.insert("Mobile Beacon".into(), target);
+    game.map_objects.bind("Mobile Beacon".into(), target);
     let mut rules = rules(Vec::new());
     rules.factions[0].teams.push(recipe());
     let mut state = State::new(&mut game, &rules, 1, OpponentDifficulty::Hard, 0);

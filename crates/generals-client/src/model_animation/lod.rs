@@ -1,6 +1,6 @@
 //! Drawable.cpp filters draw modules once, when constructing the drawable.
 use super::{Player, WorldPlayer, data::Draw};
-use crate::graphics_settings::GameLod;
+use crate::settings::graphics_settings::GameLod;
 
 // Preserve original module slots and Player's saved representation for omitted modules.
 const OMITTED_STATE: usize = usize::MAX - 1;

@@ -12,7 +12,7 @@ impl SourceAudio {
         effects: &std::collections::BTreeSet<String>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let definitions = super::data::definitions(assets)?;
-        for name in crate::particles::position_sounds(assets, effects)? {
+        for name in crate::effects::particles::position_sounds(assets, effects)? {
             if name.is_empty()
                 || name.eq_ignore_ascii_case("NoSound")
                 || self.events.contains_key(&name)

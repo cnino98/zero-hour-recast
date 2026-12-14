@@ -1,10 +1,10 @@
-use crate::world_data::RENDER_TO_SOURCE;
+use crate::content::world_data::RENDER_TO_SOURCE;
 use crate::{
     input::PickTarget,
-    model_render::Pickable,
+    models::model_render::Pickable,
     playtest::Match,
     playtest_view::{self, SupplyVisual, UnitVisual, WorldCamera},
-    terrain::Terrain,
+    world::terrain::Terrain,
 };
 use bevy::{
     ecs::system::SystemParam, mesh::VertexAttributeValues, prelude::*, window::PrimaryWindow,
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn rigid_leaf_global_transform_moves_triangle_hit_without_baking_shared_vertices() {
-        use crate::model_render::{RigidMesh, update_rigid_meshes};
+        use crate::models::model_render::{RigidMesh, update_rigid_meshes};
         let mut app = App::new();
         app.add_plugins(TransformPlugin).add_systems(
             PostUpdate,

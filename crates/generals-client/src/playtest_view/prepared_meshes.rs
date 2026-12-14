@@ -24,20 +24,27 @@ impl RigidMesh {
     pub(super) fn bind(
         &self,
         prototype: &Handle<Mesh>,
-        binding: &crate::model_render::PartBinding,
+        binding: &crate::models::model_render::PartBinding,
         meshes: &mut Assets<Mesh>,
     ) -> Option<Handle<Mesh>> {
         if let Some(handle) = self.handle.get() {
             return Some(handle.clone());
         }
         let template = meshes.get(prototype)?.clone();
-        let local = crate::model_render::rigid_part_mesh(template, &self.source, &binding.vertices);
+        let local =
+            crate::models::model_render::rigid_part_mesh(template, &self.source, &binding.vertices);
         Some(self.handle.get_or_init(|| meshes.add(local)).clone())
     }
 }
 
 pub fn upload_used(
-    instances: Query<&Mesh3d, (Changed<Mesh3d>, Without<crate::particles::ParticleVisual>)>,
+    instances: Query<
+        &Mesh3d,
+        (
+            Changed<Mesh3d>,
+            Without<crate::effects::particles::ParticleVisual>,
+        ),
+    >,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for instance in &instances {
@@ -57,7 +64,7 @@ pub fn upload_used(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{model_render, source_material::SourceMaterial};
+    use crate::{models::model_render, render::source_material::SourceMaterial};
     use bevy::{
         app::SubApp,
         asset::{AssetEventSystems, AssetPlugin},

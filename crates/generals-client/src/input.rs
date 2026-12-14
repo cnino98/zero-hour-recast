@@ -1,4 +1,4 @@
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 use crate::{
     playtest::Match,
     playtest_ui,

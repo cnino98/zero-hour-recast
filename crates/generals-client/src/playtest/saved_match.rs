@@ -63,7 +63,7 @@ impl Loaded {
 
 struct Prepared {
     world: World,
-    settings: crate::world_data::CameraSettings,
+    settings: crate::content::world_data::CameraSettings,
     presentation: Vec<u8>,
     replay_path: Option<PathBuf>,
 }
@@ -266,7 +266,7 @@ fn report_replay_error(world: &mut World) {
         let details = mismatch.details(template);
         eprintln!("{details}");
         if let Some(mut notifications) =
-            world.get_resource_mut::<crate::notifications::Notifications>()
+            world.get_resource_mut::<crate::hud::notifications::Notifications>()
         {
             notifications.add(message, mismatch.frame);
             notifications.add(details, mismatch.frame);
@@ -280,7 +280,7 @@ fn report_replay_error(world: &mut World) {
             world.resource_mut::<Match>().paused = false;
         }
     } else if let Some(mut notifications) =
-        world.get_resource_mut::<crate::notifications::Notifications>()
+        world.get_resource_mut::<crate::hud::notifications::Notifications>()
     {
         notifications.add(error, frame);
     }
@@ -370,11 +370,11 @@ fn start_load(world: &mut World, load: Load) -> Result<(), String> {
         })
         .ok_or("No installed game root is available")?;
     let preferences = world
-        .get_resource::<crate::options_preferences::Preferences>()
+        .get_resource::<crate::settings::options_preferences::Preferences>()
         .cloned()
         .ok_or("Game preferences are unavailable")?;
     let overlay = world
-        .get_resource::<crate::content_overlay::ContentOverlay>()
+        .get_resource::<crate::content::content_overlay::ContentOverlay>()
         .cloned();
     let previous_pause = world.get_resource_mut::<Match>().map(|mut battle| {
         let previous = battle.paused;

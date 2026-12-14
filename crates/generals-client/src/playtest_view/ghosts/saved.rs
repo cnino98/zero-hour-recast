@@ -2,13 +2,13 @@
 //! its parent/subobject matrices and visibility. Never persist Bevy handles.
 use super::{Ghost, Memory, NativeWorld};
 use crate::{
-    light_environment::DrawPose,
-    model_render::RigidMesh,
-    physical_debris::FrozenTransform,
+    effects::physical_debris::FrozenTransform,
+    models::model_render::RigidMesh,
     playtest::Match,
     playtest_view::{Geometry, Models, UnitVisual},
-    sorted_view::{RenderInstance, SourceScale, submission::ModelSubmission},
-    source_material::SourceMaterial,
+    render::sorted_view::{RenderInstance, SourceScale, submission::ModelSubmission},
+    render::source_material::SourceMaterial,
+    world::light_environment::DrawPose,
 };
 use bevy::{
     camera::visibility::RenderLayers, math::Affine3A, mesh::VertexAttributeValues, prelude::*,
@@ -208,7 +208,7 @@ fn capture_part(world: &World, entity: Entity) -> Result<Part, String> {
         uv: p.uv_transform.to_array(),
         detail_uv: p.detail_uv_transform.to_array(),
         height: world
-            .get::<crate::light_environment::Bounds>(entity)
+            .get::<crate::world::light_environment::Bounds>(entity)
             .map(|bounds| bounds.native_height),
         layers: world
             .get::<RenderLayers>(entity)
@@ -240,7 +240,7 @@ pub fn validate(saved: &Saved, world: &World) -> Result<(), String> {
                 || !snapshot.transform.iter().flatten().all(|v| v.is_finite())
                 || snapshot
                     .frozen
-                    .is_some_and(|m| !crate::physical_debris::saved::valid_matrix(m))
+                    .is_some_and(|m| !crate::effects::physical_debris::saved::valid_matrix(m))
                 || snapshot.scale.is_some_and(|scale| !scale.is_finite())
                 || snapshot.pose.as_ref().is_some_and(|(position, basis)| {
                     !position
@@ -299,7 +299,7 @@ impl Part {
 fn source_shape(
     world: &World,
     part: &Part,
-) -> Result<(usize, usize, crate::model_render::RenderOrder), String> {
+) -> Result<(usize, usize, crate::models::model_render::RenderOrder), String> {
     if let Some(models) = world.get_resource::<Models>() {
         let source = models
             .parts

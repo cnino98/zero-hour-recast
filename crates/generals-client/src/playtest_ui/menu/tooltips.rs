@@ -59,12 +59,12 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
                 Text::new(""),
                 TextFont {
                     font: data.tooltips.handle.clone().into(),
-                    font_features: crate::fonts::native_features(),
+                    font_features: crate::render::fonts::native_features(),
                     ..default()
                 },
                 LineHeight::default(),
                 FontHinting::Enabled,
-                crate::fonts::NativeFont,
+                crate::render::fonts::NativeFont,
                 TextColor(if highlight {
                     data.tooltips.highlight
                 } else {
@@ -91,7 +91,7 @@ pub struct Context<'w, 's> {
     data: Res<'w, UiData>,
     menu: Res<'w, Menu>,
     battle: Option<Res<'w, crate::playtest::Match>>,
-    maps: Option<Res<'w, crate::map_selection::MapSelection>>,
+    maps: Option<Res<'w, crate::content::map_selection::MapSelection>>,
     time: Res<'w, Time<Real>>,
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
     actions: Query<

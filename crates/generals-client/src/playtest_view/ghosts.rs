@@ -2,12 +2,12 @@
 pub mod saved;
 use super::{Geometry, UnitVisual};
 use crate::{
-    light_environment::{Bounds, DrawPose},
     model_animation::AnimatedPart,
-    model_render::RenderOrder,
+    models::model_render::RenderOrder,
     playtest::Match,
-    sorted_view::{RenderInstance, submission::ModelSubmission},
-    source_material::SourceMaterial,
+    render::sorted_view::{RenderInstance, submission::ModelSubmission},
+    render::source_material::SourceMaterial,
+    world::light_environment::{Bounds, DrawPose},
 };
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 use generals_sim::skirmish::visibility::Status;
@@ -62,8 +62,8 @@ type Root = (
     Option<&'static NativeWorld>,
     &'static Transform,
     Option<&'static DrawPose>,
-    Option<&'static crate::physical_debris::Draw>,
-    Option<&'static crate::sorted_view::SourceScale>,
+    Option<&'static crate::effects::physical_debris::Draw>,
+    Option<&'static crate::render::sorted_view::SourceScale>,
     Option<&'static Children>,
     Option<&'static mut Memory>,
     &'static mut Visibility,
@@ -78,7 +78,7 @@ type Part = (
     Option<&'static AnimatedPart>,
     Option<&'static ModelSubmission>,
     Option<&'static Bounds>,
-    Option<&'static crate::model_render::RigidMesh>,
+    Option<&'static crate::models::model_render::RigidMesh>,
 );
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -86,7 +86,7 @@ pub struct SnapshotResources<'w> {
     geometry: Res<'w, Geometry>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<SourceMaterial>>,
-    mappers: Res<'w, crate::source_material::mappers::Mappers>,
+    mappers: Res<'w, crate::render::source_material::mappers::Mappers>,
 }
 
 type Roots<'w, 's> =
@@ -101,7 +101,7 @@ pub fn update(
     mut roots: Roots,
     parts: Parts,
     mut ghosts: Query<(Entity, &Ghost, &mut Visibility), Without<UnitVisual>>,
-    timings: Option<Res<crate::render_performance::Timings>>,
+    timings: Option<Res<crate::render::render_performance::Timings>>,
 ) {
     let _span = timings.map(|timings| timings.into_inner().span("ghost_snapshots"));
     let battle = battle.into_inner();
@@ -182,7 +182,7 @@ pub fn update(
                 },
                 *transform,
                 pose,
-                physical.and_then(crate::physical_debris::Draw::snapshot_transform),
+                physical.and_then(crate::effects::physical_debris::Draw::snapshot_transform),
                 scale,
                 owner == viewer,
             );
@@ -246,8 +246,8 @@ fn snapshot_root(
     ghost: Ghost,
     transform: Transform,
     pose: Option<&DrawPose>,
-    physical: Option<crate::physical_debris::FrozenTransform>,
-    scale: Option<&crate::sorted_view::SourceScale>,
+    physical: Option<crate::effects::physical_debris::FrozenTransform>,
+    scale: Option<&crate::render::sorted_view::SourceScale>,
     visible: bool,
 ) -> Entity {
     let entity = commands
@@ -270,7 +270,7 @@ fn snapshot_root(
     if let Some(scale) = scale {
         commands
             .entity(entity)
-            .insert(crate::sorted_view::SourceScale(scale.0));
+            .insert(crate::render::sorted_view::SourceScale(scale.0));
     }
     entity
 }

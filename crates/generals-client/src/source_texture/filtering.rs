@@ -1,6 +1,6 @@
 //! `TextureFilterClass::_Init_Filters` and `OptionPreferences` texture overrides.
 use super::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use crate::source_material::SourceMaterial;
+use crate::render::source_material::SourceMaterial;
 use bevy::prelude::Image;
 mod update;
 pub use update::register;

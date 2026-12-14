@@ -60,7 +60,7 @@ fn rows(menu: &Menu) -> Vec<usize> {
 
 #[cfg(test)]
 fn font_pixels(authored_points: f32, width: f32, resolution_adjustment: f32) -> f32 {
-    crate::fonts::display_pixels(authored_points, width, resolution_adjustment)
+    crate::render::fonts::display_pixels(authored_points, width, resolution_adjustment)
 }
 
 fn label(commands: &mut Commands, data: &UiData, source: &SourceWindow, value: &str, color: Color) {
@@ -153,7 +153,7 @@ fn present(
     data: &UiData,
     menu: &Menu,
     slots: &generals_sim::skirmish::ResolvedSlots,
-    map: &crate::map_selection::MapEntry,
+    map: &crate::content::map_selection::MapEntry,
     size: Vec2,
 ) {
     backdrop(commands);
@@ -247,13 +247,13 @@ fn preview(
     data: &UiData,
     menu: &Menu,
     slots: &generals_sim::skirmish::ResolvedSlots,
-    map: &crate::map_selection::MapEntry,
+    map: &crate::content::map_selection::MapEntry,
     size: Vec2,
 ) {
     let preview = data.loading.window("WinMapPreview").layout.area;
     let scale = size / Vec2::new(UI_DESIGN_WIDTH, UI_DESIGN_HEIGHT);
     let screen = Rect::from_corners((preview.min * scale).trunc(), (preview.max * scale).trunc());
-    let fitted = crate::radar::projection::fit(screen, data.map_extent);
+    let fitted = crate::hud::radar::projection::fit(screen, data.map_extent);
     let bounds = Rect::from_corners(fitted.min / scale, fitted.max / scale);
     commands.spawn((
         Loading,
@@ -278,7 +278,7 @@ fn preview(
     preview_symbols(commands, data, map, screen, fitted, scale);
     preview_border(commands, data, screen, scale);
     let marker = data.loading.window("ButtonMapStartPosition0");
-    let starts = crate::map_selection::preview::starts(
+    let starts = crate::content::map_selection::preview::starts(
         screen,
         data.map_extent,
         &data.map_starts,
@@ -339,7 +339,7 @@ fn preview(
 fn preview_symbols(
     commands: &mut Commands,
     data: &UiData,
-    map: &crate::map_selection::MapEntry,
+    map: &crate::content::map_selection::MapEntry,
     screen: Rect,
     fitted: Rect,
     scale: Vec2,
@@ -439,7 +439,7 @@ pub(super) fn update(
         Res<UiData>,
         Res<Menu>,
         Res<Shell>,
-        Option<Res<crate::map_selection::MapSelection>>,
+        Option<Res<crate::content::map_selection::MapSelection>>,
     ),
     mut display: ResMut<Display>,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -609,7 +609,8 @@ mod tests {
             })
             .unwrap();
             let adjustment =
-                crate::fonts::resolution_adjustment(&language.declarations[0].lines).unwrap();
+                crate::render::fonts::resolution_adjustment(&language.declarations[0].lines)
+                    .unwrap();
             assert_eq!(
                 font_pixels(10.0, width, adjustment).to_bits(),
                 expected.to_bits()

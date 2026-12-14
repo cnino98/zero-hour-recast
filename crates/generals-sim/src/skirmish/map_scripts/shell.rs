@@ -490,7 +490,7 @@ impl Skirmish {
             (0..self.players.len()).find_map(|owner| self.team_membership.find_team(owner, team))
         {
             let id = self.shell_create(template, team, position);
-            self.map_objects.insert(name.to_owned(), id);
+            self.map_objects.bind(name.to_owned(), id);
         }
     }
     fn shell_guard(&mut self, name: &str, position: Option<[f32; 3]>) {

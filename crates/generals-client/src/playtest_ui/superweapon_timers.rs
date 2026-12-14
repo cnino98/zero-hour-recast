@@ -41,7 +41,7 @@ type TimerFilter = (
 
 #[derive(SystemParam)]
 pub struct View<'w, 's> {
-    scripts: Option<Res<'w, crate::shell_presentation::Settings>>,
+    scripts: Option<Res<'w, crate::world::shell_presentation::Settings>>,
     commands: Commands<'w, 's>,
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
     camera: Single<'w, 's, &'static Camera, With<crate::playtest_view::WorldCamera>>,
@@ -83,10 +83,9 @@ impl View<'_, '_> {
         let parent = self.timers.0;
         if !battle.started
             || battle.simulation.tick == 0
-            || self
-                .scripts
-                .as_ref()
-                .is_some_and(|s| !s.enabled(crate::shell_presentation::Switch::SpecialPowerDisplay))
+            || self.scripts.as_ref().is_some_and(|s| {
+                !s.enabled(crate::world::shell_presentation::Switch::SpecialPowerDisplay)
+            })
         {
             if !self.state.rows.is_empty() {
                 self.commands.entity(parent).despawn_children();
@@ -171,7 +170,7 @@ impl View<'_, '_> {
     fn layout(
         &mut self,
         config: &crate::control_bar::power_shortcuts::Countdown,
-        policy: &crate::fonts::Policy,
+        policy: &crate::render::fonts::Policy,
     ) -> ([f32; 2], [f32; 3], f32, f32) {
         let render = self.window.physical_size().as_vec2();
         let scale = self.window.scale_factor().recip();
@@ -234,7 +233,7 @@ fn spawn_row(commands: &mut Commands, parent: Entity, row: &Row, font: Handle<Fo
     let style = TextFont {
         font: FontSource::Handle(font),
         font_size: FontSize::Px(*size),
-        font_features: crate::fonts::native_features(),
+        font_features: crate::render::fonts::native_features(),
         ..default()
     };
     let shadow = TextShadow {
@@ -253,7 +252,7 @@ fn spawn_row(commands: &mut Commands, parent: Entity, row: &Row, font: Handle<Fo
             .with_children(|row| {
                 row.spawn((
                     Text::new(label.clone()),
-                    crate::fonts::NativeFont,
+                    crate::render::fonts::NativeFont,
                     LineHeight::Px(*height),
                     TextLayout::no_wrap(),
                     style.clone(),
@@ -268,7 +267,7 @@ fn spawn_row(commands: &mut Commands, parent: Entity, row: &Row, font: Handle<Fo
                 ));
                 row.spawn((
                     Text::new(time.clone()),
-                    crate::fonts::NativeFont,
+                    crate::render::fonts::NativeFont,
                     LineHeight::Px(*height),
                     TextLayout::no_wrap(),
                     style,

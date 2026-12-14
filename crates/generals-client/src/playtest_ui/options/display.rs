@@ -12,7 +12,7 @@ pub(super) enum Part {
 pub(super) struct Selection {
     pub modes: Vec<[u32; 2]>,
     pub enabled: bool,
-    pub previous: Option<[u32; 2]>,
+    pub previous: Option<([u32; 2], bevy::window::WindowMode)>,
 }
 impl Selection {
     pub const fn new() -> Self {

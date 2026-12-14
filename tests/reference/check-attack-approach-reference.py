@@ -21,7 +21,7 @@ service = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(service)
 reference = service.reference
 SOURCE = "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp"
-RUST = "crates/generals-sim/src/skirmish/ground_movement/attack.rs"
+RUST = "crates/generals-sim/src/skirmish/navigation/ground_movement/attack.rs"
 
 
 def bits(value):

@@ -28,9 +28,9 @@ type SceneCameras<'w, 's> = Query<
     (
         With<ScenePassCamera>,
         Without<WorldCamera>,
-        Without<crate::model_shadow_volume::ShadowVolumePass>,
-        Without<crate::occlusion::OcclusionPreparePass>,
-        Without<crate::occlusion::OcclusionResolvePass>,
+        Without<crate::models::model_shadow_volume::ShadowVolumePass>,
+        Without<crate::render::occlusion::OcclusionPreparePass>,
+        Without<crate::render::occlusion::OcclusionResolvePass>,
     ),
 >;
 
@@ -46,9 +46,9 @@ type VisibleSceneCameras<'w, 's> = Query<
     (
         With<ScenePassCamera>,
         Without<WorldCamera>,
-        Without<crate::model_shadow_volume::ShadowVolumePass>,
-        Without<crate::occlusion::OcclusionPreparePass>,
-        Without<crate::occlusion::OcclusionResolvePass>,
+        Without<crate::models::model_shadow_volume::ShadowVolumePass>,
+        Without<crate::render::occlusion::OcclusionPreparePass>,
+        Without<crate::render::occlusion::OcclusionResolvePass>,
     ),
 >;
 type UnculledMeshes<'w, 's> = Query<

@@ -1,5 +1,5 @@
 //! `GarrisonContain`'s objectless original barrel and muzzle-flash drawables.
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 #[cfg(local_validation)]
 mod verification {
     include!(concat!(

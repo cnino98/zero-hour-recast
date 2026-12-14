@@ -22,14 +22,14 @@ struct Saved {
     world: Vec<(usize, usize, Option<usize>, Player)>,
     thrust: Vec<(u64, super::thrust::State)>,
     ghosts: ghosts::Saved,
-    physical: crate::physical_debris::saved::Saved,
+    physical: crate::effects::physical_debris::saved::Saved,
     visibility: Option<super::draw_visibility::DrawVisibility>,
 }
 
-fn decode(bytes: &[u8]) -> Result<(Saved, Option<crate::sway::saved::Saved>), String> {
+fn decode(bytes: &[u8]) -> Result<(Saved, Option<crate::world::sway::saved::Saved>), String> {
     match bytes.first().copied() {
         Some(1) => decode_value(bytes).map(|saved| (saved, None)),
-        Some(VERSION) => decode_value::<(Saved, crate::sway::saved::Saved)>(bytes)
+        Some(VERSION) => decode_value::<(Saved, crate::world::sway::saved::Saved)>(bytes)
             .map(|(saved, sway)| (saved, Some(sway))),
         _ => Err("Invalid saved draw version".into()),
     }
@@ -37,9 +37,9 @@ fn decode(bytes: &[u8]) -> Result<(Saved, Option<crate::sway::saved::Saved>), St
 
 pub fn capture(world: &mut World) -> Result<Vec<u8>, String> {
     let ghosts = ghosts::capture(world)?;
-    let physical = crate::physical_debris::saved::capture(world)?;
+    let physical = crate::effects::physical_debris::saved::capture(world)?;
     let mut projectiles = world.query::<(
-        &crate::projectile_render::ProjectileVisual,
+        &crate::effects::projectile_render::ProjectileVisual,
         &super::thrust::State,
     )>();
     let mut actors = world.query::<(&UnitVisual, &Players)>();
@@ -79,7 +79,7 @@ pub fn capture(world: &mut World) -> Result<Vec<u8>, String> {
         world
             .get_resource::<super::draw_visibility::DrawVisibility>()
             .filter(|cache| cache.current(battle)),
-        crate::sway::saved::capture(world),
+        crate::world::sway::saved::capture(world),
     ))
 }
 
@@ -138,12 +138,12 @@ pub fn validate(bytes: &[u8], world: &World) -> Result<(), String> {
             return Err("Invalid saved projectile draw phase".into());
         }
     }
-    crate::physical_debris::saved::validate(&saved.physical, world)?;
+    crate::effects::physical_debris::saved::validate(&saved.physical, world)?;
     if let Some(visibility) = &saved.visibility {
         visibility.validate_saved(game)?;
     }
     if let Some(sway) = &sway {
-        crate::sway::saved::validate(sway, world)?;
+        crate::world::sway::saved::validate(sway, world)?;
     }
     ghosts::validate(&saved.ghosts, world)
 }
@@ -283,9 +283,9 @@ pub fn restore(bytes: &[u8], world: &mut World) -> Result<(), String> {
     );
     world.insert_resource(visibility);
     restore_thrust(saved.thrust, world)?;
-    crate::physical_debris::saved::restore(saved.physical, world)?;
+    crate::effects::physical_debris::saved::restore(saved.physical, world)?;
     ghosts::restore(saved.ghosts, world)?;
-    crate::sway::saved::restore(sway, world);
+    crate::world::sway::saved::restore(sway, world);
     Ok(())
 }
 
@@ -313,10 +313,10 @@ fn restore_thrust(
     world: &mut World,
 ) -> Result<(), String> {
     world
-        .run_system_once(crate::projectile_render::update)
+        .run_system_once(crate::effects::projectile_render::update)
         .map_err(|error| error.to_string())?;
     let roots: std::collections::BTreeMap<_, _> = world
-        .query::<(Entity, &crate::projectile_render::ProjectileVisual)>()
+        .query::<(Entity, &crate::effects::projectile_render::ProjectileVisual)>()
         .iter(world)
         .map(|(entity, visual)| (visual.id, entity))
         .collect();
@@ -385,7 +385,7 @@ mod tests {
             Vec::<(usize, usize, Option<usize>, Player)>::new(),
             Vec::<(u64, super::super::thrust::State)>::new(),
             decode_value::<ghosts::Saved>(&empty).unwrap(),
-            decode_value::<crate::physical_debris::saved::Saved>(&empty).unwrap(),
+            decode_value::<crate::effects::physical_debris::saved::Saved>(&empty).unwrap(),
             None::<super::super::draw_visibility::DrawVisibility>,
         );
         let legacy = encode_value(&old).unwrap();

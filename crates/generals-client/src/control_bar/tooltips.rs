@@ -17,7 +17,7 @@ pub struct WindowTip {
 pub struct Data {
     pub ready_font: Option<Font>,
     pub handle: Handle<Font>,
-    pub metrics: crate::fonts::Metrics,
+    pub metrics: crate::render::fonts::Metrics,
     pub points: f32,
     pub delay: Duration,
     pub fill: Duration,
@@ -61,9 +61,9 @@ pub fn load(
                 value(lines, 0, "TooltipFontIsBold")?.eq_ignore_ascii_case("yes"),
             )
         };
-    let font = crate::fonts::load(&family, bold)?;
+    let font = crate::render::fonts::load(&family, bold)?;
     Ok(Data {
-        metrics: crate::fonts::Metrics::read(&font)?,
+        metrics: crate::render::fonts::Metrics::read(&font)?,
         ready_font: Some(font),
         handle: Handle::default(),
         points,

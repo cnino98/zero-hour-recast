@@ -51,8 +51,8 @@ fn bindings(lines: &[ContentLine]) -> Result<Bindings, Box<dyn Error>> {
 pub fn record(
     mut battle: ResMut<Match>,
     mut audio: ResMut<SourceAudio>,
-    mut radar: ResMut<crate::radar::Radar>,
-    mut messages: ResMut<crate::notifications::Notifications>,
+    mut radar: ResMut<crate::hud::radar::Radar>,
+    mut messages: ResMut<crate::hud::notifications::Notifications>,
     data: Res<crate::control_bar::UiData>,
 ) {
     let data = data.into_inner();

@@ -1,7 +1,7 @@
 use super::*;
 
 fn rigid_snapshot_scene() -> (App, Entity, Entity, Handle<Mesh>) {
-    use crate::{model_render::RigidMesh, source_material::mappers::Mappers};
+    use crate::{models::model_render::RigidMesh, render::source_material::mappers::Mappers};
     use bevy::{
         asset::{AssetPlugin, RenderAssetUsages},
         render::render_resource::PrimitiveTopology,
@@ -19,7 +19,7 @@ fn rigid_snapshot_scene() -> (App, Entity, Entity, Handle<Mesh>) {
         .insert_resource(Mappers::new(&mut [], 0))
         .add_systems(
             PostUpdate,
-            crate::model_render::update_rigid_meshes
+            crate::models::model_render::update_rigid_meshes
                 .after(bevy::transform::TransformSystems::Propagate),
         );
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(
@@ -76,7 +76,7 @@ fn rigid_snapshot_scene() -> (App, Entity, Entity, Handle<Mesh>) {
 
 fn attached_submission(bounds: bevy::camera::primitives::Aabb) -> ModelSubmission {
     ModelSubmission {
-        mesh: std::sync::Arc::new(crate::sorted_view::submission::MeshRegistration {
+        mesh: std::sync::Arc::new(crate::render::sorted_view::submission::MeshRegistration {
             name: "attached".into(),
             house_color: false,
             bounds,
@@ -105,7 +105,7 @@ fn attached_submission(bounds: bevy::camera::primitives::Aabb) -> ModelSubmissio
 
 #[test]
 fn rigid_snapshot_shares_vertices_and_freezes_the_captured_bone_world_geometry() {
-    use crate::model_render::RigidMesh;
+    use crate::models::model_render::RigidMesh;
     use bevy::ecs::system::RunSystemOnce;
     let (mut app, ghost, live, mesh) = rigid_snapshot_scene();
     app.update();
@@ -156,7 +156,9 @@ fn rigid_snapshot_shares_vertices_and_freezes_the_captured_bone_world_geometry()
     assert_eq!(root_origin(frozen), Vec3::new(12.0, -1.0, 0.0));
 }
 #[cfg(local_validation)]
-use crate::{model_render, playtest_view::PreparedPart, source_material::mappers::Mappers};
+use crate::{
+    models::model_render, playtest_view::PreparedPart, render::source_material::mappers::Mappers,
+};
 #[cfg(local_validation)]
 use bevy::{asset::AssetPlugin, ecs::system::RunSystemOnce};
 #[cfg(local_validation)]

@@ -221,7 +221,7 @@ pub(super) fn measure(
             .map(|(value, &percentage)| (value, column_width(physical.width(), percentage) - 7.))
             .collect()
     });
-    let heights = crate::fonts::measure_file_rows(
+    let heights = crate::render::fonts::measure_file_rows(
         world,
         data,
         &data.window_fonts.window(&item.name),
@@ -443,7 +443,7 @@ fn scrollbar(
     physical: Rect,
     pixel: Vec2,
 ) {
-    let track = crate::map_selection::list_track(physical);
+    let track = crate::content::map_selection::list_track(physical);
     let thumb = browser.scroll.thumb();
     for (rect, action, image) in [
         (

@@ -2,7 +2,7 @@
 use bevy::{
     ecs::system::NonSendMarker,
     prelude::*,
-    window::{WindowEvent, WindowResized},
+    window::{WindowEvent, WindowMode, WindowResized},
 };
 
 #[derive(Component)]
@@ -14,7 +14,9 @@ pub fn request_resolution(
     window: &mut Window,
     requested: [u32; 2],
 ) {
-    if let bevy::window::WindowMode::Fullscreen(selection, _) = window.mode {
+    if let WindowMode::Fullscreen(selection, _) | WindowMode::BorderlessFullscreen(selection) =
+        window.mode
+    {
         // The monitor advertises physical modes. Select the best matching
         // bit depth/refresh pair and let winit perform the exclusive switch.
         commands.queue(move |world: &mut World| {
@@ -35,13 +37,22 @@ pub fn request_resolution(
             if let Some(mode) = mode
                 && let Some(mut window) = world.get_mut::<Window>(entity)
             {
-                window.mode = bevy::window::WindowMode::Fullscreen(
+                window.mode = WindowMode::Fullscreen(
                     selection,
                     bevy::window::VideoModeSelection::Specific(mode),
                 );
             }
         });
     }
+    request_size(commands, entity, window, requested);
+}
+
+pub fn request_size(
+    commands: &mut Commands,
+    entity: Entity,
+    window: &mut Window,
+    requested: [u32; 2],
+) {
     let previous = window.physical_size();
     window
         .resolution

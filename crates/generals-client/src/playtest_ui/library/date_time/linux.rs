@@ -31,12 +31,12 @@ pub(super) fn format(seconds: &[i64]) -> Result<Vec<Stamp>, String> {
         .stdin
         .take()
         .ok_or("Regional date formatter has no input pipe")?;
-    let values = seconds
-        .iter()
-        .map(|value| format!("@{value}\n"))
-        .collect::<String>();
+    let mut values = Vec::new();
+    for value in seconds {
+        writeln!(values, "@{value}").expect("writing to a byte vector cannot fail");
+    }
     // Drain output while feeding input, even for a large save/replay directory.
-    let writer = std::thread::spawn(move || input.write_all(values.as_bytes()));
+    let writer = std::thread::spawn(move || input.write_all(&values));
     let output = child
         .wait_with_output()
         .map_err(|error| error.to_string())?;

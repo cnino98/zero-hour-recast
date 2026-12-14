@@ -153,10 +153,10 @@ void AIUpdateInterface::doPathfind(Pathfinder* path) {
 
 def rust_source():
     source = reference_support.without_persistence_annotations(
-        (PROJECT / 'crates/generals-sim/src/skirmish/path_service.rs').read_text())
+        (PROJECT / 'crates/generals-sim/src/skirmish/navigation/path_service.rs').read_text())
     budget = reference_support.rust_constant(source, 'PATHFIND_CELLS_PER_FRAME')
-    service = extract(source, 'pub(super) struct Service') + '\n' + extract(source, 'impl Service')
-    process = extract(source, '    pub(super) fn process_path_service(')
+    service = extract(source, 'pub(in crate::skirmish) struct Service') + '\n' + extract(source, 'struct QueuedRequest') + '\n' + extract(source, 'impl Service')
+    process = extract(source, '    pub(in crate::skirmish) fn process_path_service(')
     stubs = r'''
 struct Request { cells: usize }
 struct State { pending: Option<Request> }
@@ -180,7 +180,7 @@ impl Skirmish {
     // Each fixture completes one whole request and may enqueue a replacement.
     fn do_ground_pathfind(&mut self,id:usize,request:Request) {
         self.served.push(id);
-        self.path_service.cumulative_cells+=request.cells;
+        self.path_service.account_cells(request.cells);
         if self.entities[id].repeat {
             self.entities[id].repeat=false;
             self.entities[id].ai.path_request.pending=Some(Request {cells:request.cells});
@@ -189,16 +189,16 @@ impl Skirmish {
     }
 }
 '''
-    # process_path_service's super::Entity resolves to this enclosing test fixture.
+    # process_path_service's crate::skirmish::Entity resolves to this enclosing test fixture.
     types, impl = stubs.split('impl Skirmish {', 1)
-    text = 'mod fixture {\n' + types + '\nmod queue { use super::*;\n' + budget + '\n' + service + '\nimpl Skirmish {' + impl + '\nimpl Skirmish {\n' + process + '\n}\n'
+    text = 'mod skirmish {\n' + types + '\nmod queue { use super::*;\n' + budget + '\n' + service + '\nimpl Skirmish {' + impl + '\nimpl Skirmish {\n' + process + '\n}\n'
     body = []
     for op in operations():
         if op[0] == 'queue':
             _, entity, cells = op
             body.append(f'game.entities[{entity}].ai.path_request.pending=Some(Request{{cells:{cells}}}); println!("Q {{}}",usize::from(game.path_service.queue({entity})));')
         elif op[0] == 'frame':
-            body.append('game.served.clear(); game.process_path_service(); print!("F {} {} {}", game.path_service.head,game.path_service.tail,game.path_service.cumulative_cells); for id in &game.served {print!(" {id}");} println!();')
+            body.append('game.served.clear(); game.process_path_service(); print!("F {} {} {}", game.path_service.head,game.path_service.tail,game.path_service.cumulative_cells()); for id in &game.served {print!(" {id}");} println!();')
         elif op[0] == 'zone':
             body.append('game.path_service.zone_recalculate_at=Some(game.tick);')
         elif op[0] == 'cancel':
@@ -214,7 +214,7 @@ impl Skirmish {
         for frame in frames:
             body.append(f'zones.mark_zones_dirty({frame}); println!("Z {{}}", zones.zone_recalculate_at.unwrap());')
         body.append("}")
-    text += 'pub fn run() {let mut game=Skirmish{path_service:Service::new(), entities:(0..1024).map(|_|Entity{ai:ObjectAi{path_request:State{pending:None}},alive:true,repeat:false,type_index:0}).collect(),served:Vec::new(),catalog:vec![Unit{ai:Ai{update:UnitAiUpdate::Ordinary}},Unit{ai:Ai{update:UnitAiUpdate::Absent}}],tick:0,navigation:Grid,cliff_navigation:None};\n' + '\n'.join(body) + '\n}}\nuse queue::Service; pub fn run() { queue::run(); }\n}\nfn main() { fixture::run(); }'
+    text += 'pub fn run() {let mut game=Skirmish{path_service:Service::new(), entities:(0..1024).map(|_|Entity{ai:ObjectAi{path_request:State{pending:None}},alive:true,repeat:false,type_index:0}).collect(),served:Vec::new(),catalog:vec![Unit{ai:Ai{update:UnitAiUpdate::Ordinary}},Unit{ai:Ai{update:UnitAiUpdate::Absent}}],tick:0,navigation:Grid,cliff_navigation:None};\n' + '\n'.join(body) + '\n}}\nuse queue::Service; pub fn run() { queue::run(); }\n}\nfn main() { skirmish::run(); }'
     return text
 
 

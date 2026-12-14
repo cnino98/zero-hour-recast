@@ -1,5 +1,5 @@
 //! Native audio event selection, limits and volumes over original decoded samples.
-use crate::world_data::RENDER_TO_SOURCE;
+use crate::content::world_data::RENDER_TO_SOURCE;
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -27,7 +27,6 @@ mod car_bomb;
 pub mod cleanup_verification;
 mod contain;
 mod data;
-mod drones;
 mod fire;
 mod firing;
 mod hacker;
@@ -61,7 +60,7 @@ mod wheels;
 #[cfg(local_validation)]
 pub use capture::CaptureAudioInspection;
 pub use contain::record as container_tick;
-pub use drones::repair_sound;
+pub use data::repair_sound;
 pub use fire::tick as burning_tick;
 #[cfg(any(test, local_validation))]
 pub use firing::FiringAudioInspection;
@@ -493,8 +492,8 @@ pub fn load(
     let car_bomb = car_bomb::sounds(assets)?;
     let pilot = pilot::sound(assets)?;
     let repair = repair_sound(assets)?;
-    let object_fx = crate::particles::object_fx_sounds(assets, catalog)?;
-    let weapon_fx = crate::particles::weapon_fx_sounds(assets, catalog)?;
+    let object_fx = crate::effects::particles::object_fx_sounds(assets, catalog)?;
+    let weapon_fx = crate::effects::particles::weapon_fx_sounds(assets, catalog)?;
     let research = research::load(assets, catalog)?;
     let music = music::load(assets, options)?;
     data::validate_speech_subtitles(assets, music.speech_names())?;

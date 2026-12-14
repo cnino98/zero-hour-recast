@@ -8,13 +8,13 @@ const NEAR_CLIP: f32 = 1.0;
 /// SH `W3DView::updateCameraClipPlanes`: project the actual terrain draw rectangle.
 /// The represented ordinary and shell cameras retain native FXPitch=1.
 pub(super) fn clip_far(
-    terrain: &crate::terrain::Terrain,
+    terrain: &crate::world::terrain::Terrain,
     eye: Vec3,
     target: Vec3,
     draw_entire: bool,
 ) -> f32 {
     if draw_entire {
-        return 100_000.0 * crate::world_data::SOURCE_TO_RENDER;
+        return 100_000.0 * crate::content::world_data::SOURCE_TO_RENDER;
     }
     projected_far(terrain.draw_region(), terrain.minimum_height(), eye, target)
 }
@@ -22,7 +22,8 @@ pub(super) fn clip_far(
 fn projected_far(region: [[f32; 2]; 2], minimum: f32, eye: Vec3, target: Vec3) -> f32 {
     let direction = (target - eye).normalize();
     let direction = [direction.x, -direction.z, direction.y];
-    let position = [eye.x, -eye.z, eye.y].map(|value| value * crate::world_data::RENDER_TO_SOURCE);
+    let position =
+        [eye.x, -eye.z, eye.y].map(|value| value * crate::content::world_data::RENDER_TO_SOURCE);
     let center = [
         (region[0][0] + region[1][0]) * 0.5,
         (region[0][1] + region[1][1]) * 0.5,
@@ -42,7 +43,7 @@ fn projected_far(region: [[f32; 2]; 2], minimum: f32, eye: Vec3, target: Vec3) -
     let dx = (region[1][0] - region[0][0]) * 0.5;
     let dy = (region[1][1] - region[0][1]) * 0.5;
     let radius = (dx * direction[0]).abs() + (dy * direction[1]).abs();
-    (distance + radius).max(0.0) * crate::world_data::SOURCE_TO_RENDER
+    (distance + radius).max(0.0) * crate::content::world_data::SOURCE_TO_RENDER
 }
 
 fn around(sample: &impl Fn(Vec2) -> f32, p: Vec2, r: f32) -> f32 {

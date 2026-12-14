@@ -3,7 +3,7 @@ use crate::{
     input::{self, Mouse, PickTarget},
     playtest::{CameraRig, Match},
     playtest_view::{Capture, UnitVisual},
-    skirmish_verification::require,
+    validation::skirmish_verification::require,
 };
 use bevy::{app::AppExit, prelude::*};
 use std::error::Error;
@@ -27,7 +27,8 @@ enum Stage {
 }
 
 pub fn prepare(app: &mut App, battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    let (host, rider) = crate::transport_verification::heal::prepare(&mut battle.simulation)?;
+    let (host, rider) =
+        crate::validation::transport_verification::heal::prepare(&mut battle.simulation)?;
     require(
         battle.simulation.can_enter(rider, host),
         "rifle-injured Ranger cannot enter healing barracks",
@@ -124,7 +125,7 @@ fn advance_stage(
         Stage::Command => {
             control.mouse.hovered = Some(check.host);
             require(
-                crate::attack_cursor::context(battle, &control.mouse) == Some(1),
+                crate::hud::attack_cursor::context(battle, &control.mouse) == Some(1),
                 "injured Ranger lacks original Enter cursor",
             )?;
             require(

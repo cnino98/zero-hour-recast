@@ -34,6 +34,10 @@ def rust():
                  "FAST_SLERP_LINEAR_THRESHOLD")
     return "\n".join([
         *(reference_support.rust_constant(code, name) for name in constants),
+        # Standalone rustc has no num_traits dependency. Only the final
+        # narrowing of the bounded sine and acos results needs this adapter.
+        """trait ToPrimitive { fn to_f32(self) -> Option<f32>; }
+impl ToPrimitive for f64 { fn to_f32(self) -> Option<f32> { Some(self as f32) } }""",
         *(function(code, "fn " + name + "(") for name in ("floor_index", "fast_sin", "fast_acos", "slerp")),
         """fn main() {
  use std::io::BufRead;

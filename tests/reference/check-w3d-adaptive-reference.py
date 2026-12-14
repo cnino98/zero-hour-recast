@@ -40,13 +40,13 @@ def native():
         f"void {name}::decompress(uint32 src_idx", f"float {name}::getframe(", f"void\t{name}::Get_Vector(",
         f"Quaternion {name}::Get_QuatVector(")]
     return "\n".join([
-        quaternion_math(), "#include <cstring>\n#include <vector>\n#include <algorithm>",
-        "using uint32=uint32_t; using uint16=uint16_t; using uint8=uint8_t; using float32=float;",
+        quaternion_math(), "#include <cstdint>\n#include <cstring>\n#include <vector>\n#include <algorithm>",
+        "using uint32=std::uint32_t; using uint16=std::uint16_t; using uint8=std::uint8_t; using float32=float;",
         "#define MSGW3DNEWARRAY(label) new",
         next(line for line in math.splitlines() if re.match(r"#define DEG_TO_RAD\(", line)),
         function(file_header, "struct W3dAdaptiveDeltaAnimChannelStruct\n") + ";",
         """struct ChunkLoadClass {
- std::vector<uint8_t> data;
+ std::vector<uint8> data;
  size_t pos{};
  int Cur_Chunk_Length() const {return static_cast<int>(data.size());}
  size_t Read(void* out,size_t size) {

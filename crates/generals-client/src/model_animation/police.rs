@@ -39,7 +39,7 @@ pub(super) fn update_light(
     id: usize,
     module: usize,
     color: [f32; 3],
-    particles: &mut crate::particles::Particles,
+    particles: &mut crate::effects::particles::Particles,
 ) {
     let game = &battle.simulation;
     let key = (
@@ -70,7 +70,7 @@ pub(super) fn update_light(
 pub(super) fn retire_lights(
     lights: &mut BTreeMap<(u32, usize, u64, usize), u64>,
     battle: &crate::playtest::Match,
-    particles: &mut crate::particles::Particles,
+    particles: &mut crate::effects::particles::Particles,
 ) {
     lights.retain(|&(generation, id, birth, _), handle| {
         let alive = generation == battle.generation

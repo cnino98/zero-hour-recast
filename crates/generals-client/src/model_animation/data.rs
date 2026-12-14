@@ -17,11 +17,166 @@ use std::{
 };
 
 #[cfg(test)]
-mod bridge_tests;
+mod bridge_tests {
+    use super::*;
+    #[cfg(local_validation)]
+    use generals_assets::map::MapData;
+    use generals_assets::virtual_assets::Asset;
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/data/bridge_tests/installed_items.rs"
+    ));
+
+    #[test]
+    fn empty_default_draw_uses_its_real_module_contract_for_every_template() {
+        for (name, body, accepted) in [
+            (
+                "GenericBridge",
+                "Draw = W3DDefaultDraw Tag\nEnd",
+                Some(true),
+            ),
+            (
+                "GenericBridge",
+                "Draw = W3DDefaultDraw Tag\nModel = Test\nEnd",
+                None,
+            ),
+            ("GenericBridge", "Draw = W3DModelDraw Tag\nEnd", Some(false)),
+            (
+                "GenericBridge",
+                "Draw = W3DDefaultDraw A\nEnd\nDraw = W3DDefaultDraw B\nEnd",
+                None,
+            ),
+            ("Other", "Draw = W3DDefaultDraw Tag\nEnd", Some(true)),
+        ] {
+            let file = content::scan(Asset {
+                path: "bridge.ini".into(),
+                origin: "original empty draw contract".into(),
+                bytes: format!("Object {name}\n{body}\nEnd\n").into_bytes(),
+            })
+            .unwrap();
+            let draws = blocks(&file.declarations[0].lines, 0, "Draw").unwrap();
+            if let Some(accepted) = accepted {
+                assert_eq!(external_draw(name, &draws).unwrap(), accepted);
+                if !accepted {
+                    assert!(parse(draws[0]).is_err());
+                }
+            } else {
+                assert!(external_draw(name, &draws).is_err());
+            }
+        }
+    }
+}
 #[cfg(test)]
-mod null_animation_tests;
+mod null_animation_tests {
+    use super::*;
+    use generals_assets::AssetError;
+    #[cfg(local_validation)]
+    use generals_assets::virtual_assets::Asset;
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/data/null_animation_tests/installed_items.rs"
+    ));
+
+    #[test]
+    fn animation_file_absence_is_distinct_from_io_and_malformed_payloads() {
+        use generals_assets::virtual_assets::Layer;
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let root = std::env::temp_dir().join("generals-client-tests");
+        fs::create_dir_all(&root).unwrap();
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = root.join(format!("{}-{unique}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        fs::create_dir_all(path.join("art/w3d")).unwrap();
+        let assets = VirtualAssets::from_layers(vec![Layer::Loose(path.clone())]);
+        assert!(load_motion(&assets, "absent.absent").unwrap().is_none());
+        fs::write(path.join("art/w3d/bad.w3d"), [0_u8; 3]).unwrap();
+        let malformed = load_motion(&assets, "bad.bad");
+        assert!(malformed.is_err());
+        assert!(assets.read("art/w3d/bad.w3d").is_ok());
+        fs::remove_dir_all(&path).unwrap();
+        let Err(io) = load_motion(&assets, "absent.absent") else {
+            panic!("removed source directory must remain an I/O error");
+        };
+        assert!(matches!(
+            io.downcast_ref::<AssetError>(),
+            Some(AssetError::Io(_))
+        ));
+    }
+}
 #[cfg(test)]
-mod prototype_tests;
+mod prototype_tests {
+    use super::*;
+    use generals_assets::virtual_assets::{Asset, Layer};
+
+    fn draw(source: &str) -> Draw {
+        let file = content::scan(Asset {
+            path: "prototype.ini".into(),
+            origin: "prototype reuse regression".into(),
+            bytes: format!("Object Item\nDraw=W3DModelDraw Tag\n{source}\nEnd\nEnd\n").into_bytes(),
+        })
+        .unwrap();
+        let modules = blocks(&file.declarations[0].lines, 0, "Draw").unwrap();
+        parse(modules[0]).unwrap()
+    }
+
+    #[cfg(local_validation)]
+    include!(concat!(
+        env!("GENERALS_LOCAL_VALIDATION"),
+        "/client/model_animation/data/prototype_tests/installed_items.rs"
+    ));
+
+    #[test]
+    fn missing_and_malformed_model_attempts_never_enter_the_variant_registry() {
+        let root = std::env::temp_dir().join(format!(
+            "animation-prototypes-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("art/w3d")).unwrap();
+        let assets = VirtualAssets::from_layers(vec![Layer::Loose(root.clone())]);
+        let mut draw = draw("DefaultConditionState\nModel=Absent\nEnd");
+        let mut models = Vec::new();
+        let mut clips = BTreeMap::new();
+        let mut variants = ModelVariants::new();
+        load_state(
+            &assets,
+            &mut draw.states[0],
+            &mut models,
+            &mut clips,
+            &mut variants,
+        )
+        .unwrap();
+        assert!(draw.states[0].model.is_none());
+        assert!(variants.is_empty());
+        std::fs::write(root.join("art/w3d/absent.w3d"), [0_u8; 3]).unwrap();
+        assert!(
+            load_state(
+                &assets,
+                &mut draw.states[0],
+                &mut models,
+                &mut clips,
+                &mut variants
+            )
+            .is_err()
+        );
+        assert!(variants.is_empty() && models.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
 #[cfg(all(test, local_validation))]
 mod tree_tests {
     include!(concat!(
@@ -54,7 +209,7 @@ pub(super) struct Draw {
     pub attach_bone: Option<String>,
     pub attach_offset: [f32; 3],
     pub upgrade_show: Vec<String>,
-    pub supply: BTreeMap<usize, std::sync::Arc<crate::supply_presentation::SupplyDraw>>,
+    pub supply: BTreeMap<usize, std::sync::Arc<crate::world::supply_presentation::SupplyDraw>>,
     pub treads: Option<super::treads::Rules>,
     pub police: bool,
     pub truck_wheels: Option<super::combat_bike::Rules>,
@@ -176,7 +331,7 @@ fn load_actor_tree(
     object: &content::Declaration,
     draws: &[&[ContentLine]],
     type_index: usize,
-    trees: &mut BTreeMap<usize, (std::sync::Arc<crate::tree_buffer::data::Data>, f32)>,
+    trees: &mut BTreeMap<usize, (std::sync::Arc<crate::world::tree_buffer::data::Data>, f32)>,
 ) -> Result<bool, Box<dyn Error>> {
     if !draws.first().is_some_and(|draw| {
         draw[0]
@@ -194,7 +349,7 @@ fn load_actor_tree(
         .into());
     }
     let model = crate::skirmish_data::normal_draw_model(assets, draws[0])?;
-    let tree = crate::tree_buffer::data::Data::load(assets, draws[0], &model)?;
+    let tree = crate::world::tree_buffer::data::Data::load(assets, draws[0], &model)?;
     let scale = field(&object.lines, 0, "Scale")
         .map(scalar)
         .transpose()?
@@ -227,7 +382,7 @@ fn load_supply_draw(
         for model in draw.states.iter().filter_map(|state| state.render_model) {
             draw.supply.insert(
                 model,
-                std::sync::Arc::new(crate::supply_presentation::SupplyDraw::new(
+                std::sync::Arc::new(crate::world::supply_presentation::SupplyDraw::new(
                     &models[model],
                     prefix,
                     warehouse.starting_boxes,
@@ -401,7 +556,7 @@ impl Animations {
         models: &mut Vec<Model>,
         objects: &crate::playtest_view::WorldObjects,
     ) -> Result<(), Box<dyn Error>> {
-        let definitions = crate::world_data::object_definitions(assets)?;
+        let definitions = crate::content::world_data::object_definitions(assets)?;
         for object in &objects.0 {
             let Some(source) = &object.animation else {
                 continue;

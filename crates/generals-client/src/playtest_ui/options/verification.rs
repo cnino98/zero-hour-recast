@@ -1,9 +1,9 @@
 //! Traverse original options gadgets without writing the player's preferences.
 use super::Editor;
 use crate::{
-    options_preferences::{Preferences, Values},
     playtest_ui::{Action, Menu},
     playtest_view::Capture,
+    settings::options_preferences::{Preferences, Values},
 };
 use bevy::{
     input::{ButtonState, mouse::MouseButtonInput},

@@ -85,7 +85,7 @@ impl Skirmish {
         let script = entry.script.clone();
         let unsellable = entry.properties & BuildEntry::UNSELLABLE != 0;
         if !name.is_empty() {
-            self.map_objects.insert(name, building);
+            self.map_objects.bind(name, building);
         }
         self.set_map_unsellable(building, unsellable);
         self.run_attached_map_script(&script, building);
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn captured_authored_structure_becomes_a_delayed_rebuild_without_stealing_the_object() {
         let mut game = super::super::tests::game(Vec::new());
-        let building = game.map_objects["NPC_Barracks"];
+        let building = game.named_map_object("NPC_Barracks").unwrap();
         let npc = game.entities[building].owner;
         game.entities[building].owner = 0;
         let mut states = std::mem::take(&mut game.map_scripts.npc_builds);
@@ -219,7 +219,7 @@ mod tests {
     fn native_rebuild_hole_keeps_hidden_identity_then_transfers_the_authored_record() {
         use crate::skirmish::{Faction, HoleExposure, Kind, RebuildRules};
         let mut game = super::super::tests::game(Vec::new());
-        let original = game.map_objects["NPC_Barracks"];
+        let original = game.named_map_object("NPC_Barracks").unwrap();
         let owner = game.entities[original].owner;
         let type_index = game.entities[original].type_index;
         let mut hole = crate::skirmish::tests::fixture_type(Faction::Gla, Kind::TechBuilding);
@@ -309,7 +309,7 @@ mod tests {
         use crate::skirmish::map_scripts::Action;
         let mut game =
             super::super::tests::game(vec![Action::DecrementCounter("Completions".into(), -1)]);
-        let original = game.map_objects["NPC_Barracks"];
+        let original = game.named_map_object("NPC_Barracks").unwrap();
         let owner = game.entities[original].owner;
         let worker = game.spawn(1, owner, [450.0, 200.0], true);
         // Native construction timing depends on the controlling player's power.
@@ -356,7 +356,7 @@ mod tests {
         assert!(game.entities[rebuilt].complete());
         assert!(game.entities[rebuilt].health > damaged);
         assert!(game.entities[rebuilt].health < game.entities[rebuilt].max_health);
-        assert_eq!(game.map_objects["NPC_Barracks"], rebuilt);
+        assert_eq!(game.named_map_object("NPC_Barracks").unwrap(), rebuilt);
         assert!(!game.can_sell(owner, rebuilt));
         assert_eq!(game.map_scripts.counters["Completions"].value, 2);
     }

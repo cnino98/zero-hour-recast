@@ -48,10 +48,7 @@ pub(super) fn world(game: &Skirmish) -> Result<(), &'static str> {
     }) {
         return Err("Invalid saved projectile or hazard index");
     }
-    if game
-        .map_objects
-        .values()
-        .any(|&id| id >= game.entities.len())
+    if !game.map_objects.valid_for(game.entities.len())
         || game
             .civilian_objects
             .iter()

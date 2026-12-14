@@ -283,7 +283,7 @@ impl Skirmish {
             self.civilian_objects.insert(id);
         }
         if let Some(name) = script_name {
-            self.map_objects.insert(name, id);
+            self.map_objects.bind(name, id);
         }
         self.apply_map_model_environment(id, time, weather);
         self.observe_ground_partition(id);

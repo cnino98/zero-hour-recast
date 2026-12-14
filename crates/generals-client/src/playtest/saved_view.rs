@@ -1,7 +1,7 @@
 //! Presentation data that cannot be reconstructed from the simulation snapshot.
 mod format;
 use super::{CameraRig, Match};
-use crate::{model_animation, particles, source_audio::SourceAudio};
+use crate::{effects::particles, model_animation, source_audio::SourceAudio};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -48,7 +48,7 @@ pub(super) fn capture(world: &mut World) -> Result<Vec<u8>, String> {
         initialized: rig.generation == battle.generation,
         promotions_open: battle.promotions_open,
         cloud_offset: world
-            .get_resource::<crate::source_material::terrain::Noise>()
+            .get_resource::<crate::render::source_material::terrain::Noise>()
             .map_or([0.0; 2], |noise| noise.offset.to_array()),
         audio_random: world.resource::<SourceAudio>().saved_random()?,
         particles: particles::saved::Saved::capture(world.resource()),
@@ -90,7 +90,9 @@ pub(super) fn restore(world: &mut World, bytes: &[u8]) -> Result<(), String> {
     let (view, continuation): (View, Option<Continuation>) = format::decode(bytes)?;
     let generation = world.resource::<Match>().generation;
     world.resource_mut::<Match>().promotions_open = view.promotions_open;
-    if let Some(mut noise) = world.get_resource_mut::<crate::source_material::terrain::Noise>() {
+    if let Some(mut noise) =
+        world.get_resource_mut::<crate::render::source_material::terrain::Noise>()
+    {
         noise.offset = Vec2::from_array(view.cloud_offset);
     }
     {

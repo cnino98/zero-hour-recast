@@ -362,7 +362,7 @@ pub fn update(
     mut icons: Query<(&SideIcon, &mut ImageNode, &mut Node), Without<advice::Advice>>,
     advice_view: AdviceView<'_, '_>,
     resources: (
-        Res<crate::options_preferences::Preferences>,
+        Res<crate::settings::options_preferences::Preferences>,
         ResMut<crate::model_animation::Animations>,
         Single<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
     ),

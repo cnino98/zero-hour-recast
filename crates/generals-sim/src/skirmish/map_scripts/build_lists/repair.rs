@@ -36,7 +36,7 @@ mod tests {
     fn scripted_repair_caps_distinct_targets_and_retains_native_thirty_frame_handoff() {
         let mut game = super::super::tests::game(Vec::new());
         game.step();
-        let first = game.map_objects["NPC_Barracks"];
+        let first = game.named_map_object("NPC_Barracks").unwrap();
         let owner = game.entities[first].owner;
         let kind = game.entities[first].type_index;
         let second = game.spawn(kind, owner, [620.0, 200.0], true);

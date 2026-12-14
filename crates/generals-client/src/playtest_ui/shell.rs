@@ -36,7 +36,7 @@ use super::{
     menu::{self, Page},
     options,
 };
-use crate::{map_selection::MapSelection, playtest::startup::Shell};
+use crate::{content::map_selection::MapSelection, playtest::startup::Shell};
 use bevy::prelude::*;
 
 pub fn configure(app: &mut App) {
@@ -61,7 +61,7 @@ pub fn configure(app: &mut App) {
                 .run_if(crate::playtest::startup::interactive),
             (
                 super::name_input,
-                crate::map_selection::pointer_input,
+                crate::content::map_selection::pointer_input,
                 super::setup_controls,
                 super::update_options,
             )
@@ -82,8 +82,8 @@ pub fn configure(app: &mut App) {
             update,
             super::appearance,
             (
-                crate::map_selection::update,
-                crate::map_selection::update_setup_markers,
+                crate::content::map_selection::update,
+                crate::content::map_selection::update_setup_markers,
                 super::update_tooltips,
             )
                 .chain(),

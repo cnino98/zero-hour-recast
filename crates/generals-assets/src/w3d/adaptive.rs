@@ -192,13 +192,28 @@ fn filter(index: u8) -> f32 {
         FIRST[usize::from(index)]
     } else {
         let ratio = f32::from(index - 16) / 240.0;
-        1.0 - ((90.0 * ratio) * (std::f32::consts::PI / 180.0)).sin()
+        // DEG_TO_RAD promotes the product to double with the binary32 WWMATH_PI.
+        // WWMath::Sin accepts and returns a float before the subtraction.
+        let radians = 90.0 * f64::from(ratio) * f64::from(std::f32::consts::PI) / 180.0;
+        let angle = radians.to_f32().expect("adaptive filter angle");
+        1.0 - f64::from(angle)
+            .sin()
+            .to_f32()
+            .expect("adaptive filter sine")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_filter_converts_degrees_before_rounding_to_native_sine_input() {
+        // The second quaternion packet uses entry 121. WWMath's DEG_TO_RAD
+        // yields angle bits 0x3f2f_ede0. A pre-rounded PI/180 changes this tap.
+        assert_eq!(filter(121).to_bits(), 0x3ebb_30cc);
+    }
+
     #[test]
     fn original_adaptive_packet_reader_and_cached_samples_match_native_histories() {
         let text = include_str!(concat!(

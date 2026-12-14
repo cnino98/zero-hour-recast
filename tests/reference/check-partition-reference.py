@@ -17,7 +17,7 @@ helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 reference = helper.reference
 SOURCE = "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager.cpp"
-RUST = PROJECT / "crates/generals-sim/src/skirmish/partition/query.rs"
+RUST = PROJECT / "crates/generals-sim/src/skirmish/navigation/partition/query.rs"
 
 
 def main():

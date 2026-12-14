@@ -1,5 +1,5 @@
+use crate::content::world_data::RENDER_TO_SOURCE;
 use crate::playtest_view;
-use crate::world_data::RENDER_TO_SOURCE;
 use bevy::{audio::Volume, ecs::system::SystemParam, prelude::*};
 
 use super::{
@@ -166,7 +166,7 @@ pub(super) struct Output<'w, 's> {
     assets: ResMut<'w, Assets<Sequence>>,
     playing: Sounds<'w, 's>,
     settings: Query<'w, 's, &'static mut PlaybackSettings>,
-    timings: Option<Res<'w, crate::render_performance::Timings>>,
+    timings: Option<Res<'w, crate::render::render_performance::Timings>>,
 }
 
 pub(super) fn reset_before_logic(

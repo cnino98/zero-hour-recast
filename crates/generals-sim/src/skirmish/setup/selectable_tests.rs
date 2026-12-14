@@ -139,7 +139,7 @@ fn drawable_deselection_preserves_logic_squad_groups_and_other_command() {
         game.entities[b].ai.command.ai_group,
     ];
     let command = game.entities[b].ai_goal_position().map(f32::to_bits);
-    let revision = game.entities[b].ai.command_revision;
+    let revision = game.entities[b].ai.command_revision();
     let notices = game.deselected_objects.len();
     game.set_object_selectable(a, false);
     assert!(!game.entities[a].selectable(&game.catalog[kind]));
@@ -158,7 +158,7 @@ fn drawable_deselection_preserves_logic_squad_groups_and_other_command() {
         game.entities[b].ai_goal_position().map(f32::to_bits),
         command
     );
-    assert_eq!(game.entities[b].ai.command_revision, revision);
+    assert_eq!(game.entities[b].ai.command_revision(), revision);
     game.set_object_selectable(a, true);
     assert!(game.entities[a].selectable(&game.catalog[kind]));
     assert_eq!(game.entities[a].drawable.selected, 0);

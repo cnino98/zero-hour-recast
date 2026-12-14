@@ -1,5 +1,5 @@
 use super::{Mouse, matching, picking::View};
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 use crate::{
     playtest::{CameraRig, Match},
     playtest_ui,

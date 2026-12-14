@@ -1,5 +1,7 @@
 //! SH `GameClient` cached shroud state, refreshed when `W3DScene` renders a clear drawable.
-use crate::{playtest::Match, playtest_view::UnitVisual, projectile_render::ProjectileVisual};
+use crate::{
+    effects::projectile_render::ProjectileVisual, playtest::Match, playtest_view::UnitVisual,
+};
 use bevy::{mesh::MeshTag, prelude::*};
 use generals_sim::skirmish::{Projectile, Skirmish, visibility::Status};
 use std::collections::BTreeMap;
@@ -185,7 +187,7 @@ pub fn record(
         }
         // The tag belongs to the mesh instance. A neighboring actor using the
         // same asset can still receive the native Partial/fog shroud pass.
-        let desired = (tag.map_or(0, |tag| tag.0) & !crate::model_render::CLEAR_DRAWABLE)
+        let desired = (tag.map_or(0, |tag| tag.0) & !crate::models::model_render::CLEAR_DRAWABLE)
             | u32::from(clear.is_some());
         if tag.map_or(0, |tag| tag.0) != desired {
             commands.entity(part).insert(MeshTag(desired));

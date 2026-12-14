@@ -12,7 +12,7 @@ use std::{
 };
 
 pub fn prepare(battle: &mut Match) -> Result<(), Box<dyn Error>> {
-    crate::infantry_verification::prepare_moving(battle, Faction::Usa)?;
+    crate::validation::infantry_verification::prepare_moving(battle, Faction::Usa)?;
     // The original minimum game-speed option leaves render opportunities between
     // logic updates without freezing a unit or extending any model condition.
     battle.game_speed = 15;

@@ -1,7 +1,8 @@
 //! Shell.cpp keeps the original menu independent of a `GAME_SHELL` or skirmish world.
 use super::{CameraRig, LoadConfiguration, Match, load_map_configured, maps};
 use crate::{
-    control_bar::UiData, map_selection::MapSelection, playtest_ui, world_data::CameraSettings,
+    content::map_selection::MapSelection, content::world_data::CameraSettings, control_bar::UiData,
+    playtest_ui,
 };
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use std::{
@@ -176,15 +177,15 @@ fn prepare(
     map_path: &str,
     started: Instant,
 ) -> Result<App, Box<dyn Error>> {
-    let assets = crate::content_overlay::assets(
+    let assets = crate::content::content_overlay::assets(
         root,
         app.world()
-            .get_resource::<crate::content_overlay::ContentOverlay>(),
+            .get_resource::<crate::content::content_overlay::ContentOverlay>(),
     )?;
     app.insert_resource(super::shell_map::prepare(&assets, root)?);
     let options = root.join("UserData/Options.ini");
-    let preferences = crate::options_preferences::Preferences::load(&assets, &options)?;
-    let presets = crate::graphics_settings::Presets::load(&assets)?;
+    let preferences = crate::settings::options_preferences::Preferences::load(&assets, &options)?;
+    let presets = crate::settings::graphics_settings::Presets::load(&assets)?;
     app.insert_resource(presets.current(&preferences, None))
         .insert_resource(presets);
     let mut audio = crate::source_audio::load_shell(&assets, &options)?;
@@ -209,7 +210,7 @@ fn prepare(
             loading_slots: None,
         });
     if let Some(interval) = crate::input::system_double_click_interval() {
-        app.insert_resource(crate::map_selection::DoubleClickInterval(interval));
+        app.insert_resource(crate::content::map_selection::DoubleClickInterval(interval));
     }
     eprintln!(
         "Startup shell assets ready: elapsed_ms={:.3}",
@@ -308,12 +309,12 @@ pub(super) fn update(world: &mut World) {
         maps.open
             && matches!(
                 maps.catalog_state,
-                crate::map_selection::CatalogState::RefreshRequested
+                crate::content::map_selection::CatalogState::RefreshRequested
             )
     }) {
         if let Err(error) = maps::refresh(world) {
             world.resource_mut::<MapSelection>().catalog_state =
-                crate::map_selection::CatalogState::Ready;
+                crate::content::map_selection::CatalogState::Ready;
             reject(world, &error.to_string());
         } else {
             let maps = world.resource::<MapSelection>();
@@ -348,12 +349,15 @@ fn open_setup(world: &mut World) -> Result<(), Box<dyn Error>> {
         let shell = world.resource::<Shell>();
         let root = shell.root.clone();
         let path = shell.path.clone();
-        let assets = crate::content_overlay::assets(
+        let assets = crate::content::content_overlay::assets(
             &root,
-            world.get_resource::<crate::content_overlay::ContentOverlay>(),
+            world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
         )?;
-        let maps =
-            crate::map_selection::load_shell(&assets, &mut world.resource_mut::<UiData>(), &path)?;
+        let maps = crate::content::map_selection::load_shell(
+            &assets,
+            &mut world.resource_mut::<UiData>(),
+            &path,
+        )?;
         let current = maps.current;
         world.insert_resource(maps);
         world.insert_resource(maps::Location(root));
@@ -427,10 +431,10 @@ fn start_loading(world: &mut World) {
         return;
     }
     let preferences = world
-        .resource::<crate::options_preferences::Preferences>()
+        .resource::<crate::settings::options_preferences::Preferences>()
         .clone();
     let overlay = world
-        .get_resource::<crate::content_overlay::ContentOverlay>()
+        .get_resource::<crate::content::content_overlay::ContentOverlay>()
         .cloned();
     let shell = world.resource::<Shell>();
     let factions = shell
@@ -497,9 +501,9 @@ fn prepare_loading_screen(
         &configuration.faction_choices,
     )?;
     let music = data.loading.music(slots.factions[0]).to_owned();
-    let assets = crate::content_overlay::assets(
+    let assets = crate::content::content_overlay::assets(
         &world.resource::<Shell>().root,
-        world.get_resource::<crate::content_overlay::ContentOverlay>(),
+        world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
     )?;
     world
         .resource_mut::<crate::source_audio::SourceAudio>()
@@ -595,58 +599,58 @@ fn transfer<R: Resource>(world: &mut World, prepared: &mut World) {
 }
 
 pub(super) fn install_resources(world: &mut World, prepared: &mut World) {
-    world.remove_resource::<crate::shell_presentation::Settings>();
+    world.remove_resource::<crate::world::shell_presentation::Settings>();
     transfer::<Match>(world, prepared);
     transfer::<super::saved_match::Loaded>(world, prepared);
-    transfer::<crate::projectile_render::Projectiles>(world, prepared);
+    transfer::<crate::effects::projectile_render::Projectiles>(world, prepared);
     prepared
-        .remove_resource::<crate::particles::Particles>()
+        .remove_resource::<crate::effects::particles::Particles>()
         .expect("prepared map particles")
         .install(world);
-    transfer::<crate::w3d_emitter::Emitters>(world, prepared);
-    transfer::<crate::physical_debris::Models>(world, prepared);
-    transfer::<crate::laser_beam::Lasers>(world, prepared);
-    transfer::<crate::structure_view::Structures>(world, prepared);
-    transfer::<crate::sway::Sway>(world, prepared);
-    transfer::<crate::projectile_stream::Streams>(world, prepared);
-    transfer::<crate::particles::orientation::Orientation>(world, prepared);
+    transfer::<crate::effects::w3d_emitter::Emitters>(world, prepared);
+    transfer::<crate::effects::physical_debris::Models>(world, prepared);
+    transfer::<crate::effects::laser_beam::Lasers>(world, prepared);
+    transfer::<crate::world::structure_view::Structures>(world, prepared);
+    transfer::<crate::world::sway::Sway>(world, prepared);
+    transfer::<crate::effects::projectile_stream::Streams>(world, prepared);
+    transfer::<crate::effects::particles::orientation::Orientation>(world, prepared);
     transfer::<crate::model_animation::garrison::Guns>(world, prepared);
-    transfer::<crate::visibility_view::Fog>(world, prepared);
-    transfer::<crate::radar::Radar>(world, prepared);
+    transfer::<crate::world::visibility_view::Fog>(world, prepared);
+    transfer::<crate::hud::radar::Radar>(world, prepared);
     transfer::<crate::source_audio::SourceAudio>(world, prepared);
-    transfer::<crate::terrain::Terrain>(world, prepared);
+    transfer::<crate::world::terrain::Terrain>(world, prepared);
     transfer::<crate::playtest_view::Models>(world, prepared);
-    transfer::<crate::water_view::WaterView>(world, prepared);
-    transfer::<crate::weather_view::WeatherView>(world, prepared);
+    transfer::<crate::world::water_view::WaterView>(world, prepared);
+    transfer::<crate::world::weather_view::WeatherView>(world, prepared);
     transfer::<crate::model_animation::Animations>(world, prepared);
     transfer::<crate::model_animation::draw_visibility::DrawVisibility>(world, prepared);
     transfer::<crate::playtest_view::WorldObjects>(world, prepared);
-    transfer::<crate::tree_buffer::shadows::Shadows>(world, prepared);
-    transfer::<crate::model_shadows::Casters>(world, prepared);
-    transfer::<crate::occlusion::Settings>(world, prepared);
+    transfer::<crate::world::tree_buffer::shadows::Shadows>(world, prepared);
+    transfer::<crate::models::model_shadows::Casters>(world, prepared);
+    transfer::<crate::render::occlusion::Settings>(world, prepared);
     transfer::<crate::model_animation::TerrainTracks>(world, prepared);
     transfer::<UiData>(world, prepared);
-    transfer::<crate::sticky_bomb_icons::Art>(world, prepared);
-    transfer::<crate::world_hover::Style>(world, prepared);
+    transfer::<crate::hud::sticky_bomb_icons::Art>(world, prepared);
+    transfer::<crate::hud::world_hover::Style>(world, prepared);
     transfer::<crate::input::Mouse>(world, prepared);
-    transfer::<crate::move_hint::MoveHints>(world, prepared);
-    transfer::<crate::dynamic_lod::DynamicLod>(world, prepared);
-    transfer::<crate::graphics_settings::Presets>(world, prepared);
-    transfer::<crate::graphics_settings::GameLod>(world, prepared);
-    transfer::<crate::income::FloatingRules>(world, prepared);
-    transfer::<crate::income::map_crates::Feedback>(world, prepared);
-    transfer::<crate::notifications::Notifications>(world, prepared);
-    transfer::<crate::weapon_fx::WeaponFx>(world, prepared);
-    transfer::<crate::horde_decal::HordeDecals>(world, prepared);
-    transfer::<crate::spectre_decals::SpectreDecals>(world, prepared);
-    transfer::<crate::particle_uplink::Presentation>(world, prepared);
-    transfer::<crate::lockon_cursor::LockonCursors>(world, prepared);
-    transfer::<crate::attack_cursor::AttackCursor>(world, prepared);
-    transfer::<crate::radius_cursor::RadiusCursor>(world, prepared);
-    transfer::<crate::selection_feedback::Feedback>(world, prepared);
-    transfer::<crate::veterancy_feedback::VeterancyFeedback>(world, prepared);
-    transfer::<crate::waypoint_display::Waypoints>(world, prepared);
-    transfer::<crate::stealth_view::Cloaks>(world, prepared);
+    transfer::<crate::hud::move_hint::MoveHints>(world, prepared);
+    transfer::<crate::render::dynamic_lod::DynamicLod>(world, prepared);
+    transfer::<crate::settings::graphics_settings::Presets>(world, prepared);
+    transfer::<crate::settings::graphics_settings::GameLod>(world, prepared);
+    transfer::<crate::hud::income::FloatingRules>(world, prepared);
+    transfer::<crate::hud::income::map_crates::Feedback>(world, prepared);
+    transfer::<crate::hud::notifications::Notifications>(world, prepared);
+    transfer::<crate::effects::weapon_fx::WeaponFx>(world, prepared);
+    transfer::<crate::effects::horde_decal::HordeDecals>(world, prepared);
+    transfer::<crate::effects::spectre_decals::SpectreDecals>(world, prepared);
+    transfer::<crate::effects::particle_uplink::Presentation>(world, prepared);
+    transfer::<crate::hud::lockon_cursor::LockonCursors>(world, prepared);
+    transfer::<crate::hud::attack_cursor::AttackCursor>(world, prepared);
+    transfer::<crate::hud::radius_cursor::RadiusCursor>(world, prepared);
+    transfer::<crate::hud::selection_feedback::Feedback>(world, prepared);
+    transfer::<crate::hud::veterancy_feedback::VeterancyFeedback>(world, prepared);
+    transfer::<crate::hud::waypoint_display::Waypoints>(world, prepared);
+    transfer::<crate::world::stealth_view::Cloaks>(world, prepared);
 }
 
 #[cfg(all(test, local_validation))]

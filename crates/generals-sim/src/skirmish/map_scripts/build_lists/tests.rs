@@ -125,7 +125,7 @@ fn npc_initial_structure_preserves_rng_health_properties_and_attached_script_ord
     }
     let value = 5 + i32::try_from(startup::random_between(&mut before_script, 4)).unwrap();
     assert_eq!(game.map_scripts.counters["Attached"].value, value);
-    let id = game.map_objects["NPC_Barracks"];
+    let id = game.named_map_object("NPC_Barracks").unwrap();
     let owner = game.map_side_state.owners["NPC"];
     assert_eq!(game.entities[id].owner, owner);
     assert_eq!(
@@ -146,7 +146,7 @@ fn npc_initial_structure_preserves_rng_health_properties_and_attached_script_ord
 #[test]
 fn native_new_map_retains_existing_empty_production_factories_without_instant_building() {
     let mut game = game(Vec::new());
-    let existing = game.map_objects["NPC_Barracks"];
+    let existing = game.named_map_object("NPC_Barracks").unwrap();
     let type_index = game.entities[existing].type_index;
     game.catalog[type_index].production = Some(Vec::new());
     game.entities[existing].maintenance.masked = true;
@@ -205,6 +205,9 @@ fn npc_build_permissions_preserve_player_defaults_and_current_script_side() {
         false_actions: Vec::new(),
     }]);
     // runObjectScript changes callingObject, never currentPlayer.
-    game.run_attached_map_script("AttachedUnits", game.map_objects["NPC_Barracks"]);
+    game.run_attached_map_script(
+        "AttachedUnits",
+        game.named_map_object("NPC_Barracks").unwrap(),
+    );
     assert!(!game.map_build_allowed(owner, true));
 }

@@ -26,6 +26,20 @@ LAUNCH_FAILURE_STATUS = 127
 SIGNAL_STATUS_BASE = 128
 
 
+def lifecycle_failures(log):
+    """Catch asynchronous failures even if all assertions and the process passed."""
+    diagnostics = (
+        ("bevy_render::gpu_readback: Failed to send readback result", "GPU readback delivery"),
+        ("bevy_log: Could not set global logger", "global logger initialization"),
+        ("bevy_log: Could not set global tracing subscriber", "global tracing initialization"),
+        ("bevy_winit::state: Skipped event Destroyed for unknown winit Window Id", "native window removal"),
+        ("Could not find valid fullscreen video mode for ", "fullscreen mode selection"),
+        ("Duplicate render target for screenshot, skipping entity", "screenshot scheduling"),
+        ("bevy_ecs::world: Unable to send event `bevy_window::", "window event delivery"),
+    )
+    return [f"Bevy lifecycle failure during {name}" for marker, name in diagnostics if marker in log]
+
+
 def validate_timeout(timeout):
     if timeout is not None and (not math.isfinite(timeout)
                                 or not 0 < timeout <= threading.TIMEOUT_MAX):

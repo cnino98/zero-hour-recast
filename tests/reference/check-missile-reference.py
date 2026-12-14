@@ -22,7 +22,7 @@ MATRIX = "Core/Libraries/Source/WWVegas/WWMath/matrix3d.h"
 MATRIX_CPP = "Core/Libraries/Source/WWVegas/WWMath/matrix3d.cpp"
 WWMATH = "Core/Libraries/Source/WWVegas/WWMath/wwmath.h"
 TRIG = "GeneralsMD/Code/GameEngine/Source/Common/System/Trig.cpp"
-RUST = PROJECT / "crates/generals-sim/src/skirmish/projectiles/missile/thrust.rs"
+RUST = PROJECT / "crates/generals-sim/src/skirmish/armament/projectiles/missile/thrust.rs"
 
 
 def function(path, signature):
@@ -151,7 +151,7 @@ GlobalData* TheGlobalData=&data;
 
 
 def rust_source(cases):
-    source = (PROJECT / "crates/generals-sim/src/skirmish/projectiles.rs").read_text()
+    source = (PROJECT / "crates/generals-sim/src/skirmish/armament/projectiles.rs").read_text()
     start = source.index("fn direction_axes(")
     axes = source[start:source.index("\n}\n", start) + 3]
     wrappers = r'''

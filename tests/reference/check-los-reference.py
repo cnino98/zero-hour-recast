@@ -12,7 +12,7 @@ turret = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(turret)
 reference = turret.reference
 SOURCE = "Core/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp"
-RUST = PROJECT / "crates/generals-sim/src/skirmish/projectiles/terrain.rs"
+RUST = PROJECT / "crates/generals-sim/src/skirmish/armament/projectiles/terrain.rs"
 
 
 def fixtures():

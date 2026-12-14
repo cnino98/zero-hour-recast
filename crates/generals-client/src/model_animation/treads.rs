@@ -196,7 +196,7 @@ pub fn update(
     battle: Res<Match>,
     clock: Res<Clock>,
     animations: Res<Animations>,
-    terrain: Res<crate::terrain::Terrain>,
+    terrain: Res<crate::world::terrain::Terrain>,
     camera: Single<CameraView, With<WorldCamera>>,
     mut visuals: Query<(&UnitVisual, &mut Players, &Visibility)>,
     visibility_cache: Option<Res<super::draw_visibility::DrawVisibility>>,
@@ -211,12 +211,19 @@ pub fn update(
     }
     let game = &battle.simulation;
     let (transform, projection, camera) = camera.into_inner();
-    let region =
-        crate::particles::drawable_region(transform, projection, camera, terrain.draw_region());
+    let region = crate::effects::particles::drawable_region(
+        transform,
+        projection,
+        camera,
+        terrain.draw_region(),
+    );
     for (visual, mut players, visibility) in &mut visuals {
         if visual.generation != battle.generation
             || *visibility == Visibility::Hidden
-            || !crate::particles::drawable_in_region(region, game.entities[visual.index].position)
+            || !crate::effects::particles::drawable_in_region(
+                region,
+                game.entities[visual.index].position,
+            )
             || super::draw_visibility::hidden(visibility_cache, battle, visual.index)
         {
             continue;

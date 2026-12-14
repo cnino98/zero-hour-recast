@@ -20,7 +20,7 @@ PARTITION = "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager
 TRIG = "GeneralsMD/Code/GameEngine/Source/Common/System/Trig.cpp"
 MACROS = "Core/Libraries/Include/Precompiled/Precompiled/BaseMacros.h"
 TIMINGS = "GeneralsMD/Code/GameEngine/Include/Common/UnitTimings.h"
-RUST = PROJECT / "crates/generals-sim/src/skirmish/blocking/policy.rs"
+RUST = PROJECT / "crates/generals-sim/src/skirmish/navigation/blocking/policy.rs"
 
 
 def function(path, signature):

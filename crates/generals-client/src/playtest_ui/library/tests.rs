@@ -37,7 +37,7 @@ fn rapid_file_click_uses_the_keyboard_highlight_at_release() {
     use std::time::Duration;
     let mut world = World::new();
     world.init_resource::<Time<Real>>();
-    world.insert_resource(crate::map_selection::DoubleClickInterval(
+    world.insert_resource(crate::content::map_selection::DoubleClickInterval(
         Duration::from_millis(500),
     ));
     let mut browser = Browser::new(Mode::Replays);

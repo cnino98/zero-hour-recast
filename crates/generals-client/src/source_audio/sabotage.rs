@@ -3,7 +3,7 @@ use super::{
     SourceAudio,
     data::{ST_GLOBAL, ST_PLAYER, ST_SHROUDED},
 };
-use crate::world_data::RENDER_TO_SOURCE;
+use crate::content::world_data::RENDER_TO_SOURCE;
 use crate::{
     playtest::Match,
     playtest_view,

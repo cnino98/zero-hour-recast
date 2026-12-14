@@ -17,7 +17,8 @@ sys.dont_write_bytecode = True
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "tests/acceptance"))
 from retention import Payloads
-from run_logged import DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, LOG_READ_BYTES, validate_timeout
+from run_logged import (DEFAULT_CASE_TIMEOUT_SECONDS, LAUNCH_FAILURE_STATUS, LOG_READ_BYTES,
+                        lifecycle_failures, validate_timeout)
 SCALING = "skirmish::tests::performance::simulation_scaling"
 STRICT = ["--workspace", "--all-targets", "--all-features", "--locked"]
 
@@ -185,6 +186,14 @@ def main():
                     status = process.wait()
                 except OSError as error:
                     stream.write(f"Launch failed: {error}\n".encode())
+            if name == "test" and status == 0:
+                failures = lifecycle_failures(log.read_text(errors="replace"))
+                if failures:
+                    with log.open("ab") as stream:
+                        for failure in failures:
+                            print(f"FAIL: {failure}", file=sys.stderr)
+                            stream.write(f"FAIL: {failure}\n".encode())
+                    status = 1
             if name == "simulation-scaling" and status == 0 and not scaling_complete(log.read_text(errors="replace")):
                 with log.open("ab") as stream:
                     stream.write(b"FAIL: expected one completed scaling test; a zero-test match is invalid.\n")

@@ -4,7 +4,8 @@ use super::{
     detail_sampler, extra_blend_sampler, road_noise_sampler, road_override, terrain_blend_sampler,
 };
 use crate::{
-    options_preferences::Preferences, source_material::SourceMaterial, tree_material::TreeMaterial,
+    render::source_material::SourceMaterial, settings::options_preferences::Preferences,
+    world::tree_material::TreeMaterial,
 };
 use bevy::{
     asset::AssetEventSystems,

@@ -3,7 +3,7 @@ use super::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use bevy::{prelude::*, window::PrimaryWindow};
 
 mod native_size;
-pub use native_size::{reconcile_requested_size, request_resolution};
+pub use native_size::{reconcile_requested_size, request_resolution, request_size};
 
 #[derive(Component, Clone, Copy)]
 pub struct WindowRect(pub Rect);

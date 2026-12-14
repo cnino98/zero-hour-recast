@@ -1,5 +1,15 @@
+mod strings;
+
+use crate::settings::skirmish_preferences;
+pub use strings::strings;
+mod command_data;
 use crate::playtest_ui::{UI_DESIGN_HEIGHT, UI_DESIGN_WIDTH};
 use crate::source_texture;
+#[cfg(test)]
+use command_data::{battle_plan_option, required_upgrade};
+use command_data::{command_details, native_power_action, object_ui, read_command};
+#[cfg(all(test, local_validation))]
+use command_data::{command_option, fire_weapon_action, special_power_action};
 
 mod cancellation;
 mod factions;
@@ -53,7 +63,7 @@ const MAX_CSF_VARIANTS: usize = 64;
 
 #[derive(Resource)]
 pub struct UiData {
-    pub hud: crate::frame_stats::Style,
+    pub hud: crate::render::frame_stats::Style,
     pub honors: honors::Data,
     pub tooltips: tooltips::Data,
     pub hotkey_color: Color,
@@ -64,7 +74,7 @@ pub struct UiData {
     pub observer: observer::Data,
     pub options: options::Data,
     pub loading: loading::Data,
-    pub preferences: crate::skirmish_preferences::Preferences,
+    pub preferences: skirmish_preferences::Preferences,
     pub name_entry: name_entry::Entry,
     pub map_title: String,
     pub map_preview: String,
@@ -479,8 +489,8 @@ fn load_ui(
     let observer = observer::load(assets, &labels)?;
     let options_menu = options::Data::load(assets, &labels)?;
     let loading = loading::Data::load(assets, &labels)?;
-    let veterancy = crate::veterancy_feedback::load(assets)?;
-    let money_crates = crate::income::map_crates::load(assets)?;
+    let veterancy = crate::hud::veterancy_feedback::load(assets)?;
+    let money_crates = crate::hud::income::map_crates::load(assets)?;
     let images = results
         .images()
         .chain(library.images())
@@ -510,7 +520,7 @@ fn load_ui(
     let (power_base, power_intervals, power_yellow) = power_rules(game_data)?;
     let (starting_cash, default_starting_cash, default_game_speed) = starting_options(assets)?;
     Ok(UiData {
-        hud: crate::frame_stats::Style::load(assets)?,
+        hud: crate::render::frame_stats::Style::load(assets)?,
         window_fonts,
         credits,
         starting_cash,
@@ -519,7 +529,7 @@ fn load_ui(
         observer,
         options: options_menu,
         loading,
-        preferences: crate::skirmish_preferences::Preferences::load(options, default_game_speed)?,
+        preferences: skirmish_preferences::Preferences::load(options, default_game_speed)?,
         honors,
         tooltips: tooltips::load(assets, &labels)?,
         hotkey_color: tooltips::hotkey_color(game_data)?,
@@ -546,9 +556,9 @@ fn load_ui(
         factions,
         random_factions,
         faction_max_display: factions::display_limits(assets)?,
-        font: Some(crate::fonts::load("Arial", false)?),
+        font: Some(crate::render::fonts::load("Arial", false)?),
         font_handle: Handle::default(),
-        serif_font: Some(crate::fonts::load("Times New Roman", false)?),
+        serif_font: Some(crate::render::fonts::load("Times New Roman", false)?),
         serif_handle: Handle::default(),
         power_base,
         power_intervals,
@@ -581,7 +591,7 @@ fn starting_options(assets: &VirtualAssets) -> Result<(Vec<u32>, u32, u8), Box<d
 type CatalogUi = (
     Vec<UnitUi>,
     Option<ocl_timer::Data>,
-    Option<crate::sticky_bomb_icons::Art>,
+    Option<crate::hud::sticky_bomb_icons::Art>,
 );
 
 fn catalog_ui(
@@ -593,7 +603,7 @@ fn catalog_ui(
         (
             object_ui(assets, catalog, labels)?,
             Some(ocl_timer::load(assets, catalog, labels)?),
-            Some(crate::sticky_bomb_icons::load(assets)?),
+            Some(crate::hud::sticky_bomb_icons::load(assets)?),
         )
     } else {
         (Vec::new(), None, None)
@@ -609,7 +619,7 @@ fn texture_dimensions(textures: &BTreeMap<String, Image>) -> BTreeMap<String, Ve
 
 fn match_ui_images<'a>(
     shortcuts: Option<&'a power_shortcuts::Data>,
-    bombs: Option<&'a crate::sticky_bomb_icons::Art>,
+    bombs: Option<&'a crate::hud::sticky_bomb_icons::Art>,
     ocl: Option<&'a ocl_timer::Data>,
 ) -> impl Iterator<Item = &'a str> {
     shortcuts
@@ -618,7 +628,7 @@ fn match_ui_images<'a>(
         .chain(
             bombs
                 .into_iter()
-                .flat_map(crate::sticky_bomb_icons::Art::images),
+                .flat_map(crate::hud::sticky_bomb_icons::Art::images),
         )
         .chain(
             ocl.into_iter()
@@ -632,7 +642,7 @@ fn ui_labels(
 ) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
     let mut labels = strings(&assets.read("data/english/generals.csf")?.bytes)?;
     if let Some(path) = map_path {
-        crate::world_data::map_labels(assets, path, &mut labels)?;
+        crate::content::world_data::map_labels(assets, path, &mut labels)?;
     }
     if !labels.contains_key("gui:addcash") {
         return Err("missing original floating income label".into());
@@ -679,586 +689,9 @@ fn game_speed(assets: &VirtualAssets) -> Result<u8, Box<dyn Error>> {
     )?
     .parse::<u8>()?
     .clamp(
-        crate::skirmish_preferences::MIN_GAME_SPEED,
-        crate::skirmish_preferences::UNLIMITED_GAME_SPEED,
+        skirmish_preferences::MIN_GAME_SPEED,
+        skirmish_preferences::UNLIMITED_GAME_SPEED,
     ))
-}
-
-fn required_upgrade(
-    button: &Declaration,
-    upgrades: &ContentFile,
-) -> Result<Option<RequiredUpgrade>, Box<dyn Error>> {
-    if !command_option(button, "NEED_UPGRADE") {
-        return Ok(None);
-    }
-    let name = value(&button.lines, 0, "Upgrade")?;
-    let upgrade = find(upgrades, "Upgrade", name)?;
-    // UpgradeTemplate defaults omitted Type to the player scope.
-    Ok(Some(
-        match optional_value(&upgrade.lines, "Type")?.unwrap_or("PLAYER") {
-            "PLAYER" => RequiredUpgrade::Player(name.into()),
-            "OBJECT" => RequiredUpgrade::Object(name.into()),
-            scope => return Err(format!("unsupported required upgrade scope {scope}").into()),
-        },
-    ))
-}
-
-fn command_option(button: &Declaration, option: &str) -> bool {
-    button.lines.iter().any(|line| {
-        line.depth == Some(0)
-            && line.tokens.first().is_some_and(|key| key == "Options")
-            && line.tokens.iter().skip(1).any(|flag| flag == option)
-    })
-}
-
-fn location_weapon_action(
-    button: &Declaration,
-    unit: &UnitType,
-) -> Result<CommandAction, Box<dyn Error>> {
-    let slot = match value(&button.lines, 0, "WeaponSlot")? {
-        "PRIMARY" => 0,
-        "SECONDARY" => 1,
-        "TERTIARY" => 2,
-        _ => return Err("unsupported location weapon slot".into()),
-    };
-    if command_option(button, "NEED_TARGET_POS")
-        && command_option(button, "USES_MINE_CLEARING_WEAPONSET")
-    {
-        // CommandSetUpgrade may name a dormant set containing this command.
-        // Native availability checks the selected object's AI and allocated
-        // weapon at runtime; merely loading its metadata must not reject it.
-        return Ok(CommandAction::ClearMines(slot));
-    }
-    if !command_option(button, "NEED_TARGET_POS") || unit.location_weapons & (1 << slot) == 0 {
-        return Err("untranslated location weapon command".into());
-    }
-    Ok(CommandAction::FireWeapon(slot))
-}
-
-fn pilot_weapon_action(
-    button: &Declaration,
-    unit: &UnitType,
-) -> Result<CommandAction, Box<dyn Error>> {
-    let slot = match value(&button.lines, 0, "WeaponSlot")? {
-        "PRIMARY" => 0,
-        "SECONDARY" => 1,
-        "TERTIARY" => 2,
-        _ => return Err("unsupported pilot weapon slot".into()),
-    };
-    if !command_option(button, "NEED_TARGET_ENEMY_OBJECT")
-        || !(unit.weapon_in_slot(slot).is_some_and(|weapon| {
-            matches!(
-                weapon.damage_type,
-                generals_sim::skirmish::DamageType::KillPilot
-            )
-        }) || unit.combat_bike.is_some()
-            && unit.weapon_set_rules.templates.iter().any(|weapon| {
-                weapon.slot == slot
-                    && matches!(
-                        weapon.rules.damage_type,
-                        generals_sim::skirmish::DamageType::KillPilot
-                    )
-            }))
-    {
-        return Err("untranslated pilot weapon command".into());
-    }
-    Ok(CommandAction::SnipeVehicle(slot))
-}
-
-fn command_action(
-    command: &str,
-    button: &Declaration,
-    unit: &UnitType,
-    catalog: &[UnitType],
-) -> Result<Option<CommandAction>, Box<dyn Error>> {
-    let behavior = &unit.behavior;
-    let action = if matches!(command, "DOZER_CONSTRUCT" | "UNIT_BUILD") {
-        let object_name = value(&button.lines, 0, "Object")?;
-        let Some(index) = catalog.iter().position(|unit| unit.name == object_name) else {
-            return Ok(None);
-        };
-        CommandAction::Produce(index)
-    } else {
-        match command {
-            "STOP" => CommandAction::Stop,
-            "COMBATDROP" if unit.chinook.is_some() => {
-                if !command_option(button, "NEED_TARGET_POS")
-                    || !command_option(button, "NEED_TARGET_ENEMY_OBJECT")
-                    || !command_option(button, "NEED_TARGET_ALLY_OBJECT")
-                    || !command_option(button, "NEED_TARGET_NEUTRAL_OBJECT")
-                {
-                    return Err("unsupported Combat Drop target options".into());
-                }
-                CommandAction::CombatDrop
-            }
-            "EVACUATE" if unit.contain.is_some() || !behavior.attachments.is_empty() => {
-                CommandAction::Evacuate
-            }
-            "EXIT_CONTAINER" if unit.contain.is_some() || !behavior.attachments.is_empty() => {
-                CommandAction::ExitContainer(0)
-            }
-            "SWITCH_WEAPON" => {
-                // `INI::parseLookupList` reads the first authored token. The
-                // base Neutron Warhead record terminates with an unused TERTIARY.
-                let slot = field(&button.lines, 0, "WeaponSlot")?
-                    .first()
-                    .ok_or("missing source switch weapon slot")?;
-                CommandAction::SwitchWeapon(match slot.as_str() {
-                    "PRIMARY" => 0,
-                    "SECONDARY" => 1,
-                    "TERTIARY" => 2,
-                    name => return Err(format!("unsupported command weapon slot {name}").into()),
-                })
-            }
-            "FIRE_WEAPON" => return fire_weapon_action(button, unit),
-            "TOGGLE_OVERCHARGE" if !unit.maintenance.overcharges.is_empty() => {
-                CommandAction::Overcharge
-            }
-            "HACK_INTERNET" if behavior.hacking.is_some() => CommandAction::HackInternet,
-            "HIJACK_VEHICLE" if unit.hijacker.is_some() => CommandAction::Hijack,
-            "CONVERT_TO_CARBOMB" if behavior.car_bomb_converter.is_some() => CommandAction::CarBomb,
-            "SABOTAGE_BUILDING" if !behavior.sabotage.is_empty() => CommandAction::Sabotage,
-            "SELL" => CommandAction::Sell,
-            "PLAYER_UPGRADE" | "OBJECT_UPGRADE" => {
-                let name = value(&button.lines, 0, "Upgrade")?;
-                let Some(index) = unit
-                    .maintenance
-                    .research
-                    .iter()
-                    .position(|upgrade| upgrade.name == name)
-                else {
-                    return Ok(None);
-                };
-                CommandAction::Research(index)
-            }
-            "ATTACK_MOVE" => CommandAction::AttackMove,
-            "GUARD" => CommandAction::Guard,
-            "GUARD_FLYING_UNITS_ONLY" => CommandAction::GuardFlying,
-            "SET_RALLY_POINT"
-                if behavior.production_exit.is_some()
-                    || unit.parking.is_some()
-                    || unit
-                        .contain
-                        .as_ref()
-                        .is_some_and(|rules| rules.tunnel.is_some()) =>
-            {
-                CommandAction::Rally
-            }
-            "SPECIAL_POWER" | "SPECIAL_POWER_CONSTRUCT" => {
-                return special_power_action(button, unit, catalog);
-            }
-            _ => return Ok(None),
-        }
-    };
-    Ok(Some(action))
-}
-
-fn fire_weapon_action(
-    button: &Declaration,
-    unit: &UnitType,
-) -> Result<Option<CommandAction>, Box<dyn Error>> {
-    if unit.maintenance.replacement.is_some()
-        && button.name == "Command_DetonateFakeBuilding"
-        && value(&button.lines, 0, "WeaponSlot")? == "PRIMARY"
-    {
-        return Ok(Some(CommandAction::DetonateFake));
-    }
-    if command_option(button, "NEED_TARGET_POS") {
-        return location_weapon_action(button, unit).map(Some);
-    }
-    let action = match button.name.as_str() {
-        "Command_ColonelBurtonKnifeAttack" => {
-            if value(&button.lines, 0, "WeaponSlot")? != "SECONDARY"
-                || !command_option(button, "NEED_TARGET_ENEMY_OBJECT")
-                || !command_option(button, "NEED_TARGET_NEUTRAL_OBJECT")
-                || !unit.weapon_in_slot(1).is_some_and(|weapon| {
-                    matches!(
-                        weapon.damage_type,
-                        generals_sim::skirmish::DamageType::Melee
-                    )
-                })
-            {
-                return Err("Burton knife command requires its original object weapon".into());
-            }
-            CommandAction::BurtonKnife
-        }
-        "Command_BombTruckDetonateNow" => {
-            if value(&button.lines, 0, "WeaponSlot")? != "PRIMARY"
-                || unit.weapon.name != "SuicideWeapon"
-            {
-                return Err("Bomb Truck detonation requires its original primary weapon".into());
-            }
-            CommandAction::BombTruckDetonate
-        }
-        "Command_GLAInfantryJarmenKellSnipeVehicleAttack" => pilot_weapon_action(button, unit)?,
-        _ if command_option(button, "NEED_TARGET_ENEMY_OBJECT")
-            && !command_option(button, "NEED_TARGET_ALLY_OBJECT")
-            && !command_option(button, "NEED_TARGET_NEUTRAL_OBJECT") =>
-        {
-            let slot = match value(&button.lines, 0, "WeaponSlot")? {
-                "PRIMARY" => 0,
-                "SECONDARY" => 1,
-                "TERTIARY" => 2,
-                _ => return Err("unsupported object weapon slot".into()),
-            };
-            CommandAction::FireWeaponAtObject(slot)
-        }
-        _ if ![
-            "NEED_TARGET_ENEMY_OBJECT",
-            "NEED_TARGET_NEUTRAL_OBJECT",
-            "NEED_TARGET_ALLY_OBJECT",
-            "NEED_TARGET_POS",
-        ]
-        .iter()
-        .any(|option| command_option(button, option)) =>
-        {
-            let slot = match value(&button.lines, 0, "WeaponSlot")? {
-                "PRIMARY" => 0,
-                "SECONDARY" => 1,
-                "TERTIARY" => 2,
-                _ => return Err("unsupported self-position weapon slot".into()),
-            };
-            // ControlBarCommand::getCommandAvailability keeps the command but
-            // grays it out when this object has no weapon in the authored slot.
-            CommandAction::FireWeaponAtSelf(slot)
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(action))
-}
-
-fn special_power_action(
-    button: &Declaration,
-    unit: &UnitType,
-    catalog: &[UnitType],
-) -> Result<Option<CommandAction>, Box<dyn Error>> {
-    use generals_sim::skirmish::special_ability::{BurtonCharge, PowerType};
-    let behavior = &unit.behavior;
-    if let Some(action) = native_power_action(button, catalog)?
-        && action.power().is_some_and(|name| {
-            unit.special_powers
-                .iter()
-                .any(|power| power.name == name && !power.script_only)
-        })
-    {
-        return Ok(Some(action));
-    }
-    let name = promotions::special_power(&button.lines)?;
-    if let Some(power) = behavior.special_abilities.iter().find_map(|ability| {
-        ability
-            .power
-            .as_ref()
-            .filter(|power| Some(power.name.as_str()) == name)
-    }) {
-        let action = match power.kind {
-            PowerType::SpecialTimedCharges => {
-                Some(CommandAction::BurtonCharge(BurtonCharge::Timed))
-            }
-            PowerType::SpecialRemoteCharges if command_option(button, "CONTEXTMODE_COMMAND") => {
-                Some(CommandAction::BurtonCharge(BurtonCharge::Remote))
-            }
-            PowerType::SpecialRemoteCharges => Some(CommandAction::BurtonDetonate),
-            PowerType::SpecialHelixNapalmBomb => Some(CommandAction::HelixBomb),
-            _ => None,
-        };
-        if action.is_some() {
-            return Ok(action);
-        }
-    }
-    let action = match name {
-        Some(
-            "SpecialAbilityRangerCaptureBuilding"
-            | "SpecialAbilityRedGuardCaptureBuilding"
-            | "SpecialAbilityRebelCaptureBuilding"
-            | "SpecialAbilityBlackLotusCaptureBuilding",
-        ) => CommandAction::Capture,
-        Some("SpecialAbilityDisguiseAsVehicle") => {
-            if !["NEED_TARGET_ENEMY_OBJECT", "NEED_TARGET_NEUTRAL_OBJECT", "NEED_TARGET_ALLY_OBJECT"]
-                .iter().all(|option| command_option(button, option))
-            {
-                return Err("Bomb Truck disguise requires its original object target options".into());
-            }
-            CommandAction::BombTruckDisguise
-        }
-        Some("SpecialAbilityBlackLotusDisableVehicleHack") => CommandAction::Hack(1),
-        Some("SpecialAbilityBlackLotusStealCashHack") => CommandAction::Hack(2),
-        Some("SpecialAbilityMissileDefenderLaserGuidedMissiles") => CommandAction::LaserLock,
-        Some("SpecialAbilityHackerDisableBuilding") if behavior.special_abilities.iter().any(|rules| rules.power.as_ref().is_some_and(|power| power.kind == generals_sim::skirmish::special_ability::PowerType::SpecialHackerDisableBuilding)) => {
-            CommandAction::DisableBuilding
-        }
-        Some("SpecialAbilityAmbulanceCleanupArea") if !behavior.cleanup.is_empty() => {
-            CommandAction::Cleanup
-        }
-        Some("SpecialAbilityChangeBattlePlans") if unit.battle_plan.is_some() => {
-            CommandAction::BattlePlan(battle_plan_option(button)?)
-        }
-        Some("SuperweaponCashHack") => CommandAction::CashHack,
-        Some("SuperweaponEmergencyRepair") => CommandAction::EmergencyRepair,
-        Some("SuperweaponSpectreGunship")
-            if unit
-                .special_powers
-                .iter()
-                .any(|power| power.name == "SuperweaponSpectreGunship") =>
-        {
-            CommandAction::SpectreGunship
-        }
-        Some("AirF_SuperweaponSpectreGunship")
-            if unit
-                .special_powers
-                .iter()
-                .any(|power| power.name == "AirF_SuperweaponSpectreGunship") =>
-        {
-            CommandAction::AirForceSpectreGunship
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(action))
-}
-
-fn native_power_action(
-    button: &Declaration,
-    catalog: &[UnitType],
-) -> Result<Option<CommandAction>, Box<dyn Error>> {
-    let Some(name) = optional_value(&button.lines, "SpecialPower")?.and_then(supported_power)
-    else {
-        return Ok(None);
-    };
-    let aim = match value(&button.lines, 0, "Command")? {
-        "SPECIAL_POWER_CONSTRUCT" | "SPECIAL_POWER_CONSTRUCT_FROM_SHORTCUT" => {
-            let reference = value(&button.lines, 0, "Object")?;
-            let Some(kind) = catalog.iter().position(|unit| unit.name == reference) else {
-                return Ok(None);
-            };
-            PowerAim::Construct(kind)
-        }
-        _ if command_option(button, "NEED_TARGET_POS") => PowerAim::Location,
-        _ if [
-            "NEED_TARGET_ENEMY_OBJECT",
-            "NEED_TARGET_ALLY_OBJECT",
-            "NEED_TARGET_NEUTRAL_OBJECT",
-        ]
-        .into_iter()
-        .any(|option| command_option(button, option)) =>
-        {
-            PowerAim::Object
-        }
-        _ => PowerAim::Immediate,
-    };
-    Ok(Some(CommandAction::NativePower(PowerCommand { name, aim })))
-}
-
-fn battle_plan_option(
-    button: &Declaration,
-) -> Result<generals_sim::skirmish::battle_plan::Plan, Box<dyn Error>> {
-    use generals_sim::skirmish::battle_plan::Plan;
-    let choices = [
-        ("OPTION_ONE", Plan::Bombardment),
-        ("OPTION_TWO", Plan::HoldTheLine),
-        ("OPTION_THREE", Plan::SearchAndDestroy),
-    ];
-    let mut choices = choices
-        .into_iter()
-        .filter(|(name, _)| command_option(button, name));
-    let plan = choices
-        .next()
-        .ok_or("battle-plan command lacks source option")?
-        .1;
-    if choices.next().is_some() {
-        return Err("battle-plan command has multiple options".into());
-    }
-    Ok(plan)
-}
-
-fn object_ui(
-    assets: &VirtualAssets,
-    catalog: &[UnitType],
-    labels: &BTreeMap<String, String>,
-) -> Result<Vec<UnitUi>, Box<dyn Error>> {
-    let buttons = content::scan(assets.read("data/ini/commandbutton.ini")?)?;
-    let sets = content::scan(assets.read("data/ini/commandset.ini")?)?;
-    let upgrades = content::scan(assets.read("data/ini/upgrade.ini")?)?;
-    let selected: Vec<_> = catalog.iter().map(|unit| unit.name.as_str()).collect();
-    let (objects, _) = crate::skirmish_data::source_files::effective(assets, &selected)?;
-    let mut units = Vec::new();
-    for unit in catalog {
-        let object = objects
-            .iter()
-            .flat_map(|file| &file.declarations)
-            .find(|object| object.kind == "Object" && object.name == unit.name)
-            .ok_or_else(|| format!("missing UI object {}", unit.name))?;
-        let [portrait, button_image] = object_art(&object.lines)?;
-        let name = object_display_name(&object.lines, labels)?;
-        let set = object
-            .lines
-            .iter()
-            .find(|line| {
-                line.depth == Some(0) && line.tokens.first().is_some_and(|key| key == "CommandSet")
-            })
-            .map(|line| {
-                find(
-                    &sets,
-                    "CommandSet",
-                    line.tokens.get(1).ok_or("empty CommandSet")?,
-                )
-            })
-            .transpose()?;
-        let structure_inventory = set.is_none()
-            && unit
-                .contain
-                .as_ref()
-                .is_some_and(|rules| rules.garrison.is_some());
-        let mut context = Vec::new();
-        let specifications = garrison::command_slots(set, structure_inventory)?;
-        for (slot, name) in specifications {
-            let button = find(&buttons, "CommandButton", name)?;
-            if let Some(command) = read_command(slot, button, unit, catalog, labels, &upgrades)? {
-                context.push(command);
-            }
-        }
-        context.sort_by_key(|command| command.slot);
-        let mut inventory_slot = 0;
-        for command in &mut context {
-            if matches!(command.action, CommandAction::ExitContainer(_)) {
-                command.action = CommandAction::ExitContainer(inventory_slot);
-                inventory_slot += 1;
-            }
-        }
-        let mut upgraded_commands = Vec::new();
-        for upgrade in &unit.behavior.attachments {
-            let Some(command_set) = &upgrade.command_set else {
-                continue;
-            };
-            let set = find(&sets, "CommandSet", command_set)?;
-            let mut commands = Vec::new();
-            let mut inventory = 0;
-            for (slot, name) in garrison::command_slots(Some(set), false)? {
-                let button = find(&buttons, "CommandButton", name)?;
-                if let Some(mut command) =
-                    read_command(slot, button, unit, catalog, labels, &upgrades)?
-                {
-                    if matches!(command.action, CommandAction::ExitContainer(_)) {
-                        command.action = CommandAction::ExitContainer(inventory);
-                        inventory += 1;
-                    }
-                    commands.push(command);
-                }
-            }
-            upgraded_commands.push((upgrade.trigger.clone(), commands));
-        }
-        let named_commands = named_commands(unit, catalog, labels, &sets, &buttons, &upgrades)?;
-        units.push(UnitUi {
-            named_commands,
-            upgraded_commands,
-            structure_inventory,
-            commands: context,
-            portrait,
-            button_image,
-            name,
-        });
-    }
-    Ok(units)
-}
-
-type CommandSets = Vec<(String, Vec<Command>)>;
-fn named_commands(
-    unit: &UnitType,
-    catalog: &[UnitType],
-    labels: &BTreeMap<String, String>,
-    sets: &ContentFile,
-    buttons: &ContentFile,
-    upgrades: &ContentFile,
-) -> Result<CommandSets, Box<dyn Error>> {
-    let mut named_commands = Vec::new();
-    let upgrades_sets = unit.maintenance.command_sets.iter().flat_map(|upgrade| {
-        std::iter::once(&upgrade.command_set)
-            .chain(upgrade.alternate.as_ref().map(|(_, name)| name))
-    });
-    let rider_sets = unit
-        .combat_bike
-        .iter()
-        .flat_map(|bike| bike.riders.iter().map(|rider| &rider.command_set));
-    for name in upgrades_sets.chain(rider_sets) {
-        if named_commands.iter().any(|(loaded, _)| loaded == name) {
-            continue;
-        }
-        let set = find(sets, "CommandSet", name)?;
-        let mut commands = Vec::new();
-        for (slot, name) in garrison::command_slots(Some(set), false)? {
-            let button = find(buttons, "CommandButton", name)?;
-            if let Some(command) = read_command(slot, button, unit, catalog, labels, upgrades)? {
-                commands.push(command);
-            }
-        }
-        named_commands.push((name.clone(), commands));
-    }
-    Ok(named_commands)
-}
-
-fn read_command(
-    slot: usize,
-    button: &Declaration,
-    unit: &UnitType,
-    catalog: &[UnitType],
-    labels: &BTreeMap<String, String>,
-    upgrades: &ContentFile,
-) -> Result<Option<Command>, Box<dyn Error>> {
-    // ControlBar::populateBuildList hides script-only entries before binding art.
-    if command_option(button, "SCRIPT_ONLY") {
-        return Ok(None);
-    }
-    let command = value(&button.lines, 0, "Command")?;
-    let Some(action) = command_action(command, button, unit, catalog)
-        .map_err(|error| format!("{} / {}: {error}", unit.name, button.name))?
-    else {
-        return Ok(None);
-    };
-    command_details(slot, button, action, labels, upgrades)
-        .map(Some)
-        .map_err(|error| format!("{} / {}: {error}", unit.name, button.name).into())
-}
-
-fn command_details(
-    slot: usize,
-    button: &Declaration,
-    action: CommandAction,
-    labels: &BTreeMap<String, String>,
-    upgrades: &ContentFile,
-) -> Result<Command, Box<dyn Error>> {
-    let label_key = value(&button.lines, 0, "TextLabel")?;
-    let raw_label = labels
-        .get(&label_key.to_ascii_lowercase())
-        .ok_or_else(|| format!("missing command label {label_key}"))?;
-    Ok(Command {
-        required_upgrade: required_upgrade(button, upgrades)?,
-        sciences: button
-            .lines
-            .iter()
-            .find(|line| {
-                line.depth == Some(0) && line.tokens.first().is_some_and(|key| key == "Science")
-            })
-            .map_or_else(Vec::new, |line| line.tokens[1..].to_vec()),
-        name: button.name.clone(),
-        slot,
-        action,
-        label_hotkey: raw_label.find('&'),
-        accelerator: raw_label
-            .split_once('&')
-            .and_then(|(_, suffix)| suffix.chars().next()),
-        multi_select: command_option(button, "OK_FOR_MULTI_SELECT"),
-        image: optional_value(&button.lines, "ButtonImage")?
-            .unwrap_or_default()
-            .to_owned(),
-        label: translate(labels, label_key)?,
-        description: translate(labels, value(&button.lines, 0, "DescriptLabel")?)?,
-        purchased_description: optional_value(&button.lines, "PurchasedLabel")?
-            .map(|label| translate(labels, label))
-            .transpose()?
-            .unwrap_or_default(),
-        conflicting_description: optional_value(&button.lines, "ConflictingLabel")?
-            .map(|label| translate(labels, label))
-            .transpose()?
-            .unwrap_or_default(),
-    })
 }
 
 fn mapped_images(assets: &VirtualAssets) -> Result<BTreeMap<String, Picture>, Box<dyn Error>> {
@@ -1367,7 +800,7 @@ fn textures<'a>(
     image_sampling::cache(assets, &mut textures, pictures)?;
     Ok(textures
         .into_iter()
-        .map(|(name, image)| (name, crate::source_ui::encoded_image(image)))
+        .map(|(name, image)| (name, crate::render::source_ui::encoded_image(image)))
         .collect())
 }
 
@@ -1656,64 +1089,6 @@ fn translate(strings: &BTreeMap<String, String>, key: &str) -> Result<String, Bo
         .get(&key.to_ascii_lowercase())
         .map(|value| value.replace('&', ""))
         .ok_or_else(|| format!("missing original UI text {key}").into())
-}
-
-fn take<'a>(bytes: &mut &'a [u8], count: usize) -> Result<&'a [u8], Box<dyn Error>> {
-    let (head, rest) = bytes.split_at_checked(count).ok_or("truncated CSF")?;
-    *bytes = rest;
-    Ok(head)
-}
-
-fn integer(bytes: &mut &[u8]) -> Result<usize, Box<dyn Error>> {
-    Ok(usize::try_from(u32::from_le_bytes(
-        take(bytes, 4)?.try_into()?,
-    ))?)
-}
-
-pub fn strings(mut bytes: &[u8]) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
-    // GameTextManager::parseCSF: first string per label, inverted UTF-16LE.
-    if take(&mut bytes, 4)? != b" FSC" || integer(&mut bytes)? != 3 {
-        return Err("unsupported CSF header".into());
-    }
-    let count = integer(&mut bytes)?;
-    if count > MAX_CSF_LABELS {
-        return Err("excessive CSF labels".into());
-    }
-    take(&mut bytes, 12)?;
-    let mut result = BTreeMap::new();
-    for _ in 0..count {
-        if take(&mut bytes, 4)? != b" LBL" {
-            return Err("invalid CSF label".into());
-        }
-        let variants = integer(&mut bytes)?;
-        if variants > MAX_CSF_VARIANTS {
-            return Err("excessive CSF variants".into());
-        }
-        let length = integer(&mut bytes)?;
-        let label = std::str::from_utf8(take(&mut bytes, length)?)?.to_ascii_lowercase();
-        for variant in 0..variants {
-            let kind = take(&mut bytes, 4)?;
-            if kind != b" RTS" && kind != b"WRTS" {
-                return Err("invalid CSF string".into());
-            }
-            let length = integer(&mut bytes)?
-                .checked_mul(2)
-                .ok_or("CSF length overflow")?;
-            let encoded = take(&mut bytes, length)?;
-            if variant == 0 {
-                let units: Vec<_> = encoded
-                    .chunks_exact(2)
-                    .map(|pair| !u16::from_le_bytes([pair[0], pair[1]]))
-                    .collect();
-                result.insert(label.clone(), String::from_utf16(&units)?);
-            }
-            if kind == b"WRTS" {
-                let length = integer(&mut bytes)?;
-                take(&mut bytes, length)?;
-            }
-        }
-    }
-    Ok(result)
 }
 
 fn menu_images() -> impl Iterator<Item = &'static str> {

@@ -17,12 +17,12 @@ pub struct Countdown {
     pub flash_frames: u32,
     pub flash_color: Color,
     pub point_sizes: [f32; 2],
-    pub metrics: [crate::fonts::Metrics; 2],
+    pub metrics: [crate::render::fonts::Metrics; 2],
     pub normal_font: Option<Font>,
     pub normal_handle: Handle<Font>,
     pub ellipsis_font: Option<Font>,
     pub ellipsis_handle: Handle<Font>,
-    pub ellipsis_metrics: Option<crate::fonts::Metrics>,
+    pub ellipsis_metrics: Option<crate::render::fonts::Metrics>,
     pub ready_font: Option<Font>,
     pub ready_handle: Handle<Font>,
 }
@@ -163,19 +163,21 @@ fn countdown(
     else {
         return Err("invalid localized ready superweapon timer font".into());
     };
-    let normal_font = crate::fonts::load(normal_family, normal_bold.eq_ignore_ascii_case("yes"))?;
-    let ready_font = crate::fonts::load(ready_family, ready_bold.eq_ignore_ascii_case("yes"))?;
+    let normal_font =
+        crate::render::fonts::load(normal_family, normal_bold.eq_ignore_ascii_case("yes"))?;
+    let ready_font =
+        crate::render::fonts::load(ready_family, ready_bold.eq_ignore_ascii_case("yes"))?;
     // InGameUI::draw uses the ready family with normal weight/size for "...".
     let ellipsis_font = (ready_family != normal_family)
-        .then(|| crate::fonts::load(ready_family, normal_bold.eq_ignore_ascii_case("yes")))
+        .then(|| crate::render::fonts::load(ready_family, normal_bold.eq_ignore_ascii_case("yes")))
         .transpose()?;
     let ellipsis_metrics = ellipsis_font
         .as_ref()
-        .map(crate::fonts::Metrics::read)
+        .map(crate::render::fonts::Metrics::read)
         .transpose()?;
     let metrics = [
-        crate::fonts::Metrics::read(&normal_font)?,
-        crate::fonts::Metrics::read(&ready_font)?,
+        crate::render::fonts::Metrics::read(&normal_font)?,
+        crate::render::fonts::Metrics::read(&ready_font)?,
     ];
     Ok(Countdown {
         position: Vec2::new(left.parse()?, top.parse()?),

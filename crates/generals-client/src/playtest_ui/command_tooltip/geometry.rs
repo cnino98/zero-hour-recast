@@ -187,8 +187,9 @@ pub fn align(
                 // Build_Sentence_Centered adds drawing-only overlap after the
                 // marked cell (+1 for uppercase M). The noncentered path does
                 // not; neither path adds it to formatted measurement extents.
-                let extra = crate::fonts::extra_overlap(pixels / node.inverse_scale_factor())
-                    + f32::from(u8::from(marked == "M"));
+                let extra =
+                    crate::render::fonts::extra_overlap(pixels / node.inverse_scale_factor())
+                        + f32::from(u8::from(marked == "M"));
                 for suffix in &mut text.glyphs {
                     if suffix.section_index > 1 && suffix.line_index == line {
                         suffix.position.x += extra;

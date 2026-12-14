@@ -61,7 +61,7 @@ pub(super) fn setup(commands: &mut Commands, data: &UiData) {
 
 pub fn update(
     data: Res<UiData>,
-    maps: Option<Res<crate::map_selection::MapSelection>>,
+    maps: Option<Res<crate::content::map_selection::MapSelection>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut labels: Query<(&Stat, &mut Text)>,
     mut icons: Query<(&Icon, &mut ImageNode, &mut Node), Without<super::super::tooltips::Honor>>,

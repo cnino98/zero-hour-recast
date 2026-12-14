@@ -187,5 +187,5 @@ fn hud_camera_shares_encoded_world_and_replaces_complete_output() {
         panic!("HUD must composite into the world output");
     };
     assert_eq!(blend_state, Some(BlendState::REPLACE));
-    assert!(matches!(clear_color, ClearColorConfig::None));
+    assert!(matches!(clear_color, ClearColorConfig::Custom(color) if color == Color::BLACK));
 }

@@ -567,16 +567,16 @@ fn resolve_replay_maps(
     }
     if browser.replay_maps.is_none() {
         let root = saved_match::runtime_root(world).ok_or("Replay map directory unavailable")?;
-        let assets = crate::content_overlay::assets(
+        let assets = crate::content::content_overlay::assets(
             root,
-            world.get_resource::<crate::content_overlay::ContentOverlay>(),
+            world.get_resource::<crate::content::content_overlay::ContentOverlay>(),
         )?;
         let paths = browser
             .rows
             .iter()
             .map(|row| row.map.replace('\\', "/").to_lowercase())
             .collect();
-        browser.replay_maps = Some(crate::map_selection::replay_titles(
+        browser.replay_maps = Some(crate::content::map_selection::replay_titles(
             &assets,
             world.resource::<super::UiData>(),
             &paths,
@@ -599,7 +599,7 @@ fn resolve_replay_maps(
 
 fn double_click(world: &World, browser: &mut Browser, row: usize) {
     let now = world.resource::<Time<Real>>().elapsed();
-    let interval = world.get_resource::<crate::map_selection::DoubleClickInterval>();
+    let interval = world.get_resource::<crate::content::map_selection::DoubleClickInterval>();
     if browser.mode != Mode::SaveReplay
         && browser.dialog.is_none()
         && browser

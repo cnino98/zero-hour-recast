@@ -1,6 +1,6 @@
 //! `W3DOverlordTankDraw`/`W3DDependencyModelDraw` ordered original bone transform.
 use super::{Animations, Players};
-use crate::world_data::SOURCE_TO_RENDER;
+use crate::content::world_data::SOURCE_TO_RENDER;
 use crate::{playtest::Match, playtest_view::UnitVisual};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -10,13 +10,13 @@ type ReadVisual = (
     &'static Players,
     &'static Transform,
     &'static Visibility,
-    Option<&'static crate::light_environment::DrawPose>,
+    Option<&'static crate::world::light_environment::DrawPose>,
 );
 type WriteVisual = (
     &'static UnitVisual,
     &'static mut Transform,
     &'static mut Visibility,
-    Option<&'static mut crate::light_environment::DrawPose>,
+    Option<&'static mut crate::world::light_environment::DrawPose>,
 );
 
 pub fn update(
@@ -66,7 +66,7 @@ pub fn update(
                 transform.transform_point(source(bone.translation) * SOURCE_TO_RENDER);
             pose.rotation = transform.rotation * Quat::from_mat3(&axes);
             source_pose = source_pose.map(|parent| {
-                parent.compose(crate::light_environment::DrawPose {
+                parent.compose(crate::world::light_environment::DrawPose {
                     position: bone.translation,
                     basis: std::array::from_fn(|row| {
                         std::array::from_fn(|column| bone.axes[column][row])

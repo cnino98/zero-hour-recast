@@ -33,7 +33,7 @@ pub struct NavigationTickContext {
 pub const fn navigation_tick_context(game: &Skirmish) -> NavigationTickContext {
     NavigationTickContext {
         zone_recalculate_at: game.path_service.zone_recalculate_at,
-        cumulative_cells: game.path_service.cumulative_cells,
+        cumulative_cells: game.path_service.cumulative_cells(),
     }
 }
 

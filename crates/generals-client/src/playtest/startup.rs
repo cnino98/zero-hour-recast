@@ -385,6 +385,13 @@ pub(super) fn rebuild_shell(world: &mut World) {
     let menu = world
         .remove_resource::<playtest_ui::Menu>()
         .expect("shell menu");
+    // The background map can finish loading while Options is open. Rebuild
+    // its widgets without starting a new edit or losing a resolution preview.
+    let options = menu.options_open.then(|| {
+        world
+            .remove_resource::<playtest_ui::options::Editor>()
+            .expect("open Options editor")
+    });
     let roots: Vec<_> = world
         .query_filtered::<Entity, (Without<ChildOf>, Or<(With<Node>, With<Camera2d>)>)>()
         .iter(world)
@@ -394,6 +401,10 @@ pub(super) fn rebuild_shell(world: &mut World) {
     }
     let result = world.run_system_once(playtest_ui::shell::setup);
     world.insert_resource(menu);
+    if let Some(mut editor) = options {
+        editor.invalidate_graphics_controls();
+        world.insert_resource(editor);
+    }
     if let Err(error) = result {
         error!("Shell presentation setup failed: {error}");
         world.write_message(AppExit::error());

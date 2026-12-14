@@ -57,20 +57,26 @@ fn integer(value: f32) -> i32 {
 fn real(value: i32) -> f32 {
     num_traits::ToPrimitive::to_f32(&value).expect("native slider coordinate")
 }
+// Gadget.h specifies the thumb size in physical pixels.
+const THUMB_SIZE: Vec2 = Vec2::new(13.0, 16.0);
+
 fn ticks(area: Rect, [min, max]: [i32; 2]) -> f32 {
-    (area.width() - 13.0) / real(max - min)
+    (area.width() - THUMB_SIZE.x) / real(max - min)
 }
 pub fn drawable(area: Rect) -> bool {
-    area.min.is_finite() && area.max.is_finite() && area.width() > 13.0 && area.height() > 0.0
+    area.min.is_finite()
+        && area.max.is_finite()
+        && area.width() > THUMB_SIZE.x
+        && area.height() > 0.0
 }
 pub fn thumb(area: Rect, position: i32, bounds: [i32; 2]) -> Option<Rect> {
     if !drawable(area) {
         return None;
     }
     let offset = real(integer(real(position - bounds[0]) * ticks(area, bounds)))
-        .clamp(0.0, area.width() - 13.0);
+        .clamp(0.0, area.width() - THUMB_SIZE.x);
     let top = area.min + Vec2::new(offset, 10.0);
-    Some(Rect::from_corners(top, top + Vec2::new(13.0, 16.0)))
+    Some(Rect::from_corners(top, top + THUMB_SIZE))
 }
 pub fn drag(area: Rect, left: f32, mouse: f32, bounds: [i32; 2]) -> Option<i32> {
     if !drawable(area) {
@@ -160,6 +166,30 @@ pub fn boxes(
     }
 }
 impl Boxes {
+    /// The visible bar excludes the padding left over after fitting whole cells.
+    pub fn rail(&self) -> Option<Rect> {
+        let last = self.box_rect(self.count.checked_sub(1)?)?;
+        let rail = Rect::from_corners(self.area.min, last.max);
+        drawable(rail).then_some(rail)
+    }
+
+    pub fn aligned_thumb(&self, position: i32, bounds: [i32; 2]) -> Option<Rect> {
+        let rail = self.rail()?;
+        let x = thumb(rail, position, bounds)?.min.x;
+        // At the authored size the arrow tip overlaps the last row of pixels.
+        let tip = Vec2::new(x, rail.max.y - 1.0);
+        Some(Rect::from_corners(tip, tip + THUMB_SIZE))
+    }
+
+    /// A one-fifth page rounds to zero on the three-stop texture control.
+    /// Use the nearest thumb centre for both track presses and dragging.
+    pub fn nearest_stop(&self, x: f32, bounds: [i32; 2]) -> Option<i32> {
+        const HALF_WIDTH: f32 = THUMB_SIZE.x * 0.5;
+        let rail = self.rail()?;
+        let travel = (x - rail.min.x - HALF_WIDTH).clamp(0.0, rail.width() - THUMB_SIZE.x);
+        Some(bounds[0] + integer((travel / ticks(rail, bounds)).round()))
+    }
+
     pub fn box_rect(&self, index: usize) -> Option<Rect> {
         if index >= self.count {
             return None;
@@ -185,6 +215,36 @@ pub(super) fn scale(area: Rect, factor: Vec2) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn texture_stops_follow_the_visible_cells_and_point_at_the_bottom_edge() {
+        for (area, scale, expected_rail) in [
+            (
+                Rect::new(240.0, 355.0, 526.0, 379.0),
+                1.0,
+                Rect::new(240.0, 355.0, 524.0, 366.0),
+            ),
+            (
+                Rect::new(1080.0, 1299.0, 2367.0, 1387.0),
+                4.5,
+                Rect::new(1086.0, 1299.0, 2359.0, 1348.0),
+            ),
+        ] {
+            let bounds = [0, 2];
+            let cells = boxes(area, scale, 11.0, 0, bounds);
+            assert_eq!(cells.rail(), Some(expected_rail));
+            for (fraction, value) in [(-0.5, 0), (0.1, 0), (0.4, 1), (0.6, 1), (0.9, 2), (1.5, 2)] {
+                assert_eq!(
+                    cells.nearest_stop(area.width().mul_add(fraction, area.min.x), bounds),
+                    Some(value)
+                );
+                let arrow = cells.aligned_thumb(value, bounds).unwrap();
+                assert_eq!(arrow.min.y.to_bits(), (expected_rail.max.y - 1.0).to_bits());
+                assert!(arrow.min.x >= expected_rail.min.x && arrow.max.x <= expected_rail.max.x);
+                assert_eq!(cells.nearest_stop(arrow.center().x, bounds), Some(value));
+            }
+        }
+    }
+
     #[test]
     fn source_horizontal_slider_keeps_thumb_truncation_page_size_and_drag_endpoints() {
         let area = Rect::new(100.0, 50.0, 308.0, 76.0);

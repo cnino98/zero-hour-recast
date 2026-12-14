@@ -72,8 +72,7 @@ pub(super) struct Edit {
     particles: i32,
     fps_limit: bool,
     focused: Option<Slider>,
-    dragging: Option<(Slider, f32)>,
-    track: Option<Slider>,
+    slider_press: Option<SliderPress>,
     mode_labels: Vec<String>,
     mode_selected: usize,
     max_display: [usize; 3],
@@ -131,6 +130,12 @@ struct Render {
     dirty: bool,
     active: bool,
     viewport: Option<(UVec2, u32)>,
+}
+
+impl Editor {
+    pub(crate) fn invalidate_graphics_controls(&mut self) {
+        self.graphics.render = Render::default();
+    }
 }
 
 impl Edit {
@@ -191,8 +196,7 @@ impl Edit {
         self.advanced = false;
         self.render.dirty = true;
         self.focused = None;
-        self.dragging = None;
-        self.track = None;
+        self.cancel_drag();
         self.render.viewport = None;
     }
     const fn count(&self, combo: Combo) -> usize {
@@ -321,6 +325,12 @@ impl Edit {
     }
 }
 
+enum SliderPress {
+    Texture,
+    ParticleThumb(f32),
+    ParticleTrack,
+}
+
 #[derive(Clone, Copy)]
 enum Slider {
     Texture,
@@ -337,6 +347,19 @@ impl Slider {
     fn bounds(self, data: &UiData) -> [i32; 2] {
         data.options.graphics.sliders[self.name()]
     }
+    fn layout(self, data: &UiData, window: &Window, edit: &Edit) -> (Rect, super::slider::Boxes) {
+        let render = window.physical_size().as_vec2();
+        let area =
+            playtest_ui::window_geometry::render_rect(data.options.area(self.name()), render);
+        let cells = super::slider::boxes(
+            area,
+            render.x / playtest_ui::UI_DESIGN_WIDTH,
+            data.image_size("hilightedbox").x,
+            self.value(edit),
+            self.bounds(data),
+        );
+        (area, cells)
+    }
     const fn value(self, edit: &Edit) -> i32 {
         match self {
             Self::Texture => edit.texture,
@@ -344,6 +367,9 @@ impl Slider {
         }
     }
     const fn set(self, edit: &mut Edit, value: i32) {
+        if self.value(edit) == value {
+            return;
+        }
         match self {
             Self::Texture => edit.texture = value,
             Self::Particles => edit.particles = value,

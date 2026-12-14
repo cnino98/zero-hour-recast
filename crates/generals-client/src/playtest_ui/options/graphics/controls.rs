@@ -612,23 +612,16 @@ fn slider_images(
     window: &Window,
     kind: Slider,
 ) {
-    let area = render_rect(
-        data.options.area(kind.name()),
-        window.physical_size().as_vec2(),
-    );
-    let scale = window.physical_size().as_vec2().x / crate::playtest_ui::UI_DESIGN_WIDTH;
-    let boxes = super::super::slider::boxes(
-        area,
-        scale,
-        data.image_size("hilightedbox").x,
-        kind.value(edit),
-        kind.bounds(data),
-    );
+    let (area, boxes) = kind.layout(data, window, edit);
+    let Some(thumb) = boxes.aligned_thumb(kind.value(edit), kind.bounds(data)) else {
+        return;
+    };
+    let hover_area = area.union(thumb);
     for index in 0..boxes.count {
         if let Some(rect) = boxes.highlight(index) {
             commands.spawn((
                 Control,
-                Hover(area),
+                Hover(hover_area),
                 data.image("linebox"),
                 physical(rect, window),
                 ZIndex(77),
@@ -650,15 +643,13 @@ fn slider_images(
             ));
         }
     }
-    if let Some(rect) = super::super::slider::thumb(area, kind.value(edit), kind.bounds(data)) {
-        commands.spawn((
-            Control,
-            Hover(area),
-            data.image("arrow"),
-            physical(rect, window),
-            ZIndex(78),
-        ));
-    }
+    commands.spawn((
+        Control,
+        Hover(hover_area),
+        data.image("arrow"),
+        physical(thumb, window),
+        ZIndex(78),
+    ));
 }
 pub fn present(
     editor: Res<Editor>,

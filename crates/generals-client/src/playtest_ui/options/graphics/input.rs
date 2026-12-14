@@ -1,5 +1,5 @@
 //! Native list focus/slider input plus the requested mouse-open arrow navigation.
-use super::{Action, Combo, Edit, Slider, UiData, controls, label};
+use super::{Action, Combo, Edit, Slider, SliderPress, UiData, controls, label};
 use crate::playtest_ui::options::slider;
 use crate::playtest_ui::window_geometry::render_rect;
 use bevy::input::{
@@ -11,8 +11,7 @@ use bevy::prelude::{KeyCode, MouseButton, Rect, Vec2, Window};
 
 impl Edit {
     pub(in crate::playtest_ui::options) const fn cancel_drag(&mut self) {
-        self.dragging = None;
-        self.track = None;
+        self.slider_press = None;
         self.list.drag = None;
     }
 
@@ -33,43 +32,61 @@ impl Edit {
         if event.button != MouseButton::Left {
             return true;
         }
-        let Some(point) = point else { return true };
         if event.state == ButtonState::Pressed {
             self.focused = None;
+            self.slider_press = None;
+            let Some(point) = point else { return true };
             for kind in Slider::ALL {
-                let area = render_rect(
-                    data.options.area(kind.name()),
-                    window.physical_size().as_vec2(),
-                );
-                let Some(thumb) = slider::thumb(area, kind.value(self), kind.bounds(data)) else {
+                let (area, cells) = kind.layout(data, window, self);
+                let Some(thumb) = cells.aligned_thumb(kind.value(self), kind.bounds(data)) else {
                     continue;
                 };
-                if thumb.contains(point) {
-                    self.dragging = Some((kind, point.x - thumb.min.x));
-                    self.focused = Some(kind);
-                } else if area.contains(point) {
-                    self.track = Some(kind);
-                    self.focused = Some(kind);
+                if !area.contains(point) && !thumb.contains(point) {
+                    continue;
                 }
+                self.focused = Some(kind);
+                self.slider_press = Some(match kind {
+                    Slider::Texture => SliderPress::Texture,
+                    Slider::Particles if thumb.contains(point) => {
+                        SliderPress::ParticleThumb(point.x - thumb.min.x)
+                    }
+                    Slider::Particles => SliderPress::ParticleTrack,
+                });
+                if matches!(kind, Slider::Texture) {
+                    self.move_slider(point.x, data, window, false);
+                }
+                break;
             }
         } else {
-            if self.dragging.take().is_none()
-                && let Some(kind) = self.track.take()
-            {
-                let area = render_rect(
-                    data.options.area(kind.name()),
-                    window.physical_size().as_vec2(),
-                );
-                if let Some(value) =
-                    slider::page(area, kind.value(self), point.x, kind.bounds(data))
-                {
-                    kind.set(self, value);
-                }
+            if let Some(point) = point {
+                self.move_slider(point.x, data, window, true);
             }
-            self.track = None;
+            self.slider_press = None;
         }
         true
     }
+
+    fn move_slider(&mut self, x: f32, data: &UiData, window: &Window, released: bool) {
+        let (Some(press), Some(kind)) = (&self.slider_press, self.focused) else {
+            return;
+        };
+        let (_, cells) = kind.layout(data, window, self);
+        let bounds = kind.bounds(data);
+        let value = match press {
+            SliderPress::Texture => cells.nearest_stop(x, bounds),
+            SliderPress::ParticleThumb(offset) if !released => cells
+                .rail()
+                .and_then(|rail| slider::drag(rail, x - offset, x, bounds)),
+            SliderPress::ParticleTrack if released => cells
+                .rail()
+                .and_then(|rail| slider::page(rail, self.particles, x, bounds)),
+            SliderPress::ParticleTrack | SliderPress::ParticleThumb(_) => None,
+        };
+        if let Some(value) = value {
+            kind.set(self, value);
+        }
+    }
+
     fn list_mouse(
         &mut self,
         event: &MouseButtonInput,
@@ -170,21 +187,9 @@ impl Edit {
             return;
         }
         if !self.advanced || !held {
-            self.dragging = None;
-            return;
-        }
-        if let Some((kind, offset)) = self.dragging
-            && let Some(point) = point
-        {
-            let area = render_rect(
-                data.options.area(kind.name()),
-                window.physical_size().as_vec2(),
-            );
-            if let Some(value) = slider::drag(area, point.x - offset, point.x, kind.bounds(data))
-                && value != kind.value(self)
-            {
-                kind.set(self, value);
-            }
+            self.slider_press = None;
+        } else if let Some(point) = point {
+            self.move_slider(point.x, data, window, false);
         }
     }
     pub(in crate::playtest_ui::options) fn wheel_at(
@@ -269,7 +274,14 @@ impl Edit {
         {
             let value = kind.value(self);
             let [min, max] = kind.bounds(data);
-            if event.key_code == KeyCode::ArrowRight && value > min + 1 {
+            // The native two-unit increment skips the middle texture setting.
+            if matches!(kind, Slider::Texture) {
+                match event.key_code {
+                    KeyCode::ArrowRight if value < max => kind.set(self, value + 1),
+                    KeyCode::ArrowLeft if value > min => kind.set(self, value - 1),
+                    _ => {}
+                }
+            } else if event.key_code == KeyCode::ArrowRight && value > min + 1 {
                 kind.set(self, value - 2);
             } else if event.key_code == KeyCode::ArrowLeft && value < max - 1 {
                 kind.set(self, value + 2);
